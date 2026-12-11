@@ -21,7 +21,7 @@ export type SlidePageGroup = {
 };
 
 export function pageStatusDot(status?: string) {
-  if (status === "accepted") return { color: "bg-emerald-500", label: "已接受" };
+  if (status === "accepted") return { color: "bg-foreground/35 dark:bg-foreground/45", label: "已接受" };
   if (status === "draft") return { color: "bg-amber-500", label: "待审" };
   if (status === "rejected" || status === "unavailable") return { color: "bg-destructive", label: "未通过" };
   if (status === "stale") return { color: "bg-orange-400", label: "已失效" };
@@ -31,7 +31,7 @@ export function pageStatusDot(status?: string) {
 function groupStatusDot(pages: NarrationPage[]) {
   if (pages.length === 0) return pageStatusDot(undefined);
   const statuses = pages.map((p) => p.narration?.status);
-  if (statuses.every((s) => s === "accepted")) return { color: "bg-emerald-500", label: "本组全部已接受" };
+  if (statuses.every((s) => s === "accepted")) return { color: "bg-foreground/35 dark:bg-foreground/45", label: "本组全部已接受" };
   if (statuses.some((s) => s === "rejected" || s === "unavailable")) return { color: "bg-destructive", label: "本组含未通过页" };
   if (statuses.some((s) => s === "stale")) return { color: "bg-orange-400", label: "本组含已失效页" };
   if (statuses.some((s) => s === "draft" || s === "accepted")) return { color: "bg-amber-500", label: "本组部分待审或已生成" };

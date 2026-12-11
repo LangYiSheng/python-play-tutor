@@ -116,7 +116,7 @@ export function JobProgressBar({
         ) : failed ? (
           <AlertCircle className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />
         ) : (
-          <CheckCircle2 className="size-3.5 shrink-0 text-emerald-600" aria-hidden="true" />
+          <CheckCircle2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         )}
 
         {hasStages ? (
@@ -169,7 +169,7 @@ export function JobProgressBar({
                   failed
                     ? "bg-destructive/70"
                     : finished
-                      ? "bg-emerald-500"
+                      ? "bg-foreground/45"
                       : active && total === 0
                         ? "animate-pulse bg-primary/70"
                         : "bg-primary"

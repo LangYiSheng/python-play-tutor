@@ -474,7 +474,7 @@ export function NarrationPagePreview({
                     type="button"
                     title={pt.brief || titleLabel}
                     onClick={onOpenKnowledgeTab}
-                    className="inline-flex max-w-full items-center gap-1 rounded-full border border-teal-300/80 bg-teal-50 px-2 py-0.5 text-[11px] font-medium text-teal-900 transition hover:bg-teal-100"
+                    className="inline-flex max-w-full items-center gap-1 rounded-full border border-border/80 bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-foreground/80 transition hover:bg-muted"
                   >
                     <span className="truncate">
                       {secLabel ? `${secLabel} · ${titleLabel}` : titleLabel}

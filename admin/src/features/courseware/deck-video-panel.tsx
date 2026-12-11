@@ -548,7 +548,13 @@ export function DeckVideoStage({
         <div className="flex items-center gap-2 text-muted-foreground tabular-nums">
           {exp?.ready ? (
             <>
-              <Badge variant={exp.stale ? "warning" : "success"} className="h-5 px-1.5 text-[11px]">
+              <Badge
+                variant={exp.stale ? "warning" : "secondary"}
+                className={cn(
+                  "h-5 px-1.5 text-[11px]",
+                  !exp.stale && "border-border/75 bg-muted/60 text-muted-foreground",
+                )}
+              >
                 {exp.stale ? "旧版 MP4" : "MP4 已就绪"}
               </Badge>
               <span>

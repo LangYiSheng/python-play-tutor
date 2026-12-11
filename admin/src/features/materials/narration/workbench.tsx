@@ -399,7 +399,7 @@ function FocusScriptPanel({
             <span className="font-semibold text-foreground">第 {page.page_no} 页配音</span>
             {audioPage?.ready ? (
               <>
-                <span className="font-medium text-emerald-700 dark:text-emerald-400 tabular-nums">
+                <span className="font-medium text-foreground/75 tabular-nums">
                   已就绪{audioPage.seconds ? ` ${audioPage.seconds} 秒` : ""}
                 </span>
                 {audioPage.voice_mismatch && (
@@ -2181,7 +2181,7 @@ export function NarrationWorkbench({
     const activePanel = focusContext.activePanel;
     const videoChipTone =
       deckVideo.videoState === "ready"
-        ? "border-emerald-300/80 bg-emerald-50/70 text-emerald-800 dark:border-emerald-700/60 dark:bg-emerald-950/30 dark:text-emerald-300"
+        ? "border-border/80 bg-muted/55 text-foreground/75 hover:bg-muted/80"
         : deckVideo.videoState === "failed"
           ? "border-destructive/40 bg-destructive/10 text-destructive"
           : deckVideo.videoState === "stale"
@@ -2281,8 +2281,11 @@ export function NarrationWorkbench({
                   <Sparkles className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
                   <span className="text-xs font-semibold text-foreground">一键梳理</span>
                   <Badge
-                    variant={pipelineCompleted ? "success" : "warning"}
-                    className="h-4.5 px-1.5 text-[10px]"
+                    variant={pipelineCompleted ? "secondary" : "warning"}
+                    className={cn(
+                      "h-4.5 px-1.5 text-[10px]",
+                      pipelineCompleted && "border-border/75 bg-muted/60 text-muted-foreground",
+                    )}
                   >
                     {pipelineCompleted ? "已完成" : "未完成"}
                   </Badge>
@@ -2394,8 +2397,11 @@ export function NarrationWorkbench({
                   <Mic className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
                   <span className="text-xs font-semibold text-foreground">生成配音</span>
                   <Badge
-                    variant={audioCompleted ? "success" : "warning"}
-                    className="h-4.5 px-1.5 text-[10px]"
+                    variant={audioCompleted ? "secondary" : "warning"}
+                    className={cn(
+                      "h-4.5 px-1.5 text-[10px]",
+                      audioCompleted && "border-border/75 bg-muted/60 text-muted-foreground",
+                    )}
                   >
                     {audioCompleted ? "已完成" : "未完成"}
                   </Badge>
@@ -2475,8 +2481,11 @@ export function NarrationWorkbench({
                   <Wand2 className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
                   <span className="text-xs font-semibold text-foreground">随堂测试</span>
                   <Badge
-                    variant={insertedConfigured ? "success" : "outline"}
-                    className="h-4.5 px-1.5 text-[10px]"
+                    variant={insertedConfigured ? "secondary" : "outline"}
+                    className={cn(
+                      "h-4.5 px-1.5 text-[10px]",
+                      insertedConfigured && "border-border/75 bg-muted/60 text-muted-foreground",
+                    )}
                   >
                     {insertedConfigured ? "已配置" : "未配置"}
                   </Badge>
@@ -2869,8 +2878,11 @@ export function NarrationWorkbench({
             <div className="flex min-w-0 items-center gap-1.5">
               <span className="text-xs font-semibold text-foreground">一键梳理</span>
               <Badge
-                variant={pipelineCompleted ? "success" : "warning"}
-                className="h-4.5 px-1.5 text-[11px]"
+                variant={pipelineCompleted ? "secondary" : "warning"}
+                className={cn(
+                  "h-4.5 px-1.5 text-[11px]",
+                  pipelineCompleted && "border-border/75 bg-muted/60 text-muted-foreground",
+                )}
               >
                 {pipelineCompleted ? "已完成" : "未完成"}
               </Badge>
@@ -2975,8 +2987,11 @@ export function NarrationWorkbench({
             <div className="flex min-w-0 items-center gap-1.5">
               <span className="text-xs font-semibold text-foreground">生成配音</span>
               <Badge
-                variant={audioCompleted ? "success" : "warning"}
-                className="h-4.5 px-1.5 text-[11px]"
+                variant={audioCompleted ? "secondary" : "warning"}
+                className={cn(
+                  "h-4.5 px-1.5 text-[11px]",
+                  audioCompleted && "border-border/75 bg-muted/60 text-muted-foreground",
+                )}
               >
                 {audioCompleted ? "已完成" : "未完成"}
               </Badge>
@@ -3062,8 +3077,11 @@ export function NarrationWorkbench({
             <div className="flex min-w-0 items-center gap-1.5">
               <span className="text-xs font-semibold text-foreground">随堂测试</span>
               <Badge
-                variant={insertedConfigured ? "success" : "outline"}
-                className="h-4.5 px-1.5 text-[11px] tabular-nums"
+                variant={insertedConfigured ? "secondary" : "outline"}
+                className={cn(
+                  "h-4.5 px-1.5 text-[11px] tabular-nums",
+                  insertedConfigured && "border-border/75 bg-muted/60 text-muted-foreground",
+                )}
               >
                 {insertedConfigured ? `已配置 · ${insertedCount} 处` : "未配置"}
               </Badge>
@@ -3157,7 +3175,7 @@ export function NarrationWorkbench({
           <span aria-hidden="true" className="text-border">
             ·
           </span>
-          <span className={acceptedCount > 0 ? "font-medium text-emerald-700" : undefined}>
+          <span className={acceptedCount > 0 ? "font-medium text-foreground/75" : undefined}>
             已接受 {acceptedCount}
           </span>
           {staleCount > 0 && (

@@ -146,7 +146,7 @@ describe("Teacher UX polish — ChapterStudioPage hierarchy, dedup, completed pi
     });
   }
 
-  it("keeps a single primary solid button, deduplicates chapter prefix, and shows green 35/35 script pill", async () => {
+  it("keeps a single primary solid button, deduplicates chapter prefix, and shows neutral low-saturation 35/35 script pill", async () => {
     stubStudioFetch();
     render(
       <ChapterStudioPage
@@ -159,10 +159,12 @@ describe("Teacher UX polish — ChapterStudioPage hierarchy, dedup, completed pi
     const heading = await screen.findByRole("heading", { level: 2, name: "第一章：Python 简介" });
     expect(within(heading).queryByText("第 1 章")).not.toBeInTheDocument();
 
-    // Script 35/35 completed pill must render green completed state, never amber
+    // Script 35/35 completed pill must render calm neutral completed state, never amber or bright emerald
     const scriptPill = await screen.findByRole("button", { name: /讲稿 35\/35/ });
     expect(scriptPill).toHaveAttribute("data-script-status", "done");
-    expect(scriptPill.className).toContain("emerald");
+    expect(scriptPill.className).toContain("bg-muted/50");
+    expect(scriptPill.className).toContain("text-foreground/75");
+    expect(scriptPill.className).not.toContain("emerald");
     expect(scriptPill.className).not.toContain("amber");
 
     // Only primary CTA actions (上传课件 / 资料 & 精编课件) use standard bg-primary theme styling
@@ -1457,14 +1459,15 @@ describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog 
       />,
     );
 
-    // 1. Ready banner is concise without repeating 已完成 6/6 类准备 and uses calm emerald styling
+    // 1. Ready banner is concise without repeating 已完成 6/6 类准备 and uses low-saturation neutral styling
     const prepStrip = await screen.findByRole("region", { name: "本章备课度" });
     expect(
       await within(prepStrip).findByText("本章备课内容已全部就绪，当前参考班已配置开放安排。"),
     ).toBeVisible();
     expect(within(prepStrip).queryByText(/已完成 6\/6 类准备/)).not.toBeInTheDocument();
-    expect(prepStrip.innerHTML).toContain("bg-emerald-700/15");
-    expect(prepStrip.innerHTML).not.toContain("bg-emerald-600 text-white");
+    expect(prepStrip.innerHTML).toContain("bg-foreground/10");
+    expect(prepStrip.innerHTML).toContain("bg-muted/45");
+    expect(prepStrip.innerHTML).not.toContain("emerald");
 
     // 2. 各班章节安排 card prevents horizontal overflow & badge clipping on long names + scheduled timestamps
     const stage3 = screen.getByRole("region", { name: "门槛、地图与章节安排" });
@@ -1479,8 +1482,10 @@ describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog 
     const roomLi = nameWrap.parentElement as HTMLElement;
     const roomBadge = roomLi.querySelector('[data-slot="badge"]') as HTMLElement;
     expect(roomBadge).toHaveTextContent("已开放");
+    expect(roomBadge).toHaveAttribute("data-variant", "secondary");
     expect(roomBadge.className).toContain("shrink-0");
     expect(roomBadge.className).toContain("whitespace-nowrap");
+    expect(roomBadge.className).not.toContain("emerald");
     const scheduleList = roomLi.parentElement as HTMLElement;
     expect(scheduleList.tagName).toBe("UL");
     expect(scheduleList.className).toContain("overflow-x-hidden");
@@ -1493,6 +1498,7 @@ describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog 
 
     // 3. Split layout activates side-by-side at md breakpoint & key action buttons use 28-30px hit targets
     const navRail = screen.getByRole("complementary", { name: "章节目录" });
+    expect(navRail.innerHTML).not.toContain("emerald");
     expect(navRail.className).toContain("md:border-r");
     expect(navRail.className).not.toContain("lg:border-r");
     const splitRoot = navRail.parentElement?.parentElement as HTMLElement;
@@ -1783,5 +1789,369 @@ describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog 
     expect(within(fixedDialog).getByText("3 5")).toBeVisible();
     expect(within(fixedDialog).queryByText("99 1")).not.toBeInTheDocument();
     expect(questionFetchCounts["q-py"]).toBe(1);
+  });
+});
+
+describe("Teacher UX polish Round 8 — concise activity rows, overflow unpublish & neutral completed states", () => {
+  it("uses concise 客观/编程/测验 badges with mode in meta, short 编辑 button, moves published toggle into overflow menu, and shows 草稿 + 发布 for drafts", async () => {
+    const putCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      const url = new URL(path, location.origin);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "PUT" && url.pathname.includes("/activities/")) {
+        putCalls.push({
+          url: url.pathname,
+          body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+        });
+        return json({ ok: true });
+      }
+      if (url.pathname.endsWith("/catalog")) {
+        return json({
+          id: 1,
+          name: "Python 程序设计",
+          chapters: [
+            { id: 10, title: "第一章：Python 基础", order_index: 1, owner_id: 1, boss_star_threshold: null },
+          ],
+          activities: [
+            {
+              id: "act-fixed-obj",
+              chapter_id: 10,
+              title: "基础选择固定卷",
+              kind: "practice",
+              practice_kind: "objective",
+              practice_rules: null,
+              npc_key: null,
+              assistant_allowed: true,
+              knowledge_point_ids: [101],
+              question_ids: ["q1", "q2"],
+              required: true,
+              published: true,
+              owner_id: 1,
+            },
+            {
+              id: "act-goal-obj",
+              chapter_id: 10,
+              title: "知识点抽题巩固",
+              kind: "practice",
+              practice_kind: "objective",
+              practice_rules: {
+                goals: [{ knowledge_point_id: 101, total: 3, by_kind: {} }],
+              },
+              npc_key: null,
+              assistant_allowed: true,
+              knowledge_point_ids: [101],
+              question_ids: [],
+              required: false,
+              published: true,
+              owner_id: 1,
+            },
+            {
+              id: "act-prog-draft",
+              chapter_id: 10,
+              title: "变量编程草稿",
+              kind: "practice",
+              practice_kind: "programming",
+              practice_rules: null,
+              npc_key: null,
+              assistant_allowed: true,
+              knowledge_point_ids: [101],
+              question_ids: ["q-py"],
+              required: true,
+              published: false,
+              owner_id: 1,
+            },
+            {
+              id: "act-boss",
+              chapter_id: 10,
+              title: "章末综合测验",
+              kind: "assessment",
+              npc_key: null,
+              assistant_allowed: false,
+              knowledge_point_ids: [101],
+              question_ids: ["q1", "q-py"],
+              required: true,
+              published: true,
+              owner_id: 1,
+            },
+          ],
+          npcs: [],
+          knowledge_points: [],
+        });
+      }
+      if (url.pathname.endsWith("/materials")) return json([]);
+      if (url.pathname.endsWith("/material-tasks")) return json({ items: [] });
+      if (url.pathname.endsWith("/course-studio/videos")) return json({ ffmpeg_available: true, chapters: [], items: [] });
+      if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [] });
+      if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+      if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+      if (url.pathname.endsWith("/content-review/summary")) return json({ material_count: 0, question_count: 0 });
+      if (url.pathname.endsWith("/question-candidates")) return json([]);
+      return json({});
+    });
+
+    const user = userEvent.setup();
+    render(
+      <ChapterStudioPage
+        courseId={1}
+        classrooms={[]}
+        defaultClassroomId={null}
+      />,
+    );
+
+    const stage2 = await screen.findByRole("region", { name: "练习与测验" });
+
+    // 1. No inline publish switch rendered anywhere in Stage 2
+    expect(within(stage2).queryByRole("switch")).not.toBeInTheDocument();
+
+    // 2. Concise edit button copy: strictly 「编辑」, never 「编辑 / 组题」 or 「编辑 / 换题」
+    const editButtons = within(stage2).getAllByRole("button", { name: "编辑" });
+    expect(editButtons).toHaveLength(4);
+    expect(within(stage2).queryByRole("button", { name: /编辑 \/ 组题|编辑 \/ 换题/ })).not.toBeInTheDocument();
+
+    // 3. Published fixed objective practice: badge = 客观, meta = 2 题 · 固定题单, overflow menu has 转为草稿
+    const fixedRow = within(stage2).getByText("基础选择固定卷").closest("li") as HTMLElement;
+    const fixedBadge = fixedRow.querySelector('[data-slot="badge"]') as HTMLElement;
+    expect(fixedBadge).toHaveTextContent(/^客观$/);
+    expect(within(fixedRow).getByText("2 题 · 固定题单")).toBeVisible();
+    expect(within(fixedRow).queryByText("已发布")).not.toBeInTheDocument();
+    expect(within(fixedRow).queryByRole("button", { name: "发布" })).not.toBeInTheDocument();
+
+    await user.click(within(fixedRow).getByRole("button", { name: "更多操作：基础选择固定卷" }));
+    const unpublishItem = await screen.findByRole("menuitem", { name: "转为草稿" });
+    expect(unpublishItem).toBeVisible();
+    await user.click(unpublishItem);
+    await waitFor(() =>
+      expect(putCalls).toContainEqual(
+        expect.objectContaining({
+          url: expect.stringContaining("/activities/act-fixed-obj"),
+          body: expect.objectContaining({ published: false }),
+        }),
+      ),
+    );
+
+    // 4. Published goal objective practice: badge = 客观, meta = 按知识点抽题 · 1 个知识点 · 每轮 3 题
+    const goalRow = within(stage2).getByText("知识点抽题巩固").closest("li") as HTMLElement;
+    expect(goalRow.querySelector('[data-slot="badge"]')).toHaveTextContent(/^客观$/);
+    expect(within(goalRow).getByText("按知识点抽题 · 1 个知识点 · 每轮 3 题")).toBeVisible();
+
+    // 5. Draft programming practice: badge = 编程, meta = 1 题, shows 草稿 warning badge + one-click 发布 button; overflow menu omits 转为草稿
+    const draftRow = within(stage2).getByText("变量编程草稿").closest("li") as HTMLElement;
+    const draftBadges = draftRow.querySelectorAll('[data-slot="badge"]');
+    expect(draftBadges[0]).toHaveTextContent(/^编程$/);
+    expect(within(draftRow).getByText("1 题")).toBeVisible();
+    const draftBadge = within(draftRow).getByText("草稿");
+    expect(draftBadge).toHaveAttribute("data-variant", "warning");
+    const publishBtn = within(draftRow).getByRole("button", { name: "发布" });
+    expect(publishBtn).toBeVisible();
+
+    await user.click(within(draftRow).getByRole("button", { name: "更多操作：变量编程草稿" }));
+    expect(await screen.findByRole("menuitem", { name: /删除/ })).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: "转为草稿" })).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    await user.click(publishBtn);
+    await waitFor(() =>
+      expect(putCalls).toContainEqual(
+        expect.objectContaining({
+          url: expect.stringContaining("/activities/act-prog-draft"),
+          body: expect.objectContaining({ published: true }),
+        }),
+      ),
+    );
+
+    // 6. Published assessment: badge = 测验, meta = 2 题, preview dialog footer uses concise 编辑
+    const bossRow = within(stage2).getByText("章末综合测验").closest("li") as HTMLElement;
+    expect(bossRow.querySelector('[data-slot="badge"]')).toHaveTextContent(/^测验$/);
+    expect(within(bossRow).getByText("2 题")).toBeVisible();
+
+    await user.click(within(bossRow).getByRole("button", { name: "预览题目：章末综合测验" }));
+    const previewDialog = await screen.findByRole("dialog", { name: /预览题目 · 章末综合测验/ });
+    expect(within(previewDialog).getByRole("button", { name: "编辑" })).toBeVisible();
+    expect(within(previewDialog).queryByRole("button", { name: /编辑 \/ 换题/ })).not.toBeInTheDocument();
+  });
+
+  it("renders low-saturation neutral styling for completed states in ChapterStudioPage, ChapterNavRail, and Focus NarrationWorkbench", async () => {
+    const pages: NarrationPage[] = [1, 2].map((n) => ({
+      page_no: n,
+      title: `内容页 ${n}`,
+      has_text: true,
+      source_chars: 20,
+      source_text: `原文 ${n}`,
+      raw_text: `原文 ${n}`,
+      digest: null,
+      narration: {
+        text: `第 ${n} 页已接受讲稿。`,
+        target_seconds: 15,
+        status: "accepted",
+        source: "ai_generated",
+        model: "m",
+        image_used: true,
+        anchors: [],
+        edited_by_teacher: false,
+        reviewed_at: "2026-12-01T00:00:00Z",
+        stale_reason: null,
+      },
+    }));
+
+    vi.stubGlobal("fetch", async (path: string) => {
+      const url = new URL(path, location.origin);
+      if (url.pathname.endsWith("/narrations")) {
+        return json({
+          material_id: 9,
+          title: "精编课件中性态测试",
+          pages,
+          coverage: { pages: 2, covered: 2, missing: 0, draft: 0, accepted: 2, rejected: 0, unavailable: 0, stale: 0 },
+        });
+      }
+      if (url.pathname.endsWith("/narrations/quota")) {
+        return json({ used_today: 0, daily_limit: 100, available: true });
+      }
+      if (url.pathname.endsWith("/narrations/audio")) {
+        return json({
+          available: true,
+          voice: "longanhuan_v3.1",
+          voice_name: "longanhuan_v3.1",
+          system_voice: "longanhuan_v3.1",
+          model: "cosyvoice-v3",
+          mismatched_count: 0,
+          pages: [
+            { page_no: 1, status: "accepted", ready: true, seconds: 17 },
+            { page_no: 2, status: "accepted", ready: true, seconds: 15 },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/narrations/job")) {
+        return json({ running: false, queued: false, status: "idle", done: 0, total: 0, message: "", failed: [] });
+      }
+      if (url.pathname.includes("/calibrate")) return json({ report: null });
+      if (url.pathname.endsWith("/voices")) return json({ items: [] });
+      if (url.pathname.endsWith("/course-studio/videos")) {
+        return json({
+          ffmpeg_available: true,
+          chapters: [],
+          items: [
+            {
+              material_id: 9,
+              title: "精编课件中性态测试",
+              kind: "presentation",
+              source_type: "narrated_deck",
+              status: "ready",
+              chapter_ids: [1],
+              total_pages: 2,
+              accepted_pages: 2,
+              playable_pages: 2,
+              inserted_exercise_count: 1,
+              estimated_seconds: 32,
+              size_bytes: 1024,
+              export: {
+                ready: true,
+                stale: false,
+                include_subtitles: true,
+                size_bytes: 1024,
+                duration_seconds: 32,
+                updated_at: "2026-12-01T00:00:00Z",
+                stream_url: "/api/video.mp4",
+                chapters: [],
+              },
+              active_job: null,
+              media_url: null,
+            },
+          ],
+        });
+      }
+      if (url.pathname.includes("/page-image")) return new Response(new Blob(["img"], { type: "image/png" }));
+      return json({});
+    });
+
+    const { container } = render(
+      <NarrationWorkbench
+        courseId={1}
+        materialId={9}
+        title="精编课件中性态测试"
+        mode="focus"
+        materialPoints={[
+          {
+            id: 1,
+            stable_id: "kp-1",
+            chapter_id: 1,
+            title: "变量绑定",
+            section: "1.1",
+            brief: "",
+            question_count: 1,
+            sources: [{ material_id: 9, material_title: "精编课件中性态测试", pages: [1, 2] }],
+          },
+        ]}
+        insertedPages={[
+          {
+            id: 101,
+            material_id: 9,
+            after_page_no: 1,
+            block_type: "exercise",
+            title: "随堂测",
+            sort_order: 0,
+            knowledge_point_id: 1,
+            knowledge_point_title: "变量绑定",
+            review_page_no: 1,
+            config: { question_ids: ["q1"] },
+            questions: [
+              {
+                id: "q1",
+                title: "题1",
+                kind: "single_choice",
+                prompt: "",
+                options: [],
+                status: "ready",
+                knowledge_point_ids: [1],
+                source_page_no: 1,
+                usages: [],
+                used_in_assessment: false,
+                used_in_practice: false,
+                used_in_inserted_page: true,
+              },
+            ],
+            missing_question_ids: [],
+          },
+        ]}
+        focusContext={{
+          activePanel: "script",
+          onPanelChange: () => undefined,
+          hasChapters: true,
+          selectedInsertedId: null,
+          onSelectInsertedId: () => undefined,
+          onInsertedItemsChanged: () => undefined,
+          onReloadInserted: async () => undefined,
+        }}
+      />,
+    );
+
+    const coreOps = await screen.findByRole("region", { name: "课件核心操作" });
+    const doneBadges = within(coreOps).getAllByText(/已完成|已配置/);
+    expect(doneBadges).toHaveLength(3);
+    for (const b of doneBadges) {
+      expect(b).toHaveAttribute("data-variant", "secondary");
+      expect(b.className).not.toContain("emerald");
+    }
+
+    const videoChip = within(coreOps).getByRole("button", { name: "视频已就绪" });
+    expect(videoChip.className).toContain("bg-muted/55");
+    expect(videoChip.className).not.toContain("emerald");
+
+    const acceptedStatus = screen.getByText("已接受");
+    expect(acceptedStatus.className).toContain("bg-muted");
+    expect(acceptedStatus.className).not.toContain("emerald");
+
+    const audioReady = screen.getByText("已就绪 17 秒");
+    expect(audioReady.className).toContain("text-foreground/75");
+    expect(audioReady.className).not.toContain("emerald");
+
+    const pageRailDot = container.querySelector('[aria-label="已接受"]') as HTMLElement;
+    expect(pageRailDot).not.toBeNull();
+    expect(pageRailDot.className).toContain("bg-foreground/35");
+    expect(pageRailDot.className).not.toContain("emerald");
+
+    const kpPill = screen.getByRole("button", { name: "1.1 · 变量绑定" });
+    expect(kpPill.className).toContain("bg-muted/60");
+    expect(kpPill.className).not.toContain("teal");
+    expect(kpPill.className).not.toContain("emerald");
   });
 });

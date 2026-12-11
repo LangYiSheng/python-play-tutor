@@ -1,6 +1,9 @@
 const STATUS: Record<string, { label: string; tone: string }> = {
   draft: { label: "待审", tone: "bg-amber-100 text-amber-900" },
-  accepted: { label: "已接受", tone: "bg-emerald-100 text-emerald-900" },
+  accepted: {
+    label: "已接受",
+    tone: "border border-border/80 bg-muted text-foreground/75",
+  },
   rejected: { label: "已拒绝", tone: "bg-rose-100 text-rose-900" },
   stale: { label: "已失效", tone: "bg-slate-200 text-slate-700" },
   unavailable: { label: "无法生成", tone: "bg-slate-200 text-slate-700" },

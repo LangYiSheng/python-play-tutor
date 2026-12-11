@@ -116,7 +116,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
-import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { MaterialOptions } from "@/features/activities/chapter-materials";
@@ -263,7 +262,7 @@ const THEME_SWATCHES: Record<ChapterMapThemeId | "fixed_hub", readonly string[]>
 };
 
 const RELEASE_BADGE_META = {
-  published: { icon: LockOpen, label: "已开放", variant: "success" as const },
+  published: { icon: LockOpen, label: "已开放", variant: "secondary" as const },
   scheduled: { icon: Clock3, label: "定时开放", variant: "info" as const },
   paused: { icon: CirclePause, label: "已暂停", variant: "warning" as const },
   unpublished: { icon: Lock, label: "未开放", variant: "outline" as const },
@@ -1460,7 +1459,7 @@ function ActivityQuestionsPreviewDialog({
           ) : questions.length === 0 ? (
             <Empty
               title={isGoalPractice ? "题池暂无匹配的可用题目" : "当前活动尚未配置题目"}
-              description="可点击下方「编辑 / 组题」进入向导选题或使用 AI 补题。"
+              description="可点击下方「编辑」进入向导选题或使用 AI 补题。"
             />
           ) : filteredQuestions.length === 0 ? (
             <Empty
@@ -1592,7 +1591,7 @@ function ActivityQuestionsPreviewDialog({
               onEdit();
             }}
           >
-            <Pencil /> {activity.kind === "assessment" ? "编辑 / 换题" : "编辑 / 组题"}
+            <Pencil /> 编辑
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -1676,7 +1675,7 @@ function DeckRowItem({
             : "未合成视频";
   const videoChipClass =
     videoStatus.state === "ready"
-      ? "border-emerald-200/70 bg-emerald-50/45 text-emerald-800/90 hover:bg-emerald-50/85 dark:border-emerald-800/50 dark:bg-emerald-950/25 dark:text-emerald-300/90"
+      ? "border-border/80 bg-muted/50 font-medium text-foreground/75 hover:bg-muted/80"
       : videoStatus.state === "failed"
         ? "border-destructive/40 bg-destructive/10 text-destructive"
         : videoStatus.state === "stale"
@@ -1771,7 +1770,7 @@ function DeckRowItem({
                 className={cn(
                   "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 tabular-nums transition-colors",
                   isScriptDone
-                    ? "border-emerald-200/70 bg-emerald-50/45 font-medium text-emerald-800/90 hover:bg-emerald-50/85 dark:border-emerald-800/50 dark:bg-emerald-950/25 dark:text-emerald-300/90"
+                    ? "border-border/80 bg-muted/50 font-medium text-foreground/75 hover:bg-muted/80"
                     : "border-amber-300/70 bg-amber-50/70 text-amber-800 hover:bg-amber-100/60 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-300",
                 )}
               >
@@ -1785,7 +1784,7 @@ function DeckRowItem({
                 className={cn(
                   "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 tabular-nums",
                   isScriptDone
-                    ? "border-emerald-200/70 bg-emerald-50/45 font-medium text-emerald-800/90 dark:border-emerald-800/50 dark:bg-emerald-950/25 dark:text-emerald-300/90"
+                    ? "border-border/80 bg-muted/50 font-medium text-foreground/75"
                     : "bg-muted/30 text-muted-foreground",
                 )}
               >
@@ -1802,7 +1801,7 @@ function DeckRowItem({
               className={cn(
                 "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 tabular-nums transition-colors",
                 inlineCount > 0
-                  ? "border-emerald-200/70 bg-emerald-50/45 font-medium text-emerald-800/90 hover:bg-emerald-50/85 dark:border-emerald-800/50 dark:bg-emerald-950/25 dark:text-emerald-300/90"
+                  ? "border-border/80 bg-muted/50 font-medium text-foreground/75 hover:bg-muted/80"
                   : "border-border bg-muted/30 text-muted-foreground hover:text-foreground",
               )}
             >
@@ -3585,7 +3584,7 @@ function ChapterStudioInner({
           mode: "blocked",
           activity,
           reason: "empty_fixed",
-          message: "当前尚未选入任何题目，请先进入编辑 / 组题后再发布。",
+          message: "当前尚未选入任何题目，请先进入编辑后再发布。",
           issues: [],
         });
         return;
@@ -3882,18 +3881,10 @@ function ChapterStudioInner({
     const isAssessment = activity.kind === "assessment";
     const isProgramming =
       activity.kind === "practice" && activity.practice_kind === "programming";
-    const isObjectiveGoal =
-      activity.kind === "practice" && !isProgramming && Boolean(activity.practice_rules);
     const isRequired = isAssessment || activity.required !== false;
     const isPublished = activity.published !== false;
     const meta = formatActivityConciseMeta(activity);
-    const kindLabel = isAssessment
-      ? "测验"
-      : isProgramming
-        ? "编程"
-        : isObjectiveGoal
-          ? "客观 · 按知识点"
-          : "客观 · 固定题单";
+    const kindLabel = isAssessment ? "测验" : isProgramming ? "编程" : "客观";
     const rowBusy = updatingActivityId === activity.id;
 
     return (
@@ -3991,35 +3982,23 @@ function ChapterStudioInner({
             </div>
           )}
 
-          {/* Publish switch */}
-          <label className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border bg-background px-2 text-xs text-muted-foreground select-none">
-            <Switch
-              size="sm"
-              checked={isPublished}
-              disabled={rowBusy}
-              aria-label={`切换「${activity.title}」发布状态`}
-              onCheckedChange={(checked) => {
-                if (checked) {
-                  void requestPublishActivity(activity);
-                } else {
-                  void updateActivityFlags(
-                    activity,
-                    { published: false },
-                    `已将「${activity.title}」设为草稿`,
-                  );
-                }
-              }}
-            />
-            <span
-              className={
-                isPublished
-                  ? "font-medium text-emerald-700/90 dark:text-emerald-300/90"
-                  : undefined
-              }
-            >
-              {isPublished ? "已发布" : "草稿"}
-            </span>
-          </label>
+          {/* Draft badge + one-click publish (published activities move unpublish to overflow menu) */}
+          {!isPublished && (
+            <>
+              <Badge variant="warning" className="h-6 shrink-0 px-2 text-[11px]">
+                草稿
+              </Badge>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={rowBusy}
+                onClick={() => void requestPublishActivity(activity)}
+              >
+                <Send /> 发布
+              </Button>
+            </>
+          )}
 
           {/* Preview questions */}
           <Button
@@ -4033,7 +4012,7 @@ function ChapterStudioInner({
             <Eye />
           </Button>
 
-          {/* Primary Edit / Assemble button opening ActivityWizardModal */}
+          {/* Primary Edit button opening ActivityWizardModal */}
           <Button
             type="button"
             size="sm"
@@ -4050,7 +4029,7 @@ function ChapterStudioInner({
               })
             }
           >
-            <Pencil /> {isAssessment ? "编辑 / 换题" : "编辑 / 组题"}
+            <Pencil /> 编辑
           </Button>
 
           <DropdownMenu>
@@ -4066,7 +4045,24 @@ function ChapterStudioInner({
             >
               <MoreHorizontal />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-32">
+            <DropdownMenuContent align="end" className="w-36">
+              {isPublished && (
+                <>
+                  <DropdownMenuItem
+                    disabled={rowBusy}
+                    onClick={() =>
+                      void updateActivityFlags(
+                        activity,
+                        { published: false },
+                        `已将「${activity.title}」设为草稿`,
+                      )
+                    }
+                  >
+                    <CirclePause /> 转为草稿
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              )}
               <DropdownMenuItem
                 variant="destructive"
                 onClick={() => activityDelete.ask([activity])}
@@ -4518,7 +4514,11 @@ function ChapterStudioInner({
                           >
                             <Badge
                               variant={activeChapterRefMeta.variant}
-                              className="h-5.5 gap-1 px-2 text-[11px] transition-opacity hover:opacity-85"
+                              className={cn(
+                                "h-5.5 gap-1 px-2 text-[11px] transition-opacity hover:opacity-85",
+                                activeChapterRefState === "published" &&
+                                  "border-border/80 bg-muted/60 text-foreground/75",
+                              )}
                             >
                               <ActiveRefReleaseIcon className="size-3 shrink-0" aria-hidden="true" />
                               <span>
@@ -4614,7 +4614,7 @@ function ChapterStudioInner({
                                 className={cn(
                                   "flex items-center gap-2 rounded-full border px-3 py-1.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                                   st.done
-                                    ? "border-emerald-200/60 bg-emerald-50/55 hover:bg-emerald-50/90 dark:border-emerald-800/45 dark:bg-emerald-950/20 dark:hover:bg-emerald-950/35"
+                                    ? "border-border/80 bg-muted/55 hover:bg-muted/80"
                                     : st.todoCount > 0
                                       ? "border-transparent bg-amber-50/90 hover:bg-amber-100/60 dark:bg-amber-950/30 dark:hover:bg-amber-950/50"
                                       : "border-transparent bg-muted/50 hover:bg-muted/80",
@@ -4624,7 +4624,7 @@ function ChapterStudioInner({
                                   className={cn(
                                     "grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold tabular-nums",
                                     st.done
-                                      ? "bg-emerald-700/15 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300"
+                                      ? "bg-foreground/10 text-foreground/70"
                                       : st.todoCount > 0
                                         ? "bg-amber-500/20 text-amber-800 dark:text-amber-200"
                                         : "bg-background text-muted-foreground",
@@ -4655,14 +4655,7 @@ function ChapterStudioInner({
                           className="flex items-baseline gap-1.5"
                           title="按 6 类核心备课准备实时计算（课件导入、讲稿梳理、配音、随堂测试、练习、测验），不含班级开放状态"
                         >
-                          <strong
-                            className={cn(
-                              "text-3xl leading-none font-bold tracking-tight tabular-nums",
-                              prepSummary.percent === 100
-                                ? "text-emerald-700 dark:text-emerald-300"
-                                : "text-foreground",
-                            )}
-                          >
+                          <strong className="text-3xl leading-none font-bold tracking-tight text-foreground tabular-nums">
                             {prepSummary.percent}%
                           </strong>
                           <span className="text-xs font-medium text-muted-foreground">
@@ -4672,9 +4665,12 @@ function ChapterStudioInner({
                       </div>
 
                       {prepSummary.todos.length === 0 ? (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200/70 bg-emerald-50/40 px-3 py-2 text-xs font-medium text-emerald-800/90 dark:border-emerald-800/50 dark:bg-emerald-950/20 dark:text-emerald-300/90">
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/45 px-3 py-2 text-xs font-medium text-muted-foreground">
                           <span className="inline-flex items-center gap-2">
-                            <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
+                            <CheckCircle2
+                              className="size-4 shrink-0 text-foreground/60"
+                              aria-hidden="true"
+                            />
                             <span>
                               {prepSummary.releaseReady
                                 ? "本章备课内容已全部就绪，当前参考班已配置开放安排。"
@@ -5424,7 +5420,11 @@ function ChapterStudioInner({
                                     </div>
                                     <Badge
                                       variant={meta.variant}
-                                      className="shrink-0 whitespace-nowrap"
+                                      className={cn(
+                                        "shrink-0 whitespace-nowrap",
+                                        state === "published" &&
+                                          "border-border/80 bg-muted/60 text-foreground/75",
+                                      )}
                                     >
                                       {meta.label}
                                     </Badge>
@@ -5729,7 +5729,7 @@ function ChapterStudioInner({
                     }}
                   >
                     <Pencil />
-                    {publishGate.reason === "empty_fixed" ? "去编辑 / 组题" : "去编辑 / 补题"}
+                    {publishGate.reason === "empty_fixed" ? "去编辑" : "去编辑 / 补题"}
                   </Button>
                 </>
               ) : (

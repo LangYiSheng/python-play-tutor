@@ -28,14 +28,20 @@ export function formatActivityConciseMeta(activity: Activity): string {
     return `${activity.question_ids.length} 题`;
   }
   const isProgramming = activity.practice_kind === "programming";
-  if (!isProgramming && activity.practice_rules) {
+  if (isProgramming) {
+    return `${activity.question_ids.length} 题`;
+  }
+  if (activity.practice_rules) {
     const goals = activity.practice_rules.goals ?? [];
     const perRound = goals.reduce((sum, g) => sum + (Number(g.total) || 0), 0);
-    return perRound > 0
-      ? `${goals.length} 个知识点 · 每轮 ${perRound} 题`
-      : `${goals.length} 个知识点`;
+    if (perRound > 0) {
+      return `按知识点抽题 · ${goals.length} 个知识点 · 每轮 ${perRound} 题`;
+    }
+    return goals.length > 0
+      ? `按知识点抽题 · ${goals.length} 个知识点`
+      : "按知识点抽题";
   }
-  return `${activity.question_ids.length} 题`;
+  return `${activity.question_ids.length} 题 · 固定题单`;
 }
 
 function ActivityRow({

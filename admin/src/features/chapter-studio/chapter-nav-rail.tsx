@@ -38,7 +38,7 @@ const RELEASE_META = {
   published: {
     icon: LockOpen,
     label: "已开放",
-    className: "text-emerald-700 dark:text-emerald-400",
+    className: "text-foreground/70",
   },
   scheduled: {
     icon: Clock3,
@@ -371,8 +371,8 @@ export function ChapterNavRail({
                           className={cn(
                             "h-full rounded-full transition-all duration-200",
                             percent === 100
-                              ? "bg-emerald-700/80 dark:bg-emerald-500/80"
-                              : "bg-primary/80",
+                              ? "bg-foreground/45"
+                              : "bg-primary/75",
                           )}
                           style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
                         />
@@ -392,7 +392,7 @@ export function ChapterNavRail({
                           {todoCount} 待办
                         </span>
                       ) : (
-                        <span className="shrink-0 font-medium text-emerald-700/90 dark:text-emerald-300/90">
+                        <span className="shrink-0 font-medium text-muted-foreground">
                           已就绪
                         </span>
                       )}
@@ -447,7 +447,7 @@ export function ChapterNavRail({
                                         "size-1.5 shrink-0 rounded-full",
                                         warn
                                           ? "bg-amber-500"
-                                          : "bg-emerald-600/85 dark:bg-emerald-400/85",
+                                          : "bg-foreground/35 dark:bg-foreground/45",
                                       )}
                                       aria-label={warn ? "待处理" : "已就绪"}
                                     />
