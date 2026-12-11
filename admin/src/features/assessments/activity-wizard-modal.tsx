@@ -16,6 +16,7 @@ import {
   Info,
   Layers,
   ListChecks,
+  Loader2,
   LoaderCircle,
   Plus,
   RefreshCw,
@@ -60,6 +61,7 @@ import { codingTypeLabels, kinds, type CodingType } from "@/features/questions/t
 import { api, errorMessage, scoped } from "@/lib/api";
 import {
   courseStudioApi,
+  isChapterAiFillJob,
   useCourseStudioJobs,
   type ActivityAssemblyCategory,
   type ActivityAssemblyGoalItem,
@@ -967,6 +969,7 @@ function checkCandidateEligibility(
   q: QuestionCandidate,
   category: ActivityAssemblyCategory,
   editingQuestionIdSet: ReadonlySet<string>,
+  assessmentOnly = false,
 ): { ok: true } | { ok: false; reason: string; kind: ExcludedReasonKind } {
   if (q.status === "disabled") return { ok: false, reason: "题目已停用", kind: "disabled" };
   if (q.status === "draft") return { ok: false, reason: "待审核草稿", kind: "disabled" };
@@ -974,6 +977,13 @@ function checkCandidateEligibility(
   if (category === "assessment") {
     if (q.kind === "interactive") {
       return { ok: false, reason: "交互练习题仅用于练习活动，不适用于测验", kind: "type" };
+    }
+    if (
+      assessmentOnly
+      && !editingQuestionIdSet.has(q.id)
+      && q.usage !== "assessment"
+    ) {
+      return { ok: false, reason: "通用题（已开启「仅用测验专用题」）", kind: "usage" };
     }
     if (
       !editingQuestionIdSet.has(q.id)
@@ -1035,14 +1045,16 @@ function summarizeAvoidedReasons(
 
   if (hasConflict && hasOther) {
     return category === "assessment"
-      ? "已用于本章练习/随堂或题型不适用"
+      ? hasUsage
+        ? "已用于本章练习/随堂或非测验专用题"
+        : "已用于本章练习/随堂或题型不适用"
       : "已用于本章测验/随堂或用途不适用";
   }
   if (hasConflict) {
     return `已用于本章${peer}，自动避开重复`;
   }
   if (hasUsage && !hasType && !hasDisabled) {
-    return "已设为测验专用，不用于练习";
+    return category === "assessment" ? "仅用测验专用题，已过滤通用题" : "已设为测验专用，不用于练习";
   }
   if (hasDisabled && !hasUsage && !hasType) {
     return "题目已停用";
@@ -1154,6 +1166,9 @@ function ActivityWizardBody({
   const [required, setRequired] = useState(() => editing?.required !== false);
   const [difficulty, setDifficulty] = useState<ActivityDifficultyFilter>("all");
   const [splitCoding, setSplitCoding] = useState(false);
+  const [assessmentOnly, setAssessmentOnly] = useState(initialCategory === "assessment");
+  const assessmentOnlyTouchedRef = useRef(false);
+  const assessmentOnlyAutoResolvedRef = useRef(false);
 
   const [selectedKpIds, setSelectedKpIds] = useState<number[]>(() => {
     if (editing?.practice_rules?.goals?.length) {
@@ -1249,18 +1264,56 @@ function ActivityWizardBody({
   const [pendingClearPublished, setPendingClearPublished] = useState(true);
   const saveBtnRef = useRef<HTMLButtonElement>(null);
 
-  const handleAiJobDone = useCallback((job: CourseStudioJob) => {
-    if (job.kind === "exercises_generate" || job.kind === "coding_exercises_generate") {
-      setRefreshTick((n) => n + 1);
-      toast.add({ title: "AI 补题已完成，已刷新本章待审草稿与可用题数", type: "success" });
-    }
-  }, []);
+  const [fillSubmittedAtPoll, setFillSubmittedAtPoll] = useState<number | null>(null);
+  const sawActiveChapterFillRef = useRef(false);
+  const hadCompletedFillJobRef = useRef(false);
+
+  const handleAiJobDone = useCallback(
+    (job: CourseStudioJob) => {
+      if (isChapterAiFillJob(job, chapterId)) {
+        hadCompletedFillJobRef.current = true;
+        setRefreshTick((n) => n + 1);
+      }
+    },
+    [chapterId],
+  );
   const studioJobs = useCourseStudioJobs(courseId, handleAiJobDone);
-  const activeAiJobsCount = studioJobs.jobs.filter(
-    (j) =>
-      (j.kind === "exercises_generate" || j.kind === "coding_exercises_generate")
-      && (j.status === "queued" || j.status === "running"),
-  ).length;
+  const { pollCount: jobsPollCount, refresh: refreshStudioJobs } = studioJobs;
+  const chapterActiveAiJobs = useMemo(
+    () =>
+      studioJobs.jobs.filter(
+        (j) => isChapterAiFillJob(j, chapterId) && (j.status === "queued" || j.status === "running"),
+      ),
+    [studioJobs.jobs, chapterId],
+  );
+  const fillSubmittedPending =
+    fillSubmittedAtPoll !== null && jobsPollCount <= fillSubmittedAtPoll;
+  const isChapterFillRunning = chapterActiveAiJobs.length > 0 || fillSubmittedPending;
+  const runningCount =
+    chapterActiveAiJobs.length > 0 ? chapterActiveAiJobs.length : fillSubmittedPending ? 1 : 0;
+
+  useEffect(() => {
+    if (chapterActiveAiJobs.length > 0) {
+      sawActiveChapterFillRef.current = true;
+      return;
+    }
+    if (!fillSubmittedPending && (sawActiveChapterFillRef.current || hadCompletedFillJobRef.current)) {
+      const completed = hadCompletedFillJobRef.current;
+      sawActiveChapterFillRef.current = false;
+      hadCompletedFillJobRef.current = false;
+      setRefreshTick((n) => n + 1);
+      if (completed) {
+        toast.add({ title: "AI 批量补题已全部完成，现可统一审校草稿", type: "success" });
+      }
+    }
+  }, [chapterActiveAiJobs.length, fillSubmittedPending, jobsPollCount]);
+
+  const handleFillSubmitted = useCallback(() => {
+    setFillOpen(false);
+    setFillSubmittedAtPoll(jobsPollCount);
+    setSubView((prev) => (prev === "review" ? "config" : prev));
+    refreshStudioJobs();
+  }, [jobsPollCount, refreshStudioJobs]);
 
   useEffect(() => {
     onBusyChange(saving || assembling || Boolean(clearPrompt));
@@ -1279,6 +1332,7 @@ function ActivityWizardBody({
         category,
         effectiveDifficulty,
         controller.signal,
+        category === "assessment" ? assessmentOnly : undefined,
       ),
       api.get<QuestionCandidate[]>(
         scoped(`/teacher/chapters/${chapterId}/question-candidates`, courseId),
@@ -1287,9 +1341,27 @@ function ActivityWizardBody({
     ])
       .then(([invRes, candRes]) => {
         if (controller.signal.aborted) return;
+        const candList = Array.isArray(candRes) ? candRes : [];
         setInventory(invRes);
-        setCandidates(Array.isArray(candRes) ? candRes : []);
+        setCandidates(candList);
         setLoading(false);
+        if (
+          category === "assessment"
+          && editing
+          && !assessmentOnlyTouchedRef.current
+          && !assessmentOnlyAutoResolvedRef.current
+        ) {
+          assessmentOnlyAutoResolvedRef.current = true;
+          if (editing.question_ids.length > 0) {
+            const existingIds = new Set(editing.question_ids);
+            const hasGeneralQuestion = candList.some(
+              (q) => existingIds.has(q.id) && q.usage !== "assessment",
+            );
+            if (hasGeneralQuestion) {
+              setAssessmentOnly(false);
+            }
+          }
+        }
         if (!kpInitialized) {
           setKpInitialized(true);
           const allIds = invRes.points.slice(0, MAX_KP_SELECTION).map((p) => p.id);
@@ -1321,7 +1393,7 @@ function ActivityWizardBody({
       });
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [courseId, chapterId, category, effectiveDifficulty, refreshTick]);
+  }, [courseId, chapterId, category, effectiveDifficulty, assessmentOnly, refreshTick]);
 
   const chapterTitle = formatChapterLabel(inventory?.chapter_title, null);
   const effectiveTitle = titleEdited
@@ -1359,14 +1431,15 @@ function ActivityWizardBody({
   const { eligibleAll, excludedList } = useMemo(() => {
     const ok: QuestionCandidate[] = [];
     const excluded: ExcludedCandidate[] = [];
+    const onlyAssessment = category === "assessment" && assessmentOnly;
     for (const q of candidates) {
       if (q.status === "draft") continue;
-      const chk = checkCandidateEligibility(q, category, editingQuestionIdSet);
+      const chk = checkCandidateEligibility(q, category, editingQuestionIdSet, onlyAssessment);
       if (chk.ok) ok.push(q);
       else excluded.push({ q, reason: chk.reason, kind: chk.kind });
     }
     return { eligibleAll: ok, excludedList: excluded };
-  }, [candidates, category, editingQuestionIdSet]);
+  }, [candidates, category, editingQuestionIdSet, assessmentOnly]);
 
   const avoidedByKpId = useMemo(() => {
     const map = new Map<number, ExcludedCandidate[]>();
@@ -1764,6 +1837,7 @@ function ActivityWizardBody({
         knowledge_point_ids: selectedKpIds.slice(0, MAX_KP_SELECTION),
         include_untagged: includeUntagged || points.length === 0,
         quotas: activeQuotas,
+        ...(category === "assessment" ? { assessment_only: assessmentOnly } : {}),
         ...(reroll && selectedQuestionIds.length > 0
           ? { exclude_question_ids: selectedQuestionIds.slice(0, 500) }
           : {}),
@@ -1808,6 +1882,7 @@ function ActivityWizardBody({
         difficulty,
         exclude_question_ids: selectedQuestionIds.slice(0, 500),
         prefer_knowledge_point_ids: q.knowledge_point_ids,
+        ...(category === "assessment" ? { assessment_only: assessmentOnly } : {}),
       });
       setSwapCandidates(res.candidates.slice(0, 8));
     } catch (e) {
@@ -2004,7 +2079,7 @@ function ActivityWizardBody({
     [quotaRows],
   );
 
-  const fillPanelNode = fillOpen ? (
+  const fillPanelNode = fillOpen && !isChapterFillRunning ? (
     <BatchAiFillPanel
       courseId={courseId}
       chapterId={chapterId}
@@ -2015,10 +2090,7 @@ function ActivityWizardBody({
       slots={batchSlots}
       selectedKpIds={selectedKpIds}
       onClose={() => setFillOpen(false)}
-      onJobSubmitted={() => {
-        studioJobs.refresh();
-        setRefreshTick((n) => n + 1);
-      }}
+      onJobSubmitted={handleFillSubmitted}
       onOpenFullAiDialog={() => setFullAiOpen(true)}
     />
   ) : null;
@@ -2030,7 +2102,48 @@ function ActivityWizardBody({
     (subView === "config" && !isExistingFixedPaper)
     || (subView === "paper" && mode === "goals");
 
-  const inventoryGapBannerNode = (
+  const fillRunningBannerNode = (
+    <Alert variant="info">
+      <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+      <div className="col-start-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 flex-1 space-y-1 text-xs leading-relaxed">
+          <div className="font-medium">
+            AI 正在后台批量补题中（{runningCount} 个任务进行中
+            {draftCount > 0 ? `，已生成 ${draftCount} 道草稿` : ""}）…
+          </div>
+          <div className="text-muted-foreground">
+            全部生成完成后将自动刷新并统一开放审校。现在可先保存草稿稍后再回来看，或在顶部「待处理」查看进度。
+          </div>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            className="bg-background"
+            disabled
+          >
+            <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+            补题进行中…
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="default"
+            disabled={saving}
+            onClick={() => void handleSave(false)}
+          >
+            <Save aria-hidden="true" />
+            保存草稿
+          </Button>
+        </div>
+      </div>
+    </Alert>
+  );
+
+  const inventoryGapBannerNode = isChapterFillRunning ? (
+    fillRunningBannerNode
+  ) : (
     <Alert
       variant={
         includeGateInInventory && gateBlocked
@@ -2077,20 +2190,6 @@ function ActivityWizardBody({
               当前章节还没有可用题，可直接点右侧「AI 批量补题」成批生成并在此审校。
             </div>
           ) : null}
-          {excludedList.length > 0 && (
-            <details className="pt-0.5 text-[11px] text-muted-foreground">
-              <summary className="cursor-pointer select-none hover:text-foreground">
-                查看已自动避开的 {excludedList.length} 道题及原因
-              </summary>
-              <ul className="mt-1 space-y-0.5 pl-1">
-                {excludedList.map(({ q, reason }) => (
-                  <li key={q.id} className="break-words">
-                    · <span className="text-foreground">{q.title}</span> — {reason}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           {draftCount > 0 && (
@@ -2130,6 +2229,21 @@ function ActivityWizardBody({
             <option value="中">难度：中</option>
             <option value="难">难度：难</option>
           </SelectField>
+          {category === "assessment" && (
+            <label
+              className="flex cursor-pointer items-center gap-1.5 text-xs"
+              title="默认开启：仅从标记为「测验专用」的题目中抽卷；取消勾选后也可混用本章未用于练习/随堂的通用题"
+            >
+              <Checkbox
+                checked={assessmentOnly}
+                onCheckedChange={(c: boolean) => {
+                  assessmentOnlyTouchedRef.current = true;
+                  setAssessmentOnly(c);
+                }}
+              />
+              <span>仅用测验专用题</span>
+            </label>
+          )}
           {(category === "assessment" || category === "programming_practice") && (
             <label className="flex cursor-pointer items-center gap-1.5 text-xs">
               <Checkbox
@@ -2306,10 +2420,10 @@ function ActivityWizardBody({
             {editing ? "编辑学习活动" : "新建学习活动"} · {chapterTitle || `第 ${chapterId} 章`}
           </span>
           <Badge variant="secondary">{categoryLabel(category)}</Badge>
-          {activeAiJobsCount > 0 && (
+          {isChapterFillRunning && (
             <Badge variant="info" className="gap-1">
-              <LoaderCircle className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-              {activeAiJobsCount} 个 AI 补题任务运行中
+              <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              {runningCount} 个 AI 补题任务运行中
             </Badge>
           )}
         </DialogTitle>
@@ -2351,12 +2465,14 @@ function ActivityWizardBody({
           size="sm"
           variant={subView === "review" ? "default" : "ghost"}
           className="h-8 rounded-md"
+          disabled={isChapterFillRunning}
+          title={isChapterFillRunning ? "补题任务进行中，待全部完成后统一审校" : undefined}
           onClick={() => setSubView("review")}
         >
           <ClipboardCheck aria-hidden="true" />
           3. 审校本章草稿
           <Badge
-            variant={draftCount > 0 ? "warning" : "secondary"}
+            variant={!isChapterFillRunning && draftCount > 0 ? "warning" : "secondary"}
             className="h-4.5 px-1.5 text-[10px] tabular-nums"
           >
             {draftCount}
@@ -2391,30 +2507,34 @@ function ActivityWizardBody({
         {loading && !inventory ? (
           <DialogSkeleton rows={4} />
         ) : subView === "review" ? (
-          <ActivityDraftReviewPanel
-            embedded
-            courseId={courseId}
-            chapterId={chapterId}
-            category={category}
-            difficulty="all"
-            knowledgePointIds={allChapterKpIds}
-            includeUntagged
-            reloadSignal={refreshTick}
-            onApproved={() => setRefreshTick((n) => n + 1)}
-            onOpenCoursewarePage={onOpenCoursewarePage}
-            toolbarExtra={
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={() => setFillOpen((v) => !v)}
-              >
-                <Sparkles aria-hidden="true" />
-                继续 AI 批量补题
-              </Button>
-            }
-            belowToolbar={fillPanelNode}
-          />
+          isChapterFillRunning ? (
+            fillRunningBannerNode
+          ) : (
+            <ActivityDraftReviewPanel
+              embedded
+              courseId={courseId}
+              chapterId={chapterId}
+              category={category}
+              difficulty="all"
+              knowledgePointIds={allChapterKpIds}
+              includeUntagged
+              reloadSignal={refreshTick}
+              onApproved={() => setRefreshTick((n) => n + 1)}
+              onOpenCoursewarePage={onOpenCoursewarePage}
+              toolbarExtra={
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => setFillOpen((v) => !v)}
+                >
+                  <Sparkles aria-hidden="true" />
+                  继续 AI 批量补题
+                </Button>
+              }
+              belowToolbar={fillPanelNode}
+            />
+          )
         ) : subView === "config" ? (
           <div className="space-y-3.5">
             {/* Basic info row */}
@@ -2550,7 +2670,7 @@ function ActivityWizardBody({
                         <ListChecks aria-hidden="true" />
                         编辑题单 / 换题调序 ({selectedQuestionIds.length})
                       </Button>
-                      {draftCount > 0 && (
+                      {!isChapterFillRunning && draftCount > 0 && (
                         <Button type="button" size="xs" variant="ghost" onClick={() => setSubView("review")}>
                           <ClipboardCheck aria-hidden="true" />
                           审校草稿 ({draftCount})
@@ -2848,43 +2968,47 @@ function ActivityWizardBody({
           </div>
         ) : mode === "goals" ? (
           <div className="space-y-3">
-            <Alert
-              variant={
-                publishGate.status === "blocked"
-                  ? "destructive"
-                  : publishGate.status === "degraded"
-                    ? "warning"
-                    : "success"
-              }
-            >
-              {publishGate.status === "full" ? (
-                <Check aria-hidden="true" />
-              ) : (
-                <AlertTriangle aria-hidden="true" />
-              )}
-              <div className="col-start-2 flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs leading-relaxed">
-                  <strong>动态抽题核验：</strong>已选 <strong>{goalsList.length}</strong> 个知识点，学生每轮作答{" "}
-                  <strong>{totalTargetCount}</strong> 题，答错自动追加同知识点巩固题。
-                  {" "}
-                  {publishGate.status === "blocked"
-                    ? publishGate.reason
+            {isChapterFillRunning ? (
+              fillRunningBannerNode
+            ) : (
+              <Alert
+                variant={
+                  publishGate.status === "blocked"
+                    ? "destructive"
                     : publishGate.status === "degraded"
-                      ? `当前存在 ${activeGoalsPreview?.total_shortage ?? totalGap} 道补充池缺口，${publishGate.reason}`
-                      : "全部知识点基础题数与补充池均充足，可稳定支撑多轮练习与补星。"}
+                      ? "warning"
+                      : "success"
+                }
+              >
+                {publishGate.status === "full" ? (
+                  <Check aria-hidden="true" />
+                ) : (
+                  <AlertTriangle aria-hidden="true" />
+                )}
+                <div className="col-start-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs leading-relaxed">
+                    <strong>动态抽题核验：</strong>已选 <strong>{goalsList.length}</strong> 个知识点，学生每轮作答{" "}
+                    <strong>{totalTargetCount}</strong> 题，答错自动追加同知识点巩固题。
+                    {" "}
+                    {publishGate.status === "blocked"
+                      ? publishGate.reason
+                      : publishGate.status === "degraded"
+                        ? `当前存在 ${activeGoalsPreview?.total_shortage ?? totalGap} 道补充池缺口，${publishGate.reason}`
+                        : "全部知识点基础题数与补充池均充足，可稳定支撑多轮练习与补星。"}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button type="button" size="xs" variant="outline" disabled={assembling} onClick={() => void runGoalsPreview()}>
+                      <RefreshCw className={assembling ? "animate-spin" : undefined} aria-hidden="true" />
+                      重新核验
+                    </Button>
+                    <Button type="button" size="xs" variant="outline" onClick={() => setSubView("config")}>
+                      <ArrowLeft aria-hidden="true" />
+                      返回调整配额
+                    </Button>
+                  </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <Button type="button" size="xs" variant="outline" disabled={assembling} onClick={() => void runGoalsPreview()}>
-                    <RefreshCw className={assembling ? "animate-spin" : undefined} aria-hidden="true" />
-                    重新核验
-                  </Button>
-                  <Button type="button" size="xs" variant="outline" onClick={() => setSubView("config")}>
-                    <ArrowLeft aria-hidden="true" />
-                    返回调整配额
-                  </Button>
-                </div>
-              </div>
-            </Alert>
+              </Alert>
+            )}
 
             <div className="rounded-lg border">
               <Table>
@@ -3266,21 +3390,6 @@ function ActivityWizardBody({
                 </div>
               )}
 
-              {excludedList.length > 0 && (
-                <details className="border-t py-2 text-xs">
-                  <summary className="cursor-pointer select-none text-muted-foreground">
-                    查看已自动避开的 {excludedList.length} 道题（{avoidedReasonSummary}）
-                  </summary>
-                  <ul className="mt-1.5 space-y-1 pl-1">
-                    {excludedList.map(({ q, reason }) => (
-                      <li key={q.id} className="break-words">
-                        · {q.title} — <span className="text-muted-foreground">{reason}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              )}
-
               <CompactPager
                 page={safePoolPage}
                 pageSize={poolPageSize}
@@ -3294,7 +3403,7 @@ function ActivityWizardBody({
       </div>
 
       <DialogFooter className="shrink-0 flex-col items-stretch gap-2.5 sm:flex-col sm:justify-normal">
-        {!hasInlineGateBanner && published && publishGate.status === "blocked" && (
+        {!isChapterFillRunning && !hasInlineGateBanner && published && publishGate.status === "blocked" && (
           <Alert variant="destructive" className="py-2 text-xs">
             <AlertTriangle aria-hidden="true" />
             <AlertDescription className="text-xs text-destructive">
@@ -3302,7 +3411,7 @@ function ActivityWizardBody({
             </AlertDescription>
           </Alert>
         )}
-        {!hasInlineGateBanner && published && publishGate.status === "degraded" && (
+        {!isChapterFillRunning && !hasInlineGateBanner && published && publishGate.status === "degraded" && (
           <Alert variant="warning" className="py-2 text-xs">
             <AlertTriangle aria-hidden="true" />
             <AlertDescription className="text-xs text-amber-900 dark:text-amber-200">
@@ -3463,10 +3572,7 @@ function ActivityWizardBody({
         initialChapterId={chapterId}
         initialKnowledgePointIds={selectedKpIds}
         onOpenChange={setFullAiOpen}
-        onSubmitted={() => {
-          studioJobs.refresh();
-          setRefreshTick((n) => n + 1);
-        }}
+        onSubmitted={handleFillSubmitted}
       />
     </>
   );

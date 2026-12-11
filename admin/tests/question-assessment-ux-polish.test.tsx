@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ActivityWizardModal } from "../src/features/assessments/activity-wizard-modal";
 import { AiGenerateDialog } from "../src/features/assessments/ai-generate-dialog";
@@ -1144,11 +1144,13 @@ describe("Round 5 UX polish — Question bank 1280px widths/tooltip/time, New Qu
       }
     };
 
-    // Step 1 goals mode: natural avoided summary, per-KP explanation, and expandable avoided details with zero nested scroll
+    // Step 1 goals mode: natural avoided summary & per-KP explanation with zero expandable details list
     const alert = within(dialog).getByRole("alert");
     expect(alert).toHaveTextContent(/已自动避开 3 道（已用于本章测验\/随堂或用途不适用）/);
     expect(within(dialog).getByText(/另避开 1 题（已用于本章测验\/随堂，自动避开重复）/)).toBeVisible();
     expect(within(dialog).getByText(/另避开 2 题（用途或题型不适用）/)).toBeVisible();
+    expect(dialog.querySelector("details")).toBeNull();
+    expect(within(dialog).queryByText(/查看已自动避开/)).not.toBeInTheDocument();
     assertNoJargon();
 
     // Opening BatchAiFillPanel inside Step 1 keeps strictly ONE overflow-y-auto container
@@ -1156,26 +1158,21 @@ describe("Round 5 UX polish — Question bank 1280px widths/tooltip/time, New Qu
     expect(dialog.querySelectorAll('[class*="overflow-y-auto"]')).toHaveLength(1);
     await user.click(within(dialog).getByRole("button", { name: "收起" }));
 
-    // Expanding avoided question details reveals natural per-question reasons without nested scroll
-    await user.click(within(dialog).getByText(/查看已自动避开的 3 道题及原因/));
-    expect(within(dialog).getByText(/已用于本章测验或随堂练习，自动避开重复/)).toBeVisible();
-    expect(within(dialog).getByText(/已设为测验专用，不用于日常练习/)).toBeVisible();
-    expect(within(dialog).getByText(/属于编程题，仅用于编程题练习或测验/)).toBeVisible();
-    expect(dialog.querySelectorAll('[class*="overflow-y-auto"]')).toHaveLength(1);
-
     // Step 2 goals verification: keeps single scroll container & per-KP avoided count
     await user.click(within(dialog).getByRole("button", { name: /2\. 抽题核验/ }));
     await waitFor(() => expect(within(dialog).getByText(/动态抽题核验：/)).toBeVisible());
     expect(within(dialog).getByText("另避开 1 题")).toBeVisible();
+    expect(dialog.querySelector("details")).toBeNull();
     expect(dialog.querySelectorAll('[class*="overflow-y-auto"]')).toHaveLength(1);
     assertNoJargon();
 
-    // Step 1 & Step 2 fixed mode: KP chips and excluded list have zero nested scroll
+    // Step 1 & Step 2 fixed mode: KP chips and candidate pool have zero nested scroll and zero avoided details list
     await user.click(within(dialog).getByRole("button", { name: /1\. 规则与配额/ }));
     await user.click(within(dialog).getByRole("button", { name: /固定题单练习/ }));
     expect(dialog.querySelectorAll('[class*="overflow-y-auto"]')).toHaveLength(1);
     await user.click(within(dialog).getByRole("button", { name: /手动选题/ }));
-    expect(within(dialog).getByText(/查看已自动避开的 3 道题（已用于本章测验\/随堂或用途不适用）/)).toBeVisible();
+    expect(dialog.querySelector("details")).toBeNull();
+    expect(within(dialog).queryByText(/查看已自动避开/)).not.toBeInTheDocument();
     expect(dialog.querySelectorAll('[class*="overflow-y-auto"]')).toHaveLength(1);
     assertNoJargon();
 
@@ -1185,5 +1182,141 @@ describe("Round 5 UX polish — Question bank 1280px widths/tooltip/time, New Qu
     expect(within(dialog).getByRole("button", { name: "通过 待审客观草稿" })).toHaveTextContent("通过审核");
     expect(dialog.querySelectorAll('[class*="overflow-y-auto"]')).toHaveLength(1);
     assertNoJargon();
+  });
+
+  it("switches to calm loading banner during AI batch fill, defers draft review until completion, and reopens review with toast in ActivityWizardModal", async () => {
+    vi.useFakeTimers();
+    try {
+      let jobPhase: "idle" | "running" | "done" = "idle";
+      let totalDraft = 1;
+      const savedPayloads: Record<string, unknown>[] = [];
+
+      vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+        const url = new URL(path, location.origin);
+        if (url.pathname.endsWith("/course-studio/jobs")) {
+          if (jobPhase === "idle") return json({ jobs: [] });
+          return json({
+            jobs: [
+              {
+                id: "job-fill-ch1",
+                course_instance_id: 9,
+                kind: "exercises_generate",
+                scope_key: "chapter:1:exercises",
+                status: jobPhase === "running" ? "running" : "done",
+                progress: { done: jobPhase === "running" ? 1 : 2, total: 2, message: "正在生成题目…" },
+                result: jobPhase === "done" ? { chapter_id: 1, created: 4, skipped: 0 } : null,
+                error: "",
+                cancel_requested: false,
+                started_at: "2026-12-11T00:00:00Z",
+                finished_at: jobPhase === "done" ? "2026-12-11T00:01:00Z" : null,
+                created_at: "2026-12-11T00:00:00Z",
+                updated_at: "2026-12-11T00:01:00Z",
+              },
+            ],
+          });
+        }
+        if (url.pathname.endsWith("/activity-assembly/inventory")) {
+          return json({
+            chapter_id: 1,
+            chapter_title: "第一章",
+            category: "objective_practice",
+            difficulty: "all",
+            total_ready: 0,
+            total_draft: totalDraft,
+            untagged_ready: 0,
+            untagged_draft: 0,
+            ready_by_slot: {},
+            draft_by_slot: { single_choice: totalDraft },
+            untagged_ready_by_slot: {},
+            untagged_draft_by_slot: {},
+            points: [
+              {
+                id: 11,
+                title: "变量定义",
+                section: "1.1",
+                ready_total: 0,
+                draft_total: totalDraft,
+                ready_by_slot: {},
+                draft_by_slot: { single_choice: totalDraft },
+              },
+            ],
+            existing_activities: [],
+          });
+        }
+        if (url.pathname.endsWith("/question-candidates")) return json([]);
+        if (url.pathname.endsWith("/exercises/generate") && init?.method === "POST") {
+          jobPhase = "running";
+          totalDraft = 2;
+          return json({ id: "job-fill-ch1", status: "queued" });
+        }
+        if (url.pathname.endsWith("/teacher/courses/9/activities") && init?.method === "POST") {
+          savedPayloads.push(JSON.parse(String(init.body)));
+          return json({ ok: true });
+        }
+        return json({});
+      });
+
+      render(
+        <ActivityWizardModal
+          open
+          courseId={9}
+          chapterId={1}
+          initialKind="objective"
+          onOpenChange={() => {}}
+          onSaved={() => {}}
+        />,
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      const dialog = screen.getByRole("dialog");
+      // Before any running fill job, historical draft review is immediately open
+      expect(within(dialog).getByRole("button", { name: "审校草稿 (1)" })).toBeEnabled();
+      const step3Btn = within(dialog).getByRole("button", { name: /3\. 审校本章草稿/ });
+      expect(step3Btn).toBeEnabled();
+
+      // Open BatchAiFillPanel and submit AI batch fill
+      fireEvent.click(within(dialog).getByRole("button", { name: "AI 批量补题" }));
+      expect(within(dialog).getByText("知识点练习 · 按缺口知识点 + 题型比例")).toBeVisible();
+      fireEvent.click(within(dialog).getByRole("button", { name: /按知识点与比例生成/ }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      // BatchAiFillPanel auto-collapses; destructive warning switches to calm info loading banner
+      expect(within(dialog).queryByText("知识点练习 · 按缺口知识点 + 题型比例")).not.toBeInTheDocument();
+      const runningAlerts = within(dialog).getAllByRole("alert");
+      expect(runningAlerts).toHaveLength(1);
+      expect(runningAlerts[0].className).not.toContain("destructive");
+      expect(runningAlerts[0]).toHaveTextContent(/AI 正在后台批量补题中（1 个任务进行中/);
+      expect(runningAlerts[0]).toHaveTextContent(/现在可先保存草稿稍后再回来看，或在顶部「待处理」查看进度/);
+      expect(runningAlerts[0].querySelector(".animate-spin")).not.toBeNull();
+
+      // Fill button is disabled; draft review CTA & Step 3 are deferred while running
+      expect(within(runningAlerts[0]).getByRole("button", { name: "补题进行中…" })).toBeDisabled();
+      expect(within(runningAlerts[0]).getByRole("button", { name: "保存草稿" })).toBeEnabled();
+      expect(within(dialog).queryByRole("button", { name: /审校草稿/ })).not.toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: /3\. 审校本章草稿/ })).toBeDisabled();
+      expect(within(dialog).getByRole("button", { name: /3\. 审校本章草稿/ })).toHaveAttribute(
+        "title",
+        "补题任务进行中，待全部完成后统一审校",
+      );
+
+      // Complete the running job -> next poll transitions running -> done, refreshes drafts, shows toast & reopens review
+      jobPhase = "done";
+      totalDraft = 5;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+
+      expect(screen.getByText("AI 批量补题已全部完成，现可统一审校草稿")).toBeVisible();
+      expect(within(dialog).getByRole("button", { name: "审校草稿 (5)" })).toBeEnabled();
+      expect(within(dialog).getByRole("button", { name: /3\. 审校本章草稿/ })).toBeEnabled();
+      expect(savedPayloads).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

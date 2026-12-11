@@ -3405,3 +3405,426 @@ it("deduplicates chapter prefixes in ActivityAssemblyTab chapter selector", asyn
   expect(screen.getByRole("option", { name: "第 2 章 · 数据结构进阶" })).toBeVisible();
   expect(screen.queryByRole("option", { name: /第 1 章 · 第一章/ })).not.toBeInTheDocument();
 });
+
+it("defaults 仅用测验专用题 on for new assessments in ActivityWizardModal, forwards assessment_only, allows unchecking, and falls back when editing legacy mixed assessments", async () => {
+  const inventoryUrls: URL[] = [];
+  const previewPayloads: Record<string, unknown>[] = [];
+  const candidatePayloads: Record<string, unknown>[] = [];
+
+  const mixedCandidates = [
+    {
+      id: "q-assess-1",
+      title: "测验专用单选一",
+      kind: "single_choice",
+      status: "ready",
+      owner_id: 1,
+      knowledge_point_ids: [81],
+      has_samples: false,
+      prompt_preview: "测验专用题干",
+      difficulty: "易",
+      usage: "assessment",
+      usages: [],
+      used_in_assessment: false,
+      used_in_practice: false,
+      used_in_inserted_page: false,
+    },
+    {
+      id: "q-general-1",
+      title: "普通通用单选二",
+      kind: "single_choice",
+      status: "ready",
+      owner_id: 1,
+      knowledge_point_ids: [81],
+      has_samples: false,
+      prompt_preview: "通用题干",
+      difficulty: "中",
+      usage: "both",
+      usages: [],
+      used_in_assessment: false,
+      used_in_practice: false,
+      used_in_inserted_page: false,
+    },
+  ];
+
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/activity-assembly/inventory")) {
+      inventoryUrls.push(url);
+      const onlyAssess = url.searchParams.get("assessment_only") === "true";
+      const readyCount = onlyAssess ? 1 : 2;
+      return json({
+        chapter_id: 17,
+        chapter_title: "基础语法",
+        category: "assessment",
+        difficulty: "all",
+        total_ready: readyCount,
+        total_draft: 0,
+        untagged_ready: 0,
+        untagged_draft: 0,
+        ready_by_slot: { single_choice: readyCount },
+        draft_by_slot: {},
+        untagged_ready_by_slot: {},
+        untagged_draft_by_slot: {},
+        points: [
+          {
+            id: 81,
+            title: "表达式",
+            section: "1.1",
+            ready_total: readyCount,
+            draft_total: 0,
+            ready_by_slot: { single_choice: readyCount },
+            draft_by_slot: {},
+          },
+        ],
+        existing_activities: [],
+      });
+    }
+    if (url.pathname.endsWith("/question-candidates")) return json(mixedCandidates);
+    if (url.pathname.endsWith("/activity-assembly/preview")) {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      previewPayloads.push(body);
+      const onlyAssess = body.assessment_only === true;
+      const picked = onlyAssess
+        ? [
+            {
+              id: "q-assess-1",
+              title: "测验专用单选一",
+              kind: "single_choice",
+              slot: "single_choice",
+              coding_type: "",
+              difficulty: "易",
+              usage: "assessment",
+              has_samples: false,
+              prompt_preview: "测验专用题干",
+              knowledge_point_ids: [81],
+              knowledge_point_titles: ["表达式"],
+            },
+          ]
+        : [
+            {
+              id: "q-assess-1",
+              title: "测验专用单选一",
+              kind: "single_choice",
+              slot: "single_choice",
+              coding_type: "",
+              difficulty: "易",
+              usage: "assessment",
+              has_samples: false,
+              prompt_preview: "测验专用题干",
+              knowledge_point_ids: [81],
+              knowledge_point_titles: ["表达式"],
+            },
+            {
+              id: "q-general-1",
+              title: "普通通用单选二",
+              kind: "single_choice",
+              slot: "single_choice",
+              coding_type: "",
+              difficulty: "中",
+              usage: "both",
+              has_samples: false,
+              prompt_preview: "通用题干",
+              knowledge_point_ids: [81],
+              knowledge_point_titles: ["表达式"],
+            },
+          ];
+      return json({
+        ok: true,
+        mode: "fixed",
+        category: "assessment",
+        chapter_id: 17,
+        total_requested: picked.length,
+        total_picked: picked.length,
+        total_shortage: 0,
+        total_draft_available: 0,
+        global_error: "",
+        knowledge_coverage: { covered: 1, total: 1 },
+        slot_rows: [],
+        goal_rows: [],
+        questions: picked,
+        ai_objective_counts: {},
+        ai_point_quotas: [],
+        ai_coding_counts: {},
+        ai_knowledge_point_ids: [],
+      });
+    }
+    if (url.pathname.endsWith("/activity-assembly/candidates")) {
+      candidatePayloads.push(JSON.parse(String(init?.body)));
+      return json({ candidates: [] });
+    }
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  const wNew = render(
+    <ActivityWizardModal
+      open
+      courseId={12}
+      chapterId={17}
+      initialKind="assessment"
+      onOpenChange={() => {}}
+      onSaved={() => {}}
+    />,
+  );
+
+  // New assessment defaults 仅用测验专用题 ON and fetches inventory with assessment_only=true
+  const assessOnlyCheckbox = await screen.findByRole("checkbox", { name: "仅用测验专用题" });
+  expect(assessOnlyCheckbox).toBeChecked();
+  expect(inventoryUrls[0]?.searchParams.get("assessment_only")).toBe("true");
+  expect(screen.getByRole("alert")).toHaveTextContent(/已自动避开 1 道（仅用测验专用题，已过滤通用题）/);
+  expect(document.querySelector("details")).toBeNull();
+
+  // Auto-assemble and inline swap both pass assessment_only: true
+  await user.click(screen.getByRole("button", { name: /按现有可用题抽卷|按配额自动抽卷并预览/ }));
+  await waitFor(() => expect(previewPayloads).toHaveLength(1));
+  expect(previewPayloads[0]).toMatchObject({ category: "assessment", assessment_only: true });
+  await user.click(await screen.findByRole("button", { name: "换题" }));
+  await waitFor(() => expect(candidatePayloads).toHaveLength(1));
+  expect(candidatePayloads[0]).toMatchObject({ category: "assessment", assessment_only: true });
+
+  // Return to Step 1, uncheck 仅用测验专用题 -> re-fetches inventory without assessment_only=true & mixes general questions
+  await user.click(screen.getByRole("button", { name: /1\. 规则与配额/ }));
+  await user.click(screen.getByRole("checkbox", { name: "仅用测验专用题" }));
+  await waitFor(() => expect(inventoryUrls).toHaveLength(2));
+  expect(inventoryUrls[1]?.searchParams.has("assessment_only")).toBe(false);
+  expect(screen.getByRole("checkbox", { name: "仅用测验专用题" })).not.toBeChecked();
+  expect(screen.getByRole("alert")).toHaveTextContent(/本章可用题\s*2\s*道/);
+
+  await user.click(screen.getByRole("button", { name: /按现有可用题抽卷|按配额自动抽卷并预览/ }));
+  await waitFor(() => expect(previewPayloads).toHaveLength(2));
+  expect(previewPayloads[1]).toMatchObject({ category: "assessment", assessment_only: false });
+  wNew.unmount();
+
+  // Editing an existing assessment containing a general (usage: "both") question auto-falls back to unchecked
+  render(
+    <ActivityWizardModal
+      open
+      courseId={12}
+      chapterId={17}
+      initialKind="assessment"
+      editing={{
+        id: "act-legacy-assess",
+        chapter_id: 17,
+        title: "旧版混排测验",
+        kind: "assessment",
+        npc_key: null,
+        assistant_allowed: false,
+        knowledge_point_ids: [81],
+        question_ids: ["q-assess-1", "q-general-1"],
+        required: true,
+        practice_kind: undefined,
+        practice_rules: null,
+        published: true,
+        owner_id: 1,
+      }}
+      onOpenChange={() => {}}
+      onSaved={() => {}}
+    />,
+  );
+
+  await screen.findByText("现有题单 (2 题)");
+  await user.click(screen.getByRole("button", { name: "重新按配额组卷" }));
+  await waitFor(() =>
+    expect(screen.getByRole("checkbox", { name: "仅用测验专用题" })).not.toBeChecked(),
+  );
+});
+
+it("supports 仅用测验专用题 default ON and calm AI fill running/completion lifecycle in ActivityAssemblyTab", async () => {
+  vi.useFakeTimers();
+  try {
+    const inventoryUrls: URL[] = [];
+    const previewPayloads: Record<string, unknown>[] = [];
+    const candidatePayloads: Record<string, unknown>[] = [];
+    let jobPhase: "idle" | "running" | "done" = "idle";
+    let draftTotal = 2;
+
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      const url = new URL(path, location.origin);
+      if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [chapter] });
+      if (url.pathname.endsWith("/course-studio/jobs")) {
+        if (jobPhase === "idle") return json({ jobs: [] });
+        return json({
+          jobs: [
+            {
+              id: "job-tab-fill-1",
+              course_instance_id: 12,
+              kind: "exercises_generate",
+              scope_key: "chapter:17:exercises",
+              status: jobPhase === "running" ? "running" : "done",
+              progress: { done: jobPhase === "running" ? 1 : 2, total: 2, message: "正在补题…" },
+              result: jobPhase === "done" ? { chapter_id: 17, created: 3, skipped: 0 } : null,
+              error: "",
+              cancel_requested: false,
+              started_at: "2026-12-11T00:00:00Z",
+              finished_at: jobPhase === "done" ? "2026-12-11T00:01:00Z" : null,
+              created_at: "2026-12-11T00:00:00Z",
+              updated_at: "2026-12-11T00:01:00Z",
+            },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/activity-assembly/inventory")) {
+        inventoryUrls.push(url);
+        const onlyAssess = url.searchParams.get("assessment_only") === "true";
+        const ready = onlyAssess ? 1 : 2;
+        return json({
+          chapter_id: 17,
+          chapter_title: "基础语法",
+          category: "assessment",
+          difficulty: "all",
+          total_ready: ready,
+          total_draft: draftTotal,
+          untagged_ready: 0,
+          untagged_draft: 0,
+          ready_by_slot: { single_choice: ready },
+          draft_by_slot: { single_choice: draftTotal },
+          untagged_ready_by_slot: {},
+          untagged_draft_by_slot: {},
+          points: [
+            {
+              id: 81,
+              title: "表达式",
+              section: "1.1",
+              ready_total: ready,
+              draft_total: draftTotal,
+              ready_by_slot: { single_choice: ready },
+              draft_by_slot: { single_choice: draftTotal },
+            },
+          ],
+          existing_activities: [],
+        });
+      }
+      if (url.pathname.endsWith("/activity-assembly/preview")) {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        previewPayloads.push(body);
+        return json({
+          ok: false,
+          mode: "fixed",
+          category: "assessment",
+          chapter_id: 17,
+          total_requested: 5,
+          total_picked: 1,
+          total_shortage: 4,
+          total_draft_available: draftTotal,
+          global_error: "",
+          knowledge_coverage: { covered: 1, total: 1 },
+          slot_rows: [
+            {
+              slot: "single_choice",
+              label: "单选题",
+              requested: 5,
+              available_ready: 1,
+              available_draft: draftTotal,
+              picked: 1,
+              shortage: 4,
+              ai_supported: true,
+            },
+          ],
+          goal_rows: [],
+          questions: [
+            {
+              id: "q-tab-1",
+              title: "测验专用单选甲",
+              kind: "single_choice",
+              slot: "single_choice",
+              coding_type: "",
+              difficulty: "易",
+              usage: "assessment",
+              has_samples: false,
+              prompt_preview: "题干甲",
+              knowledge_point_ids: [81],
+              knowledge_point_titles: ["表达式"],
+            },
+          ],
+          ai_objective_counts: { single: 4 },
+          ai_point_quotas: [],
+          ai_coding_counts: {},
+          ai_knowledge_point_ids: [81],
+        });
+      }
+      if (url.pathname.endsWith("/activity-assembly/candidates")) {
+        candidatePayloads.push(JSON.parse(String(init?.body)));
+        return json({ candidates: [] });
+      }
+      if (url.pathname.endsWith("/exercises/generate") && init?.method === "POST") {
+        jobPhase = "running";
+        return json({ id: "job-tab-fill-1", status: "queued" }, 202);
+      }
+      return json({});
+    });
+
+    renderWithToasts(
+      <ActivityAssemblyTab
+        courseId={12}
+        revision={0}
+        initialChapterId={17}
+        initialCategory="assessment"
+        onJobSubmitted={() => {}}
+      />,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    // 1. Default 仅用测验专用题 is ON and passes assessment_only=true to inventory
+    const assessCheckbox = screen.getByRole("checkbox", { name: "仅用测验专用题" });
+    expect(assessCheckbox).toBeChecked();
+    expect(inventoryUrls[0]?.searchParams.get("assessment_only")).toBe("true");
+    expect(document.querySelector("details")).toBeNull();
+
+    // Select KP and advance to Step 2 -> preview & swap candidates receive assessment_only: true
+    fireEvent.click(screen.getByRole("button", { name: "全选" }));
+    fireEvent.click(screen.getByRole("button", { name: /下一步：检测缺口并预览题单/ }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(previewPayloads[0]).toMatchObject({ category: "assessment", assessment_only: true });
+    expect(screen.getByRole("button", { name: "审核本范围待审草稿（2）" })).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "替换 测验专用单选甲" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(candidatePayloads[0]).toMatchObject({ category: "assessment", assessment_only: true });
+    fireEvent.click(screen.getAllByRole("button", { name: "关闭" })[0]!);
+
+    // 2. Submit AI gap fill -> switches to calm info loading banner, hides shortage card & defers draft review
+    fireEvent.click(screen.getByRole("button", { name: /一键 AI 补齐客观题缺口/ }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByText(/AI 正在后台批量补题中（1 个任务进行中，已生成 2 道草稿）…/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "补题进行中…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "保存草稿" })).toBeEnabled();
+    expect(screen.queryByText("存在 4 道题缺口")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /审核本范围待审草稿/ })).not.toBeInTheDocument();
+
+    // 3. Complete job -> refreshes preview & inventory, toasts completion, and reopens draft review CTA
+    jobPhase = "done";
+    draftTotal = 5;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+
+    expect(screen.getByText("AI 批量补题已全部完成，现可统一审校草稿")).toBeVisible();
+    expect(screen.getByRole("button", { name: "审核本范围待审草稿（5）" })).toBeVisible();
+
+    // 4. Return to Step 1 and uncheck 仅用测验专用题 -> omits assessment_only=true on inventory & sends false on preview
+    fireEvent.click(screen.getByRole("button", { name: "上一步修改配置" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "仅用测验专用题" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(inventoryUrls.at(-1)?.searchParams.has("assessment_only")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /下一步：检测缺口并预览题单/ }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(previewPayloads.at(-1)).toMatchObject({ category: "assessment", assessment_only: false });
+  } finally {
+    vi.useRealTimers();
+  }
+});

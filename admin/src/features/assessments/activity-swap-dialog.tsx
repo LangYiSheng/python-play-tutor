@@ -98,6 +98,7 @@ function SwapBody({
   knowledgePointIds,
   includeUntagged,
   excludeQuestionIds,
+  assessmentOnly,
   onPick,
   onClose,
 }: {
@@ -109,6 +110,7 @@ function SwapBody({
   knowledgePointIds: number[];
   includeUntagged: boolean;
   excludeQuestionIds: string[];
+  assessmentOnly?: boolean;
   onPick: (candidate: ActivityPreviewQuestion) => void;
   onClose: () => void;
 }) {
@@ -131,6 +133,9 @@ function SwapBody({
           difficulty,
           exclude_question_ids: excludeQuestionIds.slice(0, 500),
           prefer_knowledge_point_ids: target.knowledge_point_ids,
+          ...(category === "assessment" && assessmentOnly !== undefined
+            ? { assessment_only: assessmentOnly }
+            : {}),
         },
         controller.signal,
       )
@@ -153,6 +158,7 @@ function SwapBody({
     category,
     difficulty,
     includeUntagged,
+    assessmentOnly,
     target.slot,
     target.knowledge_point_ids,
     knowledgePointIds,
@@ -224,6 +230,7 @@ export function ActivitySwapDialog({
   knowledgePointIds,
   includeUntagged,
   excludeQuestionIds,
+  assessmentOnly,
   onPick,
   onClose,
 }: {
@@ -235,6 +242,7 @@ export function ActivitySwapDialog({
   knowledgePointIds: number[];
   includeUntagged: boolean;
   excludeQuestionIds: string[];
+  assessmentOnly?: boolean;
   onPick: (candidate: ActivityPreviewQuestion) => void;
   onClose: () => void;
 }) {
@@ -258,6 +266,7 @@ export function ActivitySwapDialog({
             knowledgePointIds={knowledgePointIds}
             includeUntagged={includeUntagged}
             excludeQuestionIds={excludeQuestionIds}
+            assessmentOnly={assessmentOnly}
             onPick={onPick}
             onClose={onClose}
           />

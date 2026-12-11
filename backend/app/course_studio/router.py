@@ -375,6 +375,7 @@ def get_activity_assembly_inventory(
     chapter_id: int = Query(..., ge=1),
     category: ActivityAssemblyCategory = Query(...),
     difficulty: ActivityDifficultyFilter = Query("all"),
+    assessment_only: bool = Query(False),
 ) -> dict[str, Any]:
     return activity_assembly_service.get_inventory(
         db,
@@ -383,6 +384,7 @@ def get_activity_assembly_inventory(
         chapter_id=chapter_id,
         category=category,
         difficulty=difficulty,
+        assessment_only=assessment_only,
     )
 
 

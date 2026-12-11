@@ -68,6 +68,7 @@ import { codingTypeLabels, type CodingType } from "@/features/questions/types";
 import type { StudioTaskRow } from "@/features/synthesis/studio-task-detail";
 import { api, errorMessage } from "@/lib/api";
 import { type CourseStudioJob } from "@/lib/course-studio-api";
+import { notifyInboxRefresh, subscribeInboxRefresh } from "@/lib/inbox-events";
 import { formatTimestamp } from "@/lib/time";
 import type { Question } from "@/lib/types";
 import { useDebouncedQuery } from "@/lib/use-debounced-query";
@@ -270,10 +271,49 @@ export function useCourseInboxBadge(
   const [activeJobsCount, setActiveJobsCount] = useState(0);
   const [failedJobsCount, setFailedJobsCount] = useState(0);
   const [tick, setTick] = useState(0);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const postCompleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevActiveJobsRef = useRef(0);
 
-  const refresh = useCallback(() => setTick((n) => n + 1), []);
+  const clearDebounceTimer = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
+
+  const clearPostCompleteTimer = useCallback(() => {
+    if (postCompleteTimerRef.current !== null) {
+      clearTimeout(postCompleteTimerRef.current);
+      postCompleteTimerRef.current = null;
+    }
+  }, []);
+
+  const refresh = useCallback(() => {
+    clearDebounceTimer();
+    setTick((n) => n + 1);
+  }, [clearDebounceTimer]);
+
+  const scheduleDebouncedRefresh = useCallback(() => {
+    clearDebounceTimer();
+    debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null;
+      setTick((n) => n + 1);
+    }, 200);
+  }, [clearDebounceTimer]);
 
   useEffect(() => {
+    prevActiveJobsRef.current = 0;
+    clearDebounceTimer();
+    clearPostCompleteTimer();
+    return () => {
+      clearDebounceTimer();
+      clearPostCompleteTimer();
+    };
+  }, [courseId, clearDebounceTimer, clearPostCompleteTimer]);
+
+  useEffect(() => {
+    clearDebounceTimer();
     if (!courseId) {
       setSummaryState({ courseId: null, data: null });
       setMaterialPagesCount(0);
@@ -327,8 +367,19 @@ export function useCourseInboxBadge(
         setSummaryState({ courseId, data: nextSummary });
       }
       if (runRes.status === "fulfilled" && Array.isArray(runRes.value?.items)) {
-        setActiveJobsCount(runRes.value.items.filter(isRowRunning).length);
+        const nextActive = runRes.value.items.filter(isRowRunning).length;
+        const prevActive = prevActiveJobsRef.current;
+        prevActiveJobsRef.current = nextActive;
+        setActiveJobsCount(nextActive);
+        if (prevActive > 0 && nextActive === 0) {
+          clearPostCompleteTimer();
+          postCompleteTimerRef.current = setTimeout(() => {
+            postCompleteTimerRef.current = null;
+            setTick((n) => n + 1);
+          }, 600);
+        }
       } else {
+        prevActiveJobsRef.current = 0;
         setActiveJobsCount(0);
       }
       if (histRes.status === "fulfilled" && Array.isArray(histRes.value?.items)) {
@@ -341,14 +392,42 @@ export function useCourseInboxBadge(
       }
     });
     return () => controller.abort();
-  }, [courseId, revision, tick]);
+  }, [courseId, revision, tick, clearDebounceTimer, clearPostCompleteTimer]);
 
   useEffect(() => {
     if (!courseId) return;
-    const onFocus = () => setTick((n) => n + 1);
+    const onFocus = () => refresh();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        refresh();
+      }
+    };
+    const unsubscribe = subscribeInboxRefresh((eventCourseId) => {
+      if (eventCourseId === null || eventCourseId === courseId) {
+        scheduleDebouncedRefresh();
+      }
+    });
     window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [courseId]);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [courseId, refresh, scheduleDebouncedRefresh]);
+
+  useVisibilityPoll(
+    () => {
+      refresh();
+      return Promise.resolve(true);
+    },
+    {
+      enabled: Boolean(courseId) && activeJobsCount > 0,
+      intervalMs: 4000,
+      immediate: false,
+      scopeKey: courseId ?? "none",
+    },
+  );
 
   const reviewSummary =
     courseId && summaryState.courseId === courseId ? summaryState.data : null;
@@ -378,10 +457,51 @@ export function useAdminInboxBadge(enabled: boolean, revision = 0) {
   const [activeJobsCount, setActiveJobsCount] = useState(0);
   const [failedJobsCount, setFailedJobsCount] = useState(0);
   const [tick, setTick] = useState(0);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const postCompleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevActiveJobsRef = useRef(0);
 
-  const refresh = useCallback(() => setTick((n) => n + 1), []);
+  const clearDebounceTimer = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
+
+  const clearPostCompleteTimer = useCallback(() => {
+    if (postCompleteTimerRef.current !== null) {
+      clearTimeout(postCompleteTimerRef.current);
+      postCompleteTimerRef.current = null;
+    }
+  }, []);
+
+  const refresh = useCallback(() => {
+    clearDebounceTimer();
+    setTick((n) => n + 1);
+  }, [clearDebounceTimer]);
+
+  const scheduleDebouncedRefresh = useCallback(() => {
+    clearDebounceTimer();
+    debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null;
+      setTick((n) => n + 1);
+    }, 200);
+  }, [clearDebounceTimer]);
 
   useEffect(() => {
+    if (!enabled) {
+      prevActiveJobsRef.current = 0;
+      clearDebounceTimer();
+      clearPostCompleteTimer();
+    }
+    return () => {
+      clearDebounceTimer();
+      clearPostCompleteTimer();
+    };
+  }, [enabled, clearDebounceTimer, clearPostCompleteTimer]);
+
+  useEffect(() => {
+    clearDebounceTimer();
     if (!enabled) {
       setActiveJobsCount(0);
       setFailedJobsCount(0);
@@ -395,7 +515,17 @@ export function useAdminInboxBadge(enabled: boolean, revision = 0) {
     ]).then(([runRes, histRes]) => {
       if (controller.signal.aborted) return;
       if (runRes.status === "fulfilled" && Array.isArray(runRes.value?.items)) {
-        setActiveJobsCount(runRes.value.items.filter(isRowRunning).length);
+        const nextActive = runRes.value.items.filter(isRowRunning).length;
+        const prevActive = prevActiveJobsRef.current;
+        prevActiveJobsRef.current = nextActive;
+        setActiveJobsCount(nextActive);
+        if (prevActive > 0 && nextActive === 0) {
+          clearPostCompleteTimer();
+          postCompleteTimerRef.current = setTimeout(() => {
+            postCompleteTimerRef.current = null;
+            setTick((n) => n + 1);
+          }, 600);
+        }
       }
       if (histRes.status === "fulfilled" && Array.isArray(histRes.value?.items)) {
         setFailedJobsCount(
@@ -405,7 +535,40 @@ export function useAdminInboxBadge(enabled: boolean, revision = 0) {
       }
     });
     return () => controller.abort();
-  }, [enabled, revision, tick]);
+  }, [enabled, revision, tick, clearDebounceTimer, clearPostCompleteTimer]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const onFocus = () => refresh();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        refresh();
+      }
+    };
+    const unsubscribe = subscribeInboxRefresh(() => {
+      scheduleDebouncedRefresh();
+    });
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [enabled, refresh, scheduleDebouncedRefresh]);
+
+  useVisibilityPoll(
+    () => {
+      refresh();
+      return Promise.resolve(true);
+    },
+    {
+      enabled: enabled && activeJobsCount > 0,
+      intervalMs: 4000,
+      immediate: false,
+      scopeKey: enabled ? "admin" : "disabled",
+    },
+  );
 
   return {
     activeJobsCount,
@@ -533,7 +696,8 @@ export function GlobalInboxSheet({
   const triggerRefresh = useCallback(() => {
     setRefreshTick((n) => n + 1);
     onUpdated?.();
-  }, [onUpdated]);
+    notifyInboxRefresh(isAdminMode ? null : courseId);
+  }, [courseId, isAdminMode, onUpdated]);
 
   const taskCommands = useTaskCommands(
     isAdminMode ? undefined : (courseId ?? undefined),
@@ -663,8 +827,12 @@ export function GlobalInboxSheet({
         setRunningJobs(nextRunning);
         setHistoryJobs(nextHistory);
         jobsLoadedScopeRef.current = jobsScopeKey;
+        const wasRunning = jobsHadRunningRef.current;
         const hasRunning = nextRunning.some(isRowRunning);
         jobsHadRunningRef.current = hasRunning;
+        if (wasRunning && !hasRunning) {
+          notifyInboxRefresh(isAdminMode ? null : courseId);
+        }
         return hasRunning;
       } catch (err) {
         if (
@@ -838,6 +1006,7 @@ export function GlobalInboxSheet({
     writeDismissedSet(scopeKey, next);
     toast.add({ title: "已忽略该异常告警，任务记录保留在历史中", type: "info" });
     onUpdated?.();
+    notifyInboxRefresh(isAdminMode ? null : courseId);
   }
 
   const totalDraftPages = useMemo(

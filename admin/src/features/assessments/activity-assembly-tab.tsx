@@ -12,6 +12,7 @@ import {
   FileCheck2,
   Info,
   Layers,
+  Loader2,
   LoaderCircle,
   Plus,
   RefreshCw,
@@ -39,6 +40,8 @@ import { codingTypeLabels, kinds } from "@/features/questions/types";
 import { api, errorMessage, scoped } from "@/lib/api";
 import {
   courseStudioApi,
+  isChapterAiFillJob,
+  useCourseStudioJobs,
   type ActivityAssemblyCategory,
   type ActivityAssemblyGoalItem,
   type ActivityAssemblyMode,
@@ -47,6 +50,7 @@ import {
   type ActivityInventoryResponse,
   type ActivityPreviewQuestion,
   type CodingExerciseDifficulty,
+  type CourseStudioJob,
   type ExerciseDifficulty,
   type KnowledgeChapter,
 } from "@/lib/course-studio-api";
@@ -252,6 +256,7 @@ function ActivityAssemblyInner({
     initialDraft?.difficulty ?? "all",
   );
   const [splitCoding, setSplitCoding] = useState(initialDraft?.splitCoding ?? false);
+  const [assessmentOnly, setAssessmentOnly] = useState(true);
 
   const [title, setTitle] = useState(initialDraft?.title ?? "");
   const [titleEdited, setTitleEdited] = useState(initialDraft?.titleEdited ?? false);
@@ -292,6 +297,9 @@ function ActivityAssemblyInner({
   const [error, setError] = useState("");
   const [previewError, setPreviewError] = useState("");
   const [createdBanner, setCreatedBanner] = useState<{ title: string; published: boolean } | null>(null);
+  const [fillSubmittedAtPoll, setFillSubmittedAtPoll] = useState<number | null>(null);
+  const sawActiveChapterFillRef = useRef(false);
+  const hadCompletedFillJobRef = useRef(false);
   const previewAbortRef = useRef<AbortController | null>(null);
   const previewSeqRef = useRef(0);
   const chapterIdRef = useRef(chapterId);
@@ -302,6 +310,35 @@ function ActivityAssemblyInner({
   const preserveOnRefreshRef = useRef(
     Boolean(initialDraft?.preview?.mode === "fixed" && initialDraft.preview.ok && initialDraft.manuallyEdited),
   );
+
+  const handleAiJobDone = useCallback((job: CourseStudioJob) => {
+    if (isChapterAiFillJob(job, chapterIdRef.current)) {
+      hadCompletedFillJobRef.current = true;
+      setInventoryTick((n) => n + 1);
+    }
+  }, []);
+  const studioJobs = useCourseStudioJobs(courseId, handleAiJobDone);
+  const { pollCount: jobsPollCount, refresh: refreshStudioJobs } = studioJobs;
+  const chapterActiveAiJobs = useMemo(
+    () =>
+      studioJobs.jobs.filter(
+        (j) => isChapterAiFillJob(j, chapterId) && (j.status === "queued" || j.status === "running"),
+      ),
+    [studioJobs.jobs, chapterId],
+  );
+  const fillSubmittedPending =
+    fillSubmittedAtPoll !== null && jobsPollCount <= fillSubmittedAtPoll;
+  const isChapterFillRunning = chapterActiveAiJobs.length > 0 || fillSubmittedPending;
+  const runningCount =
+    chapterActiveAiJobs.length > 0 ? chapterActiveAiJobs.length : fillSubmittedPending ? 1 : 0;
+
+  const handleFillSubmitted = useCallback(() => {
+    setBatchFillOpen(false);
+    setDraftReviewOpen(false);
+    setFillSubmittedAtPoll(jobsPollCount);
+    refreshStudioJobs();
+    onJobSubmitted();
+  }, [jobsPollCount, refreshStudioJobs, onJobSubmitted]);
 
   useEffect(() => () => {
     previewAbortRef.current?.abort();
@@ -385,7 +422,14 @@ function ActivityAssemblyInner({
     setInventoryLoading(true);
     setInventoryError("");
     courseStudioApi
-      .getActivityInventory(courseId, chapterId, category, effectiveDifficulty, controller.signal)
+      .getActivityInventory(
+        courseId,
+        chapterId,
+        category,
+        effectiveDifficulty,
+        controller.signal,
+        category === "assessment" ? assessmentOnly : undefined,
+      )
       .then((res) => {
         if (controller.signal.aborted) return;
         const validPointIds = new Set(res.points.map((pt) => pt.id));
@@ -417,7 +461,7 @@ function ActivityAssemblyInner({
         }
       });
     return () => controller.abort();
-  }, [courseId, chapterId, category, effectiveDifficulty, revision, inventoryTick]);
+  }, [courseId, chapterId, category, effectiveDifficulty, assessmentOnly, revision, inventoryTick]);
 
   const currentInventory = useMemo(() => {
     if (!inventory) return null;
@@ -511,6 +555,10 @@ function ActivityAssemblyInner({
     setDraftQuestions([]);
     setManuallyEdited(false);
     setDraftReviewOpen(false);
+    setBatchFillOpen(false);
+    setFillSubmittedAtPoll(null);
+    sawActiveChapterFillRef.current = false;
+    hadCompletedFillJobRef.current = false;
     setCreatedBanner(null);
     setError("");
     setPreviewError("");
@@ -522,6 +570,9 @@ function ActivityAssemblyInner({
     setCategory(next);
     setMode(defaultModeFor(next));
     setSplitCoding(false);
+    if (next === "assessment") {
+      setAssessmentOnly(true);
+    }
     setQuotas(defaultQuotasFor(next));
     setGoalsMap((prev) => {
       const cleaned: Record<number, ActivityAssemblyGoalItem> = {};
@@ -540,6 +591,7 @@ function ActivityAssemblyInner({
     setDraftQuestions([]);
     setManuallyEdited(false);
     setDraftReviewOpen(false);
+    setBatchFillOpen(false);
     setCreatedBanner(null);
     setError("");
     setPreviewError("");
@@ -763,6 +815,7 @@ function ActivityAssemblyInner({
           difficulty: effectiveDifficulty,
           knowledge_point_ids: selectedKpIds.slice(0, MAX_KP_SELECTION),
           include_untagged: mode === "fixed" ? includeUntagged : false,
+          ...(category === "assessment" ? { assessment_only: assessmentOnly } : {}),
           ...(mode === "fixed" ? { quotas: activeQuotas } : { goals: goalsList }),
           ...(opts?.excludeIds?.length ? { exclude_question_ids: opts.excludeIds.slice(0, 500) } : {}),
           ...(opts?.preserveDraftQuestions && mode === "fixed" && draftQuestions.length > 0
@@ -807,6 +860,27 @@ function ActivityAssemblyInner({
     runPreviewRef.current = runPreview;
     preserveOnRefreshRef.current = Boolean(preview?.mode === "fixed" && preview.ok && manuallyEdited);
   });
+
+  useEffect(() => {
+    if (chapterActiveAiJobs.length > 0) {
+      sawActiveChapterFillRef.current = true;
+      return;
+    }
+    if (!fillSubmittedPending && (sawActiveChapterFillRef.current || hadCompletedFillJobRef.current)) {
+      const completed = hadCompletedFillJobRef.current;
+      sawActiveChapterFillRef.current = false;
+      hadCompletedFillJobRef.current = false;
+      setInventoryTick((n) => n + 1);
+      if (step === 2 && !createdBanner) {
+        void runPreviewRef.current({
+          preserveDraftQuestions: preserveOnRefreshRef.current,
+        });
+      }
+      if (completed) {
+        toast.add({ title: "AI 批量补题已全部完成，现可统一审校草稿", type: "success" });
+      }
+    }
+  }, [chapterActiveAiJobs.length, fillSubmittedPending, jobsPollCount, step, createdBanner]);
 
   useEffect(() => {
     if (chaptersLoading || !currentInventory || !chapterId || step !== 2) return;
@@ -914,7 +988,7 @@ function ActivityAssemblyInner({
         usage: category === "assessment" ? "assessment" : "both",
       });
       toast.add({ title: "已提交 AI 客观题补题任务", type: "success" });
-      onJobSubmitted();
+      handleFillSubmitted();
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -943,7 +1017,7 @@ function ActivityAssemblyInner({
         enable_blind_solve: true,
       });
       toast.add({ title: "已提交 AI 编程题补题任务", type: "success" });
-      onJobSubmitted();
+      handleFillSubmitted();
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -1330,6 +1404,48 @@ function ActivityAssemblyInner({
   const activeCategoryTitle =
     CATEGORY_CARDS.find((c) => c.key === category)?.title ?? "当前活动";
 
+  const runningDraftCount =
+    step === 2 && preview ? preview.total_draft_available : (currentInventory?.total_draft ?? 0);
+
+  const fillRunningBannerNode = (
+    <Alert variant="info">
+      <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+      <div className="col-start-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 flex-1 space-y-1 text-xs leading-relaxed">
+          <div className="font-medium">
+            AI 正在后台批量补题中（{runningCount} 个任务进行中
+            {runningDraftCount > 0 ? `，已生成 ${runningDraftCount} 道草稿` : ""}）…
+          </div>
+          <div className="text-muted-foreground">
+            全部生成完成后将自动刷新并统一开放审校。现在可先保存草稿稍后再回来看，或在顶部「待处理」查看进度。
+          </div>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            className="bg-background"
+            disabled
+          >
+            <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+            补题进行中…
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="default"
+            disabled={Boolean(busy) || !canSaveDraft}
+            onClick={() => void saveActivity(false)}
+          >
+            <Save aria-hidden="true" />
+            保存草稿
+          </Button>
+        </div>
+      </div>
+    </Alert>
+  );
+
   return (
     <div className="space-y-6">
       <section className="space-y-5" aria-label="活动组卷工作台">
@@ -1367,6 +1483,12 @@ function ActivityAssemblyInner({
                     <Badge variant="secondary" className="tabular-nums">
                       步骤 {step} / 2
                     </Badge>
+                    {isChapterFillRunning && (
+                      <Badge variant="info" className="gap-1">
+                        <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                        {runningCount} 个 AI 补题任务运行中
+                      </Badge>
+                    )}
                   </div>
                   {currentInventory && (
                     <span className="text-xs text-muted-foreground tabular-nums">
@@ -1524,7 +1646,9 @@ function ActivityAssemblyInner({
               </CardContent>
             </Card>
 
-            {currentInventory && currentInventory.total_ready === 0 && (
+            {isChapterFillRunning ? (
+              fillRunningBannerNode
+            ) : currentInventory && currentInventory.total_ready === 0 ? (
               <Alert variant="warning" role="status">
                 <AlertTriangle aria-hidden="true" />
                 <AlertTitle>本章暂无可用于「{activeCategoryTitle}」的已审题目</AlertTitle>
@@ -1566,7 +1690,7 @@ function ActivityAssemblyInner({
                   </div>
                 </AlertDescription>
               </Alert>
-            )}
+            ) : null}
 
             {/* Row 4: 覆盖知识点 */}
             <Card size="sm">
@@ -1708,6 +1832,21 @@ function ActivityAssemblyInner({
                           ))}
                         </SelectField>
                       </div>
+                      {category === "assessment" && (
+                        <label
+                          className="flex cursor-pointer items-center gap-1.5 text-xs"
+                          title="默认开启：仅从标记为「测验专用」的题目中抽卷；取消勾选后也可混用本章未用于练习/随堂的通用题"
+                        >
+                          <Checkbox
+                            checked={assessmentOnly}
+                            onCheckedChange={(c: boolean) => {
+                              setAssessmentOnly(c);
+                              setPersistEnabled(true);
+                            }}
+                          />
+                          <span>仅用测验专用题</span>
+                        </label>
+                      )}
                       {(category === "assessment" || category === "programming_practice") && (
                         <label className="flex cursor-pointer items-center gap-2 text-xs">
                           <Checkbox
@@ -1726,15 +1865,21 @@ function ActivityAssemblyInner({
                             type="button"
                             size="xs"
                             variant="outline"
+                            disabled={isChapterFillRunning}
                             onClick={() => setBatchFillOpen((v) => !v)}
                           >
-                            <Sparkles aria-hidden="true" />
-                            AI 批量补题
+                            {isChapterFillRunning ? (
+                              <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                            ) : (
+                              <Sparkles aria-hidden="true" />
+                            )}
+                            {isChapterFillRunning ? "补题进行中…" : "AI 批量补题"}
                           </Button>
                           <Button
                             type="button"
                             size="xs"
                             variant="ghost"
+                            disabled={isChapterFillRunning}
                             onClick={() => setAiGenerateOpen(true)}
                           >
                             <ExternalLink aria-hidden="true" />
@@ -1906,15 +2051,21 @@ function ActivityAssemblyInner({
                             type="button"
                             size="xs"
                             variant="outline"
+                            disabled={isChapterFillRunning}
                             onClick={() => setBatchFillOpen((v) => !v)}
                           >
-                            <Sparkles aria-hidden="true" />
-                            AI 批量补题
+                            {isChapterFillRunning ? (
+                              <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                            ) : (
+                              <Sparkles aria-hidden="true" />
+                            )}
+                            {isChapterFillRunning ? "补题进行中…" : "AI 批量补题"}
                           </Button>
                           <Button
                             type="button"
                             size="xs"
                             variant="ghost"
+                            disabled={isChapterFillRunning}
                             onClick={() => setAiGenerateOpen(true)}
                           >
                             <ExternalLink aria-hidden="true" />
@@ -2057,7 +2208,7 @@ function ActivityAssemblyInner({
               </Card>
             )}
 
-            {batchFillOpen && chapterId > 0 && (
+            {batchFillOpen && !isChapterFillRunning && chapterId > 0 && (
               <BatchAiFillPanel
                 courseId={courseId}
                 chapterId={chapterId}
@@ -2068,7 +2219,7 @@ function ActivityAssemblyInner({
                 slots={batchFillSlots}
                 selectedKpIds={selectedKpIds}
                 onClose={() => setBatchFillOpen(false)}
-                onJobSubmitted={onJobSubmitted}
+                onJobSubmitted={handleFillSubmitted}
                 onOpenFullAiDialog={() => setAiGenerateOpen(true)}
               />
             )}
@@ -2105,55 +2256,59 @@ function ActivityAssemblyInner({
             {preview && (
               <>
                 {/* Status Banner */}
-                <Card
-                  size="sm"
-                  className={
-                    preview.ok && !fixedListEmptied
-                      ? "border-emerald-200/80 bg-emerald-50/40 dark:border-emerald-900/50 dark:bg-emerald-950/20"
-                      : "border-amber-200/80 bg-amber-50/40 dark:border-amber-900/50 dark:bg-amber-950/20"
-                  }
-                >
-                  <CardContent className="flex flex-wrap items-center gap-2 text-sm">
-                    {preview.ok && !fixedListEmptied ? (
-                      <CheckCircle2 className="size-4 text-emerald-600" aria-hidden="true" />
-                    ) : (
-                      <AlertTriangle className="size-4 text-amber-600" aria-hidden="true" />
-                    )}
-                    <Badge variant={preview.ok && !fixedListEmptied ? "success" : "destructive"}>
-                      {preview.ok && fixedListEmptied
-                        ? "题单已清空，请重新抽题或返回修改"
-                        : preview.ok
-                          ? "题库数量充足，可创建活动"
-                          : preview.total_shortage > 0
-                            ? `存在 ${preview.total_shortage} 道题缺口`
-                            : "题库校验未通过"}
-                    </Badge>
-                    <span className="text-xs text-muted-foreground">
-                      {activeChapter ? formatChapterLabel(activeChapter.title, activeChapter.order_index, " · ") : ""} ·{" "}
-                      {effectiveTitle}
-                    </span>
-                    <div className="ml-auto flex items-center gap-2">
-                      {busy === "preview" && (
-                        <span role="status" className="text-xs text-muted-foreground">
-                          正在刷新检测结果…
-                        </span>
+                {isChapterFillRunning ? (
+                  fillRunningBannerNode
+                ) : (
+                  <Card
+                    size="sm"
+                    className={
+                      preview.ok && !fixedListEmptied
+                        ? "border-emerald-200/80 bg-emerald-50/40 dark:border-emerald-900/50 dark:bg-emerald-950/20"
+                        : "border-amber-200/80 bg-amber-50/40 dark:border-amber-900/50 dark:bg-amber-950/20"
+                    }
+                  >
+                    <CardContent className="flex flex-wrap items-center gap-2 text-sm">
+                      {preview.ok && !fixedListEmptied ? (
+                        <CheckCircle2 className="size-4 text-emerald-600" aria-hidden="true" />
+                      ) : (
+                        <AlertTriangle className="size-4 text-amber-600" aria-hidden="true" />
                       )}
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={Boolean(busy)}
-                        onClick={() => void runPreview()}
-                      >
-                        <RefreshCw
-                          className={busy === "preview" ? "animate-spin motion-reduce:animate-none" : undefined}
-                          aria-hidden="true"
-                        />
-                        重新检测
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
+                      <Badge variant={preview.ok && !fixedListEmptied ? "success" : "destructive"}>
+                        {preview.ok && fixedListEmptied
+                          ? "题单已清空，请重新抽题或返回修改"
+                          : preview.ok
+                            ? "题库数量充足，可创建活动"
+                            : preview.total_shortage > 0
+                              ? `存在 ${preview.total_shortage} 道题缺口`
+                              : "题库校验未通过"}
+                      </Badge>
+                      <span className="text-xs text-muted-foreground">
+                        {activeChapter ? formatChapterLabel(activeChapter.title, activeChapter.order_index, " · ") : ""} ·{" "}
+                        {effectiveTitle}
+                      </span>
+                      <div className="ml-auto flex items-center gap-2">
+                        {busy === "preview" && (
+                          <span role="status" className="text-xs text-muted-foreground">
+                            正在刷新检测结果…
+                          </span>
+                        )}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={Boolean(busy)}
+                          onClick={() => void runPreview()}
+                        >
+                          <RefreshCw
+                            className={busy === "preview" ? "animate-spin motion-reduce:animate-none" : undefined}
+                            aria-hidden="true"
+                          />
+                          重新检测
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                )}
 
                 {preview.global_error && <ErrorNotice message={preview.global_error} />}
 
@@ -2162,7 +2317,7 @@ function ActivityAssemblyInner({
                 </Card>
 
                 {/* Actionable Shortage Panel */}
-                {!preview.ok && (
+                {!preview.ok && !isChapterFillRunning && (
                   <Card
                     size="sm"
                     className="border-amber-200/80 bg-amber-50/35 dark:border-amber-900/50 dark:bg-amber-950/20"
@@ -2249,7 +2404,7 @@ function ActivityAssemblyInner({
                           slots={batchFillSlots}
                           selectedKpIds={selectedKpIds}
                           onClose={() => setBatchFillOpen(false)}
-                          onJobSubmitted={onJobSubmitted}
+                          onJobSubmitted={handleFillSubmitted}
                           onOpenFullAiDialog={() => setAiGenerateOpen(true)}
                         />
                       )}
@@ -2299,7 +2454,7 @@ function ActivityAssemblyInner({
             )}
 
             {/* Step 2 Action Footer (Frozen at bottom) */}
-            {batchFillOpen && chapterId > 0 && (
+            {batchFillOpen && !isChapterFillRunning && preview?.ok && chapterId > 0 && (
               <BatchAiFillPanel
                 courseId={courseId}
                 chapterId={chapterId}
@@ -2310,7 +2465,7 @@ function ActivityAssemblyInner({
                 slots={batchFillSlots}
                 selectedKpIds={selectedKpIds}
                 onClose={() => setBatchFillOpen(false)}
-                onJobSubmitted={onJobSubmitted}
+                onJobSubmitted={handleFillSubmitted}
                 onOpenFullAiDialog={() => setAiGenerateOpen(true)}
               />
             )}
@@ -2320,7 +2475,7 @@ function ActivityAssemblyInner({
               aria-label="活动组卷操作栏"
               className="sticky bottom-4 z-20 flex flex-col gap-2.5 rounded-[10px] border bg-background/95 px-4 py-3 shadow-[0_8px_24px_-8px_rgb(0_0_0_/_0.14)] backdrop-blur-sm"
             >
-              {!createdBanner && publishGate.status === "blocked" && (
+              {!isChapterFillRunning && !createdBanner && publishGate.status === "blocked" && (
                 <Alert variant="destructive" className="py-2 text-xs">
                   <AlertTriangle aria-hidden="true" />
                   <AlertDescription className="text-xs text-destructive">
@@ -2328,7 +2483,7 @@ function ActivityAssemblyInner({
                   </AlertDescription>
                 </Alert>
               )}
-              {!createdBanner && publishGate.status === "degraded" && (
+              {!isChapterFillRunning && !createdBanner && publishGate.status === "degraded" && (
                 <Alert variant="warning" className="py-2 text-xs">
                   <AlertTriangle aria-hidden="true" />
                   <AlertDescription className="text-xs text-amber-900 dark:text-amber-200">
@@ -2398,6 +2553,7 @@ function ActivityAssemblyInner({
         knowledgePointIds={selectedKpIds}
         includeUntagged={includeUntagged}
         excludeQuestionIds={draftQuestionIds}
+        assessmentOnly={category === "assessment" ? assessmentOnly : undefined}
         onPick={(candidate) => {
           if (swapTarget) replaceQuestion(swapTarget.id, candidate);
         }}
@@ -2405,7 +2561,7 @@ function ActivityAssemblyInner({
       />
 
       <ActivityDraftReviewDialog
-        open={draftReviewOpen}
+        open={draftReviewOpen && !isChapterFillRunning}
         courseId={courseId}
         chapterId={chapterId}
         category={category}
@@ -2435,7 +2591,7 @@ function ActivityAssemblyInner({
         initialChapterId={chapterId || undefined}
         initialKnowledgePointIds={selectedKpIds}
         onOpenChange={setAiGenerateOpen}
-        onSubmitted={onJobSubmitted}
+        onSubmitted={handleFillSubmitted}
       />
     </div>
   );

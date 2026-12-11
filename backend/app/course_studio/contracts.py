@@ -419,6 +419,7 @@ class ActivityAssemblyPreviewRequest(BaseModel):
     exclude_question_ids: list[str] = Field(default_factory=list, max_length=500)
     keep_question_ids: list[str] = Field(default_factory=list, max_length=500)
     seed: Annotated[int, Field(strict=True)] | None = None
+    assessment_only: bool = False
 
     @model_validator(mode="after")
     def coding_uses_fixed_questions(self) -> ActivityAssemblyPreviewRequest:
@@ -542,6 +543,7 @@ class ActivityReplacementCandidatesRequest(BaseModel):
     difficulty: ActivityDifficultyFilter = "all"
     exclude_question_ids: list[str] = Field(default_factory=list, max_length=500)
     prefer_knowledge_point_ids: list[StrictPositiveInt] = Field(default_factory=list, max_length=65)
+    assessment_only: bool = False
 
     @field_validator("knowledge_point_ids", "prefer_knowledge_point_ids")
     @classmethod
@@ -573,6 +575,7 @@ class ActivityAssemblyDraftsRequest(BaseModel):
     knowledge_point_ids: list[StrictPositiveInt] = Field(default_factory=list, max_length=65)
     include_untagged: bool = False
     difficulty: ActivityDifficultyFilter = "all"
+    assessment_only: bool = False
 
     @field_validator("knowledge_point_ids")
     @classmethod
