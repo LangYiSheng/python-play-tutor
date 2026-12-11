@@ -1004,4 +1004,94 @@ describe("FocusScriptScrollView (Opus×Neon V2 讲稿长卷)", () => {
       within(disabledTransport).getByRole("combobox", { name: "播放倍速" }),
     ).toHaveTextContent("1.5×");
   });
+
+  it("多页课件（35 页含随堂菱形）底部走带启用紧凑密度与横向裁切保护，不溢出覆盖右侧配音按钮", () => {
+    const pages35: NarrationPage[] = Array.from({ length: 35 }, (_, idx) => {
+      const pageNo = idx + 1;
+      return {
+        page_no: pageNo,
+        title: `第 ${pageNo} 页`,
+        has_text: true,
+        source_chars: 40,
+        source_text: `第 ${pageNo} 页原文`,
+        raw_text: `第 ${pageNo} 页原文`,
+        digest: {
+          title: `第 ${pageNo} 页主题`,
+          topic: `第 ${pageNo} 页主题`,
+          tags: [],
+          text: `第 ${pageNo} 页摘要`,
+          status: "accepted",
+          source: "ai",
+          image_state: "ready",
+          model: "test-model",
+        },
+        narration: {
+          text: `这是第 ${pageNo} 页的讲解稿，用来验证长课件底部走带分段条的紧凑密度与防溢出。`,
+          target_seconds: 32,
+          status: "accepted",
+          source: "ai_generated",
+          model: "test-model",
+          image_used: true,
+          anchors: [],
+          edited_by_teacher: false,
+          reviewed_at: "2026-12-11T00:00:00Z",
+          stale_reason: null,
+        },
+      };
+    });
+    const insertedMap = new Map<number, InsertedPageItem[]>();
+    for (const afterPage of [5, 10, 15, 20, 25, 30]) {
+      insertedMap.set(afterPage, [
+        {
+          id: afterPage,
+          material_id: 57,
+          after_page_no: afterPage,
+          sort_order: 0,
+          block_type: "exercise",
+          title: `第 ${afterPage} 页随堂小测`,
+          knowledge_point_id: null,
+          knowledge_point_title: null,
+          review_page_no: afterPage,
+          config: { question_ids: [`q-${afterPage}`] },
+          questions: [],
+          missing_question_ids: [],
+        },
+      ]);
+    }
+    const props = buildTestProps({
+      pages: pages35,
+      railMode: "page",
+      insertedPagesByAfterPage: insertedMap,
+      audioStatus: {
+        available: true,
+        voice: "longanhuan",
+        voice_name: "龙安欢（女）",
+        model: "cosyvoice",
+        pages: pages35.map((p) => ({
+          page_no: p.page_no,
+          status: "ready",
+          ready: true,
+          seconds: 32,
+        })),
+      },
+    });
+
+    render(<FocusScriptScrollView {...props} />);
+    const transport = screen.getByRole("contentinfo", {
+      name: "全卷播放与合成走带",
+    });
+    const track = within(transport).getByRole("group", {
+      name: "页面进度分段条",
+    });
+    expect(track).toHaveAttribute("data-density", "compact");
+    expect(track.className).toContain("min-w-0");
+    expect(track.className).toContain("overflow-x-auto");
+    expect(within(track).getByTestId("transport-segment-1").className).toContain(
+      "min-w-[5px]",
+    );
+    expect(within(track).getByTestId("transport-segment-35")).toBeInTheDocument();
+    expect(
+      within(track).getByTestId("transport-quiz-diamond-30"),
+    ).toBeInTheDocument();
+  });
 });

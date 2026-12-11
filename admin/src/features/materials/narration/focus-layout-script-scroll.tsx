@@ -324,6 +324,8 @@ export function FocusScriptScrollView({
   const rowElsRef = useRef<Record<number, HTMLElement | null>>({});
   const quizGapElsRef = useRef<Record<number, HTMLElement | null>>({});
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const transportTrackRef = useRef<HTMLDivElement | null>(null);
+  const transportSegmentElsRef = useRef<Record<number, HTMLButtonElement | null>>({});
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlCacheRef = useRef<Map<number, string>>(new Map());
   const inFlightAudioMapRef = useRef<
@@ -1400,6 +1402,30 @@ export function FocusScriptScrollView({
   );
 
   const displayTransportPageNo = playingPageNo ?? activePageNo;
+  const transportTrackDensity: "normal" | "compact" | "ultra" =
+    orderedPages.length > 40
+      ? "ultra"
+      : orderedPages.length > 18
+        ? "compact"
+        : "normal";
+
+  useEffect(() => {
+    const track = transportTrackRef.current;
+    const segEl = transportSegmentElsRef.current[displayTransportPageNo];
+    if (!track || !segEl) return;
+    if (track.scrollWidth <= track.clientWidth + 1) return;
+    const targetLeft =
+      segEl.offsetLeft - track.clientWidth / 2 + segEl.offsetWidth / 2;
+    const clampedLeft = Math.max(
+      0,
+      Math.min(track.scrollWidth - track.clientWidth, targetLeft),
+    );
+    if (typeof track.scrollTo === "function") {
+      track.scrollTo({ left: clampedLeft, behavior: "smooth" });
+    } else {
+      track.scrollLeft = clampedLeft;
+    }
+  }, [displayTransportPageNo, orderedPages.length]);
 
   const activeOrderedIdx = orderedPages.findIndex(
     (p) => p.page_no === displayTransportPageNo,
@@ -2537,123 +2563,174 @@ export function FocusScriptScrollView({
           {/* 中间：多段比例页面进度条 + 随堂菱形小标 */}
           {orderedPages.length > 0 && (
             <div
+              ref={transportTrackRef}
               role="group"
               aria-label="页面进度分段条"
-              className="order-last flex w-full min-w-[140px] flex-1 items-center gap-1 md:order-none md:w-auto"
+              data-density={transportTrackDensity}
+              className="order-last w-full min-w-0 flex-1 overflow-x-auto overflow-y-hidden px-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:order-none md:w-auto"
             >
-              {orderedPages.map((item, segIdx) => {
-                const pNo = item.page_no;
-                const isCurrent = pNo === displayTransportPageNo;
-                const audioEntry = audioByPage.get(pNo);
-                const hasReadyAudio = Boolean(audioEntry?.ready);
-                const text = getEffectiveText(item);
-                const estSec = estimateSpeechSeconds(text);
-                const weight = Math.max(
-                  5,
-                  hasReadyAudio &&
-                    audioEntry?.seconds != null &&
-                    audioEntry.seconds > 0
-                    ? Math.round(audioEntry.seconds)
-                    : estSec || 12,
-                );
-                const pTitle =
-                  item.digest?.title || item.title || `第 ${pNo} 页`;
-                const attachedInserted = insertedPagesByAfterPage.get(pNo) ?? [];
-                const isSuggestedQuizSeam =
-                  !pipeline.insertedConfigured &&
-                  attachedInserted.length === 0 &&
-                  suggestedGapTitleByPage.has(pNo);
+              <div
+                className={cn(
+                  "flex min-w-full items-center",
+                  transportTrackDensity === "ultra"
+                    ? "gap-[2px]"
+                    : transportTrackDensity === "compact"
+                      ? "gap-0.5"
+                      : "gap-1",
+                )}
+              >
+                {orderedPages.map((item, segIdx) => {
+                  const pNo = item.page_no;
+                  const isCurrent = pNo === displayTransportPageNo;
+                  const audioEntry = audioByPage.get(pNo);
+                  const hasReadyAudio = Boolean(audioEntry?.ready);
+                  const text = getEffectiveText(item);
+                  const estSec = estimateSpeechSeconds(text);
+                  const weight = Math.max(
+                    5,
+                    hasReadyAudio &&
+                      audioEntry?.seconds != null &&
+                      audioEntry.seconds > 0
+                      ? Math.round(audioEntry.seconds)
+                      : estSec || 12,
+                  );
+                  const pTitle =
+                    item.digest?.title || item.title || `第 ${pNo} 页`;
+                  const attachedInserted = insertedPagesByAfterPage.get(pNo) ?? [];
+                  const isSuggestedQuizSeam =
+                    !pipeline.insertedConfigured &&
+                    attachedInserted.length === 0 &&
+                    suggestedGapTitleByPage.has(pNo);
 
-                let segFillPct = 0;
-                if (hasReadyAudio && playingPageNo !== null) {
-                  if (playingOrderedIdx >= 0 && segIdx < playingOrderedIdx) {
-                    segFillPct = 100;
-                  } else if (pNo === playingPageNo) {
-                    segFillPct = Math.round(currentSegmentRatio * 10000) / 100;
+                  let segFillPct = 0;
+                  if (hasReadyAudio && playingPageNo !== null) {
+                    if (playingOrderedIdx >= 0 && segIdx < playingOrderedIdx) {
+                      segFillPct = 100;
+                    } else if (pNo === playingPageNo) {
+                      segFillPct = Math.round(currentSegmentRatio * 10000) / 100;
+                    }
                   }
-                }
 
-                return (
-                  <Fragment key={`seg-${pNo}`}>
-                    <button
-                      type="button"
-                      data-testid={`transport-segment-${pNo}`}
-                      data-voiced={hasReadyAudio ? "true" : "false"}
-                      aria-label={`定位到第 ${pNo} 页`}
-                      aria-current={isCurrent ? "step" : undefined}
-                      title={`第 ${pNo} 页 · ${pTitle}${hasReadyAudio ? "" : "（未配音）"}`}
-                      style={{ flexGrow: weight, flexBasis: 0 }}
-                      onClick={() => {
-                        if (isPlaying || isPlayerLoading) {
-                          if (hasReadyAudio) {
-                            void playFromPage(pNo);
+                  return (
+                    <Fragment key={`seg-${pNo}`}>
+                      <button
+                        ref={(el) => {
+                          transportSegmentElsRef.current[pNo] = el;
+                        }}
+                        type="button"
+                        data-testid={`transport-segment-${pNo}`}
+                        data-voiced={hasReadyAudio ? "true" : "false"}
+                        aria-label={`定位到第 ${pNo} 页`}
+                        aria-current={isCurrent ? "step" : undefined}
+                        title={`第 ${pNo} 页 · ${pTitle}${hasReadyAudio ? "" : "（未配音）"}`}
+                        style={{ flexGrow: weight, flexBasis: 0 }}
+                        onClick={() => {
+                          if (isPlaying || isPlayerLoading) {
+                            if (hasReadyAudio) {
+                              void playFromPage(pNo);
+                            } else {
+                              pausePlayback();
+                              jumpToPage(pNo);
+                            }
                           } else {
-                            pausePlayback();
                             jumpToPage(pNo);
                           }
-                        } else {
-                          jumpToPage(pNo);
-                        }
-                      }}
-                      className="group/seg flex h-7 min-w-[12px] items-center rounded-sm py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <span
+                        }}
                         className={cn(
-                          "relative block w-full overflow-hidden rounded-full transition-all",
-                          isCurrent ? "h-2.5" : "h-2",
-                          hasReadyAudio
-                            ? cn(
-                                "bg-[#DCEBE2] group-hover/seg:bg-[#C6DFD0] dark:bg-emerald-950/60 dark:group-hover/seg:bg-emerald-900/65",
-                                isCurrent &&
-                                  "ring-1 ring-[#3D6B52]/45 dark:ring-emerald-400/45",
-                              )
-                            : cn(
-                                "border border-border/65 bg-muted/85 group-hover/seg:bg-muted-foreground/15 dark:bg-zinc-800/65",
-                                isCurrent && "ring-1 ring-foreground/30",
-                              ),
+                          "group/seg flex h-7 items-center rounded-sm py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          transportTrackDensity === "ultra"
+                            ? "min-w-[4px]"
+                            : transportTrackDensity === "compact"
+                              ? "min-w-[5px]"
+                              : "min-w-[10px]",
                         )}
                       >
                         <span
-                          data-testid={`transport-segment-fill-${pNo}`}
-                          style={{ width: `${segFillPct}%` }}
                           className={cn(
-                            "block h-full rounded-full transition-[width] duration-100 ease-linear motion-reduce:transition-none",
-                            pNo === playingPageNo
-                              ? "bg-[#2F5D46] dark:bg-emerald-400"
-                              : "bg-[#5B8A70] dark:bg-emerald-500/80",
+                            "relative block w-full overflow-hidden rounded-full transition-all",
+                            isCurrent ? "h-2.5" : "h-2",
+                            hasReadyAudio
+                              ? cn(
+                                  "bg-[#DCEBE2] group-hover/seg:bg-[#C6DFD0] dark:bg-emerald-950/60 dark:group-hover/seg:bg-emerald-900/65",
+                                  isCurrent &&
+                                    "ring-1 ring-[#3D6B52]/45 dark:ring-emerald-400/45",
+                                )
+                              : cn(
+                                  "border border-border/65 bg-muted/85 group-hover/seg:bg-muted-foreground/15 dark:bg-zinc-800/65",
+                                  isCurrent && "ring-1 ring-foreground/30",
+                                ),
                           )}
-                        />
-                      </span>
-                    </button>
-
-                    {attachedInserted.length > 0 && (
-                      <button
-                        type="button"
-                        data-testid={`transport-quiz-diamond-${pNo}`}
-                        aria-label={`第 ${pNo} 页后随堂插页`}
-                        title={`第 ${pNo} 页后已插入随堂小测（${attachedInserted.length} 处）`}
-                        onClick={() => jumpToQuizGap(pNo, attachedInserted[0])}
-                        className="flex h-6 w-4 shrink-0 items-center justify-center rounded outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <span className="size-2 rotate-45 bg-[#8C93A0] transition-transform hover:scale-125 dark:bg-zinc-400" />
+                        >
+                          <span
+                            data-testid={`transport-segment-fill-${pNo}`}
+                            style={{ width: `${segFillPct}%` }}
+                            className={cn(
+                              "block h-full rounded-full transition-[width] duration-100 ease-linear motion-reduce:transition-none",
+                              pNo === playingPageNo
+                                ? "bg-[#2F5D46] dark:bg-emerald-400"
+                                : "bg-[#5B8A70] dark:bg-emerald-500/80",
+                            )}
+                          />
+                        </span>
                       </button>
-                    )}
 
-                    {isSuggestedQuizSeam && (
-                      <button
-                        type="button"
-                        data-testid={`transport-quiz-suggest-diamond-${pNo}`}
-                        aria-label={`建议在第 ${pNo} 页后插入随堂`}
-                        title={`建议在第 ${pNo} 页后插入随堂小测`}
-                        onClick={() => jumpToQuizGap(pNo)}
-                        className="flex h-6 w-4 shrink-0 items-center justify-center rounded outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <span className="size-2 rotate-45 border-[1.5px] border-[#B4533A] bg-background transition-transform hover:scale-125 dark:border-[#E8957E]" />
-                      </button>
-                    )}
-                  </Fragment>
-                );
-              })}
+                      {attachedInserted.length > 0 && (
+                        <button
+                          type="button"
+                          data-testid={`transport-quiz-diamond-${pNo}`}
+                          aria-label={`第 ${pNo} 页后随堂插页`}
+                          title={`第 ${pNo} 页后已插入随堂小测（${attachedInserted.length} 处）`}
+                          onClick={() => jumpToQuizGap(pNo, attachedInserted[0])}
+                          className={cn(
+                            "flex h-6 shrink-0 items-center justify-center rounded outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            transportTrackDensity === "ultra"
+                              ? "w-2"
+                              : transportTrackDensity === "compact"
+                                ? "w-2.5"
+                                : "w-3.5",
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "rotate-45 bg-[#8C93A0] transition-transform hover:scale-125 dark:bg-zinc-400",
+                              transportTrackDensity === "normal"
+                                ? "size-2"
+                                : "size-1.5",
+                            )}
+                          />
+                        </button>
+                      )}
+
+                      {isSuggestedQuizSeam && (
+                        <button
+                          type="button"
+                          data-testid={`transport-quiz-suggest-diamond-${pNo}`}
+                          aria-label={`建议在第 ${pNo} 页后插入随堂`}
+                          title={`建议在第 ${pNo} 页后插入随堂小测`}
+                          onClick={() => jumpToQuizGap(pNo)}
+                          className={cn(
+                            "flex h-6 shrink-0 items-center justify-center rounded outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            transportTrackDensity === "ultra"
+                              ? "w-2"
+                              : transportTrackDensity === "compact"
+                                ? "w-2.5"
+                                : "w-3.5",
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "rotate-45 border-[1.5px] border-[#B4533A] bg-background transition-transform hover:scale-125 dark:border-[#E8957E]",
+                              transportTrackDensity === "normal"
+                                ? "size-2"
+                                : "size-1.5",
+                            )}
+                          />
+                        </button>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </div>
             </div>
           )}
 
