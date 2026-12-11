@@ -2,7 +2,12 @@ import { useState } from "react";
 import { it, expect, vi, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { FOCUS_LAYOUT_STORAGE_KEY } from "../src/features/materials/narration/focus-layout-types";
+import {
+  FOCUS_LAYOUT_OPTIONS,
+  FOCUS_LAYOUT_STORAGE_KEY,
+  readStoredFocusLayout,
+} from "../src/features/materials/narration/focus-layout-types";
+import { diffHighlight } from "../src/features/materials/narration/focus-source-panel";
 import { NarrationReview } from "../src/features/materials/narration/review";
 import {
   NarrationWorkbench,
@@ -1766,7 +1771,11 @@ it("shows 补齐 N 页讲稿 / fallback 补齐讲稿 & 补齐配音 and preserve
   expect(await screen.findByText("接受后学生才能看到本页讲稿，并支持配音与视频收录。")).toBeVisible();
 });
 
-it("renders 3 focus layout switcher buttons, switches to 胶片故事板 with localStorage persistence, and preserves current page & unsaved draft", async () => {
+it("renders 2 focus layout switcher buttons without 胶片故事板, safely falls back legacy storyboard localStorage to 三栏创作室, and preserves current page & unsaved draft across 三栏创作室 and 讲稿长卷", async () => {
+  expect(FOCUS_LAYOUT_OPTIONS.map((o) => o.key)).toEqual(["studio", "scroll"]);
+  window.localStorage.setItem(FOCUS_LAYOUT_STORAGE_KEY, "storyboard");
+  expect(readStoredFocusLayout()).toBe("studio");
+
   const fourPageDeck = {
     material_id: 14,
     title: "第一章讲义：欢迎来到代码小镇",
@@ -1891,18 +1900,10 @@ it("renders 3 focus layout switcher buttons, switches to 胶片故事板 with lo
     },
   ];
 
-  const savedCalls: { url: string; method: string; body?: unknown }[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init: RequestInit = {}) => {
       const method = init.method ?? "GET";
-      if (method !== "GET") {
-        savedCalls.push({
-          url,
-          method,
-          body: init.body ? JSON.parse(String(init.body)) : undefined,
-        });
-      }
       if (url.endsWith("/narrations") && method === "GET") return Promise.resolve(json(fourPageDeck));
       if (url.endsWith("/quota")) return Promise.resolve(json({ used_today: 2, daily_limit: 300, available: true }));
       if (url.endsWith("/audio")) {
@@ -1963,14 +1964,16 @@ it("renders 3 focus layout switcher buttons, switches to 胶片故事板 with lo
   const user = userEvent.setup();
   const view = render(<FocusLayoutHarness />);
 
+  // Legacy "storyboard" in localStorage safely fell back to "studio", and 胶片故事板 button is completely removed
   const switcher = await screen.findByRole("group", { name: "切换精编视图" });
   const studioBtn = within(switcher).getByRole("button", { name: "三栏创作室" });
-  const storyboardBtn = within(switcher).getByRole("button", { name: "胶片故事板" });
   const scrollBtn = within(switcher).getByRole("button", { name: "讲稿长卷" });
+  expect(within(switcher).queryByRole("button", { name: "胶片故事板" })).not.toBeInTheDocument();
+  expect(within(switcher).getAllByRole("button")).toHaveLength(2);
   expect(studioBtn).toHaveAttribute("aria-pressed", "true");
-  expect(storyboardBtn).toHaveAttribute("aria-pressed", "false");
   expect(scrollBtn).toHaveAttribute("aria-pressed", "false");
   expect(document.querySelector('[data-focus-layout="studio"]')).not.toBeNull();
+  expect(document.querySelector('[data-focus-layout="storyboard"]')).toBeNull();
 
   // Switch to Page 3 in Studio View and edit draft without saving yet
   await user.click(screen.getByRole("button", { name: /第 3 页/ }));
@@ -1979,42 +1982,435 @@ it("renders 3 focus layout switcher buttons, switches to 胶片故事板 with lo
   await user.type(studioEditor, "（跨视图保留的手改草稿）");
   expect(studioEditor.value).toContain("（跨视图保留的手改草稿）");
 
-  // Switch to 胶片故事板 -> renders horizontal filmstrip + sunken teleprompter, persists to localStorage, keeps Page 3 & draft!
-  await user.click(storyboardBtn);
-  expect(window.localStorage.getItem(FOCUS_LAYOUT_STORAGE_KEY)).toBe("storyboard");
-  expect(storyboardBtn).toHaveAttribute("aria-pressed", "true");
-  expect(document.querySelector('[data-focus-layout="storyboard"]')).not.toBeNull();
-  expect(screen.queryByLabelText("幻灯片页码概览")).not.toBeInTheDocument();
+  // Switch to 讲稿长卷 -> persists "scroll" to localStorage and preserves unsaved Page 3 draft
+  await user.click(scrollBtn);
+  expect(window.localStorage.getItem(FOCUS_LAYOUT_STORAGE_KEY)).toBe("scroll");
+  expect(scrollBtn).toHaveAttribute("aria-pressed", "true");
+  expect(studioBtn).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByDisplayValue(/（跨视图保留的手改草稿）/)).toBeVisible();
 
-  const timeline = screen.getByRole("region", { name: "胶片故事板时间轴" });
-  expect(within(timeline).getByText("1.1 · print 输出与 f-string")).toBeVisible();
-  expect(within(timeline).getByText("1.2 · 变量命名与 input")).toBeVisible();
-  expect(within(timeline).getByRole("button", { name: /第 3 页/ })).toHaveAttribute("aria-current", "true");
-
-  const teleprompter = screen.getByRole("region", { name: "下沉宽屏提词台" });
-  expect(within(teleprompter).getByRole("tab", { name: /讲稿（提词台）/ })).toHaveAttribute("aria-selected", "true");
-  expect(within(teleprompter).getByText("P3 / 4")).toBeVisible();
-  expect(within(teleprompter).getByText("字母数字下划线")).toBeVisible();
-
-  const storyboardEditor = within(teleprompter).getByLabelText("第 3 页口播讲稿") as HTMLTextAreaElement;
-  expect(storyboardEditor.value).toContain("（跨视图保留的手改草稿）");
-
-  // Save draft directly from Storyboard sunken teleprompter via onSavePageScript
-  await user.click(within(teleprompter).getByRole("button", { name: /保存草稿/ }));
-  await waitFor(() =>
-    expect(savedCalls.some((c) => c.method === "PUT" && c.url.endsWith("/narrations/3"))).toBe(true),
+  // Switch back to 三栏创作室 -> Page 3 and unsaved draft are still intact
+  await user.click(studioBtn);
+  expect(window.localStorage.getItem(FOCUS_LAYOUT_STORAGE_KEY)).toBe("studio");
+  expect(document.querySelector('[data-focus-layout="studio"]')).not.toBeNull();
+  expect((screen.getByLabelText("第 3 页口播讲稿") as HTMLTextAreaElement).value).toContain(
+    "（跨视图保留的手改草稿）",
   );
 
-  // Clicking + 插小测 slot at KP1 tail (Page 2) jumps to Page 2 and opens 随堂 create form in sunken deck
-  await user.click(within(timeline).getByRole("button", { name: "在第 2 页后插入随堂小测" }));
-  expect(await screen.findByText("第 2 / 4 页")).toBeVisible();
-  expect(within(teleprompter).getByRole("tab", { name: /随堂/ })).toHaveAttribute("aria-selected", "true");
-  expect(await within(teleprompter).findByDisplayValue("print 输出与 f-string · 随堂练习")).toBeVisible();
-
-  // Remounting restores "storyboard" directly from localStorage
+  // Remounting with "scroll" in localStorage restores 讲稿长卷
+  window.localStorage.setItem(FOCUS_LAYOUT_STORAGE_KEY, "scroll");
   view.unmount();
   render(<FocusLayoutHarness />);
-  expect(await screen.findByRole("region", { name: "胶片故事板时间轴" })).toBeVisible();
+  const remountedSwitcher = await screen.findByRole("group", { name: "切换精编视图" });
+  expect(within(remountedSwitcher).getByRole("button", { name: "讲稿长卷" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});
+
+it("renders Carbon V1 script panel with 28-bar waveform voice dock, controlled audio playback/seeking, and smart action hierarchy", async () => {
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL() {
+      return "blob:carbon-page-audio";
+    }
+    static revokeObjectURL() {}
+  });
+
+  const savedCalls: { url: string; method: string; body?: unknown }[] = [];
+  const threePageDeck = {
+    material_id: 18,
+    title: "Carbon V1 讲稿与波形测试",
+    coverage: { pages: 3, covered: 3, missing: 0, draft: 1, accepted: 1, rejected: 1, unavailable: 0, stale: 0 },
+    pages: [
+      {
+        page_no: 1,
+        title: "print 函数入门",
+        has_text: true,
+        source_chars: 24,
+        source_text: "print('青松学镇')",
+        raw_text: "print('青松学镇')",
+        digest: null,
+        narration: {
+          text: "欢迎来到青松学镇的第一节编程课，向屏幕输出信息可直接调用print函数。",
+          target_seconds: 20,
+          status: "accepted" as const,
+          source: "ai_generated",
+          model: "deepseek-flash",
+          image_used: true,
+          anchors: ["青松学镇开场", "print 函数"],
+          edited_by_teacher: false,
+          reviewed_at: "2026-12-01T00:00:00Z",
+          stale_reason: null,
+        },
+      },
+      {
+        page_no: 2,
+        title: "变量赋值",
+        has_text: true,
+        source_chars: 18,
+        source_text: "score = 10",
+        raw_text: "score = 10",
+        digest: null,
+        narration: {
+          text: "第二页待审口播稿：单等号将右侧计算结果绑定给左侧变量名。",
+          target_seconds: 16,
+          status: "draft" as const,
+          source: "ai_generated",
+          model: "deepseek-flash",
+          image_used: false,
+          anchors: ["单等号绑定"],
+          edited_by_teacher: false,
+          reviewed_at: null,
+          stale_reason: null,
+        },
+      },
+      {
+        page_no: 3,
+        title: "已驳回页",
+        has_text: true,
+        source_chars: 15,
+        source_text: "x = 1",
+        raw_text: "x = 1",
+        digest: null,
+        narration: {
+          text: "旧驳回讲稿。",
+          target_seconds: 10,
+          status: "rejected" as const,
+          source: "ai_generated",
+          model: "deepseek-flash",
+          image_used: false,
+          anchors: [],
+          edited_by_teacher: false,
+          reviewed_at: null,
+          stale_reason: null,
+        },
+      },
+    ],
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init: RequestInit = {}) => {
+      const method = init.method ?? "GET";
+      if (method !== "GET") {
+        savedCalls.push({
+          url,
+          method,
+          body: init.body ? JSON.parse(String(init.body)) : undefined,
+        });
+      }
+      if (url.endsWith("/narrations/1/audio/file")) {
+        return Promise.resolve(
+          new Response("ID3-audio", { status: 200, headers: { "Content-Type": "audio/mpeg" } }),
+        );
+      }
+      if (url.endsWith("/narrations") && method === "GET") return Promise.resolve(json(threePageDeck));
+      if (url.endsWith("/quota")) return Promise.resolve(json({ used_today: 1, daily_limit: 300, available: true }));
+      if (url.endsWith("/audio")) {
+        return Promise.resolve(
+          json({
+            available: true,
+            voice: "longanhuan_v3.1",
+            voice_name: "longanhuan_v3.1",
+            system_voice: "longanhuan_v3.1",
+            model: "cosyvoice-v3",
+            mismatched_count: 0,
+            pages: [
+              { page_no: 1, status: "accepted", ready: true, seconds: 20 },
+              { page_no: 2, status: "draft", ready: false, seconds: null },
+              { page_no: 3, status: "rejected", ready: false, seconds: null },
+            ],
+          }),
+        );
+      }
+      if (url.endsWith("/job")) {
+        return Promise.resolve(
+          json({ running: false, queued: false, kind: "pipeline", status: "done", done: 3, total: 3, message: "", failed: [] }),
+        );
+      }
+      if (url.includes("/calibrate")) return Promise.resolve(json({ report: null }));
+      if (url.endsWith("/voices")) return Promise.resolve(json({ voices: [] }));
+      if (url.endsWith("/course-studio/videos")) return Promise.resolve(json({ ffmpeg_available: true, chapters: [], items: [] }));
+      if (url.includes("/page-image")) return Promise.resolve(new Response(new Blob(["img"], { type: "image/png" })));
+      return Promise.resolve(json({ ok: true }));
+    }),
+  );
+
+  const user = userEvent.setup();
+  render(
+    <NarrationWorkbench
+      courseId={3}
+      materialId={18}
+      title={threePageDeck.title}
+      mode="focus"
+      focusContext={{
+        activePanel: "script",
+        onPanelChange: () => undefined,
+        hasChapters: true,
+        selectedInsertedId: null,
+        onSelectInsertedId: () => undefined,
+        onInsertedItemsChanged: () => undefined,
+        onReloadInserted: async () => undefined,
+      }}
+    />,
+  );
+
+  // 1) Page 1 (accepted + ready audio): shows anchors, char/sec counter, next-pending jump, and 28-bar waveform dock
+  const editor1 = (await screen.findByLabelText("第 1 页口播讲稿")) as HTMLTextAreaElement;
+  expect(editor1.className).toContain("min-h-[200px]");
+  expect(editor1.className).toContain("flex-1");
+  expect(screen.getByText("青松学镇开场")).toBeVisible();
+  expect(screen.getByText("print 函数")).toBeVisible();
+  expect(screen.getByText(/36 字 · 约 9 秒/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /保存草稿/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /下一待审（P2）/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: /AI 重写/ })).toBeVisible();
+
+  const voiceDock = screen.getByTestId("focus-voice-dock");
+  expect(within(voiceDock).getByText("龙安欢（女）")).toBeVisible();
+  expect(within(voiceDock).getByText("已就绪 20 秒")).toBeVisible();
+  expect(within(voiceDock).getByRole("button", { name: /重新合成/ })).toBeEnabled();
+  expect(within(voiceDock).getByTestId("voice-time-display")).toHaveTextContent("00:00 / 00:20");
+
+  const waveBars = voiceDock.querySelectorAll<HTMLButtonElement>("[data-wave-bar]");
+  expect(waveBars).toHaveLength(28);
+  expect(Array.from(waveBars).every((b) => b.dataset.played === "false")).toBe(true);
+
+  // Clicking circular play button loads audio blob into hidden <audio> and switches button to Pause
+  await user.click(within(voiceDock).getByRole("button", { name: "试听本页配音" }));
+  const hiddenAudio = (await within(voiceDock).findByLabelText("本页配音试听音频")) as HTMLAudioElement;
+  expect(hiddenAudio.className).toContain("sr-only");
+  expect(within(voiceDock).getByRole("button", { name: "暂停本页配音" })).toBeVisible();
+
+  // Clicking bar #13 (14/28 = 50% of 20s = 10s) seeks audio & colors bars 0..13 played
+  await user.click(waveBars[13]);
+  expect(within(voiceDock).getByTestId("voice-time-display")).toHaveTextContent("00:10 / 00:20");
+  expect(waveBars[13].dataset.played).toBe("true");
+  expect(waveBars[14].dataset.played).toBe("false");
+
+  // Typing unsaved edits highlights solid primary 保存草稿 + 还原 and marks voice dock dirty
+  await user.type(editor1, "补充一句。");
+  expect(screen.getByText("草稿未保存")).toBeVisible();
+  const saveDraftBtn = screen.getByRole("button", { name: /保存草稿/ });
+  expect(saveDraftBtn.className).toContain("bg-primary");
+  expect(within(voiceDock).getByText("讲稿有改动 · 建议重新合成")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /还原/ }));
+  expect(screen.queryByRole("button", { name: /保存草稿/ })).not.toBeInTheDocument();
+
+  // 2) Switch to Page 2 (draft + unvoiced): highlights solid primary 接受本页 and unvoiced dock
+  await user.click(screen.getByRole("button", { name: /第 2 页/ }));
+  expect(await screen.findByLabelText("第 2 页口播讲稿")).toBeVisible();
+  const acceptBtn = screen.getByRole("button", { name: /接受本页/ });
+  expect(acceptBtn.className).toContain("bg-primary");
+  expect(within(screen.getByTestId("focus-voice-dock")).getByText("本页尚未合成配音")).toBeVisible();
+  expect(within(screen.getByTestId("focus-voice-dock")).getByRole("button", { name: /生成本页配音/ })).toBeDisabled();
+
+  // 3) Switch to Page 3 (already rejected): hides 拒绝 button
+  await user.click(screen.getByRole("button", { name: /第 3 页/ }));
+  expect(await screen.findByText("已拒绝")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /拒绝/ })).not.toBeInTheDocument();
+  expect(savedCalls).toHaveLength(0);
+});
+
+it("renders Carbon V1 source panel with 整理稿 | 校准与原文 switcher, word-level diffHighlight, dirty-only save actions, and single-layer collapsible raw text", async () => {
+  // Direct pure-function assertions on diffHighlight()
+  const longPrefix = "在十七世纪的欧洲科学史上，微积分与机械计算器的早期探索推动了形式化符号系统的诞生，德国哲学家与数学家";
+  const longSuffix = "在研究易经六十四卦与算术体系时系统阐述了逢二进一的二进制记数法则，为现代电子计算机奠定了逻辑基石。";
+  const cjkDiff = diffHighlight(`${longPrefix}莱布尼兹${longSuffix}`, `${longPrefix}莱布尼茨${longSuffix}`);
+  expect(cjkDiff.removed).toBe("兹");
+  expect(cjkDiff.added).toBe("茨");
+  expect(cjkDiff.truncated).toBe(true);
+  expect(cjkDiff.contextPrefix.startsWith("…")).toBe(true);
+  expect(cjkDiff.contextSuffix.endsWith("…")).toBe(true);
+
+  const asciiDiff = diffHighlight("请调用 prin('hello') 输出文本", "请调用 print('hello') 输出文本");
+  expect(asciiDiff.removed).toBe("prin");
+  expect(asciiDiff.added).toBe("print");
+
+  const savedContentCalls: unknown[] = [];
+  const calDeck = {
+    material_id: 19,
+    title: "第一章 计算思维与二进制",
+    coverage: { pages: 4, covered: 4, missing: 0, draft: 0, accepted: 4, rejected: 0, unavailable: 0, stale: 0 },
+    pages: [1, 2, 3, 4].map((n) => ({
+      page_no: n,
+      title: `第 ${n} 页标题`,
+      has_text: true,
+      source_chars: 42,
+      source_text: `第 ${n} 页原始 OCR 文本内容`,
+      raw_text: `第 ${n} 页原始 OCR 文本内容`,
+      digest: {
+        title: n === 1 ? "二进制的起源" : `章节页 ${n}`,
+        topic: "认识二进制记数法",
+        tags: ["二进制", "计算历史"],
+        text: `第 ${n} 页整理稿正文。`,
+        status: "accepted",
+        source: "ai",
+        image_state: "sent",
+        model: "deepseek-flash",
+      },
+      narration: {
+        text: `第 ${n} 页已审讲稿。`,
+        target_seconds: 15,
+        status: "accepted" as const,
+        source: "ai_generated",
+        model: "deepseek-flash",
+        image_used: true,
+        anchors: [],
+        edited_by_teacher: false,
+        reviewed_at: "2026-12-01T00:00:00Z",
+        stale_reason: null,
+      },
+    })),
+  };
+
+  const calReport = {
+    id: 5,
+    complete: true,
+    reused: false,
+    windows: 3,
+    pages: 4,
+    summary: "校准完成",
+    terms: ["二进制"],
+    usage: { cache_hit_tokens: 800, cache_miss_tokens: 200 },
+    fixes: [
+      {
+        page_no: 1,
+        before: `${longPrefix}莱布尼兹${longSuffix}`,
+        after: `${longPrefix}莱布尼茨${longSuffix}`,
+        reason: "统一译名莱布尼茨",
+      },
+      {
+        page_no: 2,
+        before: "0 和 l 两个数码",
+        after: "0 和 1 两个数码",
+        reason: "修正 OCR 字母 l 误识为数字 1",
+      },
+    ],
+    issues: [
+      {
+        page_no: 1,
+        kind: "ocr",
+        detail: "页脚公式幂次角标较模糊，请对照原图确认 2^8 是否正确",
+        status: "draft" as const,
+      },
+      {
+        page_no: 4,
+        kind: "order",
+        detail: "双栏排版阅读顺序建议复核",
+        status: "draft" as const,
+      },
+    ],
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init: RequestInit = {}) => {
+      const method = init.method ?? "GET";
+      if (url.endsWith("/narrations/1/content") && method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        savedContentCalls.push(body);
+        return Promise.resolve(json({ page_no: 1, ...body, source: "teacher" }));
+      }
+      if (url.endsWith("/narrations") && method === "GET") return Promise.resolve(json(calDeck));
+      if (url.endsWith("/quota")) return Promise.resolve(json({ used_today: 0, daily_limit: 300, available: true }));
+      if (url.endsWith("/audio")) {
+        return Promise.resolve(
+          json({ available: true, voice: "longanhuan_v3.1", model: "cosyvoice-v3", pages: [] }),
+        );
+      }
+      if (url.endsWith("/job")) {
+        return Promise.resolve(
+          json({ running: false, queued: false, kind: "calibrate", status: "done", done: 3, total: 3, message: "", failed: [] }),
+        );
+      }
+      if (url.includes("/calibrate")) return Promise.resolve(json(calReport));
+      if (url.endsWith("/voices")) return Promise.resolve(json({ voices: [] }));
+      if (url.endsWith("/course-studio/videos")) return Promise.resolve(json({ ffmpeg_available: true, chapters: [], items: [] }));
+      if (url.includes("/page-image")) return Promise.resolve(new Response(new Blob(["img"], { type: "image/png" })));
+      return Promise.resolve(json({ ok: true }));
+    }),
+  );
+
+  const user = userEvent.setup();
+  render(
+    <NarrationWorkbench
+      courseId={3}
+      materialId={19}
+      title={calDeck.title}
+      mode="focus"
+      focusContext={{
+        activePanel: "source",
+        onPanelChange: () => undefined,
+        hasChapters: true,
+        selectedInsertedId: null,
+        onSelectInsertedId: () => undefined,
+        onInsertedItemsChanged: () => undefined,
+        onReloadInserted: async () => undefined,
+      }}
+    />,
+  );
+
+  // 1) Secondary switcher defaults to 整理稿; clean state has NO disabled gray 保存整理稿 button!
+  const subSwitcher = await screen.findByRole("group", { name: "原文面板视图切换" });
+  const digestSubBtn = within(subSwitcher).getByRole("button", { name: /整理稿/ });
+  const calSubBtn = within(subSwitcher).getByRole("button", { name: /校准与原文/ });
+  expect(digestSubBtn).toHaveAttribute("aria-pressed", "true");
+  expect(calSubBtn).toHaveTextContent("2");
+
+  expect(screen.queryByRole("button", { name: /保存整理稿/ })).not.toBeInTheDocument();
+  expect(screen.getByText("修改整理稿后将同步提醒复审本页讲稿")).toBeVisible();
+
+  // Collapsed 核心要点与标签 shows tag capsules; expanding reveals 核心要点 & 标签 inputs
+  expect(screen.getByText("计算历史")).toBeVisible();
+  expect(screen.queryByLabelText("核心要点")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /核心要点与标签/ }));
+  expect(await screen.findByLabelText("核心要点")).toHaveValue("认识二进制记数法");
+
+  // Editing 整理稿正文 reveals solid charcoal 保存整理稿 + 还原
+  const bodyInput = screen.getByLabelText("整理稿正文");
+  await user.type(bodyInput, "补充进制转换要点。");
+  const saveDigestBtn = screen.getByRole("button", { name: /保存整理稿/ });
+  expect(saveDigestBtn.className).toContain("bg-primary");
+  expect(screen.getByRole("button", { name: /还原/ })).toBeVisible();
+
+  await user.click(saveDigestBtn);
+  await waitFor(() => expect(savedContentCalls).toHaveLength(1));
+
+  // 2) Switch to 校准与原文 sub-view: word-level diff, issue card, collapsed single-layer raw text, and other pages strip
+  await user.click(calSubBtn);
+  expect(calSubBtn).toHaveAttribute("aria-pressed", "true");
+
+  const diffBox = screen.getByTestId("calibration-fix-diff-0");
+  const delEl = diffBox.querySelector("del")!;
+  expect(delEl).not.toBeNull();
+  expect(delEl.textContent).toBe("兹");
+  expect(diffBox.querySelector("strong")?.textContent).toBe("茨");
+
+  // Toggle full comparison on demand
+  expect(screen.queryByText("修正前：")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "展开完整对比" }));
+  expect(screen.getByText("修正前：")).toBeVisible();
+  expect(screen.getByText("修正后：")).toBeVisible();
+
+  // Issue card renders category pill & detail
+  const issueCard = screen.getByTestId("calibration-issue-card-0");
+  expect(within(issueCard).getByText("原文可疑")).toBeVisible();
+  expect(within(issueCard).getByText(/页脚公式幂次角标较模糊/)).toBeVisible();
+
+  // Raw source text is collapsed by default and has NO nested max-h / overflow-y-auto scrollbar when opened
+  expect(screen.queryByTestId("focus-raw-source-pre")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /原始解析文本（只读 · 42 字）/ }));
+  const rawPre = await screen.findByTestId("focus-raw-source-pre");
+  expect(rawPre).toHaveTextContent("第 1 页原始 OCR 文本内容");
+  expect(rawPre.className).not.toContain("overflow-y-auto");
+  expect(rawPre.className).not.toContain("max-h-");
+
+  // Compact horizontal other-calibrated-pages bar jumps slide on click
+  expect(screen.getByText("其他有校准记录的页面（2 页）")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "P4" }));
+  expect(await screen.findByText("第 4 / 4 页")).toBeVisible();
+  expect(screen.getByText("第 4 页校准记录")).toBeVisible();
 });
 
 it("operates single-row 3-step pipeline controls (一键梳理, 配音, 去配置随堂), 配音设置 drawer, and 更多菜单导出 in focus mode", async () => {

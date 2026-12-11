@@ -52,7 +52,6 @@ import {
   Lock,
   LockOpen,
   Map as MapIcon,
-  Mic,
   MoreHorizontal,
   Network,
   PanelLeftOpen,
@@ -82,14 +81,7 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
-import { Button, ButtonLink } from "@/components/ui/button";
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import {
   Collapsible,
   CollapsibleContent,
@@ -151,7 +143,6 @@ import {
   type KnowledgePointItem,
 } from "@/lib/course-studio-api";
 import { materialKindLabel, materialStatusLabel } from "@/lib/material-kind";
-import { formatTimestamp } from "@/lib/time";
 import { openTownPreview } from "@/lib/town-preview";
 import type {
   Activity,
@@ -170,12 +161,6 @@ import type {
 import { useResource } from "@/lib/use-resource";
 import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import { readReferenceSolution } from "../../../../shared/codingQuestions";
-import {
-  defaultThemeForChapterOrder,
-  SCALE_MODES,
-  THEME_MAP,
-} from "../../../../shared/world/chapterMap/themes";
-import type { ChapterMapThemeId } from "../../../../shared/world/chapterMap/types";
 import { ChapterNavRail } from "./chapter-nav-rail";
 import { ChapterPrepSegments } from "./chapter-prep-segments";
 import {
@@ -248,15 +233,6 @@ const ContentDeleteDialog = lazyRoute(() =>
     default: m.ContentDeleteDialog,
   })),
 );
-
-const THEME_SWATCHES: Record<ChapterMapThemeId | "fixed_hub", readonly string[]> = {
-  fixed_hub: ["#7ca869", "#d6c39c", "#5ea4b8", "#c98548", "#8d5b4c"],
-  spring_academy: ["#89b677", "#e3d2b4", "#68b0c4", "#c97b96", "#9a5d73"],
-  cascade_foothills: ["#6c9472", "#c8b99f", "#4c7a8c", "#74a3b5", "#5a6875"],
-  water_boardwalk: ["#78a883", "#d4be96", "#3f8384", "#63a6a0", "#7c6752"],
-  pastoral_harvest: ["#98b068", "#dfc596", "#649db0", "#b57b3c", "#9c5c34"],
-  starlit_woods: ["#485d54", "#6b6e82", "#3a4d75", "#5c6b9c", "#98a8d4"],
-};
 
 const RELEASE_BADGE_META = {
   published: { icon: LockOpen, label: "已开放", variant: "secondary" as const },
@@ -400,46 +376,6 @@ function inlineQuestionCountOf(task: ChapterMaterialTask): number {
   const count = task.inline_question_count ?? task.inline_exercise_count;
   if (typeof count === "number" && count > 0) return count;
   return task.has_inline_exercises ? 1 : 0;
-}
-
-function getPrepTodoActionIcon(todo: ChapterPrepTodoItem) {
-  if (todo.actionKind === "upload_deck") return Upload;
-  if (todo.actionKind === "open_deck_script") {
-    return todo.actionLabel?.includes("配音") ? Mic : Pencil;
-  }
-  if (todo.actionKind === "open_deck_inserted") return ListTodo;
-  if (todo.actionKind === "create_practice" || todo.actionKind === "create_assessment") {
-    return Plus;
-  }
-  if (todo.actionKind === "publish_activity") return Send;
-  if (todo.actionKind === "open_jobs") return RefreshCw;
-  if (todo.actionKind === "open_release") return CalendarDays;
-  return ArrowRight;
-}
-
-function resolveChapterMapVisual(chapter: Chapter) {
-  const isFixed =
-    chapter.map_mode === "fixed_hub" || (!chapter.map_mode && chapter.order_index === 1);
-  if (isFixed) {
-    return {
-      isFixed: true,
-      swatches: THEME_SWATCHES.fixed_hub,
-      name: "经典青松主镇",
-      meta: "56×44 格 · 新生统一引导动线",
-    };
-  }
-  const themeId: ChapterMapThemeId =
-    chapter.map_config?.theme ?? defaultThemeForChapterOrder(chapter.order_index || 2);
-  const spec = THEME_MAP[themeId] ?? THEME_MAP.spring_academy;
-  const scaleSpec =
-    SCALE_MODES.find((s) => s.id === chapter.map_config?.scale_mode) ?? SCALE_MODES[0];
-  const seed = chapter.map_config?.seed ? `种子 ${chapter.map_config.seed}` : "默认种子";
-  return {
-    isFixed: false,
-    swatches: THEME_SWATCHES[themeId] ?? THEME_SWATCHES.spring_academy,
-    name: spec.name,
-    meta: `${scaleSpec.label} · ${seed}`,
-  };
 }
 
 // =========================================================================
@@ -4144,7 +4080,6 @@ function ChapterStudioInner({
     ? RELEASE_BADGE_META[activeChapterRefState]
     : null;
 
-  const activeMapVisual = activeChapter ? resolveChapterMapVisual(activeChapter) : null;
   const groupedPrepTodos = prepSummary ? groupChapterPrepTodos(prepSummary.todos) : [];
   const visiblePrepEntries = prepShowAll
     ? groupedPrepTodos
@@ -4156,11 +4091,45 @@ function ChapterStudioInner({
           if (entry.kind === "item") return sum + 1;
           return sum + entry.items.length;
         }, 0);
-  const stageNameMap: Record<1 | 2 | 3, string> = {
-    1: "课件准备",
-    2: "练习与测验",
-    3: "开放安排",
-  };
+  let primaryPrepTodoKey: string | null = null;
+  for (const entry of visiblePrepEntries) {
+    if (entry.kind === "item") {
+      if (entry.item.actionKind && entry.item.actionLabel) {
+        primaryPrepTodoKey = entry.item.key;
+        break;
+      }
+    } else if (entry.kind === "deck_group") {
+      const hit = entry.items.find((t) => Boolean(t.actionKind && t.actionLabel));
+      if (hit) {
+        primaryPrepTodoKey = hit.key;
+        break;
+      }
+    }
+  }
+
+  function renderPrepTodoActionButton(todo: ChapterPrepTodoItem, isPrimary: boolean) {
+    if (!todo.actionKind || !todo.actionLabel) return null;
+    const isDanger = todo.level === "danger";
+    return (
+      <Button
+        type="button"
+        size="sm"
+        data-prep-cta={isDanger ? "danger" : isPrimary ? "primary" : "secondary"}
+        variant={isDanger ? "destructive" : "outline"}
+        className={
+          isDanger
+            ? "h-7 shrink-0 gap-1.5 px-2.5 text-xs font-medium"
+            : isPrimary
+              ? "h-7 shrink-0 gap-1.5 border-transparent bg-foreground px-2.5 text-xs font-medium text-background shadow-none hover:bg-foreground/90 hover:text-background"
+              : "h-7 shrink-0 gap-1.5 border-border/80 bg-muted/35 px-2.5 text-xs font-medium text-foreground shadow-none hover:bg-muted/70 hover:text-foreground"
+        }
+        onClick={() => handlePrepTodoAction(todo)}
+      >
+        <span>{todo.actionLabel}</span>
+        <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
+      </Button>
+    );
+  }
   const activityRowClassName =
     "flex flex-wrap items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/30 has-[[data-draft-activity]]:bg-[#FAF4EC]/65 hover:has-[[data-draft-activity]]:bg-[#FAF4EC] dark:has-[[data-draft-activity]]:bg-amber-950/20";
 
@@ -4604,6 +4573,11 @@ function ChapterStudioInner({
                             <DropdownMenuItem onClick={() => setMapChapter(activeChapter)}>
                               <MapIcon /> 章节地图
                             </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onClick={() => openReleaseForChapter(activeChapter.id)}
+                            >
+                              <CalendarDays /> 章节安排
+                            </DropdownMenuItem>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
                               variant="destructive"
@@ -4644,7 +4618,7 @@ function ChapterStudioInner({
                               </span>
                               <button
                                 type="button"
-                                title="前往章节安排调整"
+                                title="前往章节安排调整本章开放状态"
                                 aria-label={`${refClassroom.name} · ${activeChapterRefMeta.label}`}
                                 onClick={() => openReleaseForChapter(activeChapter.id)}
                                 className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -4654,8 +4628,10 @@ function ChapterStudioInner({
                                   className={cn(
                                     "size-1.5 shrink-0 rounded-full",
                                     activeChapterRefState === "paused"
-                                      ? "bg-[#B4691F] dark:bg-amber-500"
-                                      : "bg-muted-foreground/70",
+                                      ? "bg-amber-600 dark:bg-amber-500"
+                                      : activeChapterRefState === "published"
+                                        ? "bg-[#3B7A57] dark:bg-[#529972]"
+                                        : "bg-muted-foreground/70",
                                   )}
                                 />
                                 <span>{activeChapterRefMeta.label}</span>
@@ -4691,7 +4667,7 @@ function ChapterStudioInner({
                             {prepSummary.percent}%
                           </span>
                           {prepSummary.doneCount < prepSummary.totalCount ? (
-                            <span className="text-xs font-medium text-[#B4691F] dark:text-amber-400">
+                            <span className="text-xs font-medium text-amber-700/90 dark:text-amber-400/90">
                               还差 {prepSummary.totalCount - prepSummary.doneCount} 项
                             </span>
                           ) : (
@@ -4727,7 +4703,7 @@ function ChapterStudioInner({
                             <li key={check.key} className="flex min-w-0 items-center gap-2">
                               {check.done ? (
                                 <Check
-                                  className="size-3.5 shrink-0 text-muted-foreground"
+                                  className="size-3.5 shrink-0 text-[#3B7A57] dark:text-[#529972]"
                                   aria-hidden="true"
                                 />
                               ) : (
@@ -4735,7 +4711,7 @@ function ChapterStudioInner({
                                   aria-hidden="true"
                                   className="inline-flex size-3.5 shrink-0 items-center justify-center"
                                 >
-                                  <span className="size-1.5 rounded-full bg-[#B4691F] dark:bg-amber-500" />
+                                  <span className="size-2 rounded-full border border-muted-foreground/40 dark:border-muted-foreground/45" />
                                 </span>
                               )}
                               <span
@@ -4758,7 +4734,7 @@ function ChapterStudioInner({
                                   <button
                                     type="button"
                                     onClick={() => handlePrepTodoAction(check.todo!)}
-                                    className="ml-auto shrink-0 font-medium text-[#B4691F] underline decoration-[#B4691F]/40 underline-offset-2 transition-colors hover:text-[#7A4512] dark:text-amber-400 dark:hover:text-amber-300"
+                                    className="ml-auto shrink-0 font-medium text-amber-700/90 underline decoration-amber-700/35 underline-offset-2 transition-colors hover:text-amber-800 dark:text-amber-400/90 dark:hover:text-amber-300"
                                   >
                                     {check.todo.actionLabel}
                                   </button>
@@ -4772,7 +4748,7 @@ function ChapterStudioInner({
                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/45 px-3.5 py-2.5 text-xs font-medium text-muted-foreground">
                           <span className="inline-flex items-center gap-2">
                             <CheckCircle2
-                              className="size-4 shrink-0 text-foreground/60"
+                              className="size-4 shrink-0 text-[#3B7A57] dark:text-[#529972]"
                               aria-hidden="true"
                             />
                             <span>
@@ -4807,45 +4783,28 @@ function ChapterStudioInner({
                           return (
                             <div
                               data-prep-todo-callout="single"
-                              className="flex flex-wrap items-center justify-between gap-3 rounded-r-lg border-l-[3px] border-l-[#B4691F] bg-[#FAF4EC] px-4 py-3 dark:border-l-amber-500 dark:bg-amber-950/20"
+                              className="flex flex-wrap items-center justify-between gap-3 rounded-r-lg border border-border/80 border-l-[3px] border-l-amber-600/75 bg-card px-4 py-3 dark:border-l-amber-500/75"
                             >
                               <div className="min-w-0 flex-1">
-                                <div className="text-sm font-medium text-[#7A4512] dark:text-amber-200">
+                                <div className="text-sm font-semibold text-foreground">
                                   {soleTodo.text}
                                 </div>
                                 {soleTodo.sub && (
-                                  <div className="mt-0.5 text-xs text-[#7A4512]/80 dark:text-amber-200/75">
+                                  <div className="mt-0.5 text-xs text-muted-foreground">
                                     {soleTodo.sub}
                                   </div>
                                 )}
                               </div>
-                              {soleTodo.actionKind && soleTodo.actionLabel && (
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant={
-                                    soleTodo.level === "danger" ? "destructive" : "outline"
-                                  }
-                                  className={
-                                    soleTodo.level === "danger"
-                                      ? undefined
-                                      : "border-transparent bg-foreground text-background shadow-none hover:bg-foreground/90 hover:text-background"
-                                  }
-                                  onClick={() => handlePrepTodoAction(soleTodo)}
-                                >
-                                  <span>{soleTodo.actionLabel}</span>
-                                  <ArrowRight className="size-3.5" aria-hidden="true" />
-                                </Button>
-                              )}
+                              {renderPrepTodoActionButton(soleTodo, true)}
                             </div>
                           );
                         })()
                       ) : (
                         <div
                           data-prep-todo-callout="grouped"
-                          className="rounded-r-lg border-l-[3px] border-l-[#B4691F] bg-[#FAF4EC] px-4 py-3 dark:border-l-amber-500 dark:bg-amber-950/20"
+                          className="rounded-r-lg border border-border/80 border-l-[3px] border-l-amber-600/75 bg-card px-4 py-3 dark:border-l-amber-500/75"
                         >
-                          <ul className="divide-y divide-[#B4691F]/15 dark:divide-amber-500/15">
+                          <ul className="divide-y divide-border/60">
                             {visiblePrepEntries.map((entry) => {
                               if (entry.kind === "deck_group") {
                                 const deckKind = (
@@ -4862,78 +4821,54 @@ function ChapterStudioInner({
                                   <li
                                     key={entry.key}
                                     data-prep-group="deck"
-                                    className="space-y-1.5 py-2.5 text-xs first:pt-0 last:pb-0"
+                                    className="space-y-2 py-2.5 first:pt-0 last:pb-0"
                                   >
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                      <div className="flex min-w-0 items-center gap-2">
-                                        {isPptDeck ? (
-                                          <Presentation
-                                            data-deck-icon="presentation"
-                                            className="size-3.5 shrink-0 text-[#7A4512]/80 dark:text-amber-300"
-                                            aria-hidden="true"
-                                          />
-                                        ) : (
-                                          <FileText
-                                            data-deck-icon="pdf"
-                                            className="size-3.5 shrink-0 text-[#7A4512]/80 dark:text-amber-300"
-                                            aria-hidden="true"
-                                          />
-                                        )}
-                                        <span
-                                          className="truncate font-semibold text-foreground"
-                                          title={entry.materialTitle}
-                                        >
-                                          {entry.materialTitle}
-                                        </span>
-                                        <span className="rounded bg-[#B4691F]/12 px-1.5 py-0.5 text-[10px] font-medium text-[#7A4512] tabular-nums dark:bg-amber-500/20 dark:text-amber-200">
-                                          {entry.items.length} 项待办
-                                        </span>
-                                      </div>
-                                      <span className="shrink-0 text-[11px] text-[#7A4512]/70 dark:text-amber-200/70">
-                                        {stageNameMap[entry.stage]}
-                                        {entry.level === "danger" ? " · 异常" : ""}
+                                    <div className="flex min-w-0 items-center gap-2">
+                                      {isPptDeck ? (
+                                        <Presentation
+                                          data-deck-icon="presentation"
+                                          className="size-3.5 shrink-0 text-muted-foreground"
+                                          aria-hidden="true"
+                                        />
+                                      ) : (
+                                        <FileText
+                                          data-deck-icon="pdf"
+                                          className="size-3.5 shrink-0 text-muted-foreground"
+                                          aria-hidden="true"
+                                        />
+                                      )}
+                                      <span
+                                        className="truncate text-sm font-semibold text-foreground"
+                                        title={entry.materialTitle}
+                                      >
+                                        {entry.materialTitle}
+                                      </span>
+                                      <span className="shrink-0 rounded-md border border-border/70 bg-muted/55 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground tabular-nums">
+                                        {entry.items.length} 项待办
                                       </span>
                                     </div>
-                                    <ul className="ml-4 space-y-1 border-l border-[#B4691F]/25 pl-3 dark:border-amber-500/25">
-                                      {entry.items.map((todo) => {
-                                        const ActionIcon = getPrepTodoActionIcon(todo);
-                                        return (
-                                          <li
-                                            key={todo.key}
-                                            className="flex flex-wrap items-center gap-2 rounded-md py-1"
-                                          >
-                                            <div className="min-w-0 flex-1">
-                                              <div className="font-medium text-foreground">
-                                                {todo.shortText ?? todo.text}
-                                              </div>
-                                              {todo.sub && (
-                                                <div className="text-[11px] text-muted-foreground">
-                                                  {todo.sub}
-                                                </div>
-                                              )}
+                                    <ul className="ml-1.5 space-y-1.5 border-l border-border/70 pl-3.5">
+                                      {entry.items.map((todo) => (
+                                        <li
+                                          key={todo.key}
+                                          className="flex flex-wrap items-center justify-between gap-3 py-1"
+                                        >
+                                          <div className="min-w-0 flex-1">
+                                            <div className="text-sm font-semibold text-foreground">
+                                              {todo.shortText ?? todo.text}
                                             </div>
-                                            {todo.actionKind && todo.actionLabel && (
-                                              <Button
-                                                type="button"
-                                                size="sm"
-                                                variant={
-                                                  todo.level === "danger"
-                                                    ? "destructive"
-                                                    : "outline"
-                                                }
-                                                className={
-                                                  todo.level === "danger"
-                                                    ? undefined
-                                                    : "bg-background/90"
-                                                }
-                                                onClick={() => handlePrepTodoAction(todo)}
-                                              >
-                                                <ActionIcon /> {todo.actionLabel}
-                                              </Button>
+                                            {todo.sub && (
+                                              <div className="mt-0.5 text-xs text-muted-foreground">
+                                                {todo.sub}
+                                              </div>
                                             )}
-                                          </li>
-                                        );
-                                      })}
+                                          </div>
+                                          {renderPrepTodoActionButton(
+                                            todo,
+                                            todo.key === primaryPrepTodoKey,
+                                          )}
+                                        </li>
+                                      ))}
                                     </ul>
                                   </li>
                                 );
@@ -4944,41 +4879,30 @@ function ChapterStudioInner({
                                   <li
                                     key={entry.key}
                                     data-prep-group="waiting-deck"
-                                    className="space-y-1.5 py-2.5 text-xs first:pt-0 last:pb-0"
+                                    className="space-y-1.5 py-2.5 first:pt-0 last:pb-0"
                                   >
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                      <div className="flex flex-wrap items-center gap-2">
-                                        <span className="rounded bg-[#B4691F]/12 px-1.5 py-0.5 text-[11px] font-medium text-[#7A4512] dark:bg-amber-500/20 dark:text-amber-200">
-                                          {entry.badgeLabel}
-                                        </span>
-                                        <span className="text-[11px] text-[#7A4512]/75 dark:text-amber-200/75">
-                                          导入课件后即可依次完成以下 {entry.items.length} 项
-                                        </span>
-                                      </div>
-                                      <span className="shrink-0 text-[11px] text-[#7A4512]/70 dark:text-amber-200/70">
-                                        {stageNameMap[entry.stage]}
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="rounded-md border border-border/70 bg-muted/55 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                                        {entry.badgeLabel}
+                                      </span>
+                                      <span className="text-xs text-muted-foreground">
+                                        导入课件后即可依次完成以下 {entry.items.length} 项
                                       </span>
                                     </div>
-                                    <ul className="space-y-1 pl-1">
+                                    <ul className="ml-1.5 space-y-1 border-l border-border/70 pl-3.5">
                                       {entry.items.map((todo) => (
                                         <li
                                           key={todo.key}
-                                          className="flex items-start gap-2 text-[11px]"
+                                          className="flex flex-wrap items-baseline gap-1.5 text-xs"
                                         >
-                                          <span
-                                            className="mt-1.5 size-1.5 shrink-0 rounded-full bg-[#B4691F]/55 dark:bg-amber-400/60"
-                                            aria-hidden="true"
-                                          />
-                                          <div className="min-w-0 flex-1">
-                                            <span className="font-medium text-foreground/85">
-                                              {todo.shortText ?? todo.text}
+                                          <span className="font-medium text-foreground/85">
+                                            {todo.shortText ?? todo.text}
+                                          </span>
+                                          {todo.sub && (
+                                            <span className="text-muted-foreground">
+                                              · {todo.sub}
                                             </span>
-                                            {todo.sub && (
-                                              <span className="ml-1.5 text-muted-foreground">
-                                                · {todo.sub}
-                                              </span>
-                                            )}
-                                          </div>
+                                          )}
                                         </li>
                                       ))}
                                     </ul>
@@ -4987,52 +4911,35 @@ function ChapterStudioInner({
                               }
 
                               const todo = entry.item;
-                              const ActionIcon = getPrepTodoActionIcon(todo);
                               return (
                                 <li
                                   key={todo.key}
-                                  className="flex flex-wrap items-center gap-2.5 py-2 text-xs first:pt-0 last:pb-0"
+                                  className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
                                 >
-                                  <span
-                                    className={cn(
-                                      "size-1.5 shrink-0 rounded-full",
-                                      todo.level === "danger"
-                                        ? "bg-destructive"
-                                        : "bg-[#B4691F] dark:bg-amber-500",
-                                    )}
-                                    aria-hidden="true"
-                                  />
                                   <div className="min-w-0 flex-1">
-                                    <div className="font-medium text-foreground">{todo.text}</div>
+                                    <div className="text-sm font-semibold text-foreground">
+                                      {todo.text}
+                                    </div>
                                     {todo.sub && (
-                                      <div className="text-[11px] text-muted-foreground">
+                                      <div className="mt-0.5 text-xs text-muted-foreground">
                                         {todo.sub}
                                       </div>
                                     )}
                                   </div>
-                                  {todo.actionKind && todo.actionLabel && (
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant={todo.level === "danger" ? "destructive" : "outline"}
-                                      className={
-                                        todo.level === "danger" ? undefined : "bg-background/90"
-                                      }
-                                      onClick={() => handlePrepTodoAction(todo)}
-                                    >
-                                      <ActionIcon /> {todo.actionLabel}
-                                    </Button>
+                                  {renderPrepTodoActionButton(
+                                    todo,
+                                    todo.key === primaryPrepTodoKey,
                                   )}
                                 </li>
                               );
                             })}
                           </ul>
                           {groupedPrepTodos.length > 4 && (
-                            <div className="mt-2 border-t border-[#B4691F]/15 pt-2 dark:border-amber-500/15">
+                            <div className="mt-2.5 border-t border-border/60 pt-2">
                               <button
                                 type="button"
                                 onClick={() => setPrepShowAll((prev) => !prev)}
-                                className="inline-flex items-center gap-1 text-xs font-medium text-[#7A4512] transition-colors hover:text-foreground dark:text-amber-200"
+                                className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
                               >
                                 {prepShowAll ? (
                                   <ChevronUp className="size-3.5" />
@@ -5515,152 +5422,6 @@ function ChapterStudioInner({
                       )}
                     </section>
                   </div>
-
-                  {/* Bottom Lightweight 2-Column Auxiliary Settings: 章节地图 & 各班章节安排 */}
-                  <section
-                    aria-label="章节地图与各班安排"
-                    className="grid gap-4 border-t border-border/60 pt-5 md:grid-cols-2"
-                  >
-                    {/* Card 1: 章节地图 */}
-                    <Card size="sm" className="flex min-w-0 flex-col justify-between">
-                      <CardHeader className="pb-2">
-                        <div className="flex items-center gap-1.5">
-                          <MapIcon className="size-4 text-muted-foreground" aria-hidden="true" />
-                          <CardTitle className="text-sm">章节地图</CardTitle>
-                        </div>
-                        <CardAction>
-                          <Badge variant={activeMapVisual?.isFixed ? "secondary" : "outline"}>
-                            {activeMapVisual?.isFixed ? "首章固定" : "可定制"}
-                          </Badge>
-                        </CardAction>
-                      </CardHeader>
-                      <CardContent className="flex flex-1 flex-col justify-between gap-3.5">
-                        <div className="space-y-2">
-                          <div
-                            aria-hidden="true"
-                            className="flex h-2 w-full overflow-hidden rounded-full"
-                          >
-                            {(activeMapVisual?.swatches ?? THEME_SWATCHES.spring_academy).map(
-                              (color, idx) => (
-                                <span
-                                  key={idx}
-                                  className="flex-1"
-                                  style={{ backgroundColor: color }}
-                                />
-                              ),
-                            )}
-                          </div>
-                          <div className="text-sm font-semibold text-foreground">
-                            {activeMapVisual?.name ?? "动态地图"}
-                          </div>
-                          <p className="text-xs text-muted-foreground">{activeMapVisual?.meta}</p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => setMapChapter(activeChapter)}
-                          >
-                            <MapIcon />
-                            {activeMapVisual?.isFixed ? "查看地图" : "设置地图"}
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={(!refClassroom && !onOpenTownPreview) || enteringTown}
-                            onClick={() => void handleEnterTown(activeChapter)}
-                          >
-                            <ExternalLink /> 体验本章
-                          </Button>
-                        </div>
-                      </CardContent>
-                    </Card>
-
-                    {/* Card 2: 各班章节安排 */}
-                    <Card size="sm" className="flex min-w-0 flex-col justify-between">
-                      <CardHeader className="pb-2">
-                        <div className="flex items-center gap-1.5">
-                          <CalendarDays
-                            className="size-4 text-muted-foreground"
-                            aria-hidden="true"
-                          />
-                          <CardTitle className="text-sm">各班章节安排</CardTitle>
-                        </div>
-                        <CardAction>
-                          <span className="text-[11px] text-muted-foreground">每个班单独安排</span>
-                        </CardAction>
-                      </CardHeader>
-                      <CardContent className="flex min-w-0 flex-1 flex-col justify-between gap-3.5">
-                        {activeClassrooms.length === 0 ? (
-                          <p className="text-xs text-muted-foreground">还没有在教班级。</p>
-                        ) : !releasesLoaded ? (
-                          <p className="text-xs text-muted-foreground">正在加载各班开放状态…</p>
-                        ) : (
-                          <ul className="max-h-32 space-y-1.5 overflow-x-hidden overflow-y-auto pr-1 [scrollbar-width:thin]">
-                            {activeClassrooms.map((room) => {
-                              const release = (releasesByClassroom.get(room.id) ?? []).find(
-                                (r) => r.chapter_id === activeChapter.id,
-                              );
-                              const state = chapterReleaseState(release);
-                              const meta = RELEASE_BADGE_META[state];
-                              return (
-                                <li
-                                  key={room.id}
-                                  className="flex min-w-0 items-center justify-between gap-2 text-xs"
-                                >
-                                  <div className="min-w-0 flex-1 overflow-hidden">
-                                    <span
-                                      className="block truncate font-medium text-foreground"
-                                      title={room.name}
-                                    >
-                                      {room.name}
-                                    </span>
-                                    {state === "scheduled" && release?.opens_at && (
-                                      <span className="block truncate text-[11px] text-muted-foreground tabular-nums">
-                                        {formatTimestamp(release.opens_at)}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <Badge
-                                    variant={meta.variant}
-                                    className={cn(
-                                      "shrink-0 whitespace-nowrap",
-                                      state === "published" &&
-                                        "border-border/80 bg-muted/60 text-foreground/75",
-                                    )}
-                                  >
-                                    {meta.label}
-                                  </Badge>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        )}
-                        <div className="pt-0.5">
-                          {onOpenRelease ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() => onOpenRelease(activeChapter.id)}
-                            >
-                              <CalendarDays /> 去章节安排
-                            </Button>
-                          ) : (
-                            <ButtonLink
-                              size="sm"
-                              variant="outline"
-                              href={`/teacher/teaching?course=${courseId}&chapter=${activeChapter.id}`}
-                            >
-                              <CalendarDays /> 去章节安排
-                            </ButtonLink>
-                          )}
-                        </div>
-                      </CardContent>
-                    </Card>
-                  </section>
                 </div>
               </section>
             )}

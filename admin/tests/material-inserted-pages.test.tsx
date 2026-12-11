@@ -1,8 +1,14 @@
+import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CoursewarePage } from "../src/features/courseware/courseware-page";
 import { RecommendInsertedPagesDialog } from "../src/features/courseware/recommend-inserted-pages-dialog";
+import {
+  NarrationWorkbench,
+  type FocusInspectorPanel,
+} from "../src/features/materials/narration/workbench";
+import type { InsertedPageItem } from "../src/lib/material-blocks-api";
 import { render } from "./render-with-toasts";
 
 const chapter = { id: 17, title: "基础语法", order_index: 1, owner_id: 2 };
@@ -2435,4 +2441,192 @@ it("locks knowledge point selector when opening single-card AI dialog from a rec
   const standaloneAiDialog = await screen.findByRole("dialog", { name: "AI 随堂生题与教师审核" });
   const editableKpSelect = within(standaloneAiDialog).getByRole("combobox", { name: "聚焦知识点" });
   expect(editableKpSelect).not.toBeDisabled();
+});
+
+it("renders two-state FocusInsertedPanel: defaults to list overview when unselected, never auto-opens editor on slide flip, and enters/exits detail editor only on explicit selection or creation", async () => {
+  const initialQuizzes: InsertedPageItem[] = [
+    {
+      id: 401,
+      material_id: 9,
+      after_page_no: 1,
+      sort_order: 0,
+      block_type: "exercise",
+      title: "封面导入 · 随堂小测",
+      knowledge_point_id: 81,
+      knowledge_point_title: "变量概念",
+      review_page_no: 1,
+      config: { question_ids: ["q-1"] },
+      questions: [
+        {
+          id: "q-1",
+          title: "第一页概念题",
+          kind: "single_choice",
+          prompt: "什么是变量？",
+          options: ["对象标签", "固定内存"],
+          status: "ready",
+          knowledge_point_ids: [81],
+          source_page_no: 1,
+          usages: [],
+          used_in_assessment: false,
+          used_in_practice: false,
+          used_in_inserted_page: true,
+        },
+      ],
+      missing_question_ids: [],
+    },
+    {
+      id: 402,
+      material_id: 9,
+      after_page_no: 3,
+      sort_order: 0,
+      block_type: "exercise",
+      title: "命名规则 · 随堂小测",
+      knowledge_point_id: 82,
+      knowledge_point_title: "命名规则",
+      review_page_no: 3,
+      config: { question_ids: ["q-2", "q-3"] },
+      questions: [
+        {
+          id: "q-2",
+          title: "合法命名题",
+          kind: "single_choice",
+          prompt: "合法变量名是？",
+          options: ["score_1", "1_score"],
+          status: "ready",
+          knowledge_point_ids: [82],
+          source_page_no: 3,
+          usages: [],
+          used_in_assessment: false,
+          used_in_practice: false,
+          used_in_inserted_page: true,
+        },
+        {
+          id: "q-3",
+          title: "关键字规避题",
+          kind: "boolean",
+          prompt: "class 不能作为变量名。",
+          options: ["正确", "错误"],
+          status: "ready",
+          knowledge_point_ids: [82],
+          source_page_no: 3,
+          usages: [],
+          used_in_assessment: false,
+          used_in_practice: false,
+          used_in_inserted_page: true,
+        },
+      ],
+      missing_question_ids: [],
+    },
+  ];
+
+  const putBodies: unknown[] = [];
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    const method = init?.method ?? "GET";
+    if (url.pathname.endsWith("/narrations")) return json(sampleNarrations);
+    if (url.pathname.endsWith("/narrations/quota")) return json({ available: true, used_today: 0, daily_limit: 50 });
+    if (url.pathname.endsWith("/narrations/audio")) return json({ available: true, voice: "Meilin", model: "tts-1", pages: [] });
+    if (url.pathname.endsWith("/narrations/job")) {
+      return json({ running: false, queued: false, status: "done", done: 3, total: 3, message: "", failed: [] });
+    }
+    if (url.pathname.includes("/calibrate")) return json({ report: null });
+    if (url.pathname.endsWith("/voices")) return json({ voices: [] });
+    if (url.pathname.endsWith("/course-studio/videos")) return json({ ffmpeg_available: true, chapters: [], items: [] });
+    if (url.pathname.includes("/page-image")) return new Response(new Blob(["img"], { type: "image/png" }));
+    if (url.pathname.endsWith("/inserted-pages/401") && method === "PUT") {
+      const payload = JSON.parse(String(init?.body));
+      putBodies.push(payload);
+      return json({ ...initialQuizzes[0], title: payload.title });
+    }
+    return json({});
+  });
+
+  function FocusInsertedHarness() {
+    const [activePanel, setActivePanel] = useState<FocusInspectorPanel>("inserted");
+    const [selectedInsertedId, setSelectedInsertedId] = useState<number | null>(null);
+    const [items, setItems] = useState<InsertedPageItem[]>(initialQuizzes);
+    return (
+      <NarrationWorkbench
+        courseId={12}
+        materialId={9}
+        title={deck.title}
+        mode="focus"
+        materialPoints={sampleKnowledge.chapters[0].points}
+        insertedPages={items}
+        focusContext={{
+          activePanel,
+          onPanelChange: setActivePanel,
+          hasChapters: true,
+          selectedInsertedId,
+          onSelectInsertedId: setSelectedInsertedId,
+          onInsertedItemsChanged: setItems,
+          onReloadInserted: async () => undefined,
+        }}
+      />
+    );
+  }
+
+  const user = userEvent.setup();
+  render(<FocusInsertedHarness />);
+
+  // 1) Default List Overview when selectedInsertedId === null: NO edit form or question list is auto-opened!
+  const overview = await screen.findByTestId("focus-inserted-overview");
+  expect(overview).toBeVisible();
+  expect(screen.queryByTestId("focus-inserted-detail")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("随堂标题")).not.toBeInTheDocument();
+  expect(screen.queryByText("第一页概念题")).not.toBeInTheDocument();
+
+  expect(within(overview).getByText("已配置随堂（2 处 · 共 3 题）")).toBeVisible();
+  expect(within(overview).getByRole("button", { name: "+ 插在第 1 页后" })).toBeVisible();
+  expect(within(overview).getByRole("button", { name: /按知识点推荐随堂/ })).toBeVisible();
+
+  const card1 = screen.getByTestId("focus-inserted-card-401");
+  const card2 = screen.getByTestId("focus-inserted-card-402");
+  expect(within(card1).getByText("P1 后")).toBeVisible();
+  expect(within(card1).getByText("当前页")).toBeVisible();
+  expect(within(card1).getByText("1 题")).toBeVisible();
+  expect(within(card2).getByText("P3 后")).toBeVisible();
+  expect(within(card2).queryByText("当前页")).not.toBeInTheDocument();
+  expect(within(card2).getByText("2 题")).toBeVisible();
+
+  // 2) Flipping center slide from Page 1 -> Page 3 MUST stay in list overview (only updates CTA pageNo & 当前页 tag!)
+  await user.click(screen.getByRole("button", { name: /第 3 页/ }));
+  expect(await screen.findByText("第 3 / 3 页")).toBeVisible();
+  expect(screen.queryByLabelText("随堂标题")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "+ 插在第 3 页后" })).toBeVisible();
+  expect(within(screen.getByTestId("focus-inserted-card-401")).queryByText("当前页")).not.toBeInTheDocument();
+  expect(within(screen.getByTestId("focus-inserted-card-402")).getByText("当前页")).toBeVisible();
+
+  // 3) Explicitly clicking Card 1 enters Edit Detail state and jumps center slide to Page 1
+  await user.click(screen.getByTestId("focus-inserted-card-401"));
+  expect(await screen.findByText("第 1 / 3 页")).toBeVisible();
+  const detail = await screen.findByTestId("focus-inserted-detail");
+  expect(within(detail).getByRole("button", { name: /返回随堂列表（共 2 处）/ })).toBeVisible();
+
+  const titleInput = within(detail).getByLabelText("随堂标题");
+  expect(titleInput).toHaveValue("封面导入 · 随堂小测");
+  expect(within(detail).getByText("第一页概念题")).toBeVisible();
+
+  const saveBtn = within(detail).getByRole("button", { name: "保存随堂" });
+  expect(saveBtn).toBeDisabled();
+  await user.clear(titleInput);
+  await user.type(titleInput, "封面导入 · 精编随堂");
+  expect(saveBtn).toBeEnabled();
+  await user.click(saveBtn);
+  await waitFor(() => expect(putBodies).toHaveLength(1));
+  expect(saveBtn).toBeDisabled();
+
+  // 4) Clicking ← 返回随堂列表 returns cleanly to List Overview
+  await user.click(within(detail).getByRole("button", { name: /返回随堂列表（共 2 处）/ }));
+  const returnedOverview = await screen.findByTestId("focus-inserted-overview");
+  expect(returnedOverview).toBeVisible();
+  expect(screen.queryByLabelText("随堂标题")).not.toBeInTheDocument();
+  expect(within(returnedOverview).getByText("封面导入 · 精编随堂")).toBeVisible();
+
+  // 5) Clicking + 插在第 1 页后 enters Create Detail state; backing out untouched returns without confirm prompt
+  await user.click(screen.getByRole("button", { name: "+ 插在第 1 页后" }));
+  expect(await screen.findByText("新建未保存")).toBeVisible();
+  expect(screen.getByLabelText("随堂标题")).toHaveValue("第 1 页随堂练习");
+  await user.click(screen.getByRole("button", { name: /返回随堂列表（共 2 处）/ }));
+  expect(await screen.findByTestId("focus-inserted-overview")).toBeVisible();
 });

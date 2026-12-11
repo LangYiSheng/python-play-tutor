@@ -17,8 +17,10 @@ import {
   Layers,
   List,
   ListChecks,
+  Loader2,
   Maximize2,
   Mic,
+  Pause,
   Play,
   RotateCcw,
   Save,
@@ -50,12 +52,14 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
+import { errorMessage, fileBlob } from "@/lib/api";
 import { useDraft } from "@/lib/drafts";
 import type { InsertedPageItem } from "@/lib/material-blocks-api";
-import type {
-  NarrationAudioStatus,
-  NarrationPage,
-  NarrationStatus,
+import {
+  narrationApi,
+  type NarrationAudioStatus,
+  type NarrationPage,
+  type NarrationStatus,
 } from "./api";
 import type { FocusLayoutSharedProps } from "./focus-layout-types";
 import { SlidePageThumbnail } from "./slide-thumbnail";
@@ -64,6 +68,74 @@ import type { FocusInspectorPanel } from "./workbench";
 type DrawerPanelKey = Exclude<FocusInspectorPanel, "script">;
 type RowBusyKind = "save" | "accept" | "rewrite" | "audio";
 type SourceSubMode = "digest" | "raw";
+
+const SCROLL_PLAYBACK_SPEEDS = ["0.8", "1", "1.25", "1.5", "2"] as const;
+type ScrollPlaybackSpeed = (typeof SCROLL_PLAYBACK_SPEEDS)[number];
+const NARRATION_SPEED_STORAGE_KEY = "narration-speed";
+
+const SPEED_SELECT_ITEMS = SCROLL_PLAYBACK_SPEEDS.map((spd) => ({
+  value: spd,
+  label: `${spd}×`,
+}));
+
+function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    (error as { name?: unknown }).name === "AbortError"
+  );
+}
+
+function readStoredPlaybackSpeed(): ScrollPlaybackSpeed {
+  try {
+    const raw = window.localStorage.getItem(NARRATION_SPEED_STORAGE_KEY);
+    if (!raw) return "1";
+    const normalized = raw === "1.0" ? "1" : raw === "2.0" ? "2" : raw;
+    if ((SCROLL_PLAYBACK_SPEEDS as readonly string[]).includes(normalized)) {
+      return normalized as ScrollPlaybackSpeed;
+    }
+  } catch {
+    // Ignore storage unavailability in private browsing or test environments.
+  }
+  return "1";
+}
+
+function writeStoredPlaybackSpeed(speed: ScrollPlaybackSpeed): void {
+  try {
+    window.localStorage.setItem(NARRATION_SPEED_STORAGE_KEY, speed);
+  } catch {
+    // Ignore storage write failures.
+  }
+}
+
+function resolveStartVoicedPage(
+  focusPageNo: number,
+  ordered: readonly NarrationPage[],
+  voicedSet: ReadonlySet<number>,
+): number | null {
+  if (voicedSet.size === 0 || ordered.length === 0) return null;
+  if (voicedSet.has(focusPageNo)) return focusPageNo;
+
+  const focusIdx = ordered.findIndex((p) => p.page_no === focusPageNo);
+  if (focusIdx < 0) {
+    const firstVoiced = ordered.find((p) => voicedSet.has(p.page_no));
+    return firstVoiced?.page_no ?? null;
+  }
+
+  let bestPageNo: number | null = null;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < ordered.length; i += 1) {
+    const pNo = ordered[i].page_no;
+    if (!voicedSet.has(pNo)) continue;
+    const dist = Math.abs(i - focusIdx);
+    if (dist < bestDist || (dist === bestDist && i > focusIdx)) {
+      bestDist = dist;
+      bestPageNo = pNo;
+    }
+  }
+  return bestPageNo;
+}
 
 const CHINESE_NUMERALS = [
   "一",
@@ -236,11 +308,118 @@ export function FocusScriptScrollView({
   const [lightboxPageNo, setLightboxPageNo] = useState<number | null>(null);
   const [localDrawerPanel, setLocalDrawerPanel] = useState<DrawerPanelKey | null>(null);
 
+  // Inline continuous scroll playback state
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isPlayerLoading, setIsPlayerLoading] = useState(false);
+  const [playingPageNo, setPlayingPageNo] = useState<number | null>(null);
+  const [autoFollowPaused, setAutoFollowPaused] = useState(false);
+  const [audioTiming, setAudioTiming] = useState<{
+    currentTime: number;
+    duration: number;
+  }>({ currentTime: 0, duration: 0 });
+  const [playbackSpeed, setPlaybackSpeed] = useState<ScrollPlaybackSpeed>(() =>
+    readStoredPlaybackSpeed(),
+  );
+
   const rowElsRef = useRef<Record<number, HTMLElement | null>>({});
   const quizGapElsRef = useRef<Record<number, HTMLElement | null>>({});
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlCacheRef = useRef<Map<number, string>>(new Map());
+  const inFlightAudioMapRef = useRef<
+    Map<
+      number,
+      {
+        promise: Promise<string>;
+        controller: AbortController;
+        isPrefetch: boolean;
+      }
+    >
+  >(new Map());
+  const currentLoadedUrlRef = useRef("");
+  const playRequestIdRef = useRef(0);
+  const switchingSourceRef = useRef(false);
+  const resumeEligibleRef = useRef(false);
+  const isPlayingRef = useRef(false);
+  const isPlayerLoadingRef = useRef(false);
+  const playingPageNoRef = useRef<number | null>(null);
+  const autoFollowPausedRef = useRef(false);
+  const autoFollowTimerRef = useRef<number | null>(null);
+  const programmaticScrollUntilRef = useRef(0);
+  const playbackSpeedRef = useRef<ScrollPlaybackSpeed>(playbackSpeed);
+  playbackSpeedRef.current = playbackSpeed;
+
   const prevServerTextRef = useRef<Record<number, string>>({});
   const draftMapRef = useRef(draftMap);
   draftMapRef.current = draftMap;
+
+  const updateIsPlaying = useCallback((next: boolean) => {
+    isPlayingRef.current = next;
+    if (mountedRef.current) {
+      setIsPlaying(next);
+    }
+  }, []);
+
+  const updateIsPlayerLoading = useCallback((next: boolean) => {
+    isPlayerLoadingRef.current = next;
+    if (mountedRef.current) {
+      setIsPlayerLoading(next);
+    }
+  }, []);
+
+  const updatePlayingPageNo = useCallback((next: number | null) => {
+    playingPageNoRef.current = next;
+    if (mountedRef.current) {
+      setPlayingPageNo(next);
+    }
+  }, []);
+
+  const clearAutoFollowTimer = useCallback(() => {
+    if (autoFollowTimerRef.current !== null) {
+      window.clearTimeout(autoFollowTimerRef.current);
+      autoFollowTimerRef.current = null;
+    }
+  }, []);
+
+  const resetAutoFollowPause = useCallback(() => {
+    clearAutoFollowTimer();
+    autoFollowPausedRef.current = false;
+    if (mountedRef.current) {
+      setAutoFollowPaused(false);
+    }
+  }, [clearAutoFollowTimer]);
+
+  const cleanupAllAudioResources = useCallback(() => {
+    playRequestIdRef.current += 1;
+    switchingSourceRef.current = false;
+    resumeEligibleRef.current = false;
+    isPlayingRef.current = false;
+    isPlayerLoadingRef.current = false;
+    playingPageNoRef.current = null;
+    clearAutoFollowTimer();
+    autoFollowPausedRef.current = false;
+
+    for (const entry of inFlightAudioMapRef.current.values()) {
+      entry.controller.abort();
+    }
+    inFlightAudioMapRef.current.clear();
+
+    const el = audioElRef.current;
+    if (el) {
+      try {
+        el.pause();
+      } catch {
+        // Ignore unimplemented JSDOM pause on cleanup.
+      }
+      el.removeAttribute("src");
+    }
+    currentLoadedUrlRef.current = "";
+
+    for (const url of audioUrlCacheRef.current.values()) {
+      URL.revokeObjectURL(url);
+    }
+    audioUrlCacheRef.current.clear();
+  }, [clearAutoFollowTimer]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -248,6 +427,12 @@ export function FocusScriptScrollView({
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    return () => {
+      cleanupAllAudioResources();
+    };
+  }, [scopeKey, cleanupAllAudioResources]);
 
   if (prevScopeRef.current !== scopeKey) {
     prevScopeRef.current = scopeKey;
@@ -260,6 +445,11 @@ export function FocusScriptScrollView({
     setRowBusyMap({});
     setLightboxPageNo(null);
     setLocalDrawerPanel(null);
+    setIsPlaying(false);
+    setIsPlayerLoading(false);
+    setPlayingPageNo(null);
+    setAutoFollowPaused(false);
+    setAudioTiming({ currentTime: 0, duration: 0 });
   }
 
   // Keep committedTextMap clean once server pages catch up to saved text.
@@ -458,19 +648,29 @@ export function FocusScriptScrollView({
 
   const syncFocusPage = useCallback(
     (targetPageNo: number) => {
+      if (
+        !isPlayingRef.current &&
+        !isPlayerLoadingRef.current &&
+        playingPageNoRef.current !== null &&
+        playingPageNoRef.current !== targetPageNo
+      ) {
+        resumeEligibleRef.current = false;
+        updatePlayingPageNo(null);
+        setAudioTiming({ currentTime: 0, duration: 0 });
+      }
       if (review.pageNo !== targetPageNo) {
         review.setPageNo(targetPageNo);
       }
     },
-    [review],
+    [review, updatePlayingPageNo],
   );
 
   const jumpToPage = useCallback(
     (targetPageNo: number) => {
-      review.setPageNo(targetPageNo);
+      syncFocusPage(targetPageNo);
       scrollElementIntoView(rowElsRef.current[targetPageNo], "start");
     },
-    [review],
+    [syncFocusPage],
   );
 
   const jumpToQuizGap = useCallback(
@@ -639,6 +839,55 @@ export function FocusScriptScrollView({
     [onRewritePageScript, review.busyNow, rowBusyMap, setRowBusy, syncFocusPage],
   );
 
+  const voicedPageNos = useMemo(
+    () =>
+      orderedPages
+        .filter((p) => Boolean(audioByPage.get(p.page_no)?.ready))
+        .map((p) => p.page_no),
+    [audioByPage, orderedPages],
+  );
+  const voicedPageSet = useMemo(() => new Set(voicedPageNos), [voicedPageNos]);
+
+  const orderedPagesRef = useRef(orderedPages);
+  orderedPagesRef.current = orderedPages;
+  const audioByPageRef = useRef(audioByPage);
+  audioByPageRef.current = audioByPage;
+
+  const invalidateCachedPageAudio = useCallback(
+    (targetPageNo: number) => {
+      const inflight = inFlightAudioMapRef.current.get(targetPageNo);
+      if (inflight) {
+        inflight.controller.abort();
+        inFlightAudioMapRef.current.delete(targetPageNo);
+      }
+      const cachedUrl = audioUrlCacheRef.current.get(targetPageNo);
+      if (cachedUrl) {
+        if (currentLoadedUrlRef.current === cachedUrl) {
+          const el = audioElRef.current;
+          if (el) {
+            try {
+              el.pause();
+            } catch {
+              // Ignore unimplemented JSDOM pause.
+            }
+            el.removeAttribute("src");
+          }
+          currentLoadedUrlRef.current = "";
+          resumeEligibleRef.current = false;
+          updateIsPlaying(false);
+          if (playingPageNoRef.current === targetPageNo) {
+            updatePlayingPageNo(null);
+            setAudioTiming({ currentTime: 0, duration: 0 });
+            resetAutoFollowPause();
+          }
+        }
+        URL.revokeObjectURL(cachedUrl);
+        audioUrlCacheRef.current.delete(targetPageNo);
+      }
+    },
+    [resetAutoFollowPause, updateIsPlaying, updatePlayingPageNo],
+  );
+
   const handleSynthesizeRowAudio = useCallback(
     async (targetPageNo: number) => {
       if (rowBusyMap[targetPageNo] || review.busyNow) return;
@@ -647,6 +896,7 @@ export function FocusScriptScrollView({
       try {
         await onSynthesizeSinglePageAudio(targetPageNo);
         if (!mountedRef.current) return;
+        invalidateCachedPageAudio(targetPageNo);
         setNeedsResynthMap((prev) => {
           if (!prev[targetPageNo]) return prev;
           const copy = { ...prev };
@@ -658,6 +908,7 @@ export function FocusScriptScrollView({
       }
     },
     [
+      invalidateCachedPageAudio,
       onSynthesizeSinglePageAudio,
       review.busyNow,
       rowBusyMap,
@@ -666,30 +917,444 @@ export function FocusScriptScrollView({
     ],
   );
 
-  const handlePlayRowAudio = useCallback(
-    (targetPageNo: number) => {
-      review.setError("");
-      const wasSamePage = review.pageNo === targetPageNo;
-      if (!wasSamePage) {
-        review.setPageNo(targetPageNo);
+  const scrollRowIntoCenter = useCallback((targetPageNo: number) => {
+    const container = scrollContainerRef.current;
+    if (container && container.clientHeight > 0 && !prefersReducedMotion()) {
+      programmaticScrollUntilRef.current = Date.now() + 650;
+    }
+    scrollElementIntoView(rowElsRef.current[targetPageNo], "center");
+  }, []);
+
+  const markUserScrollIntent = useCallback(() => {
+    programmaticScrollUntilRef.current = 0;
+  }, []);
+
+  const handleScrollContainerScroll = useCallback(() => {
+    if (!isPlayingRef.current || playingPageNoRef.current === null) return;
+    if (Date.now() < programmaticScrollUntilRef.current) return;
+
+    autoFollowPausedRef.current = true;
+    if (mountedRef.current) {
+      setAutoFollowPaused(true);
+    }
+    clearAutoFollowTimer();
+    autoFollowTimerRef.current = window.setTimeout(() => {
+      autoFollowPausedRef.current = false;
+      autoFollowTimerRef.current = null;
+      if (mountedRef.current) {
+        setAutoFollowPaused(false);
       }
-      void media.loadPageAudio(targetPageNo, (msg) => review.setError(msg));
-      if (!wasSamePage) {
-        const genAfterCall = media.audioGeneration?.current;
-        window.setTimeout(() => {
-          if (!mountedRef.current) return;
+    }, 5000);
+  }, [clearAutoFollowTimer]);
+
+  const handleReturnToPlayingPage = useCallback(() => {
+    const target = playingPageNoRef.current;
+    if (target === null) return;
+    resetAutoFollowPause();
+    syncFocusPage(target);
+    scrollRowIntoCenter(target);
+  }, [resetAutoFollowPause, scrollRowIntoCenter, syncFocusPage]);
+
+  const findNextVoicedPageNo = useCallback((afterPageNo: number): number | null => {
+    const list = orderedPagesRef.current;
+    const curIdx = list.findIndex((p) => p.page_no === afterPageNo);
+    if (curIdx < 0) return null;
+    for (let i = curIdx + 1; i < list.length; i += 1) {
+      const candidateNo = list[i].page_no;
+      if (audioByPageRef.current.get(candidateNo)?.ready) {
+        return candidateNo;
+      }
+    }
+    return null;
+  }, []);
+
+  const fetchOrGetCachedAudioUrl = useCallback(
+    (targetPageNo: number, isPrefetch: boolean): Promise<string> => {
+      const cached = audioUrlCacheRef.current.get(targetPageNo);
+      if (cached) {
+        return Promise.resolve(cached);
+      }
+      const existing = inFlightAudioMapRef.current.get(targetPageNo);
+      if (existing) {
+        if (!isPrefetch) {
+          existing.isPrefetch = false;
+        }
+        return existing.promise;
+      }
+
+      const capturedScope = `${courseId}:${materialId}`;
+      const controller = new AbortController();
+      const promise = (async () => {
+        try {
+          const blob = await fileBlob(
+            narrationApi.audioFile(courseId, materialId, targetPageNo),
+            controller.signal,
+          );
           if (
-            media.audioGeneration &&
-            genAfterCall !== undefined &&
-            media.audioGeneration.current !== genAfterCall
+            !mountedRef.current ||
+            controller.signal.aborted ||
+            prevScopeRef.current !== capturedScope
           ) {
-            void media.loadPageAudio(targetPageNo, (msg) => review.setError(msg));
+            throw new DOMException("The operation was aborted.", "AbortError");
           }
-        }, 0);
+          const raceCached = audioUrlCacheRef.current.get(targetPageNo);
+          if (raceCached) {
+            return raceCached;
+          }
+          const objectUrl = URL.createObjectURL(blob);
+          audioUrlCacheRef.current.set(targetPageNo, objectUrl);
+          return objectUrl;
+        } finally {
+          const currentEntry = inFlightAudioMapRef.current.get(targetPageNo);
+          if (currentEntry?.controller === controller) {
+            inFlightAudioMapRef.current.delete(targetPageNo);
+          }
+        }
+      })();
+
+      inFlightAudioMapRef.current.set(targetPageNo, {
+        promise,
+        controller,
+        isPrefetch,
+      });
+      return promise;
+    },
+    [courseId, materialId],
+  );
+
+  const prefetchNextVoicedPage = useCallback(
+    (currentPageNo: number) => {
+      const nextVoiced = findNextVoicedPageNo(currentPageNo);
+      if (nextVoiced === null) return;
+      if (
+        audioUrlCacheRef.current.has(nextVoiced) ||
+        inFlightAudioMapRef.current.has(nextVoiced)
+      ) {
+        return;
+      }
+      void fetchOrGetCachedAudioUrl(nextVoiced, true).catch(() => {
+        // Ignore background prefetch errors; active playback reports errors if reached.
+      });
+    },
+    [fetchOrGetCachedAudioUrl, findNextVoicedPageNo],
+  );
+
+  const playAudioElement = useCallback(
+    async (el: HTMLAudioElement, reqId: number): Promise<boolean> => {
+      try {
+        el.playbackRate = Number(playbackSpeedRef.current);
+        const playResult = el.play();
+        if (playResult && typeof playResult.then === "function") {
+          await playResult;
+        }
+        if (!mountedRef.current || reqId !== playRequestIdRef.current) {
+          return false;
+        }
+        updateIsPlaying(true);
+        return true;
+      } catch (err) {
+        if (
+          mountedRef.current &&
+          reqId === playRequestIdRef.current &&
+          !isAbortError(err)
+        ) {
+          updateIsPlaying(false);
+          review.setError(errorMessage(err));
+        }
+        return false;
       }
     },
-    [media, review],
+    [review, updateIsPlaying],
   );
+
+  const playFromPage = useCallback(
+    async (
+      targetPageNo: number,
+      options?: { preserveAutoFollowPause?: boolean },
+    ) => {
+      if (!audioByPageRef.current.get(targetPageNo)?.ready) return;
+
+      review.setError("");
+      media.invalidateAudio?.();
+      resumeEligibleRef.current = false;
+
+      for (const [pNo, entry] of inFlightAudioMapRef.current.entries()) {
+        if (pNo !== targetPageNo && !entry.isPrefetch) {
+          entry.controller.abort();
+          inFlightAudioMapRef.current.delete(pNo);
+        }
+      }
+
+      const reqId = ++playRequestIdRef.current;
+      if (!options?.preserveAutoFollowPause) {
+        resetAutoFollowPause();
+      }
+
+      updatePlayingPageNo(targetPageNo);
+      setAudioTiming({ currentTime: 0, duration: 0 });
+
+      const existingEl = audioElRef.current;
+      if (existingEl && !existingEl.paused) {
+        switchingSourceRef.current = true;
+        try {
+          existingEl.pause();
+        } catch {
+          // Ignore unimplemented JSDOM pause.
+        }
+      }
+
+      const activeTag =
+        typeof document !== "undefined"
+          ? document.activeElement?.tagName.toLowerCase()
+          : "";
+      const typingInEditor = activeTag === "textarea" || activeTag === "input";
+      if (!autoFollowPausedRef.current) {
+        syncFocusPage(targetPageNo);
+        scrollRowIntoCenter(targetPageNo);
+      } else if (!typingInEditor) {
+        syncFocusPage(targetPageNo);
+      }
+
+      const alreadyCached = audioUrlCacheRef.current.has(targetPageNo);
+      if (!alreadyCached) {
+        updateIsPlayerLoading(true);
+      }
+
+      try {
+        const objectUrl = await fetchOrGetCachedAudioUrl(targetPageNo, false);
+        if (!mountedRef.current || reqId !== playRequestIdRef.current) {
+          return;
+        }
+        updateIsPlayerLoading(false);
+
+        const el = audioElRef.current;
+        if (!el) return;
+
+        switchingSourceRef.current = true;
+        if (currentLoadedUrlRef.current !== objectUrl) {
+          currentLoadedUrlRef.current = objectUrl;
+          el.src = objectUrl;
+        } else {
+          try {
+            el.currentTime = 0;
+          } catch {
+            // Ignore read-only JSDOM currentTime edge cases.
+          }
+        }
+        el.playbackRate = Number(playbackSpeedRef.current);
+
+        const started = await playAudioElement(el, reqId);
+        if (reqId === playRequestIdRef.current) {
+          switchingSourceRef.current = false;
+        }
+        if (started) {
+          prefetchNextVoicedPage(targetPageNo);
+        }
+      } catch (err) {
+        if (!mountedRef.current || reqId !== playRequestIdRef.current) {
+          return;
+        }
+        switchingSourceRef.current = false;
+        updateIsPlayerLoading(false);
+        if (!isAbortError(err)) {
+          updateIsPlaying(false);
+          review.setError(errorMessage(err));
+        }
+      }
+    },
+    [
+      fetchOrGetCachedAudioUrl,
+      media,
+      playAudioElement,
+      prefetchNextVoicedPage,
+      resetAutoFollowPause,
+      review,
+      scrollRowIntoCenter,
+      syncFocusPage,
+      updateIsPlayerLoading,
+      updateIsPlaying,
+      updatePlayingPageNo,
+    ],
+  );
+
+  const pausePlayback = useCallback(() => {
+    playRequestIdRef.current += 1;
+    switchingSourceRef.current = false;
+    for (const [pNo, entry] of inFlightAudioMapRef.current.entries()) {
+      if (!entry.isPrefetch) {
+        entry.controller.abort();
+        inFlightAudioMapRef.current.delete(pNo);
+      }
+    }
+    updateIsPlayerLoading(false);
+    const el = audioElRef.current;
+    if (el) {
+      try {
+        el.pause();
+      } catch {
+        // Ignore unimplemented JSDOM pause.
+      }
+    }
+    if (playingPageNoRef.current !== null && currentLoadedUrlRef.current) {
+      resumeEligibleRef.current = true;
+    }
+    updateIsPlaying(false);
+    resetAutoFollowPause();
+  }, [resetAutoFollowPause, updateIsPlayerLoading, updateIsPlaying]);
+
+  const resumePausedPlayback = useCallback(async () => {
+    const el = audioElRef.current;
+    const targetPageNo = playingPageNoRef.current;
+    if (!el || targetPageNo === null || !currentLoadedUrlRef.current) {
+      return;
+    }
+    review.setError("");
+    resumeEligibleRef.current = false;
+    resetAutoFollowPause();
+    syncFocusPage(targetPageNo);
+    scrollRowIntoCenter(targetPageNo);
+    const reqId = ++playRequestIdRef.current;
+    const started = await playAudioElement(el, reqId);
+    if (started) {
+      prefetchNextVoicedPage(targetPageNo);
+    }
+  }, [
+    playAudioElement,
+    prefetchNextVoicedPage,
+    resetAutoFollowPause,
+    review,
+    scrollRowIntoCenter,
+    syncFocusPage,
+  ]);
+
+  const handleToggleTransportPlay = useCallback(() => {
+    if (isPlayerLoadingRef.current || isPlayingRef.current) {
+      pausePlayback();
+      return;
+    }
+    if (
+      resumeEligibleRef.current &&
+      playingPageNoRef.current !== null &&
+      Boolean(currentLoadedUrlRef.current)
+    ) {
+      void resumePausedPlayback();
+      return;
+    }
+    const startPage = resolveStartVoicedPage(
+      activePageNo,
+      orderedPagesRef.current,
+      voicedPageSet,
+    );
+    if (startPage !== null) {
+      void playFromPage(startPage);
+    }
+  }, [
+    activePageNo,
+    pausePlayback,
+    playFromPage,
+    resumePausedPlayback,
+    voicedPageSet,
+  ]);
+
+  const handleAudioEnded = useCallback(() => {
+    const finishedPageNo = playingPageNoRef.current;
+    if (finishedPageNo === null) return;
+    const nextVoiced = findNextVoicedPageNo(finishedPageNo);
+    if (nextVoiced !== null) {
+      void playFromPage(nextVoiced, { preserveAutoFollowPause: true });
+      return;
+    }
+    resumeEligibleRef.current = false;
+    switchingSourceRef.current = false;
+    updateIsPlaying(false);
+    updateIsPlayerLoading(false);
+    updatePlayingPageNo(null);
+    setAudioTiming({ currentTime: 0, duration: 0 });
+    resetAutoFollowPause();
+  }, [
+    findNextVoicedPageNo,
+    playFromPage,
+    resetAutoFollowPause,
+    updateIsPlayerLoading,
+    updateIsPlaying,
+    updatePlayingPageNo,
+  ]);
+
+  const handlePlayRowAudio = useCallback(
+    (targetPageNo: number) => {
+      if (
+        (isPlayingRef.current || isPlayerLoadingRef.current) &&
+        playingPageNoRef.current === targetPageNo
+      ) {
+        pausePlayback();
+        return;
+      }
+      if (
+        !isPlayingRef.current &&
+        !isPlayerLoadingRef.current &&
+        resumeEligibleRef.current &&
+        playingPageNoRef.current === targetPageNo &&
+        Boolean(currentLoadedUrlRef.current)
+      ) {
+        void resumePausedPlayback();
+        return;
+      }
+      void playFromPage(targetPageNo);
+    },
+    [pausePlayback, playFromPage, resumePausedPlayback],
+  );
+
+  const handleSpeedChange = useCallback((nextValue: string) => {
+    if (!(SCROLL_PLAYBACK_SPEEDS as readonly string[]).includes(nextValue)) {
+      return;
+    }
+    const nextSpeed = nextValue as ScrollPlaybackSpeed;
+    playbackSpeedRef.current = nextSpeed;
+    setPlaybackSpeed(nextSpeed);
+    writeStoredPlaybackSpeed(nextSpeed);
+    if (audioElRef.current) {
+      audioElRef.current.playbackRate = Number(nextSpeed);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (audioElRef.current) {
+      audioElRef.current.playbackRate = Number(playbackSpeed);
+    }
+  }, [playbackSpeed]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      if (event.key !== " " && event.code !== "Space") return;
+      if (lightboxPageNo !== null || activeDrawerPanel !== null) return;
+      if (voicedPageNos.length === 0) return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest(
+          'button, a, input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="button"], [role="combobox"], [role="option"], [role="tab"], [role="menuitem"], [role="textbox"], [role="dialog"], [role="alertdialog"], [role="listbox"], [role="menu"]',
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+      handleToggleTransportPlay();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    activeDrawerPanel,
+    handleToggleTransportPlay,
+    lightboxPageNo,
+    voicedPageNos.length,
+  ]);
 
   // Lightbox keyboard left/right navigation
   const lightboxIndex = useMemo(
@@ -734,8 +1399,10 @@ export function FocusScriptScrollView({
     [orderedPages],
   );
 
+  const displayTransportPageNo = playingPageNo ?? activePageNo;
+
   const activeOrderedIdx = orderedPages.findIndex(
-    (p) => p.page_no === activePageNo,
+    (p) => p.page_no === displayTransportPageNo,
   );
   const prevOrderedPageNo =
     activeOrderedIdx > 0 ? orderedPages[activeOrderedIdx - 1].page_no : null;
@@ -743,6 +1410,63 @@ export function FocusScriptScrollView({
     activeOrderedIdx >= 0 && activeOrderedIdx < orderedPages.length - 1
       ? orderedPages[activeOrderedIdx + 1].page_no
       : null;
+
+  const playingOrderedIdx =
+    playingPageNo === null
+      ? -1
+      : orderedPages.findIndex((p) => p.page_no === playingPageNo);
+
+  const getVoicedPageSeconds = useCallback(
+    (item: NarrationPage): number => {
+      const audioEntry = audioByPage.get(item.page_no);
+      if (!audioEntry?.ready) return 0;
+      if (audioEntry.seconds != null && audioEntry.seconds > 0) {
+        return audioEntry.seconds;
+      }
+      return estimateSpeechSeconds(getEffectiveText(item));
+    },
+    [audioByPage, getEffectiveText],
+  );
+
+  const { currentSegmentRatio, transportElapsedSeconds } = useMemo(() => {
+    if (playingPageNo === null || playingOrderedIdx < 0) {
+      return { currentSegmentRatio: 0, transportElapsedSeconds: 0 };
+    }
+    let prefixSec = 0;
+    for (let i = 0; i < playingOrderedIdx; i += 1) {
+      prefixSec += getVoicedPageSeconds(orderedPages[i]);
+    }
+    const curItem = orderedPages[playingOrderedIdx];
+    const segVoicedSec = curItem ? getVoicedPageSeconds(curItem) : 0;
+    const { currentTime, duration } = audioTiming;
+
+    let ratio = 0;
+    let segElapsed = 0;
+    if (Number.isFinite(duration) && duration > 0) {
+      ratio = Math.min(1, Math.max(0, currentTime / duration));
+      segElapsed = segVoicedSec > 0 ? ratio * segVoicedSec : currentTime;
+    } else if (segVoicedSec > 0 && currentTime > 0) {
+      ratio = Math.min(1, Math.max(0, currentTime / segVoicedSec));
+      segElapsed = Math.min(segVoicedSec, Math.max(0, currentTime));
+    }
+
+    const totalElapsed =
+      transportDurationSeconds > 0
+        ? Math.min(transportDurationSeconds, prefixSec + segElapsed)
+        : prefixSec + segElapsed;
+
+    return {
+      currentSegmentRatio: ratio,
+      transportElapsedSeconds: totalElapsed,
+    };
+  }, [
+    audioTiming,
+    getVoicedPageSeconds,
+    orderedPages,
+    playingOrderedIdx,
+    playingPageNo,
+    transportDurationSeconds,
+  ]);
 
   function renderQuizGap(item: NarrationPage) {
     const afterPageNo = item.page_no;
@@ -926,8 +1650,8 @@ export function FocusScriptScrollView({
 
     const anchors = (item.narration?.anchors ?? []).filter((a) => a.trim().length > 0);
     const pagePoints = pointsByPage.get(pageNo) ?? [];
-    const isThisPageClipOpen = isActivePage && Boolean(media.clip);
-    const isThisPageAudioLoading = isActivePage && media.audioLoading;
+    const isBroadcastingRow = isPlaying && playingPageNo === pageNo;
+    const isRowAudioLoading = isPlayerLoading && playingPageNo === pageNo;
 
     return (
       <Fragment key={pageNo}>
@@ -937,19 +1661,29 @@ export function FocusScriptScrollView({
           }}
           id={`scroll-page-${pageNo}`}
           data-page-no={pageNo}
+          data-playing={isBroadcastingRow ? "true" : undefined}
           aria-label={`第 ${pageNo} 页分镜`}
           onClick={() => syncFocusPage(pageNo)}
           onFocusCapture={() => syncFocusPage(pageNo)}
           className={cn(
-            "grid gap-5 border-b border-border/60 py-6 transition-[background-color,grid-template-columns] duration-200 motion-reduce:transition-none",
+            "relative grid gap-5 border-b border-border/60 py-6 transition-[background-color,grid-template-columns] duration-200 motion-reduce:transition-none",
             compareOpen
               ? "md:grid-cols-[44px_220px_minmax(0,1fr)] xl:grid-cols-[48px_264px_minmax(0,1fr)]"
               : "md:grid-cols-[44px_340px_minmax(0,1fr)] xl:grid-cols-[48px_400px_minmax(0,1fr)]",
-            isActivePage
-              ? "-mx-3 rounded-lg bg-[#EEF0F4]/65 px-3 dark:bg-muted/30"
-              : "hover:bg-muted/20",
+            isBroadcastingRow
+              ? "-mx-3 rounded-lg bg-[#EFF5F1]/85 px-3 dark:bg-emerald-950/25"
+              : isActivePage
+                ? "-mx-3 rounded-lg bg-[#EEF0F4]/65 px-3 dark:bg-muted/30"
+                : "hover:bg-muted/20",
           )}
         >
+          {isBroadcastingRow && (
+            <span
+              aria-hidden="true"
+              data-testid={`row-playing-bar-${pageNo}`}
+              className="pointer-events-none absolute inset-y-3 left-0 w-[3px] rounded-full bg-[#3D6B52] dark:bg-emerald-400/80"
+            />
+          )}
           {/* 1. 左列页号轨 */}
           <div className="flex items-center gap-2 md:flex-col md:items-start md:gap-2 md:pt-0.5">
             <button
@@ -1005,6 +1739,18 @@ export function FocusScriptScrollView({
                 <h3 className="truncate text-sm font-semibold text-foreground/90">
                   {pageTitle}
                 </h3>
+                {isBroadcastingRow && (
+                  <span
+                    data-testid={`row-playing-badge-${pageNo}`}
+                    className="inline-flex h-5 items-center gap-1 rounded-full border border-[#BFD6C8] bg-[#EAF3EE] px-2 text-[11px] font-medium text-[#2F5D46] dark:border-emerald-700/50 dark:bg-emerald-950/45 dark:text-emerald-300"
+                  >
+                    <span
+                      className="size-1.5 rounded-full bg-[#3D6B52] motion-safe:animate-pulse dark:bg-emerald-400"
+                      aria-hidden="true"
+                    />
+                    <span>播报中</span>
+                  </span>
+                )}
                 <span
                   className={cn(
                     "inline-flex h-5 items-center rounded-full border px-2 text-[11px] font-medium",
@@ -1204,16 +1950,36 @@ export function FocusScriptScrollView({
                     <Button
                       type="button"
                       size="xs"
-                      variant={isThisPageClipOpen ? "default" : "outline"}
-                      disabled={disableRowWrite || isThisPageAudioLoading}
-                      onClick={() => handlePlayRowAudio(pageNo)}
+                      variant={isBroadcastingRow ? "default" : "outline"}
+                      disabled={disableRowWrite}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handlePlayRowAudio(pageNo);
+                      }}
+                      className={cn(
+                        isBroadcastingRow &&
+                          "bg-[#2F5D46] text-white hover:bg-[#264C39] dark:bg-emerald-700 dark:text-white dark:hover:bg-emerald-600",
+                      )}
                     >
-                      <Play className="size-3" />
-                      <span>
-                        {isThisPageAudioLoading
-                          ? "加载中…"
-                          : `▶ 试听本页 · ${displaySeconds}s`}
-                      </span>
+                      {isRowAudioLoading ? (
+                        <>
+                          <Loader2
+                            className="size-3 animate-spin"
+                            aria-hidden="true"
+                          />
+                          <span>加载中…</span>
+                        </>
+                      ) : isBroadcastingRow ? (
+                        <>
+                          <Pause className="size-3" aria-hidden="true" />
+                          <span>暂停 · {displaySeconds}s</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="size-3" aria-hidden="true" />
+                          <span>试听本页 · {displaySeconds}s</span>
+                        </>
+                      )}
                     </Button>
                     {(showModifiedAudioHint || audioEntry?.voice_mismatch) && (
                       <Button
@@ -1341,16 +2107,6 @@ export function FocusScriptScrollView({
                 )}
               </div>
             )}
-
-            {isThisPageClipOpen && (
-              <audio
-                controls
-                autoPlay
-                src={media.clip}
-                aria-label={`第 ${pageNo} 页配音试听`}
-                className="mt-1 h-8 w-full"
-              />
-            )}
           </div>
         </section>
 
@@ -1365,9 +2121,47 @@ export function FocusScriptScrollView({
       data-testid="focus-layout-script-scroll"
       className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/80 bg-[#F7F8FA] dark:bg-muted/10"
     >
+      {/* 单一受控音频节点：统一承载长卷连播与单页试听，杜绝双音频并发 */}
+      <audio
+        ref={audioElRef}
+        data-testid="script-scroll-audio"
+        aria-label="讲稿长卷连续播放器"
+        preload="auto"
+        className="hidden"
+        onLoadedMetadata={(e) => {
+          const el = e.currentTarget;
+          el.playbackRate = Number(playbackSpeedRef.current);
+          setAudioTiming({
+            currentTime: el.currentTime || 0,
+            duration: Number.isFinite(el.duration) ? el.duration : 0,
+          });
+        }}
+        onTimeUpdate={(e) => {
+          const el = e.currentTarget;
+          setAudioTiming({
+            currentTime: el.currentTime || 0,
+            duration: Number.isFinite(el.duration) ? el.duration : 0,
+          });
+        }}
+        onPlay={(e) => {
+          e.currentTarget.playbackRate = Number(playbackSpeedRef.current);
+          updateIsPlaying(true);
+        }}
+        onPause={() => {
+          if (!switchingSourceRef.current) {
+            updateIsPlaying(false);
+          }
+        }}
+        onEnded={handleAudioEnded}
+      />
+
       {/* 单一垂直滚动容器 */}
       <div
+        ref={scrollContainerRef}
         data-testid="script-scroll-container"
+        onWheel={markUserScrollIntent}
+        onTouchMove={markUserScrollIntent}
+        onScroll={handleScrollContainerScroll}
         className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain scroll-smooth motion-reduce:scroll-auto [scrollbar-width:thin]"
       >
         <article
@@ -1583,13 +2377,31 @@ export function FocusScriptScrollView({
         </article>
       </div>
 
+      {/* 手动滚动避让浮标：播放中手动浏览其他页时浮现于走带上方 */}
+      {isPlaying && autoFollowPaused && playingPageNo !== null && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-[68px] z-20 flex justify-center px-4">
+          <button
+            type="button"
+            data-testid="return-to-playing-page"
+            onClick={handleReturnToPlayingPage}
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-border/85 bg-background/95 px-3.5 py-1.5 text-xs font-medium text-foreground shadow-md backdrop-blur transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring outline-none"
+          >
+            <span
+              className="size-1.5 rounded-full bg-[#3D6B52] dark:bg-emerald-400"
+              aria-hidden="true"
+            />
+            <span>回到正在播报的第 {playingPageNo} 页</span>
+          </button>
+        </div>
+      )}
+
       {/* 底部固定连播走带（64px Transport Bar） */}
       <footer
         aria-label="全卷播放与合成走带"
         className="shrink-0 border-t bg-background/95 px-4 py-2.5 backdrop-blur"
       >
         <div className="mx-auto flex min-h-11 max-w-[1280px] flex-wrap items-center justify-between gap-3 md:flex-nowrap">
-          {/* 左侧：连播控制 + 当前页码与已配音总时长 */}
+          {/* 左侧：连播控制 + 当前页码与实时播放时长 + 倍速切换 */}
           <div className="flex shrink-0 items-center gap-2.5">
             <div className="flex items-center gap-1">
               <Button
@@ -1599,7 +2411,16 @@ export function FocusScriptScrollView({
                 aria-label="跳至上一页"
                 disabled={prevOrderedPageNo === null}
                 onClick={() => {
-                  if (prevOrderedPageNo !== null) jumpToPage(prevOrderedPageNo);
+                  if (prevOrderedPageNo === null) return;
+                  if (
+                    (isPlaying || isPlayerLoading) &&
+                    voicedPageSet.has(prevOrderedPageNo)
+                  ) {
+                    void playFromPage(prevOrderedPageNo);
+                  } else {
+                    if (isPlaying || isPlayerLoading) pausePlayback();
+                    jumpToPage(prevOrderedPageNo);
+                  }
                 }}
               >
                 <ChevronLeft />
@@ -1607,23 +2428,41 @@ export function FocusScriptScrollView({
               <Button
                 type="button"
                 size="sm"
-                variant={pipeline.playableAudioCount > 0 ? "default" : "outline"}
-                disabled={
-                  pipeline.playableAudioCount === 0 || !focusContext.onListen
-                }
+                data-testid="transport-play-button"
+                variant={voicedPageNos.length > 0 ? "default" : "outline"}
+                disabled={voicedPageNos.length === 0}
                 title={
-                  pipeline.playableAudioCount === 0
+                  voicedPageNos.length === 0
                     ? "暂无已合成配音页，请先生成配音"
-                    : "从当前聚焦页开始试听连播"
+                    : isPlaying
+                      ? "暂停长卷播放（Space）"
+                      : "在长卷内连续播放配音（Space）"
                 }
-                onClick={() => focusContext.onListen?.(activePageNo)}
+                onClick={handleToggleTransportPlay}
                 className={cn(
-                  pipeline.playableAudioCount > 0 &&
+                  voicedPageNos.length > 0 &&
                     "bg-[#161A21] text-white hover:bg-[#2B313D] dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200",
                 )}
               >
-                <Play className="size-3.5" />
-                <span>▶ 试听连播</span>
+                {isPlayerLoading ? (
+                  <>
+                    <Loader2
+                      className="size-3.5 animate-spin"
+                      aria-hidden="true"
+                    />
+                    <span>加载中</span>
+                  </>
+                ) : isPlaying ? (
+                  <>
+                    <Pause className="size-3.5" aria-hidden="true" />
+                    <span>暂停</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="size-3.5" aria-hidden="true" />
+                    <span>播放</span>
+                  </>
+                )}
               </Button>
               <Button
                 type="button"
@@ -1632,7 +2471,16 @@ export function FocusScriptScrollView({
                 aria-label="跳至下一页"
                 disabled={nextOrderedPageNo === null}
                 onClick={() => {
-                  if (nextOrderedPageNo !== null) jumpToPage(nextOrderedPageNo);
+                  if (nextOrderedPageNo === null) return;
+                  if (
+                    (isPlaying || isPlayerLoading) &&
+                    voicedPageSet.has(nextOrderedPageNo)
+                  ) {
+                    void playFromPage(nextOrderedPageNo);
+                  } else {
+                    if (isPlaying || isPlayerLoading) pausePlayback();
+                    jumpToPage(nextOrderedPageNo);
+                  }
                 }}
               >
                 <ChevronRight />
@@ -1643,9 +2491,47 @@ export function FocusScriptScrollView({
               data-testid="transport-page-duration"
               className="text-xs font-medium text-muted-foreground tabular-nums"
             >
-              第 {activePageNo} / {totalPages} 页 ·{" "}
+              第 {displayTransportPageNo} / {totalPages} 页 ·{" "}
+              {formatClock(transportElapsedSeconds)} /{" "}
               {formatClock(transportDurationSeconds)}
             </span>
+
+            <Select
+              items={SPEED_SELECT_ITEMS}
+              value={playbackSpeed}
+              onValueChange={(next) => {
+                if (next !== null) {
+                  handleSpeedChange(next);
+                }
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                aria-label="播放倍速"
+                title="调整长卷播放倍速"
+                className="h-7 px-2 text-xs tabular-nums"
+              >
+                <span>{playbackSpeed}×</span>
+              </SelectTrigger>
+              <SelectContent
+                side="top"
+                align="start"
+                alignItemWithTrigger={false}
+                className="min-w-20"
+              >
+                <SelectGroup>
+                  {SCROLL_PLAYBACK_SPEEDS.map((spd) => (
+                    <SelectItem
+                      key={spd}
+                      value={spd}
+                      className="text-xs tabular-nums"
+                    >
+                      {spd}×
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
           </div>
 
           {/* 中间：多段比例页面进度条 + 随堂菱形小标 */}
@@ -1655,22 +2541,21 @@ export function FocusScriptScrollView({
               aria-label="页面进度分段条"
               className="order-last flex w-full min-w-[140px] flex-1 items-center gap-1 md:order-none md:w-auto"
             >
-              {orderedPages.map((item) => {
+              {orderedPages.map((item, segIdx) => {
                 const pNo = item.page_no;
-                const isCurrent = pNo === activePageNo;
+                const isCurrent = pNo === displayTransportPageNo;
                 const audioEntry = audioByPage.get(pNo);
+                const hasReadyAudio = Boolean(audioEntry?.ready);
                 const text = getEffectiveText(item);
-                const dirty = isPageDirty(item);
                 const estSec = estimateSpeechSeconds(text);
                 const weight = Math.max(
                   5,
-                  audioEntry?.ready &&
-                    audioEntry.seconds != null &&
+                  hasReadyAudio &&
+                    audioEntry?.seconds != null &&
                     audioEntry.seconds > 0
                     ? Math.round(audioEntry.seconds)
                     : estSec || 12,
                 );
-                const status = item.narration?.status;
                 const pTitle =
                   item.digest?.title || item.title || `第 ${pNo} 页`;
                 const attachedInserted = insertedPagesByAfterPage.get(pNo) ?? [];
@@ -1679,32 +2564,66 @@ export function FocusScriptScrollView({
                   attachedInserted.length === 0 &&
                   suggestedGapTitleByPage.has(pNo);
 
+                let segFillPct = 0;
+                if (hasReadyAudio && playingPageNo !== null) {
+                  if (playingOrderedIdx >= 0 && segIdx < playingOrderedIdx) {
+                    segFillPct = 100;
+                  } else if (pNo === playingPageNo) {
+                    segFillPct = Math.round(currentSegmentRatio * 10000) / 100;
+                  }
+                }
+
                 return (
                   <Fragment key={`seg-${pNo}`}>
                     <button
                       type="button"
                       data-testid={`transport-segment-${pNo}`}
+                      data-voiced={hasReadyAudio ? "true" : "false"}
                       aria-label={`定位到第 ${pNo} 页`}
                       aria-current={isCurrent ? "step" : undefined}
-                      title={`第 ${pNo} 页 · ${pTitle}`}
+                      title={`第 ${pNo} 页 · ${pTitle}${hasReadyAudio ? "" : "（未配音）"}`}
                       style={{ flexGrow: weight, flexBasis: 0 }}
-                      onClick={() => jumpToPage(pNo)}
+                      onClick={() => {
+                        if (isPlaying || isPlayerLoading) {
+                          if (hasReadyAudio) {
+                            void playFromPage(pNo);
+                          } else {
+                            pausePlayback();
+                            jumpToPage(pNo);
+                          }
+                        } else {
+                          jumpToPage(pNo);
+                        }
+                      }}
                       className="group/seg flex h-7 min-w-[12px] items-center rounded-sm py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <span
                         className={cn(
-                          "block w-full rounded-full transition-all",
-                          isCurrent
-                            ? "h-2.5 bg-[#161A21] dark:bg-zinc-100"
-                            : audioEntry?.ready
-                              ? "h-2 bg-[#A6ADB8] group-hover/seg:bg-foreground/60 dark:bg-zinc-500"
-                              : status === "accepted"
-                                ? "h-2 bg-muted-foreground/35 group-hover/seg:bg-muted-foreground/55"
-                                : dirty || status === "draft" || status === "stale"
-                                  ? "h-2 bg-[#EDC3B4] group-hover/seg:bg-[#B4533A]/70 dark:bg-[#B4533A]/45"
-                                  : "h-2 bg-muted group-hover/seg:bg-muted-foreground/25",
+                          "relative block w-full overflow-hidden rounded-full transition-all",
+                          isCurrent ? "h-2.5" : "h-2",
+                          hasReadyAudio
+                            ? cn(
+                                "bg-[#DCEBE2] group-hover/seg:bg-[#C6DFD0] dark:bg-emerald-950/60 dark:group-hover/seg:bg-emerald-900/65",
+                                isCurrent &&
+                                  "ring-1 ring-[#3D6B52]/45 dark:ring-emerald-400/45",
+                              )
+                            : cn(
+                                "border border-border/65 bg-muted/85 group-hover/seg:bg-muted-foreground/15 dark:bg-zinc-800/65",
+                                isCurrent && "ring-1 ring-foreground/30",
+                              ),
                         )}
-                      />
+                      >
+                        <span
+                          data-testid={`transport-segment-fill-${pNo}`}
+                          style={{ width: `${segFillPct}%` }}
+                          className={cn(
+                            "block h-full rounded-full transition-[width] duration-100 ease-linear motion-reduce:transition-none",
+                            pNo === playingPageNo
+                              ? "bg-[#2F5D46] dark:bg-emerald-400"
+                              : "bg-[#5B8A70] dark:bg-emerald-500/80",
+                          )}
+                        />
+                      </span>
                     </button>
 
                     {attachedInserted.length > 0 && (

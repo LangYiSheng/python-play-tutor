@@ -221,6 +221,16 @@ it("displays identical prep percentages and missing items across 备课与章节
   expect(within(prepStrip).getByText("还差 1 项")).toBeVisible();
   expect(within(prepStrip).queryByText(/已完成 5\/6 类准备/)).not.toBeInTheDocument();
   expect(within(prepStrip).getByText("本章尚未创建测验")).toBeVisible();
+  const singleCallout = prepStrip.querySelector('[data-prep-todo-callout="single"]') as HTMLElement;
+  expect(singleCallout).not.toBeNull();
+  expect(singleCallout.className).toContain("bg-card");
+  expect(singleCallout.className).toContain("border-l-amber-600/75");
+  expect(singleCallout.className).not.toContain("#FAF4EC");
+  const singleCta = within(singleCallout).getByRole("button", { name: "新建测验" });
+  expect(singleCta).toHaveAttribute("data-prep-cta", "primary");
+  expect(singleCta.className).toContain("bg-foreground");
+  expect(singleCta.querySelectorAll("svg")).toHaveLength(1);
+
   const navRail = screen.getByRole("complementary", { name: "章节目录" });
   const railBars = within(navRail).getAllByRole("progressbar");
   expect(railBars).toHaveLength(2);
@@ -228,7 +238,18 @@ it("displays identical prep percentages and missing items across 备课与章节
   expect(railBars[0]).toHaveAttribute("aria-label", expect.stringContaining("5/6 就绪（83%）"));
   expect(railBars[1]).toHaveAttribute("aria-valuenow", "1");
   expect(railBars[1]).toHaveAttribute("aria-label", expect.stringContaining("1/6 就绪（17%）"));
+  // 1/6 done rail bar: 1 pine-green 3px segment + 5 light-gray empty slot 3px segments (no orange/terracotta)
+  const ch2DoneSegs = railBars[1].querySelectorAll('[data-segment-done="true"]');
+  const ch2PendingSegs = railBars[1].querySelectorAll('[data-segment-done="false"]');
+  expect(ch2DoneSegs).toHaveLength(1);
+  expect(ch2PendingSegs).toHaveLength(5);
+  expect(ch2DoneSegs[0].className).toContain("h-[3px]");
+  expect(ch2DoneSegs[0].className).toContain("bg-[#3B7A57]");
+  expect(ch2PendingSegs[0].className).toContain("h-[3px]");
+  expect(ch2PendingSegs[0].className).toContain("bg-muted-foreground/18");
+  expect(ch2PendingSegs[0].className).not.toContain("#BE5A32");
   expect(within(navRail).queryByText(/课件 \d+ · 练习 \d+ · 测验 \d+/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "章节地图与各班安排" })).not.toBeInTheDocument();
   studioView.unmount();
 
   // 2) 章节安排 rows & 开放确认弹窗: exact same 83% (5/6) & 17% (1/6) and identical missing items
@@ -319,6 +340,22 @@ it("clarifies units on multi-deck (50% = 3/6 类准备 · 5 项待办) & no-deck
   expect(within(studioPrep).queryByText(/已完成 3\/6 类准备/)).not.toBeInTheDocument();
   const studioDeckGroups = studioPrep.querySelectorAll('[data-prep-group="deck"]');
   expect(studioDeckGroups).toHaveLength(2);
+  const groupedCallout = studioPrep.querySelector('[data-prep-todo-callout="grouped"]') as HTMLElement;
+  expect(groupedCallout).not.toBeNull();
+  expect(groupedCallout.className).toContain("bg-card");
+  expect(groupedCallout.className).toContain("border-l-amber-600/75");
+  expect(groupedCallout.className).not.toContain("#FAF4EC");
+  expect(within(groupedCallout).queryByText("课件准备")).not.toBeInTheDocument();
+  expect(within(groupedCallout).queryByText("练习与测验")).not.toBeInTheDocument();
+  const groupedBtns = within(groupedCallout).getAllByRole("button");
+  expect(groupedBtns[0]).toHaveAttribute("data-prep-cta", "primary");
+  expect(groupedBtns[0].className).toContain("bg-foreground");
+  expect(groupedBtns[0].querySelectorAll("svg")).toHaveLength(1);
+  for (const secondaryBtn of groupedBtns.slice(1)) {
+    expect(secondaryBtn).toHaveAttribute("data-prep-cta", "secondary");
+    expect(secondaryBtn.className).toContain("bg-muted/35");
+    expect(secondaryBtn.querySelectorAll("svg")).toHaveLength(1);
+  }
   expect(within(studioDeckGroups[0] as HTMLElement).getByText("2-1列表.pptx")).toBeVisible();
   expect(within(studioDeckGroups[0] as HTMLElement).getByText("3 项待办")).toBeVisible();
   expect(within(studioDeckGroups[0] as HTMLElement).getByText("尚未一键梳理")).toBeVisible();
@@ -342,6 +379,10 @@ it("clarifies units on multi-deck (50% = 3/6 类准备 · 5 项待办) & no-deck
   expect(within(waitingGroup).getByText("尚未一键梳理讲稿")).toBeVisible();
   expect(within(waitingGroup).getByText("尚未生成逐页配音")).toBeVisible();
   expect(within(waitingGroup).getByText("尚未配置随堂测试")).toBeVisible();
+  const ch4ImportBtn = within(ch4StudioPrep).getByRole("button", { name: "导入课件" });
+  const ch4CreateExamBtn = within(ch4StudioPrep).getByRole("button", { name: "新建测验" });
+  expect(ch4ImportBtn).toHaveAttribute("data-prep-cta", "primary");
+  expect(ch4CreateExamBtn).toHaveAttribute("data-prep-cta", "secondary");
   studioView.unmount();
 
   // 2) Teaching (章节安排 rows + 开放确认弹窗): exact same 3/6 & 1/6 units and grouped details

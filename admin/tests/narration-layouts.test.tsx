@@ -1,9 +1,15 @@
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import * as apiLib from "@/lib/api";
 import type { KnowledgePointItem } from "@/lib/course-studio-api";
 import type { InsertedPageItem } from "@/lib/material-blocks-api";
-import type { NarrationAudioStatus, NarrationPage } from "@/features/materials/narration/api";
+import {
+  narrationApi,
+  type NarrationAudioStatus,
+  type NarrationPage,
+} from "@/features/materials/narration/api";
 import { FocusScriptScrollView } from "@/features/materials/narration/focus-layout-script-scroll";
 import type {
   FocusLayoutSharedProps,
@@ -370,6 +376,10 @@ function buildTestProps(
 }
 
 describe("FocusScriptScrollView (Opus×Neon V2 讲稿长卷)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("渲染全部多页分镜行、支持按知识点与按页码切换，并支持行内「讲稿 | 原文」对照与大图审阅", async () => {
     const onRailModeChange = vi.fn();
 
@@ -606,10 +616,34 @@ describe("FocusScriptScrollView (Opus×Neon V2 讲稿长卷)", () => {
     expect(await screen.findByTestId("drawer-inserted-node")).toBeInTheDocument();
   });
 
-  it("底部走带展示进度分段、随堂菱形标、已配音总时长、连播与合成视频入口，点击页段同步切换页码", async () => {
+  it("底部走带展示单一图标「播放」按钮、松绿/浅灰进度分段、随堂菱形标与实时时长，原地连播自动切页且不触发外部试听弹窗", async () => {
     const onToggleVoiceSettings = vi.fn();
     const onListen = vi.fn();
     const onPanelChange = vi.fn();
+
+    const audioFileSpy = vi.spyOn(narrationApi, "audioFile");
+    const fileBlobSpy = vi
+      .spyOn(apiLib, "fileBlob")
+      .mockImplementation(async (path: string) => new Blob([path], { type: "audio/mpeg" }));
+
+    let blobSeq = 0;
+    const createdUrls: string[] = [];
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => {
+      blobSeq += 1;
+      const url = `blob:scroll-audio-${blobSeq}`;
+      createdUrls.push(url);
+      return url;
+    });
+    const revokeSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+
+    const playSpy = vi
+      .spyOn(window.HTMLMediaElement.prototype, "play")
+      .mockImplementation(async () => undefined);
+    const pauseSpy = vi
+      .spyOn(window.HTMLMediaElement.prototype, "pause")
+      .mockImplementation(() => undefined);
+    const scrollIntoViewSpy = vi.fn();
+    window.HTMLElement.prototype.scrollIntoView = scrollIntoViewSpy;
 
     const insertedEntry: InsertedPageItem = {
       id: 205,
@@ -668,56 +702,170 @@ describe("FocusScriptScrollView (Opus×Neon V2 讲稿长卷)", () => {
       return <FocusScriptScrollView {...baseProps} />;
     }
 
-    render(<StatefulTransportHarness />);
+    const { unmount } = render(<StatefulTransportHarness />);
 
     const transport = screen.getByRole("contentinfo", {
       name: "全卷播放与合成走带",
     });
 
+    // 1. Bottom play button has strictly 1 SVG icon and concise text "播放" (no duplicate "▶")
+    const playBtn = within(transport).getByTestId("transport-play-button");
+    expect(playBtn).toHaveTextContent("播放");
+    expect(playBtn.textContent).not.toContain("▶");
+    expect(playBtn.textContent).not.toContain("试听连播");
+    expect(playBtn.querySelectorAll("svg")).toHaveLength(1);
+
     // Total voiced duration: 17 + 20 + 18 + 22 = 77s = 1:17
     expect(screen.getByTestId("transport-page-duration")).toHaveTextContent(
-      "第 1 / 4 页 · 1:17",
+      "第 1 / 4 页 · 0:00 / 1:17",
     );
 
     // 4 proportional page segments + diamond marker on seam after page 2
     for (let pageNo = 1; pageNo <= 4; pageNo += 1) {
-      expect(
-        within(transport).getByTestId(`transport-segment-${pageNo}`),
-      ).toBeInTheDocument();
+      const seg = within(transport).getByTestId(`transport-segment-${pageNo}`);
+      expect(seg).toBeInTheDocument();
+      expect(seg).toHaveAttribute("data-voiced", "true");
     }
     expect(
       within(transport).getByTestId("transport-quiz-diamond-2"),
     ).toBeInTheDocument();
 
-    // Click segment 3 -> switches active page to Page 3
+    // Idle click on segment 3 -> switches active page to Page 3 without starting audio
     fireEvent.click(within(transport).getByTestId("transport-segment-3"));
     expect(screen.getByTestId("transport-page-duration")).toHaveTextContent(
-      "第 3 / 4 页 · 1:17",
+      "第 3 / 4 页 · 0:00 / 1:17",
     );
     expect(
       within(transport).getByTestId("transport-segment-3"),
     ).toHaveAttribute("aria-current", "step");
 
-    // Click continuous listen button -> passes current page (3)
-    fireEvent.click(within(transport).getByRole("button", { name: /试听连播/ }));
-    expect(onListen).toHaveBeenCalledWith(3);
+    // Jump back to Page 1, then click bottom "播放" -> inline continuous play without focusContext.onListen
+    fireEvent.click(within(transport).getByTestId("transport-segment-1"));
+    scrollIntoViewSpy.mockClear();
+    fireEvent.click(playBtn);
 
-    // Click voice settings button
+    expect(onListen).not.toHaveBeenCalled();
+
+    const row1 = screen.getByRole("region", { name: "第 1 页分镜" });
+    const row2 = screen.getByRole("region", { name: "第 2 页分镜" });
+
+    await waitFor(() => {
+      expect(audioFileSpy).toHaveBeenCalledWith(1, 10, 1);
+      expect(playSpy).toHaveBeenCalled();
+      expect(playBtn).toHaveTextContent("暂停");
+    });
+    expect(playBtn.querySelectorAll("svg")).toHaveLength(1);
+    expect(row1).toHaveAttribute("data-playing", "true");
+    expect(within(row1).getByText("播报中")).toBeInTheDocument();
+    expect(within(row1).getByTestId("row-playing-bar-1")).toBeInTheDocument();
+    expect(scrollIntoViewSpy).toHaveBeenCalledWith({
+      behavior: "smooth",
+      block: "center",
+    });
+
+    // Next voiced page (Page 2) is prefetched in the background
+    await waitFor(() => {
+      expect(audioFileSpy).toHaveBeenCalledWith(1, 10, 2);
+    });
+
+    // Real-time timeupdate advances segment 1 fill and clock (0:14 / 1:17)
+    const audioEl = screen.getByTestId("script-scroll-audio") as HTMLAudioElement;
+    Object.defineProperty(audioEl, "duration", { configurable: true, value: 17 });
+    audioEl.currentTime = 14;
+    fireEvent.timeUpdate(audioEl);
+
+    expect(screen.getByTestId("transport-page-duration")).toHaveTextContent(
+      "第 1 / 4 页 · 0:14 / 1:17",
+    );
+    const seg1Fill = within(transport).getByTestId("transport-segment-fill-1");
+    expect(Number.parseFloat(seg1Fill.style.width)).toBeCloseTo(82.35, 1);
+
+    // Manual scroll pauses auto-follow for 5s and reveals floating return button
+    fireEvent.scroll(screen.getByTestId("script-scroll-container"));
+    expect(
+      screen.getByRole("button", { name: "回到正在播报的第 1 页" }),
+    ).toBeInTheDocument();
+
+    // Firing ended on Page 1 seamlessly transitions to Page 2
+    audioEl.currentTime = 0;
+    Object.defineProperty(audioEl, "duration", { configurable: true, value: 20 });
+    fireEvent.ended(audioEl);
+
+    await waitFor(() => {
+      expect(row2).toHaveAttribute("data-playing", "true");
+      expect(within(row2).getByText("播报中")).toBeInTheDocument();
+    });
+    expect(row1).not.toHaveAttribute("data-playing");
+
+    // Floating return button updates to Page 2; clicking it scrolls back and restores auto-follow
+    const returnBtn = screen.getByRole("button", { name: "回到正在播报的第 2 页" });
+    scrollIntoViewSpy.mockClear();
+    fireEvent.click(returnBtn);
+    expect(scrollIntoViewSpy).toHaveBeenCalledWith({
+      behavior: "smooth",
+      block: "center",
+    });
+    expect(
+      screen.queryByTestId("return-to-playing-page"),
+    ).not.toBeInTheDocument();
+
+    // Click "暂停" -> pauses audio; clicking "播放" resumes without re-downloading Page 2
+    const callsBeforePause = fileBlobSpy.mock.calls.filter(([p]) =>
+      p.includes("/narrations/2/audio/file"),
+    ).length;
+    fireEvent.click(playBtn);
+    expect(pauseSpy).toHaveBeenCalled();
+    expect(playBtn).toHaveTextContent("播放");
+
+    playSpy.mockClear();
+    fireEvent.click(playBtn);
+    await waitFor(() => {
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(playBtn).toHaveTextContent("暂停");
+    });
+    const callsAfterResume = fileBlobSpy.mock.calls.filter(([p]) =>
+      p.includes("/narrations/2/audio/file"),
+    ).length;
+    expect(callsAfterResume).toBe(callsBeforePause);
+
+    // Click voice settings & video synthesis drawer
     fireEvent.click(within(transport).getByRole("button", { name: "配音设置" }));
     expect(onToggleVoiceSettings).toHaveBeenCalledTimes(1);
 
-    // Click video synthesis button -> opens video drawer Sheet
     const videoBtn = within(transport).getByRole("button", { name: /合成视频/ });
     fireEvent.click(videoBtn);
     expect(onPanelChange).toHaveBeenCalledWith("video");
     expect(await screen.findByTestId("drawer-video-node")).toBeInTheDocument();
+
+    // Unmount revokes all cached blob URLs
+    unmount();
+    expect(createdUrls.length).toBeGreaterThan(0);
+    for (const url of createdUrls) {
+      expect(revokeSpy).toHaveBeenCalledWith(url);
+    }
   });
 
-  it("支持单页配音试听（紧贴本页渲染真实 audio）与未配音页单页合成，无配音时禁用连播", async () => {
+  it("支持倍速调节与记忆、单页「试听本页」与时间轴跳播复用同一长卷播放器、Space 快捷键及无配音禁用保护", async () => {
     const onSynthesizeSinglePageAudio = vi.fn().mockResolvedValue(undefined);
+    const onListen = vi.fn();
+
+    vi.spyOn(apiLib, "fileBlob").mockImplementation(
+      async (path: string) => new Blob([path], { type: "audio/mpeg" }),
+    );
+    let seq = 0;
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:unit-${++seq}`);
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    const playSpy = vi
+      .spyOn(window.HTMLMediaElement.prototype, "play")
+      .mockImplementation(async () => undefined);
+    const pauseSpy = vi
+      .spyOn(window.HTMLMediaElement.prototype, "pause")
+      .mockImplementation(() => undefined);
+    window.HTMLElement.prototype.scrollIntoView = vi.fn();
+
+    // Page 2 unvoiced, Pages 1 & 3 voiced; start focused on unvoiced Page 2
     const props = buildTestProps({
-      activePageNo: 1,
-      clipUrl: "blob:page-1-audio",
+      activePageNo: 2,
       audioStatus: {
         available: true,
         voice: "longanhuan",
@@ -726,44 +874,134 @@ describe("FocusScriptScrollView (Opus×Neon V2 讲稿长卷)", () => {
         pages: [
           { page_no: 1, status: "ready", ready: true, seconds: 17 },
           { page_no: 2, status: "none", ready: false, seconds: null },
+          { page_no: 3, status: "ready", ready: true, seconds: 18 },
+          { page_no: 4, status: "none", ready: false, seconds: null },
         ],
+      },
+      onSynthesizeSinglePageAudio,
+    });
+    props.focusContext.onListen = onListen;
+
+    const { unmount } = render(<FocusScriptScrollView {...props} />);
+
+    const row1 = screen.getByRole("region", { name: "第 1 页分镜" });
+    const row2 = screen.getByRole("region", { name: "第 2 页分镜" });
+    const row3 = screen.getByRole("region", { name: "第 3 页分镜" });
+    const transport = screen.getByRole("contentinfo", {
+      name: "全卷播放与合成走带",
+    });
+
+    // Unvoiced segment 2 has data-voiced="false"
+    expect(
+      within(transport).getByTestId("transport-segment-2"),
+    ).toHaveAttribute("data-voiced", "false");
+
+    // Focused on unvoiced Page 2 -> clicking bottom "播放" automatically picks nearest voiced Page 3
+    const transportPlayBtn = within(transport).getByTestId("transport-play-button");
+    fireEvent.click(transportPlayBtn);
+
+    await waitFor(() => {
+      expect(row3).toHaveAttribute("data-playing", "true");
+      expect(within(row3).getByText("播报中")).toBeInTheDocument();
+    });
+    expect(onListen).not.toHaveBeenCalled();
+
+    // Single-page "试听本页 · 17s" on Row 1 has no duplicate "▶" and reuses the exact same <audio>
+    const row1PlayBtn = within(row1).getByRole("button", {
+      name: "试听本页 · 17s",
+    });
+    expect(row1PlayBtn.textContent).not.toContain("▶");
+    fireEvent.click(row1PlayBtn);
+
+    await waitFor(() => {
+      expect(row1).toHaveAttribute("data-playing", "true");
+      expect(within(row1).getByRole("button", { name: "暂停 · 17s" })).toBeInTheDocument();
+    });
+    expect(row3).not.toHaveAttribute("data-playing");
+    expect(document.querySelectorAll("audio")).toHaveLength(1);
+    expect(props.media.loadPageAudio).not.toHaveBeenCalled();
+
+    // Clicking timeline segment 3 while playing switches the unified player back to Page 3
+    fireEvent.click(within(transport).getByTestId("transport-segment-3"));
+    await waitFor(() => {
+      expect(row3).toHaveAttribute("data-playing", "true");
+    });
+    expect(row1).not.toHaveAttribute("data-playing");
+    expect(document.querySelectorAll("audio")).toHaveLength(1);
+
+    // Adjust playback speed via Select -> updates audio.playbackRate & localStorage("narration-speed")
+    const user = userEvent.setup();
+    const speedTrigger = within(transport).getByRole("combobox", {
+      name: "播放倍速",
+    });
+    expect(speedTrigger).toHaveTextContent("1×");
+    await user.click(speedTrigger);
+    const speedOption15 = await screen.findByRole("option", { name: "1.5×" });
+    await user.click(speedOption15);
+
+    const audioEl = screen.getByTestId("script-scroll-audio") as HTMLAudioElement;
+    await waitFor(() => {
+      expect(speedTrigger).toHaveTextContent("1.5×");
+    });
+    expect(audioEl.playbackRate).toBe(1.5);
+    expect(window.localStorage.getItem("narration-speed")).toBe("1.5");
+
+    // Keyboard shortcut: Space outside inputs pauses/resumes; Space inside Textarea does NOT toggle
+    pauseSpy.mockClear();
+    fireEvent.keyDown(window, { key: " ", code: "Space" });
+    expect(pauseSpy).toHaveBeenCalledTimes(1);
+    expect(transportPlayBtn).toHaveTextContent("播放");
+
+    playSpy.mockClear();
+    const ta2 = within(row2).getByLabelText("第 2 页口播讲稿");
+    fireEvent.keyDown(ta2, { key: " ", code: "Space" });
+    expect(playSpy).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: " ", code: "Space" });
+    await waitFor(() => {
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(transportPlayBtn).toHaveTextContent("暂停");
+    });
+
+    // Last voiced page (Page 3, since Page 4 is unvoiced) ending stops playback cleanly
+    fireEvent.ended(audioEl);
+    await waitFor(() => {
+      expect(transportPlayBtn).toHaveTextContent("播放");
+    });
+    expect(row3).not.toHaveAttribute("data-playing");
+
+    // Unvoiced accepted Page 2 still supports single-page audio synthesis
+    fireEvent.click(within(row2).getByRole("button", { name: "合成配音" }));
+    await waitFor(() => {
+      expect(onSynthesizeSinglePageAudio).toHaveBeenCalledWith(2);
+    });
+
+    unmount();
+
+    // When 0 pages have ready audio, bottom "播放" button is disabled (and restores stored 1.5× speed)
+    const unvoicedProps = buildTestProps({
+      audioStatus: {
+        available: true,
+        voice: "longanhuan",
+        voice_name: "龙安欢（女）",
+        model: "cosyvoice",
+        pages: [],
       },
       pipeline: createPipelineSummary({
         readyAudioCount: 0,
         playableAudioCount: 0,
         audioCompleted: false,
       }),
-      onSynthesizeSinglePageAudio,
     });
-
-    render(<FocusScriptScrollView {...props} />);
-
-    const row1 = screen.getByRole("region", { name: "第 1 页分镜" });
-    const row2 = screen.getByRole("region", { name: "第 2 页分镜" });
-
-    // Page 1 has ready audio -> shows "▶ 试听本页 · 17s" and renders inline <audio>
-    const playPage1Btn = within(row1).getByRole("button", {
-      name: /试听本页 · 17s/,
-    });
-    fireEvent.click(playPage1Btn);
-    expect(props.media.loadPageAudio).toHaveBeenCalledWith(1, expect.any(Function));
-
-    const inlineAudio = within(row1).getByLabelText("第 1 页配音试听");
-    expect(inlineAudio.tagName).toBe("AUDIO");
-    expect(inlineAudio).toHaveAttribute("src", "blob:page-1-audio");
-
-    // Page 2 is accepted without audio -> shows "合成配音"
-    fireEvent.click(within(row2).getByRole("button", { name: "合成配音" }));
-    await waitFor(() => {
-      expect(onSynthesizeSinglePageAudio).toHaveBeenCalledWith(2);
-    });
-
-    // Transport continuous listen button is disabled when playableAudioCount === 0
-    const transport = screen.getByRole("contentinfo", {
+    render(<FocusScriptScrollView {...unvoicedProps} />);
+    const disabledTransport = screen.getByRole("contentinfo", {
       name: "全卷播放与合成走带",
     });
     expect(
-      within(transport).getByRole("button", { name: /试听连播/ }),
+      within(disabledTransport).getByTestId("transport-play-button"),
     ).toBeDisabled();
+    expect(
+      within(disabledTransport).getByRole("combobox", { name: "播放倍速" }),
+    ).toHaveTextContent("1.5×");
   });
 });

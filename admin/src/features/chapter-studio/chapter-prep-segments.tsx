@@ -57,22 +57,10 @@ export function ChapterPrepSegments({
           data-segment-done={item.done ? "true" : "false"}
           title={`${item.label}：${item.done ? "已就绪" : "待处理"}${item.detail ? `（${item.detail}）` : ""}`}
           className={cn(
-            "rounded-full transition-colors duration-200",
-            isHeader
-              ? cn(
-                  "h-[3px]",
-                  item.done
-                    ? "bg-[#C8C4BC] dark:bg-foreground/25"
-                    : "bg-[#B4691F] dark:bg-amber-500",
-                )
-              : cn(
-                  "h-1.5",
-                  item.done
-                    ? "bg-slate-400/75 dark:bg-slate-500/80"
-                    : resolvedDone === 0
-                      ? "bg-muted-foreground/20"
-                      : "bg-[#BE5A32] dark:bg-[#d97752]",
-                ),
+            "h-[3px] rounded-full transition-colors duration-200",
+            item.done
+              ? "bg-[#3B7A57] dark:bg-[#529972]"
+              : "bg-muted-foreground/18 dark:bg-muted-foreground/22",
           )}
         />
       ))}

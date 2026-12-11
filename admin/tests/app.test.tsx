@@ -498,7 +498,7 @@ it("shows chapter numbers and release states per classroom and opens highlighted
   const user = userEvent.setup();
   render(<App />);
   expect(await screen.findByRole("heading", { name: /第 2 章.*变量/ }, { timeout: 5000 })).toBeVisible();
-  const [goReleaseBtn] = await screen.findAllByRole("button", { name: /去章节安排/ });
+  const goReleaseBtn = await screen.findByRole("button", { name: "甲班 · 定时开放" });
   await user.click(goReleaseBtn);
   expect(location.pathname + location.search).toBe("/teacher/teaching?course=30&class=31&chapter=12");
   const varRow = (await screen.findByText("变量")).closest("tr")!;

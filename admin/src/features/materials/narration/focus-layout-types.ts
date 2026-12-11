@@ -9,7 +9,7 @@ import type { usePageMedia } from "./use-page-media";
 import type { useNarrationReview } from "./use-review";
 import type { FocusInspectorPanel, FocusWorkbenchContext } from "./workbench";
 
-export type FocusWorkbenchLayoutMode = "studio" | "storyboard" | "scroll";
+export type FocusWorkbenchLayoutMode = "studio" | "scroll";
 
 export const FOCUS_LAYOUT_STORAGE_KEY = "pythontopia.narration.focusLayout";
 
@@ -24,11 +24,6 @@ export const FOCUS_LAYOUT_OPTIONS: readonly {
     description: "左大纲 · 中幻灯片 · 右讲稿与配音融合精编",
   },
   {
-    key: "storyboard",
-    label: "胶片故事板",
-    description: "顶部横向胶片时间轴 · 中主舞台 · 下沉宽屏提词台",
-  },
-  {
     key: "scroll",
     label: "讲稿长卷",
     description: "去侧栏出版物长卷 · 左片右稿原地直改 · 底部连播走带",
@@ -38,8 +33,11 @@ export const FOCUS_LAYOUT_OPTIONS: readonly {
 export function readStoredFocusLayout(): FocusWorkbenchLayoutMode {
   try {
     const raw = window.localStorage.getItem(FOCUS_LAYOUT_STORAGE_KEY);
-    if (raw === "studio" || raw === "storyboard" || raw === "scroll") {
+    if (raw === "studio" || raw === "scroll") {
       return raw;
+    }
+    if (raw === "storyboard") {
+      return "studio";
     }
   } catch {
     // Ignore storage unavailability in private browsing or test environments.

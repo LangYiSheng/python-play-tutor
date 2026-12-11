@@ -183,10 +183,11 @@ describe("Teacher UX polish — ChapterStudioPage hierarchy, dedup, completed pi
     expect(polishDeckBtn.className).not.toContain("bg-[#1f4d3a]");
     expect(polishDeckBtn.className).not.toContain("bg-secondary");
 
-    // Demoted secondary/outline buttons must not use solid bg-primary
+    // Demoted secondary/outline buttons must not use solid bg-primary; bottom auxiliary card section is removed
     expect(screen.getByRole("button", { name: /章末测验/ }).className).not.toContain("bg-primary ");
     expect(screen.getByRole("button", { name: /调整门槛/ }).className).not.toContain("bg-primary ");
-    expect(screen.getByRole("button", { name: /查看地图/ }).className).not.toContain("bg-primary ");
+    expect(screen.getByRole("button", { name: /体验本章/ }).className).not.toContain("bg-primary ");
+    expect(screen.queryByRole("region", { name: "章节地图与各班安排" })).not.toBeInTheDocument();
   });
 
   it("keeps left chapter nav rail expanded by default on Knowledge Graph view while preserving collapse/expand toggle", async () => {
@@ -390,32 +391,29 @@ describe("Teacher UX polish — Focus NarrationWorkbench, DeckVideoStage, Narrat
     const user = userEvent.setup();
     render(<FocusHarness />);
 
-    // 1. Completed state: 全部已审 button is disabled & secondary; 重新生成 moved into overflow menu
-    const allReviewedBtn = await screen.findByRole("button", { name: /全部已审/ });
-    expect(allReviewedBtn).toBeDisabled();
-    expect(allReviewedBtn.className).not.toContain("bg-primary ");
+    // 1. Completed state: shows calm 全部已审完 hint (no dead disabled button); 重新生成 moved into overflow menu
+    expect(await screen.findByText("全部已审完")).toBeVisible();
     expect(screen.queryByRole("button", { name: /^重新生成$/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "更多一键梳理操作" })).toBeVisible();
     expect(screen.getByRole("button", { name: "更多配音操作" })).toBeVisible();
 
-    // 2. Friendly Chinese voice name instead of raw longanhuan_v3.1
-    expect(screen.getByText(/龙安欢（女）/)).toBeVisible();
+    // 2. Friendly Chinese voice name instead of raw longanhuan_v3.1 (shown in topbar & audio waveform dock)
+    expect(screen.getAllByText(/龙安欢（女）/).length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText(/longanhuan_v3\.1/)).not.toBeInTheDocument();
 
-    // 3. Switch to 原文 tab: 核心要点 is a multiline <textarea>, tech metrics folded in collapsible
+    // 3. Switch to 原文 tab: 整理稿 holds collapsible 核心要点 (<textarea>), 校准与原文 folds tech metrics
     await user.click(screen.getByRole("tab", { name: /原文/ }));
+    await user.click(await screen.findByRole("button", { name: /核心要点与标签/ }));
     const topicField = await screen.findByLabelText("核心要点");
     expect(topicField.tagName).toBe("TEXTAREA");
+    await user.click(screen.getByRole("button", { name: /校准与原文/ }));
     expect(screen.queryByText(/校准窗口 4 个/)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /技术详情/ }));
     expect(await screen.findByText(/校准窗口 4 个 · 缓存命中 80%/)).toBeVisible();
 
-    // 4. Switch to 随堂 tab: compact single-row selector (no nested scrollbar), dirty save check & bidirectional slide sync
+    // 4. Switch to 随堂 tab: selected item opens detail editor with dirty save check & back-to-list overview
     await user.click(screen.getByRole("tab", { name: /随堂/ }));
-    const insertedSelector = await screen.findByTestId("focus-inserted-selector");
-    expect(insertedSelector.className).not.toContain("overflow-y-auto");
-    expect(screen.queryByTestId("focus-inserted-list")).not.toBeInTheDocument();
-    expect(screen.getByDisplayValue("P1 随堂测验")).toBeVisible();
+    expect(await screen.findByDisplayValue("P1 随堂测验")).toBeVisible();
 
     // Save button is disabled when unmodified, enabled on edit, disabled again when reverted
     const saveInsertedBtn = screen.getByRole("button", { name: "保存随堂" });
@@ -427,10 +425,12 @@ describe("Teacher UX polish — Focus NarrationWorkbench, DeckVideoStage, Narrat
     await user.type(titleInput, "P1 随堂测验");
     expect(saveInsertedBtn).toBeDisabled();
 
-    // Switching slide in left rail auto-syncs right inserted selector & form
+    // Returning to list overview hides edit form; switching slides does not auto-open an unselected quiz
+    await user.click(screen.getByRole("button", { name: /返回随堂列表/ }));
+    expect(screen.queryByLabelText("随堂标题")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /第 3 页/ }));
-    await waitFor(() => expect(screen.getByDisplayValue("P3 随堂测验")).toBeVisible());
-    expect(within(insertedSelector).getByText("当前页")).toBeVisible();
+    await waitFor(() => expect(screen.getByText("第 3 / 3 页")).toBeVisible());
+    expect(screen.queryByLabelText("随堂标题")).not.toBeInTheDocument();
 
     // Double-clicking P1 inserted item in left rail jumps center slide back to page 1 and opens P1 editor
     await user.click(screen.getByRole("tab", { name: /讲稿/ }));
@@ -618,14 +618,16 @@ describe("Teacher UX polish — Focus NarrationWorkbench, DeckVideoStage, Narrat
       />,
     );
 
-    // Starts at browsed page 2 with unambiguous header format
+    // Starts at browsed page 2 with unambiguous header format & segmented track + searchable directory popover
     expect(await screen.findByText("第 2 / 3 页 · 2 页可听")).toBeVisible();
     expect(screen.getByText("第 2 页讲解词")).toBeVisible();
+    expect(screen.getByRole("slider", { name: "试听进度轨道" })).toBeVisible();
 
-    // Quick page jump strip lets user jump directly to page 1, while page 3 is disabled
-    const jumpNav = screen.getByRole("navigation", { name: "试听页码快选" });
-    expect(within(jumpNav).getByRole("button", { name: "第 3 页暂无音频" })).toBeDisabled();
-    await user.click(within(jumpNav).getByRole("button", { name: "试听第 1 页" }));
+    // Directory popover replaces flat 35-square strip and jumps directly to page 1
+    await user.click(screen.getByRole("button", { name: "目录（3 页）" }));
+    const dirDialog = await screen.findByRole("dialog", { name: "课件页面目录" });
+    expect(within(dirDialog).getByText("待合成语音")).toBeVisible();
+    await user.click(within(dirDialog).getByRole("option", { name: /P1 第 1 页/ }));
     expect(await screen.findByText("第 1 / 3 页 · 2 页可听")).toBeVisible();
     expect(screen.getByText("第 1 页讲解词")).toBeVisible();
   });
@@ -720,8 +722,9 @@ describe("Teacher UX polish Round 3 — uncurated deck, upload validation, video
     expect(listenBtn).toBeDisabled();
     expect(listenBtn).toHaveAttribute("title", "暂无已合成配音页");
 
-    // Switching to 原文 shows clean empty calibration message from { report: null }
+    // Switching to 原文 -> 校准与原文 shows clean empty calibration message from { report: null }
     await user.click(screen.getByRole("tab", { name: /原文/ }));
+    await user.click(await screen.findByRole("button", { name: /校准与原文/ }));
     expect(await screen.findByText("本页没有校准记录。")).toBeVisible();
 
     // Switching to 视频 also keeps 试听连播 disabled when playablePages === 0
@@ -1139,8 +1142,14 @@ describe("Teacher UX polish Round 6 — chapter studio annotations, visual star 
       screen.getByText("还没有章末测验。学生完成一定量的练习和阅读后即可直接通关本章。"),
     ).toBeVisible();
     expect(screen.getByRole("region", { name: "达标解锁线" })).toBeVisible();
-    expect(screen.getByRole("region", { name: "章节地图与各班安排" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "章节地图与各班安排" })).not.toBeInTheDocument();
     expect(screen.queryByText(/攒多少星进考场/)).not.toBeInTheDocument();
+
+    // Top overflow menu (···) folds both 章节地图 and 章节安排 cleanly
+    await user.click(screen.getByRole("button", { name: "更多章节操作" }));
+    expect(await screen.findByRole("menuitem", { name: "章节地图" })).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: "章节安排" })).toBeVisible();
+    await user.keyboard("{Escape}");
 
     // #11: No 关联已有资料 button in header or empty chapter state
     expect(screen.queryByRole("button", { name: /关联已有资料/ })).not.toBeInTheDocument();
@@ -1453,11 +1462,13 @@ describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog 
     });
 
     const user = userEvent.setup();
+    const onOpenReleaseSpy = vi.fn();
     const { container } = render(
       <ChapterStudioPage
         courseId={1}
         classrooms={classrooms}
         defaultClassroomId={100}
+        onOpenRelease={onOpenReleaseSpy}
       />,
     );
 
@@ -1472,32 +1483,19 @@ describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog 
     expect(prepStrip.innerHTML).toContain("bg-muted/45");
     expect(prepStrip.innerHTML).not.toContain("emerald");
 
-    // 2. 各班章节安排 card prevents horizontal overflow & badge clipping on long names + scheduled timestamps
-    const stage3 = screen.getByRole("region", { name: "章节地图与各班安排" });
-    const longRoomEl = await within(stage3).findByText(longRoomName);
-    expect(longRoomEl).toHaveAttribute("title", longRoomName);
-    expect(longRoomEl.className).toContain("block");
-    expect(longRoomEl.className).toContain("truncate");
-    const nameWrap = longRoomEl.parentElement as HTMLElement;
-    expect(nameWrap.className).toContain("min-w-0");
-    expect(nameWrap.className).toContain("flex-1");
-    expect(nameWrap.className).toContain("overflow-hidden");
-    const roomLi = nameWrap.parentElement as HTMLElement;
-    const roomBadge = roomLi.querySelector('[data-slot="badge"]') as HTMLElement;
-    expect(roomBadge).toHaveTextContent("已开放");
-    expect(roomBadge).toHaveAttribute("data-variant", "secondary");
-    expect(roomBadge.className).toContain("shrink-0");
-    expect(roomBadge.className).toContain("whitespace-nowrap");
-    expect(roomBadge.className).not.toContain("emerald");
-    const scheduleList = roomLi.parentElement as HTMLElement;
-    expect(scheduleList.tagName).toBe("UL");
-    expect(scheduleList.className).toContain("overflow-x-hidden");
+    // 2. Bottom 章节地图与各班安排 section is completely removed; header inline classroom bar & ··· menu provide clean access
+    expect(screen.queryByRole("region", { name: "章节地图与各班安排" })).not.toBeInTheDocument();
+    const headerClassSelect = screen.getByRole("combobox", { name: "切换参考班级" });
+    expect(headerClassSelect).toHaveTextContent(longRoomName);
+    expect(headerClassSelect.className).toContain("max-w-60");
+    const inlineReleaseBtn = await screen.findByRole("button", { name: `${longRoomName} · 已开放` });
+    await user.click(inlineReleaseBtn);
+    expect(onOpenReleaseSpy).toHaveBeenCalledWith(10);
 
-    const scheduledRoomEl = within(stage3).getByText(scheduledRoomName);
-    const scheduledWrap = scheduledRoomEl.parentElement as HTMLElement;
-    const scheduledSubline = scheduledWrap.querySelectorAll("span")[1];
-    expect(scheduledSubline).toBeTruthy();
-    expect(scheduledSubline.className).toContain("block");
+    await user.click(screen.getByRole("button", { name: "更多章节操作" }));
+    expect(await screen.findByRole("menuitem", { name: "章节地图" })).toBeVisible();
+    await user.click(screen.getByRole("menuitem", { name: "章节安排" }));
+    expect(onOpenReleaseSpy).toHaveBeenCalledTimes(2);
 
     // 3. Split layout activates side-by-side at md breakpoint & key action buttons use 28-30px hit targets
     const navRail = screen.getByRole("complementary", { name: "章节目录" });
@@ -2120,15 +2118,20 @@ describe("Teacher UX polish Round 8 — concise activity rows, overflow unpublis
       />,
     );
 
-    // 1. Left nav rail renders 6-segment capsule progress bar and completely omits 课件 X · 练习 Y · 测验 Z
+    // 1. Left nav rail renders 3px 6-segment pine-green / light-gray progress bar and completely omits 课件 X · 练习 Y · 测验 Z
     const navRail = await screen.findByRole("complementary", { name: "章节目录" });
     const railBar = within(navRail).getByRole("progressbar");
+    const railDoneSegs = railBar.querySelectorAll('[data-segment-done="true"]');
+    const railUndoneSeg = railBar.querySelector('[data-prep-segment="inserted"]') as HTMLElement;
     expect(railBar.querySelectorAll("[data-prep-segment]")).toHaveLength(6);
-    expect(railBar.querySelectorAll('[data-segment-done="true"]')).toHaveLength(5);
-    expect(railBar.querySelector('[data-prep-segment="inserted"]')).toHaveAttribute(
-      "data-segment-done",
-      "false",
-    );
+    expect(railDoneSegs).toHaveLength(5);
+    expect(railDoneSegs[0].className).toContain("h-[3px]");
+    expect(railDoneSegs[0].className).not.toContain("h-1.5");
+    expect(railDoneSegs[0].className).toContain("bg-[#3B7A57]");
+    expect(railUndoneSeg).toHaveAttribute("data-segment-done", "false");
+    expect(railUndoneSeg.className).toContain("h-[3px]");
+    expect(railUndoneSeg.className).toContain("bg-muted-foreground/18");
+    expect(railUndoneSeg.className).not.toContain("#BE5A32");
     expect(within(navRail).queryByText(/课件 \d+ · 练习 \d+ · 测验 \d+/)).not.toBeInTheDocument();
     expect(within(navRail).queryByText(/\d+ 待办/)).not.toBeInTheDocument();
 
@@ -2144,15 +2147,28 @@ describe("Teacher UX polish Round 8 — concise activity rows, overflow unpublis
     );
     expect(await screen.findByRole("button", { name: "软工 2 班 · 未开放" })).toBeVisible();
 
-    // 3. Opus V1 Readiness Strip: 5/6 就绪 · 83% · 还差 1 项, 查看 6 项检查 expandable checklist, single amber callout
+    // 3. Opus V1 Readiness Strip: 5/6 就绪 · 83% · 还差 1 项, 查看 6 项检查 expandable checklist, unified card single-todo callout
     const prepStrip = screen.getByRole("region", { name: "本章备课度" });
+    const headerBar = within(prepStrip).getByRole("progressbar");
+    expect(headerBar.querySelector('[data-segment-done="true"]')?.className).toContain("bg-[#3B7A57]");
+    expect(headerBar.querySelector('[data-segment-done="false"]')?.className).toContain(
+      "bg-muted-foreground/18",
+    );
     expect(within(prepStrip).getByText("5/6 就绪")).toBeVisible();
     expect(within(prepStrip).getByText("83%")).toBeVisible();
-    expect(within(prepStrip).getByText("还差 1 项")).toBeVisible();
+    const missingText = within(prepStrip).getByText("还差 1 项");
+    expect(missingText).toBeVisible();
+    expect(missingText.className).toContain("text-amber-700/90");
     const singleCallout = prepStrip.querySelector('[data-prep-todo-callout="single"]') as HTMLElement;
     expect(singleCallout).not.toBeNull();
+    expect(singleCallout.className).toContain("bg-card");
+    expect(singleCallout.className).toContain("border-l-amber-600/75");
+    expect(singleCallout.className).not.toContain("#FAF4EC");
     expect(within(singleCallout).getByText("本章尚未配置随堂测试")).toBeVisible();
-    expect(within(singleCallout).getByRole("button", { name: "去配置随堂" })).toBeVisible();
+    const singleBtn = within(singleCallout).getByRole("button", { name: "去配置随堂" });
+    expect(singleBtn).toBeVisible();
+    expect(singleBtn).toHaveAttribute("data-prep-cta", "primary");
+    expect(singleBtn.className).toContain("bg-foreground");
 
     const checklistBtn = within(prepStrip).getByRole("button", { name: "查看 6 项检查" });
     expect(checklistBtn).toHaveAttribute("aria-expanded", "false");
@@ -2161,6 +2177,8 @@ describe("Teacher UX polish Round 8 — concise activity rows, overflow unpublis
     const checklist = within(prepStrip).getByRole("list", { name: "6 项备课检查清单" });
     expect(within(checklist).getByText("已审 4/4 页")).toBeVisible();
     expect(within(checklist).getByText("尚未配置随堂小测")).toBeVisible();
+    const doneCheckSvg = checklist.querySelector("svg");
+    expect(doneCheckSvg?.getAttribute("class")).toContain("text-[#3B7A57]");
 
     // 4. Carbon V2 4-node spine DOM order: stage-1 -> stage-2 -> stage-unlock-gate -> stage-3
     const spineSections = Array.from(

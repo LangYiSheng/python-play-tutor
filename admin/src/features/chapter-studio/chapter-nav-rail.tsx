@@ -49,7 +49,7 @@ const RELEASE_META = {
   paused: {
     icon: CirclePause,
     label: "已暂停",
-    className: "text-[#B4691F] dark:text-amber-400",
+    className: "text-amber-700/90 dark:text-amber-400/90",
   },
   unpublished: {
     icon: Lock,
@@ -361,8 +361,8 @@ export function ChapterNavRail({
                       )}
                     </div>
 
-                    {/* 6-segment rounded capsule readiness bar (Opus × Neon V2) */}
-                    <div className="mt-2 w-full">
+                    {/* 6-segment thin readiness bar */}
+                    <div className="mt-1.5 w-full">
                       <ChapterPrepSegments
                         variant="rail"
                         checks={prep?.checks}
@@ -419,8 +419,8 @@ export function ChapterNavRail({
                                       className={cn(
                                         "size-1.5 shrink-0 rounded-full",
                                         warn
-                                          ? "bg-[#BE5A32] dark:bg-[#d97752]"
-                                          : "bg-foreground/35 dark:bg-foreground/45",
+                                          ? "bg-amber-600/80 dark:bg-amber-400/85"
+                                          : "bg-[#3B7A57] dark:bg-[#529972]",
                                       )}
                                       aria-label={warn ? "待处理" : "已就绪"}
                                     />
