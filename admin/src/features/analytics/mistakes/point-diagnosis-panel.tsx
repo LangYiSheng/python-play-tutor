@@ -194,7 +194,7 @@ export function PointDiagnosisPanel({
                   <span className="text-muted-foreground">{SOURCE_LABELS[src]}</span>
                   {hasPairs && sr ? (
                     <span className="font-mono text-foreground">
-                      {sr.pairs} 对 · 首通 {formatRate(fp)} · 最终 {formatRate(sr.final_mastery_rate)}
+                      {sr.pairs} 人次 · 首通 {formatRate(fp)} · 最终 {formatRate(sr.final_mastery_rate)}
                     </span>
                   ) : (
                     <span className="text-muted-foreground">无作答</span>

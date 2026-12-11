@@ -6,6 +6,7 @@ import { ActivityAssemblyTab, clearAssemblyDraftStorage } from "../src/features/
 import { ActivityWizardModal, allocateCountsByRatios } from "../src/features/assessments/activity-wizard-modal";
 import { ActivityDraftReviewDialog } from "../src/features/assessments/activity-draft-review-dialog";
 import { assemblyDraftKey, readAssemblyDraft } from "../src/features/assessments/assembly-draft-storage";
+import { DraftProvider } from "../src/lib/drafts";
 import { render as renderWithToasts } from "./render-with-toasts";
 
 const chapter = { id: 17, stable_id: "ch-17", title: "基础语法", order_index: 1, materials: [], points: [] };
@@ -118,7 +119,7 @@ it("handles reviewable draft filter and clears back to tab=bank", async () => {
   ]);
 
   await user.click(status);
-  await user.click(await screen.findByRole("option", { name: "全部状态" }));
+  await user.click(await screen.findByRole("option", { name: "全部审核状态" }));
   expect(await screen.findByText("题目 1")).toBeVisible();
   expect(location.search).toBe("?course=12&tab=bank");
   expect(requests.at(-1)?.has("reviewable")).toBe(false);
@@ -214,10 +215,10 @@ it("submits AI objective exercise generation and creates an exam via wizard", as
   render(<AssessmentsPage courseId={12} />);
 
   await user.click(await screen.findByRole("button", { name: "AI 智能出题" }));
-  await user.click(await screen.findByRole("button", { name: "开始生成草稿" }));
+  await user.click(await screen.findByRole("button", { name: /开始生成 10 道草稿/ }));
   await waitFor(() => expect(submitted).toHaveLength(1));
   expect(submitted[0].path).toBe("/api/teacher/courses/12/course-studio/chapters/17/exercises/generate");
-  expect(submitted[0].body.counts).toEqual({ single: 4, multiple: 2, true_false: 2, fill_blank: 2 });
+  expect(submitted[0].body.counts).toEqual({ single: 6, multiple: 2, true_false: 2, fill_blank: 0 });
 
   await user.keyboard("{Escape}");
   await user.click(screen.getByRole("tab", { name: /离线组卷与导出/ }));
@@ -539,16 +540,16 @@ it("submits AI coding exercise generation and displays coding job summary with f
   expect(screen.queryByRole("button", { name: /AI 出题任务/ })).not.toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "AI 智能出题" }));
-  await user.click(await screen.findByRole("button", { name: /Python 编程题（自动验题）/ }));
+  await user.click(await screen.findByRole("button", { name: /Python 编程题/ }));
 
-  await user.click(screen.getByRole("combobox", { name: "目标难度" }));
-  await user.click(await screen.findByRole("option", { name: /难（高思维密度与综合逻辑）/ }));
-  await user.click(screen.getByRole("combobox", { name: "教学用途" }));
-  await user.click(await screen.findByRole("option", { name: "测验专用" }));
-  await user.type(screen.getByLabelText("语法范围补充约束（可选）"), "仅限顺序结构");
-  await user.click(screen.getByRole("button", { name: "表达式" }));
+  await user.click(screen.getByRole("combobox", { name: "难度定位" }));
+  await user.click(await screen.findByRole("option", { name: /难（综合逻辑）/ }));
+  const usageGroup = screen.getByRole("radiogroup", { name: "教学用途" });
+  await user.click(within(usageGroup).getByRole("radio", { name: /测验专用/ }));
+  await user.type(screen.getByLabelText(/防超纲语法说明/), "仅限顺序结构");
+  await user.click(screen.getByRole("button", { name: /表达式/ }));
 
-  await user.click(screen.getByRole("button", { name: /生成并自动验题/ }));
+  await user.click(screen.getByRole("button", { name: /生成 3 道并自动验题/ }));
   await waitFor(() => expect(submitted).toHaveLength(1));
   expect(submitted[0].path).toBe("/api/teacher/courses/12/course-studio/chapters/17/coding-exercises/generate");
   expect(submitted[0].body).toEqual({
@@ -710,6 +711,9 @@ it("assembles a fixed assessment in 活动组卷 with default-unselected KPs, sw
   // Swap the first question via ActivitySwapDialog
   await user.click(screen.getByRole("button", { name: "替换 原始单选题一" }));
   expect(await screen.findByText("替换候选单选三")).toBeVisible();
+  const swapDialog = screen.getByRole("dialog");
+  expect(swapDialog.querySelector('[data-slot="swap-scroll-body"]')).not.toBeNull();
+  expect(swapDialog.querySelectorAll('[class*="overflow-y-auto"]')).toHaveLength(1);
   expect(candidateCalls[0]).toMatchObject({
     chapter_id: 17,
     category: "assessment",
@@ -958,7 +962,7 @@ it("shows draft review link and submits AI objective & coding gap-fill jobs on s
   await user.click(screen.getByRole("button", { name: /下一步：检测缺口并预览题单/ }));
 
   expect(await screen.findByText("存在 3 道题缺口")).toBeVisible();
-  expect(screen.getByRole("button", { name: "降级发布" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "按现有题池发布" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "保存为草稿" })).toBeEnabled();
 
   await user.click(screen.getByRole("button", { name: /一键 AI 补齐客观题缺口/ }));
@@ -1512,7 +1516,7 @@ it("shows conflict exclusion notice and sends usage=both for objective practice 
     />,
   );
 
-  expect(await screen.findByText("本章另有 3 道就绪题已用于测验或随堂练习，已自动互斥排除。")).toBeVisible();
+  expect(await screen.findByText("本章另有 3 道可用题已用于本章测验或随堂练习，已自动避开重复。")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "全选" }));
   await user.click(screen.getByRole("button", { name: /下一步：检测知识点配额/ }));
   await user.click(await screen.findByRole("button", { name: /一键 AI 补齐客观题缺口/ }));
@@ -1759,7 +1763,7 @@ it("enforces three-tier publish gate (blocked / degraded / full) in ActivityAsse
   view1.unmount();
   sessionStorage.clear();
 
-  // Tier 2: all KPs satisfy base (>=1), but short of reserve (1+4=5) -> 降级发布 enabled & publishes full KP list
+  // Tier 2: all KPs satisfy base (>=1), but short of reserve (1+4=5) -> 按现有题池发布 enabled & publishes full KP list
   avail81 = 2;
   avail82 = 1;
   const view2 = render(
@@ -1774,7 +1778,7 @@ it("enforces three-tier publish gate (blocked / degraded / full) in ActivityAsse
   );
   await user.click(await screen.findByRole("button", { name: "全选" }));
   await user.click(screen.getByRole("button", { name: /下一步：检测知识点配额/ }));
-  const degradedBtn = await screen.findByRole("button", { name: "降级发布" });
+  const degradedBtn = await screen.findByRole("button", { name: "按现有题池发布" });
   expect(degradedBtn).toBeEnabled();
   expect(screen.getAllByText(/所有知识点均满足基础题数，部分知识点补充池不足/).length).toBeGreaterThanOrEqual(1);
   await user.click(degradedBtn);
@@ -2525,24 +2529,24 @@ it("computes largest-remainder ratios accurately and supports Mode A batch AI fi
     />,
   );
 
-  // Step 1 shows summary + Mode A batch AI fill panel
-  await user.click(await screen.findByRole("button", { name: "AI 批量补题" }));
-  expect(screen.getByText("知识点练习 · 按缺口知识点 + 题型比例")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: /按知识点与比例生成/ }));
+  // V2 left rail immediately shows inline AI 补题配方 when gaps exist (standard tier 1+4=5/KP, 1 ready/KP -> gap 8)
+  expect(await screen.findByText("AI 补题配方")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "开始 AI 补 8 题" }));
   await waitFor(() => expect(generateCalls).toHaveLength(1));
   expect(generateCalls[0]).toMatchObject({ usage: "both", difficulty: "balanced" });
   expect(Array.isArray(generateCalls[0].point_quotas)).toBe(true);
 
-  // Switch to fixed mode, open Step 2 dual-pane, add question, swap inline, and save
-  await user.click(screen.getByRole("button", { name: /固定题单练习/ }));
-  await user.click(screen.getByRole("button", { name: /手动选题/ }));
+  // Switch to fixed mode, pick a question in right canvas, swap via ActivitySwapDialog, and publish
+  await user.click(screen.getByRole("button", { name: /改用固定题单/ }));
+  await user.click(screen.getByRole("tab", { name: /从题库挑题/ }));
   const addButtons = await screen.findAllByRole("button", { name: "加入" });
   await user.click(addButtons[0]);
-  expect(screen.getByText("已选题单与顺序 (1 题)")).toBeVisible();
+  await user.click(screen.getByRole("tab", { name: /已选题单/ }));
+  expect(await screen.findByText("候选题甲")).toBeVisible();
 
-  await user.click(screen.getByRole("button", { name: "换题" }));
-  await user.click(await screen.findByRole("button", { name: "替换" }));
-  await user.click(screen.getByRole("button", { name: "降级发布" }));
+  await user.click(screen.getByRole("button", { name: "换一题" }));
+  await user.click(await screen.findByRole("button", { name: /选为本题/ }));
+  await user.click(screen.getByRole("button", { name: "按现有题池发布" }));
   await waitFor(() => expect(createdPayloads).toHaveLength(1));
   expect(createdPayloads[0]).toMatchObject({
     chapter_id: 17,
@@ -2741,7 +2745,7 @@ it("defaults goals pool to 1+4 and supports 1+4 / 2+6 quick presets and three-ti
 
   const user = userEvent.setup();
 
-  // Case 1: Defaults to 1+4, presets 2+6 & 1+4 work, KP 82 has 0 < base 1 -> blocked in Step 1 & Step 2, draft allowed
+  // Case 1: Defaults to 标准 (1+4=5), switching tiers updates per-KP values in 按知识点细调; KP 82 has 0 < base 1 -> blocked, draft allowed
   const w1 = render(
     <ActivityWizardModal
       open
@@ -2752,40 +2756,35 @@ it("defaults goals pool to 1+4 and supports 1+4 / 2+6 quick presets and three-ti
       onSaved={() => {}}
     />,
   );
-  expect(await screen.findByLabelText("表达式每轮基础题数")).toHaveValue(1);
-  expect(screen.getByLabelText("表达式补充池")).toHaveValue(4);
-  expect(screen.getByLabelText("批量每轮基础题数")).toHaveValue(1);
-  expect(screen.getByLabelText("批量补充池题数")).toHaveValue(4);
+  const standardRadio = await screen.findByRole("radio", { name: /标准/ });
+  expect(standardRadio).toHaveAttribute("aria-checked", "true");
+  await user.click(screen.getByRole("tab", { name: /按知识点细调/ }));
+  expect(await screen.findByLabelText("表达式每轮题数")).toHaveValue(1);
+  expect(screen.getByLabelText("表达式答错再练题数")).toHaveValue(4);
 
-  // Quick preset 强化 2+6
-  await user.click(screen.getByRole("button", { name: "强化 2+6" }));
-  expect(screen.getByLabelText("批量每轮基础题数")).toHaveValue(2);
-  expect(screen.getByLabelText("批量补充池题数")).toHaveValue(6);
-  expect(screen.getByLabelText("表达式每轮基础题数")).toHaveValue(2);
-  expect(screen.getByLabelText("表达式补充池")).toHaveValue(6);
-  expect(screen.getByLabelText("变量命名每轮基础题数")).toHaveValue(2);
-  expect(screen.getByLabelText("变量命名补充池")).toHaveValue(6);
+  // Quick tier 强化 (2+6=8)
+  await user.click(screen.getByRole("radio", { name: /强化/ }));
+  expect(screen.getByLabelText("表达式每轮题数")).toHaveValue(2);
+  expect(screen.getByLabelText("表达式答错再练题数")).toHaveValue(6);
+  expect(screen.getByLabelText("变量命名每轮题数")).toHaveValue(2);
+  expect(screen.getByLabelText("变量命名答错再练题数")).toHaveValue(6);
 
-  // Quick preset 推荐 1+4
-  await user.click(screen.getByRole("button", { name: "推荐 1+4" }));
-  expect(screen.getByLabelText("表达式每轮基础题数")).toHaveValue(1);
-  expect(screen.getByLabelText("表达式补充池")).toHaveValue(4);
+  // Quick tier 标准 (1+4=5)
+  await user.click(screen.getByRole("radio", { name: /标准/ }));
+  expect(screen.getByLabelText("表达式每轮题数")).toHaveValue(1);
+  expect(screen.getByLabelText("表达式答错再练题数")).toHaveValue(4);
 
-  // Tier 1 Blocked on Step 1
+  // Tier 1 Blocked: publish disabled, blocking alert explains missing KP, save draft enabled
   expect(screen.getByRole("button", { name: "创建并发布" })).toBeDisabled();
-  expect(screen.getByText(/变量命名 仅 0 题 \/ 需基础 1 题/)).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent(/「变量命名」没有可用题/);
   expect(screen.getByRole("button", { name: "保存草稿" })).toBeEnabled();
 
-  // Step 2 stays blocked consistently
-  await user.click(screen.getByRole("button", { name: /2\. 抽题核验/ }));
-  await waitFor(() => expect(screen.getByText("基础缺 1 题")).toBeVisible());
-  expect(screen.getByRole("button", { name: "创建并发布" })).toBeDisabled();
   await user.click(screen.getByRole("button", { name: "保存草稿" }));
   await waitFor(() => expect(createdPayloads).toHaveLength(1));
   expect(createdPayloads[0]).toMatchObject({ published: false });
   w1.unmount();
 
-  // Case 2: Tier 2 Degraded (all KPs meet base 1, short of 1+4=5) -> 降级发布 enabled in Step 1 & Step 2
+  // Case 2: Tier 2 Degraded (all KPs meet base 1, short of 1+4=5) -> 按现有题池发布 enabled
   avail81 = 2;
   avail82 = 1;
   const w2 = render(
@@ -2798,11 +2797,9 @@ it("defaults goals pool to 1+4 and supports 1+4 / 2+6 quick presets and three-ti
       onSaved={() => {}}
     />,
   );
-  expect(await screen.findByRole("button", { name: "降级发布" })).toBeEnabled();
-  expect(screen.getByText(/所有知识点均满足基础题数，部分知识点补充池不足/)).toBeVisible();
-  await user.click(screen.getByRole("button", { name: /2\. 抽题核验/ }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "降级发布" })).toBeEnabled());
-  await user.click(screen.getByRole("button", { name: "降级发布" }));
+  expect(await screen.findByRole("button", { name: "按现有题池发布" })).toBeEnabled();
+  expect(screen.getByText(/答错再练的题不够，不影响发布/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "按现有题池发布" }));
   await waitFor(() => expect(createdPayloads).toHaveLength(2));
   expect(createdPayloads[1]).toMatchObject({
     published: true,
@@ -2816,7 +2813,7 @@ it("defaults goals pool to 1+4 and supports 1+4 / 2+6 quick presets and three-ti
   });
   w2.unmount();
 
-  // Case 3: Tier 3 Full (all KPs satisfy 1+4=5) -> 创建并发布 enabled; switching to 强化 2+6 (need 8) degrades to 降级发布
+  // Case 3: Tier 3 Full (all KPs satisfy 1+4=5) -> 创建并发布 enabled; switching to 强化 (2+6=8) switches to 按现有题池发布
   avail81 = 5;
   avail82 = 6;
   const w3 = render(
@@ -2830,22 +2827,21 @@ it("defaults goals pool to 1+4 and supports 1+4 / 2+6 quick presets and three-ti
     />,
   );
   expect(await screen.findByRole("button", { name: "创建并发布" })).toBeEnabled();
-  await user.click(screen.getByRole("button", { name: "强化 2+6" }));
-  expect(screen.getByRole("button", { name: "降级发布" })).toBeEnabled();
-  await user.click(screen.getByRole("button", { name: "推荐 1+4" }));
+  await user.click(screen.getByRole("radio", { name: /强化/ }));
+  expect(screen.getByRole("button", { name: "按现有题池发布" })).toBeEnabled();
+  await user.click(screen.getByRole("radio", { name: /标准/ }));
   expect(screen.getByRole("button", { name: "创建并发布" })).toBeEnabled();
 
-  // Fixed mode 3-tier check: 0 selected -> blocked; 1 selected < quota 10 -> 降级发布; quota lowered to 1 -> 创建并发布
-  await user.click(screen.getByRole("button", { name: /固定题单练习/ }));
+  // Fixed mode 3-tier check: 0 selected -> blocked; 1 selected < quota 10 -> 按现有题池发布; quota lowered to 1 -> 创建并发布
+  await user.click(screen.getByRole("button", { name: /改用固定题单/ }));
   expect(screen.getByRole("button", { name: "创建并发布" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "保存草稿" })).toBeEnabled();
 
-  await user.click(screen.getByRole("button", { name: /手动选题/ }));
+  await user.click(screen.getByRole("tab", { name: /从题库挑题/ }));
   await user.click(await screen.findByRole("button", { name: "加入" }));
-  expect(screen.getByRole("button", { name: "降级发布" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "按现有题池发布" })).toBeEnabled();
 
-  // Go back to Step 1 and adjust target quota to 1 single_choice (0 others) -> switches to 创建并发布
-  await user.click(screen.getByRole("button", { name: /1\. 规则与配额/ }));
+  // Adjust target quota directly in left rail to 1 single_choice (0 others) -> switches to 创建并发布
   const sInput = screen.getByRole("spinbutton", { name: "单选题目标题数" });
   await user.clear(sInput);
   await user.type(sInput, "1");
@@ -3014,4 +3010,1288 @@ it("filters Questions page by usage_state (unused/used), forwards usage_state in
   expect(await screen.findByText("全部列表默认题")).toBeVisible();
   expect(listQueries.at(-1)?.has("usage_state")).toBe(false);
   updatedIds = new Set();
+});
+
+it("renders stem preview, compact KP pills with +N overflow, dynamic practice pool badge, and single empty-state CTA for offline exams", async () => {
+  const onOpenChapterActivity = vi.fn();
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/course-studio/exams")) return json({ exams: [] });
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/questions")) {
+      return json({
+        page: 1,
+        total: 2,
+        items: [
+          {
+            id: "q-dyn-1",
+            title: "变量命名基础",
+            prompt_preview: "下列哪一项是合法的 Python 标识符？",
+            knowledge_point_titles: ["变量命名", "标识符规则", "关键字", "代码规范"],
+            kind: "single_choice",
+            source_type: "ai_generated",
+            status: "ready",
+            chapter_ids: [17],
+            used_in_assessment: false,
+            used_in_practice: false,
+            used_in_dynamic_practice: true,
+            dynamic_practice_count: 1,
+            used_in_inserted_page: false,
+            usages: [
+              {
+                kind: "dynamic_practice",
+                id: "act-dyn-1",
+                title: "第1章客观题练习",
+                chapter_id: 17,
+                material_id: null,
+                after_page_no: null,
+              },
+            ],
+          },
+          {
+            id: "q-idle-1",
+            title: "未关联闲置题",
+            prompt_preview: "请写出 print 的输出",
+            knowledge_point_titles: [],
+            kind: "fill",
+            source_type: "imported",
+            status: "ready",
+            chapter_ids: [17],
+            used_in_assessment: false,
+            used_in_practice: false,
+            used_in_dynamic_practice: false,
+            dynamic_practice_count: 0,
+            used_in_inserted_page: false,
+            usages: [],
+          },
+        ],
+      });
+    }
+    return json({});
+  });
+
+  history.replaceState({}, "", "/teacher/assessments?course=12&tab=bank");
+  const user = userEvent.setup();
+  render(<AssessmentsPage courseId={12} onOpenChapterActivity={onOpenChapterActivity} />);
+
+  const dynRow = (await screen.findByText("变量命名基础")).closest("tr")!;
+  expect(within(dynRow).getByText("下列哪一项是合法的 Python 标识符？")).toBeVisible();
+  expect(within(dynRow).getByText("变量命名")).toBeVisible();
+  expect(within(dynRow).getByText("标识符规则")).toBeVisible();
+  expect(within(dynRow).getByText("关键字")).toBeVisible();
+  expect(within(dynRow).queryByText("代码规范")).not.toBeInTheDocument();
+  expect(within(dynRow).getByText("+1")).toHaveAttribute("title", "变量命名、标识符规则、关键字、代码规范");
+
+  const dynBadge = within(dynRow).getByTitle("已纳入动态练习池：第1章客观题练习");
+  expect(dynBadge).toHaveTextContent("动态练习池");
+  expect(within(dynRow).queryByText("未使用")).not.toBeInTheDocument();
+  await user.click(dynBadge);
+  expect(onOpenChapterActivity).toHaveBeenCalledWith(17, "act-dyn-1");
+
+  const idleRow = screen.getByText("未关联闲置题").closest("tr")!;
+  expect(within(idleRow).getByText("未使用")).toBeVisible();
+
+  // Switch to offline exams empty state: exactly ONE 新建离线试卷 button inside the empty card
+  await user.click(screen.getByRole("tab", { name: /离线组卷与导出/ }));
+  expect(await screen.findByText("本课程尚未生成试卷")).toBeVisible();
+  const createButtons = screen.getAllByRole("button", { name: "新建离线试卷" });
+  expect(createButtons).toHaveLength(1);
+  expect(createButtons[0].closest("[data-slot='empty']")).not.toBeNull();
+});
+
+it("uses natural teaching wording 按现有题池保存并发布 when editing an existing activity with reserve shortage", async () => {
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/activity-assembly/inventory")) {
+      return json({
+        chapter_id: 17,
+        chapter_title: "基础语法",
+        category: "objective_practice",
+        difficulty: "all",
+        total_ready: 2,
+        total_draft: 0,
+        untagged_ready: 0,
+        untagged_draft: 0,
+        ready_by_slot: { single_choice: 2 },
+        draft_by_slot: {},
+        untagged_ready_by_slot: {},
+        untagged_draft_by_slot: {},
+        points: [
+          { id: 81, title: "表达式", section: "1.1", ready_total: 2, draft_total: 0, ready_by_slot: { single_choice: 2 }, draft_by_slot: {} },
+        ],
+        existing_activities: [],
+      });
+    }
+    if (url.pathname.endsWith("/question-candidates")) return json([]);
+    return json({});
+  });
+
+  render(
+    <ActivityWizardModal
+      open
+      courseId={12}
+      chapterId={17}
+      initialKind="objective"
+      editing={{
+        id: "act-edit-1",
+        chapter_id: 17,
+        title: "第1章客观题练习",
+        kind: "practice",
+        npc_key: null,
+        assistant_allowed: true,
+        knowledge_point_ids: [81],
+        question_ids: [],
+        required: true,
+        practice_kind: "objective",
+        practice_rules: { goals: [{ knowledge_point_id: 81, total: 1, by_kind: {} }] },
+        published: true,
+        owner_id: 1,
+      }}
+      onOpenChange={() => {}}
+      onSaved={() => {}}
+    />,
+  );
+
+  expect(await screen.findByRole("button", { name: "按现有题池保存并发布" })).toBeEnabled();
+  expect(screen.queryByText(/降级/)).not.toBeInTheDocument();
+});
+
+it("separates existing fixed-paper editing from quota re-assembly in ActivityWizardModal without contradictory gap warnings", async () => {
+  const candidates = Array.from({ length: 6 }, (_, idx) => ({
+    id: `q-existing-${idx + 1}`,
+    title: `第${idx + 1}题标题`,
+    kind: idx < 4 ? "single_choice" : "boolean",
+    status: "ready",
+    owner_id: 1,
+    knowledge_point_ids: [81],
+    has_samples: false,
+    prompt_preview: `题干 ${idx + 1}`,
+    difficulty: "易",
+    usage: "both",
+    usages: [],
+    used_in_assessment: idx < 3,
+    used_in_practice: false,
+    used_in_inserted_page: false,
+  }));
+
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/activity-assembly/inventory")) {
+      return json({
+        chapter_id: 17,
+        chapter_title: "第一章：计算工具与计算思维",
+        category: "assessment",
+        difficulty: "all",
+        total_ready: 6,
+        total_draft: 0,
+        untagged_ready: 0,
+        untagged_draft: 0,
+        ready_by_slot: { single_choice: 4, boolean: 2 },
+        draft_by_slot: {},
+        untagged_ready_by_slot: {},
+        untagged_draft_by_slot: {},
+        points: [
+          {
+            id: 81,
+            title: "计算思维",
+            section: "1.1",
+            ready_total: 6,
+            draft_total: 0,
+            ready_by_slot: { single_choice: 4, boolean: 2 },
+            draft_by_slot: {},
+          },
+        ],
+        existing_activities: [],
+      });
+    }
+    if (url.pathname.endsWith("/question-candidates")) return json(candidates);
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  render(
+    <ActivityWizardModal
+      open
+      courseId={12}
+      chapterId={17}
+      initialKind="assessment"
+      editing={{
+        id: "act-quiz-3",
+        chapter_id: 17,
+        title: "三题小测",
+        kind: "assessment",
+        npc_key: null,
+        assistant_allowed: false,
+        knowledge_point_ids: [81],
+        question_ids: ["q-existing-1", "q-existing-2", "q-existing-5"],
+        required: true,
+        practice_kind: undefined,
+        practice_rules: null,
+        published: true,
+        owner_id: 1,
+      }}
+      onOpenChange={() => {}}
+      onSaved={() => {}}
+    />,
+  );
+
+  // Initial open focuses on existing 3-question paper without 15-question default gap warning
+  expect(await screen.findByText(/当前题单共 3 题/)).toBeVisible();
+  expect(screen.getByText("现有题单 (3 题)")).toBeVisible();
+  expect(screen.getByText("第1题标题")).toBeVisible();
+  expect(screen.getByText("第5题标题")).toBeVisible();
+  expect(screen.queryByText(/还差 \d+ 题/)).not.toBeInTheDocument();
+  expect(screen.queryByText("AI 补测验专用题")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "整套重抽" })).not.toBeInTheDocument();
+  expect(screen.getByText(/当前 3 题.*可直接原样保存/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "保存并发布" })).toBeEnabled();
+
+  // Expanding 重新按配额组卷 reveals scale cards, gap fill block, and 整套重抽
+  const toggleBtn = screen.getByRole("button", { name: "重新按配额组卷" });
+  expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+  await user.click(toggleBtn);
+  expect(screen.getByRole("button", { name: "收起重新组卷" })).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText(/还差 9 题/)).toBeVisible();
+  expect(screen.getByText("AI 补测验专用题")).toBeVisible();
+  expect(screen.getByRole("button", { name: "整套重抽" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "按现有题池保存并发布" })).toBeEnabled();
+
+  // Collapsing 重新按配额组卷 restores clean existing-paper state consistently
+  await user.click(screen.getByRole("button", { name: "收起重新组卷" }));
+  expect(screen.queryByText("AI 补测验专用题")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "保存并发布" })).toBeEnabled();
+
+  // Re-expanding restores quota mode cleanly
+  await user.click(screen.getByRole("button", { name: "重新按配额组卷" }));
+  expect(screen.getByText(/还差 9 题/)).toBeVisible();
+});
+
+it("applies consistent dirty-state leave guard for ExamWizard across tab switch, back, and cancel, and deduplicates chapter prefixes", async () => {
+  const prefixedChapters = [
+    { id: 17, stable_id: "ch-17", title: "第一章：计算工具与计算思维", order_index: 1, materials: [], points: [] },
+    { id: 18, stable_id: "ch-18", title: "数据结构进阶", order_index: 2, materials: [], points: [] },
+  ];
+
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: prefixedChapters });
+    if (url.pathname.endsWith("/questions")) return json({ page: 1, total: 0, items: [] });
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/course-studio/exams")) return json({ exams: [] });
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: prefixedChapters });
+    if (url.pathname.endsWith("/content-review/summary")) return json({ question_count: 0 });
+    return json({});
+  });
+
+  const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+  history.replaceState({}, "", "/teacher/assessments?course=12&tab=exams");
+  const user = userEvent.setup();
+  render(
+    <DraftProvider>
+      <AssessmentsPage courseId={12} />
+    </DraftProvider>,
+  );
+
+  // Open wizard from empty state without editing -> chapter labels must be deduplicated
+  await user.click(await screen.findByRole("button", { name: "新建离线试卷" }));
+  expect(await screen.findByText("第一章：计算工具与计算思维")).toBeVisible();
+  expect(screen.queryByText(/第 1 章 · 第一章/)).not.toBeInTheDocument();
+  expect(screen.getByText("第 2 章 · 数据结构进阶")).toBeVisible();
+
+  // Switching to 智能题库 without editing must NOT prompt confirmation
+  await user.click(screen.getByRole("tab", { name: /智能题库/ }));
+  expect(confirmSpy).not.toHaveBeenCalled();
+  expect(location.search).toBe("?course=12&tab=bank");
+
+  // Questions page chapter filter & Xuexitong dialog also deduplicate chapter prefixes
+  await user.click(screen.getByRole("combobox", { name: "所属章节" }));
+  expect(await screen.findByRole("option", { name: "第一章：计算工具与计算思维" })).toBeVisible();
+  expect(screen.getByRole("option", { name: "第 2 章 · 数据结构进阶" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: /第 1 章 · 第一章/ })).not.toBeInTheDocument();
+  await user.keyboard("{Escape}");
+
+  await user.click(screen.getByRole("button", { name: "学习通导出/预检" }));
+  const xueChapter = await screen.findByRole("combobox", { name: "章节范围" });
+  await user.click(xueChapter);
+  expect(await screen.findByRole("option", { name: "第一章：计算工具与计算思维" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: /第 1 章 · 第一章/ })).not.toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+  // Re-enter wizard without editing -> clicking 返回列表 returns cleanly without confirmation
+  await user.click(screen.getByRole("tab", { name: /离线组卷与导出/ }));
+  await user.click(await screen.findByRole("button", { name: "新建离线试卷" }));
+  await user.click(screen.getByRole("button", { name: "返回列表" }));
+  expect(confirmSpy).not.toHaveBeenCalled();
+  expect(await screen.findByText("本课程尚未生成试卷")).toBeVisible();
+
+  // Re-enter wizard and actually modify title -> 返回列表, 取消, and tab switch ALL trigger confirmation
+  await user.click(screen.getByRole("button", { name: "新建离线试卷" }));
+  const titleInput = screen.getByLabelText("试卷名称");
+  await user.clear(titleInput);
+  await user.type(titleInput, "期中测试卷");
+
+  await user.click(screen.getByRole("button", { name: "返回列表" }));
+  expect(confirmSpy).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText("试卷名称")).toHaveValue("期中测试卷");
+
+  await user.click(screen.getByRole("button", { name: "取消" }));
+  expect(confirmSpy).toHaveBeenCalledTimes(2);
+  expect(screen.getByLabelText("试卷名称")).toHaveValue("期中测试卷");
+
+  await user.click(screen.getByRole("tab", { name: /智能题库/ }));
+  expect(confirmSpy).toHaveBeenCalledTimes(3);
+  expect(location.search).toBe("?course=12&tab=exams");
+
+  confirmSpy.mockReturnValue(true);
+  await user.click(screen.getByRole("tab", { name: /智能题库/ }));
+  expect(confirmSpy).toHaveBeenCalledTimes(4);
+  expect(location.search).toBe("?course=12&tab=bank");
+});
+
+it("deduplicates chapter prefixes in ActivityAssemblyTab chapter selector", async () => {
+  const prefixedChapters = [
+    { id: 17, stable_id: "ch-17", title: "第一章：计算工具与计算思维", order_index: 1, materials: [], points: [] },
+    { id: 18, stable_id: "ch-18", title: "数据结构进阶", order_index: 2, materials: [], points: [] },
+  ];
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: prefixedChapters });
+    if (url.pathname.endsWith("/activity-assembly/inventory")) {
+      return json({
+        chapter_id: 17,
+        chapter_title: "第一章：计算工具与计算思维",
+        category: "assessment",
+        difficulty: "all",
+        total_ready: 0,
+        total_draft: 0,
+        untagged_ready: 0,
+        untagged_draft: 0,
+        ready_by_slot: {},
+        draft_by_slot: {},
+        untagged_ready_by_slot: {},
+        untagged_draft_by_slot: {},
+        points: [],
+        existing_activities: [],
+      });
+    }
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  render(<ActivityAssemblyTab courseId={12} revision={0} onJobSubmitted={() => {}} />);
+
+  const chapterSelect = await screen.findByRole("combobox", { name: "目标章节" });
+  expect(chapterSelect).toHaveTextContent("第一章：计算工具与计算思维");
+  expect(chapterSelect).not.toHaveTextContent("第 1 章 · 第一章");
+
+  await user.click(chapterSelect);
+  expect(await screen.findByRole("option", { name: "第一章：计算工具与计算思维" })).toBeVisible();
+  expect(screen.getByRole("option", { name: "第 2 章 · 数据结构进阶" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: /第 1 章 · 第一章/ })).not.toBeInTheDocument();
+});
+
+it("defaults 仅用测验专用题 on for new assessments in ActivityWizardModal, forwards assessment_only, allows unchecking, and falls back when editing legacy mixed assessments", async () => {
+  const inventoryUrls: URL[] = [];
+  const previewPayloads: Record<string, unknown>[] = [];
+  const candidatePayloads: Record<string, unknown>[] = [];
+
+  const mixedCandidates = [
+    {
+      id: "q-assess-1",
+      title: "测验专用单选一",
+      kind: "single_choice",
+      status: "ready",
+      owner_id: 1,
+      knowledge_point_ids: [81],
+      has_samples: false,
+      prompt_preview: "测验专用题干",
+      difficulty: "易",
+      usage: "assessment",
+      usages: [],
+      used_in_assessment: false,
+      used_in_practice: false,
+      used_in_inserted_page: false,
+    },
+    {
+      id: "q-general-1",
+      title: "普通通用单选二",
+      kind: "single_choice",
+      status: "ready",
+      owner_id: 1,
+      knowledge_point_ids: [81],
+      has_samples: false,
+      prompt_preview: "通用题干",
+      difficulty: "中",
+      usage: "both",
+      usages: [],
+      used_in_assessment: false,
+      used_in_practice: false,
+      used_in_inserted_page: false,
+    },
+  ];
+
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/activity-assembly/inventory")) {
+      inventoryUrls.push(url);
+      const onlyAssess = url.searchParams.get("assessment_only") === "true";
+      const readyCount = onlyAssess ? 1 : 2;
+      return json({
+        chapter_id: 17,
+        chapter_title: "基础语法",
+        category: "assessment",
+        difficulty: "all",
+        total_ready: readyCount,
+        total_draft: 0,
+        untagged_ready: 0,
+        untagged_draft: 0,
+        ready_by_slot: { single_choice: readyCount },
+        draft_by_slot: {},
+        untagged_ready_by_slot: {},
+        untagged_draft_by_slot: {},
+        points: [
+          {
+            id: 81,
+            title: "表达式",
+            section: "1.1",
+            ready_total: readyCount,
+            draft_total: 0,
+            ready_by_slot: { single_choice: readyCount },
+            draft_by_slot: {},
+          },
+        ],
+        existing_activities: [],
+      });
+    }
+    if (url.pathname.endsWith("/question-candidates")) return json(mixedCandidates);
+    if (url.pathname.endsWith("/activity-assembly/preview")) {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      previewPayloads.push(body);
+      const onlyAssess = body.assessment_only === true;
+      const picked = onlyAssess
+        ? [
+            {
+              id: "q-assess-1",
+              title: "测验专用单选一",
+              kind: "single_choice",
+              slot: "single_choice",
+              coding_type: "",
+              difficulty: "易",
+              usage: "assessment",
+              has_samples: false,
+              prompt_preview: "测验专用题干",
+              knowledge_point_ids: [81],
+              knowledge_point_titles: ["表达式"],
+            },
+          ]
+        : [
+            {
+              id: "q-assess-1",
+              title: "测验专用单选一",
+              kind: "single_choice",
+              slot: "single_choice",
+              coding_type: "",
+              difficulty: "易",
+              usage: "assessment",
+              has_samples: false,
+              prompt_preview: "测验专用题干",
+              knowledge_point_ids: [81],
+              knowledge_point_titles: ["表达式"],
+            },
+            {
+              id: "q-general-1",
+              title: "普通通用单选二",
+              kind: "single_choice",
+              slot: "single_choice",
+              coding_type: "",
+              difficulty: "中",
+              usage: "both",
+              has_samples: false,
+              prompt_preview: "通用题干",
+              knowledge_point_ids: [81],
+              knowledge_point_titles: ["表达式"],
+            },
+          ];
+      return json({
+        ok: true,
+        mode: "fixed",
+        category: "assessment",
+        chapter_id: 17,
+        total_requested: picked.length,
+        total_picked: picked.length,
+        total_shortage: 0,
+        total_draft_available: 0,
+        global_error: "",
+        knowledge_coverage: { covered: 1, total: 1 },
+        slot_rows: [],
+        goal_rows: [],
+        questions: picked,
+        ai_objective_counts: {},
+        ai_point_quotas: [],
+        ai_coding_counts: {},
+        ai_knowledge_point_ids: [],
+      });
+    }
+    if (url.pathname.endsWith("/activity-assembly/candidates")) {
+      candidatePayloads.push(JSON.parse(String(init?.body)));
+      return json({ candidates: [] });
+    }
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  const wNew = render(
+    <ActivityWizardModal
+      open
+      courseId={12}
+      chapterId={17}
+      initialKind="assessment"
+      onOpenChange={() => {}}
+      onSaved={() => {}}
+    />,
+  );
+
+  // New assessment defaults 仅用测验专用题 ON, fetches inventory with assessment_only=true, and auto-assembles on open
+  const assessOnlyCheckbox = await screen.findByRole("checkbox", { name: "仅用测验专用题" });
+  expect(assessOnlyCheckbox).toBeChecked();
+  expect(inventoryUrls[0]?.searchParams.get("assessment_only")).toBe("true");
+  expect(screen.getByText(/已自动避开 1 道（仅用测验专用题，已过滤通用题）/)).toBeVisible();
+  expect(document.querySelector("details")).toBeNull();
+
+  // Auto-assembly already fired on open with assessment_only: true; swap dialog also forwards assessment_only: true
+  await waitFor(() => expect(previewPayloads).toHaveLength(1));
+  expect(previewPayloads[0]).toMatchObject({ category: "assessment", assessment_only: true });
+  await user.click(await screen.findByRole("button", { name: "换一题" }));
+  await waitFor(() => expect(candidatePayloads).toHaveLength(1));
+  expect(candidatePayloads[0]).toMatchObject({ category: "assessment", assessment_only: true });
+  await user.click(screen.getAllByRole("button", { name: "关闭" })[0]!);
+
+  // Uncheck 仅用测验专用题 -> re-fetches inventory without assessment_only=true & 整套重抽 passes assessment_only: false
+  await user.click(screen.getByRole("checkbox", { name: "仅用测验专用题" }));
+  await waitFor(() => expect(inventoryUrls).toHaveLength(2));
+  expect(inventoryUrls[1]?.searchParams.has("assessment_only")).toBe(false);
+  expect(screen.getByRole("checkbox", { name: "仅用测验专用题" })).not.toBeChecked();
+  expect(screen.getByText((_, el) => el?.tagName === "P" && /本章\s*2\s*题可用/.test(el.textContent ?? ""))).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "整套重抽" }));
+  await waitFor(() => expect(previewPayloads).toHaveLength(2));
+  expect(previewPayloads[1]).toMatchObject({ category: "assessment", assessment_only: false });
+  wNew.unmount();
+
+  // Editing an existing assessment containing a general (usage: "both") question auto-falls back to unchecked
+  render(
+    <ActivityWizardModal
+      open
+      courseId={12}
+      chapterId={17}
+      initialKind="assessment"
+      editing={{
+        id: "act-legacy-assess",
+        chapter_id: 17,
+        title: "旧版混排测验",
+        kind: "assessment",
+        npc_key: null,
+        assistant_allowed: false,
+        knowledge_point_ids: [81],
+        question_ids: ["q-assess-1", "q-general-1"],
+        required: true,
+        practice_kind: undefined,
+        practice_rules: null,
+        published: true,
+        owner_id: 1,
+      }}
+      onOpenChange={() => {}}
+      onSaved={() => {}}
+    />,
+  );
+
+  await screen.findByText("现有题单 (2 题)");
+  await waitFor(() =>
+    expect(screen.getByRole("checkbox", { name: "仅用测验专用题" })).not.toBeChecked(),
+  );
+});
+
+it("supports 仅用测验专用题 default ON and calm AI fill running/completion lifecycle in ActivityAssemblyTab", async () => {
+  vi.useFakeTimers();
+  try {
+    const inventoryUrls: URL[] = [];
+    const previewPayloads: Record<string, unknown>[] = [];
+    const candidatePayloads: Record<string, unknown>[] = [];
+    let jobPhase: "idle" | "running" | "done" = "idle";
+    let draftTotal = 2;
+
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      const url = new URL(path, location.origin);
+      if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [chapter] });
+      if (url.pathname.endsWith("/course-studio/jobs")) {
+        if (jobPhase === "idle") return json({ jobs: [] });
+        return json({
+          jobs: [
+            {
+              id: "job-tab-fill-1",
+              course_instance_id: 12,
+              kind: "exercises_generate",
+              scope_key: "chapter:17:exercises",
+              status: jobPhase === "running" ? "running" : "done",
+              progress: { done: jobPhase === "running" ? 1 : 2, total: 2, message: "正在补题…" },
+              result: jobPhase === "done" ? { chapter_id: 17, created: 3, skipped: 0 } : null,
+              error: "",
+              cancel_requested: false,
+              started_at: "2026-12-11T00:00:00Z",
+              finished_at: jobPhase === "done" ? "2026-12-11T00:01:00Z" : null,
+              created_at: "2026-12-11T00:00:00Z",
+              updated_at: "2026-12-11T00:01:00Z",
+            },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/activity-assembly/inventory")) {
+        inventoryUrls.push(url);
+        const onlyAssess = url.searchParams.get("assessment_only") === "true";
+        const ready = onlyAssess ? 1 : 2;
+        return json({
+          chapter_id: 17,
+          chapter_title: "基础语法",
+          category: "assessment",
+          difficulty: "all",
+          total_ready: ready,
+          total_draft: draftTotal,
+          untagged_ready: 0,
+          untagged_draft: 0,
+          ready_by_slot: { single_choice: ready },
+          draft_by_slot: { single_choice: draftTotal },
+          untagged_ready_by_slot: {},
+          untagged_draft_by_slot: {},
+          points: [
+            {
+              id: 81,
+              title: "表达式",
+              section: "1.1",
+              ready_total: ready,
+              draft_total: draftTotal,
+              ready_by_slot: { single_choice: ready },
+              draft_by_slot: { single_choice: draftTotal },
+            },
+          ],
+          existing_activities: [],
+        });
+      }
+      if (url.pathname.endsWith("/activity-assembly/preview")) {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        previewPayloads.push(body);
+        return json({
+          ok: false,
+          mode: "fixed",
+          category: "assessment",
+          chapter_id: 17,
+          total_requested: 5,
+          total_picked: 1,
+          total_shortage: 4,
+          total_draft_available: draftTotal,
+          global_error: "",
+          knowledge_coverage: { covered: 1, total: 1 },
+          slot_rows: [
+            {
+              slot: "single_choice",
+              label: "单选题",
+              requested: 5,
+              available_ready: 1,
+              available_draft: draftTotal,
+              picked: 1,
+              shortage: 4,
+              ai_supported: true,
+            },
+          ],
+          goal_rows: [],
+          questions: [
+            {
+              id: "q-tab-1",
+              title: "测验专用单选甲",
+              kind: "single_choice",
+              slot: "single_choice",
+              coding_type: "",
+              difficulty: "易",
+              usage: "assessment",
+              has_samples: false,
+              prompt_preview: "题干甲",
+              knowledge_point_ids: [81],
+              knowledge_point_titles: ["表达式"],
+            },
+          ],
+          ai_objective_counts: { single: 4 },
+          ai_point_quotas: [],
+          ai_coding_counts: {},
+          ai_knowledge_point_ids: [81],
+        });
+      }
+      if (url.pathname.endsWith("/activity-assembly/candidates")) {
+        candidatePayloads.push(JSON.parse(String(init?.body)));
+        return json({ candidates: [] });
+      }
+      if (url.pathname.endsWith("/exercises/generate") && init?.method === "POST") {
+        jobPhase = "running";
+        return json({ id: "job-tab-fill-1", status: "queued" }, 202);
+      }
+      return json({});
+    });
+
+    renderWithToasts(
+      <ActivityAssemblyTab
+        courseId={12}
+        revision={0}
+        initialChapterId={17}
+        initialCategory="assessment"
+        onJobSubmitted={() => {}}
+      />,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    // 1. Default 仅用测验专用题 is ON and passes assessment_only=true to inventory
+    const assessCheckbox = screen.getByRole("checkbox", { name: "仅用测验专用题" });
+    expect(assessCheckbox).toBeChecked();
+    expect(inventoryUrls[0]?.searchParams.get("assessment_only")).toBe("true");
+    expect(document.querySelector("details")).toBeNull();
+
+    // Select KP and advance to Step 2 -> preview & swap candidates receive assessment_only: true
+    fireEvent.click(screen.getByRole("button", { name: "全选" }));
+    fireEvent.click(screen.getByRole("button", { name: /下一步：检测缺口并预览题单/ }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(previewPayloads[0]).toMatchObject({ category: "assessment", assessment_only: true });
+    expect(screen.getByRole("button", { name: "审核本范围待审草稿（2）" })).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "替换 测验专用单选甲" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(candidatePayloads[0]).toMatchObject({ category: "assessment", assessment_only: true });
+    fireEvent.click(screen.getAllByRole("button", { name: "关闭" })[0]!);
+
+    // 2. Submit AI gap fill -> switches to calm info loading banner, hides shortage card & defers draft review
+    fireEvent.click(screen.getByRole("button", { name: /一键 AI 补齐客观题缺口/ }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByText(/AI 正在后台批量补题中（1 个任务进行中，已生成 2 道草稿）…/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "补题进行中…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "保存草稿" })).toBeEnabled();
+    expect(screen.queryByText("存在 4 道题缺口")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /审核本范围待审草稿/ })).not.toBeInTheDocument();
+
+    // 3. Complete job -> refreshes preview & inventory, toasts completion, and reopens draft review CTA
+    jobPhase = "done";
+    draftTotal = 5;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+
+    expect(screen.getByText("AI 批量补题已全部完成，现可统一审校草稿")).toBeVisible();
+    expect(screen.getByRole("button", { name: "审核本范围待审草稿（5）" })).toBeVisible();
+
+    // 4. Return to Step 1 and uncheck 仅用测验专用题 -> omits assessment_only=true on inventory & sends false on preview
+    fireEvent.click(screen.getByRole("button", { name: "上一步修改配置" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "仅用测验专用题" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(inventoryUrls.at(-1)?.searchParams.has("assessment_only")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /下一步：检测缺口并预览题单/ }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(previewPayloads.at(-1)).toMatchObject({ category: "assessment", assessment_only: false });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("supports 0-question cold start, 1/5 base-vs-full fill scale toggle, and 80% single / 20% boolean AI fill in ActivityWizardModal", async () => {
+  const generateCalls: Record<string, unknown>[] = [];
+  let running = false;
+
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/course-studio/jobs")) {
+      return json({
+        jobs: running
+          ? [
+              {
+                id: "job-cold-1",
+                course_instance_id: 12,
+                kind: "exercises_generate",
+                scope_key: "chapter:17:exercises",
+                status: "running",
+                progress: { done: 1, total: 10, message: "正在为知识点生成题目…" },
+                result: null,
+                error: "",
+                cancel_requested: false,
+                started_at: "2026-12-11T00:00:00Z",
+                finished_at: null,
+                created_at: "2026-12-11T00:00:00Z",
+                updated_at: "2026-12-11T00:00:05Z",
+              },
+            ]
+          : [],
+      });
+    }
+    if (url.pathname.endsWith("/activity-assembly/inventory")) {
+      return json({
+        chapter_id: 17,
+        chapter_title: "基础语法",
+        category: "objective_practice",
+        difficulty: "all",
+        total_ready: 0,
+        total_draft: 0,
+        untagged_ready: 0,
+        untagged_draft: 0,
+        ready_by_slot: {},
+        draft_by_slot: {},
+        untagged_ready_by_slot: {},
+        untagged_draft_by_slot: {},
+        points: [
+          { id: 81, title: "表达式", section: "1.1", ready_total: 0, draft_total: 0, ready_by_slot: {}, draft_by_slot: {} },
+          { id: 82, title: "变量命名", section: "1.2", ready_total: 0, draft_total: 0, ready_by_slot: {}, draft_by_slot: {} },
+        ],
+        existing_activities: [],
+      });
+    }
+    if (url.pathname.endsWith("/question-candidates")) return json([]);
+    if (url.pathname.endsWith("/exercises/generate") && init?.method === "POST") {
+      running = true;
+      generateCalls.push(JSON.parse(String(init.body)));
+      return json({ id: "job-cold-1", status: "queued" }, 202);
+    }
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  render(
+    <ActivityWizardModal
+      open
+      courseId={12}
+      chapterId={17}
+      initialKind="objective"
+      onOpenChange={() => {}}
+      onSaved={() => {}}
+    />,
+  );
+
+  // Header metadata stays visible & editable in 0-question cold start, zero draft-review tab
+  const titleInput = await screen.findByLabelText("活动名称");
+  expect(titleInput).toBeVisible();
+  expect(screen.getByRole("switch", { name: /必做任务/ })).toBeChecked();
+  expect(screen.queryByRole("tab", { name: /待审草稿/ })).not.toBeInTheDocument();
+
+  // Cold-start subtitle appears once; right canvas shows per-KP fill allocation plan; publish blocked, draft enabled
+  expect(await screen.findAllByText(/本章还没有题/)).toHaveLength(1);
+  expect(screen.getByRole("tab", { name: /各知识点补题分配计划/ })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByText("将出 10 题，审核后发布")).toBeVisible();
+  expect(screen.getByRole("button", { name: "创建并发布" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "保存草稿" })).toBeEnabled();
+
+  // 1/5 scale toggle: switch to 先补保底 2 题 (1 per KP), then back to 一次补满 10 题 (5 per KP)
+  await user.click(screen.getByRole("radio", { name: "先补保底 2 题" }));
+  expect(screen.getByRole("button", { name: "开始 AI 补 2 题" })).toBeEnabled();
+  expect(screen.getByText("将出 2 题，审核后发布")).toBeVisible();
+
+  await user.click(screen.getByRole("radio", { name: "一次补满 10 题" }));
+  expect(screen.getByRole("button", { name: "开始 AI 补 10 题" })).toBeEnabled();
+
+  // Select 80% 单选 + 20% 判断 preset -> right canvas live-updates each KP to 4 单 1 判
+  await user.click(screen.getByRole("radio", { name: /单选\+判断/ }));
+  expect(screen.getAllByText("4 单 1 判")).toHaveLength(2);
+
+  // Verify custom % auto-remainder calculation as well
+  await user.click(screen.getByRole("radio", { name: /自定义/ }));
+  const multiInput = screen.getByRole("spinbutton", { name: "多选题百分比" });
+  const tfInput = screen.getByRole("spinbutton", { name: "判断题百分比" });
+  const fillInput = screen.getByRole("spinbutton", { name: "填空题百分比" });
+  await user.clear(multiInput);
+  await user.type(multiInput, "0");
+  await user.clear(fillInput);
+  await user.type(fillInput, "0");
+  await user.clear(tfInput);
+  await user.type(tfInput, "20");
+  expect(screen.getByLabelText("单选题百分比（自动计算）")).toHaveTextContent("80%");
+  expect(screen.getAllByText("4 单 1 判")).toHaveLength(2);
+
+  // Submit AI fill and assert exact 80/20 point_quotas payload + calm running transition
+  await user.click(screen.getByRole("button", { name: "开始 AI 补 10 题" }));
+  await waitFor(() => expect(generateCalls).toHaveLength(1));
+  expect(generateCalls[0]).toMatchObject({
+    usage: "both",
+    difficulty: "balanced",
+    point_quotas: [
+      { knowledge_point_id: 81, single: 4, multiple: 0, true_false: 1, fill_blank: 0 },
+      { knowledge_point_id: 82, single: 4, multiple: 0, true_false: 1, fill_blank: 0 },
+    ],
+  });
+
+  // Calm running state hides duplicate submit button while keeping header title editable
+  expect(await screen.findByText(/AI 正在后台补题中（1 个任务进行中/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /开始 AI 补/ })).not.toBeInTheDocument();
+  expect(screen.getByLabelText("活动名称")).toBeVisible();
+});
+
+it("auto-assembles new assessment on open with zero empty-paper red box, shows partial KP coverage, and re-assembles on preset switch", async () => {
+  const previewPayloads: Record<string, unknown>[] = [];
+  const generateCalls: Record<string, unknown>[] = [];
+
+  const assessCandidates = [
+    {
+      id: "q-a1",
+      title: "测验专用单选一",
+      kind: "single_choice",
+      status: "ready",
+      owner_id: 1,
+      knowledge_point_ids: [81],
+      has_samples: false,
+      prompt_preview: "单选题干一",
+      difficulty: "易",
+      usage: "assessment",
+      usages: [],
+      used_in_assessment: false,
+      used_in_practice: false,
+      used_in_inserted_page: false,
+    },
+    {
+      id: "q-a2",
+      title: "测验专用判断二",
+      kind: "boolean",
+      status: "ready",
+      owner_id: 1,
+      knowledge_point_ids: [81],
+      has_samples: false,
+      prompt_preview: "判断题干二",
+      difficulty: "中",
+      usage: "assessment",
+      usages: [],
+      used_in_assessment: false,
+      used_in_practice: false,
+      used_in_inserted_page: false,
+    },
+  ];
+
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/activity-assembly/inventory")) {
+      return json({
+        chapter_id: 17,
+        chapter_title: "基础语法",
+        category: "assessment",
+        difficulty: "all",
+        total_ready: 2,
+        total_draft: 0,
+        untagged_ready: 0,
+        untagged_draft: 0,
+        ready_by_slot: { single_choice: 1, boolean: 1 },
+        draft_by_slot: {},
+        untagged_ready_by_slot: {},
+        untagged_draft_by_slot: {},
+        points: [
+          { id: 81, title: "表达式", section: "1.1", ready_total: 2, draft_total: 0, ready_by_slot: { single_choice: 1, boolean: 1 }, draft_by_slot: {} },
+          { id: 82, title: "变量命名", section: "1.2", ready_total: 0, draft_total: 0, ready_by_slot: {}, draft_by_slot: {} },
+        ],
+        existing_activities: [],
+      });
+    }
+    if (url.pathname.endsWith("/question-candidates")) return json(assessCandidates);
+    if (url.pathname.endsWith("/activity-assembly/preview")) {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      previewPayloads.push(body);
+      return json({
+        ok: false,
+        mode: "fixed",
+        category: "assessment",
+        chapter_id: 17,
+        total_requested: 15,
+        total_picked: 2,
+        total_shortage: 13,
+        total_draft_available: 0,
+        global_error: "",
+        knowledge_coverage: { covered: 1, total: 2 },
+        slot_rows: [],
+        goal_rows: [],
+        questions: [
+          {
+            id: "q-a1",
+            title: "测验专用单选一",
+            kind: "single_choice",
+            slot: "single_choice",
+            coding_type: "",
+            difficulty: "易",
+            usage: "assessment",
+            has_samples: false,
+            prompt_preview: "单选题干一",
+            knowledge_point_ids: [81],
+            knowledge_point_titles: ["表达式"],
+          },
+          {
+            id: "q-a2",
+            title: "测验专用判断二",
+            kind: "boolean",
+            slot: "boolean",
+            coding_type: "",
+            difficulty: "中",
+            usage: "assessment",
+            has_samples: false,
+            prompt_preview: "判断题干二",
+            knowledge_point_ids: [81],
+            knowledge_point_titles: ["表达式"],
+          },
+        ],
+        ai_objective_counts: {},
+        ai_point_quotas: [],
+        ai_coding_counts: {},
+        ai_knowledge_point_ids: [],
+      });
+    }
+    if (url.pathname.endsWith("/exercises/generate") && init?.method === "POST") {
+      generateCalls.push(JSON.parse(String(init.body)));
+      return json({ id: "job-cov-1", status: "queued" }, 202);
+    }
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  render(
+    <ActivityWizardModal
+      open
+      courseId={12}
+      chapterId={17}
+      initialKind="assessment"
+      onOpenChange={() => {}}
+      onSaved={() => {}}
+    />,
+  );
+
+  // Without any click, new assessment auto-assembles immediately & shows questions with zero "已选 0 题" error
+  await waitFor(() => expect(previewPayloads).toHaveLength(1));
+  expect(previewPayloads[0]).toMatchObject({ category: "assessment", assessment_only: true });
+  expect(await screen.findByText("测验专用单选一")).toBeVisible();
+  expect(screen.getByText("测验专用判断二")).toBeVisible();
+  expect(screen.queryByText(/已选题数为 0/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/已选 0 题/)).not.toBeInTheDocument();
+  expect(document.querySelector("details")).toBeNull();
+  expect(screen.getByRole("button", { name: "按现有题池发布" })).toBeEnabled();
+
+  // Coverage notice highlights uncovered KP 82 and offers targeted assessment generation
+  expect(screen.getByText(/未覆盖：变量命名/)).toBeVisible();
+
+  // Switching to 精简 (10题) preset re-assembles automatically with lite quotas
+  await user.click(screen.getByRole("radio", { name: /精简/ }));
+  await waitFor(() => expect(previewPayloads).toHaveLength(2));
+  expect(previewPayloads[1]).toMatchObject({
+    category: "assessment",
+    assessment_only: true,
+    quotas: { single_choice: 4, multiple_choice: 1, boolean: 3, fill: 1, python: 1 },
+  });
+
+  // Targeted fill for uncovered KP sends usage: "assessment"
+  await user.click(screen.getByRole("button", { name: /为这 1 个知识点出测验题/ }));
+  await waitFor(() => expect(generateCalls).toHaveLength(1));
+  expect(generateCalls[0]).toMatchObject({
+    usage: "assessment",
+    point_quotas: [{ knowledge_point_id: 82, single: 1, multiple: 0, true_false: 0, fill_blank: 0 }],
+  });
+});
+
+it("supports inline draft review and strictly blocks publishing when an enabled KP still lacks base questions", async () => {
+  const statusUpdates: { id: string; status: string }[] = [];
+  const draftStates: Record<string, "draft" | "ready" | "disabled"> = {
+    "draft-81-1": "draft",
+    "draft-81-2": "draft",
+  };
+
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/activity-assembly/inventory")) {
+      const ready81 = Object.values(draftStates).filter((s) => s === "ready").length;
+      const draft81 = Object.values(draftStates).filter((s) => s === "draft").length;
+      return json({
+        chapter_id: 17,
+        chapter_title: "基础语法",
+        category: "objective_practice",
+        difficulty: "all",
+        total_ready: ready81 + 1,
+        total_draft: draft81,
+        untagged_ready: 0,
+        untagged_draft: 0,
+        ready_by_slot: { single_choice: ready81 + 1 },
+        draft_by_slot: draft81 > 0 ? { single_choice: draft81 } : {},
+        untagged_ready_by_slot: {},
+        untagged_draft_by_slot: {},
+        points: [
+          {
+            id: 81,
+            title: "表达式",
+            section: "1.1",
+            ready_total: ready81,
+            draft_total: draft81,
+            ready_by_slot: ready81 > 0 ? { single_choice: ready81 } : {},
+            draft_by_slot: draft81 > 0 ? { single_choice: draft81 } : {},
+          },
+          {
+            id: 82,
+            title: "变量命名",
+            section: "1.2",
+            ready_total: 1,
+            draft_total: 0,
+            ready_by_slot: { single_choice: 1 },
+            draft_by_slot: {},
+          },
+        ],
+        existing_activities: [],
+      });
+    }
+    if (url.pathname.endsWith("/question-candidates")) {
+      return json([
+        {
+          id: "q-82-ready",
+          title: "变量命名已就绪题",
+          kind: "single_choice",
+          status: "ready",
+          owner_id: 1,
+          knowledge_point_ids: [82],
+          has_samples: false,
+          prompt_preview: "变量命名题干",
+          difficulty: "易",
+          usage: "both",
+          usages: [],
+          used_in_assessment: false,
+          used_in_practice: false,
+          used_in_inserted_page: false,
+        },
+      ]);
+    }
+    if (url.pathname.endsWith("/activity-assembly/drafts")) {
+      return json({
+        chapter_id: 17,
+        category: "objective_practice",
+        total: 2,
+        items: [
+          {
+            id: "draft-81-1",
+            title: "表达式待审题一",
+            kind: "single_choice",
+            slot: "single_choice",
+            coding_type: "",
+            difficulty: "易",
+            usage: "both",
+            has_samples: false,
+            prompt_preview: "表达式题干一",
+            knowledge_point_ids: [81],
+            knowledge_point_titles: ["表达式"],
+            can_approve: true,
+          },
+          {
+            id: "draft-81-2",
+            title: "表达式待审题二",
+            kind: "single_choice",
+            slot: "single_choice",
+            coding_type: "",
+            difficulty: "中",
+            usage: "both",
+            has_samples: false,
+            prompt_preview: "表达式题干二",
+            knowledge_point_ids: [81],
+            knowledge_point_titles: ["表达式"],
+            can_approve: true,
+          },
+        ],
+      });
+    }
+    if (url.pathname.includes("/questions/") && init?.method === "PUT") {
+      const id = decodeURIComponent(url.pathname.split("/").pop() ?? "");
+      const body = JSON.parse(String(init.body)) as { status: "draft" | "ready" | "disabled" };
+      draftStates[id] = body.status;
+      statusUpdates.push({ id, status: body.status });
+      return json({ ok: true });
+    }
+    if (url.pathname.includes("/questions/") && (!init?.method || init.method === "GET")) {
+      const id = decodeURIComponent(url.pathname.split("/").pop() ?? "");
+      return json({
+        id,
+        title: id === "draft-81-1" ? "表达式待审题一" : "表达式待审题二",
+        kind: "single_choice",
+        prompt: "以下哪个表达式合法？",
+        options: ["1 + 2", "1 ++ 2"],
+        answer: 0,
+        samples: [],
+        hidden_cases: [],
+        source: { explanation: "Python 不支持 ++ 运算符" },
+        source_type: "ai_generated",
+        status: draftStates[id] ?? "draft",
+        chapter_ids: [17],
+        knowledge_point_ids: [81],
+        owner_id: 1,
+      });
+    }
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  render(
+    <ActivityWizardModal
+      open
+      courseId={12}
+      chapterId={17}
+      initialKind="objective"
+      onOpenChange={() => {}}
+      onSaved={() => {}}
+    />,
+  );
+
+  // Switch into inline 待审草稿 tab (only shown because draftCount === 2)
+  const reviewTab = await screen.findByRole("tab", { name: /待审草稿/ });
+  await user.click(reviewTab);
+  expect(await screen.findByText("审校进度")).toBeVisible();
+  expect(await screen.findByText("表达式待审题一")).toBeVisible();
+
+  // Disable both drafts for KP 81 -> KP 81 stays at 0 ready -> publish MUST remain strictly blocked!
+  await user.click(screen.getByRole("button", { name: "停用 表达式待审题一" }));
+  await waitFor(() =>
+    expect(statusUpdates).toContainEqual({ id: "draft-81-1", status: "disabled" }),
+  );
+  await user.click(screen.getByRole("button", { name: "停用 表达式待审题二" }));
+  await waitFor(() =>
+    expect(statusUpdates).toContainEqual({ id: "draft-81-2", status: "disabled" }),
+  );
+
+  expect(screen.getByRole("button", { name: "创建并发布" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "保存草稿" })).toBeEnabled();
+  const blockingAlert = screen.getByRole("alert");
+  expect(blockingAlert).toHaveTextContent("1/2 个知识点可以开练 · 「表达式」没有可用题");
+  expect(within(blockingAlert).getByRole("button", { name: "AI 为它补 5 题" })).toBeEnabled();
+  expect(within(blockingAlert).getByRole("button", { name: "取消启用该知识点" })).toBeEnabled();
+
+  // Undo first draft and approve it -> KP 81 now has 1 ready (meets base 1) -> unblocks publish!
+  const undoButtons = screen.getAllByRole("button", { name: "撤销" });
+  await user.click(undoButtons[0]);
+  await waitFor(() =>
+    expect(statusUpdates).toContainEqual({ id: "draft-81-1", status: "draft" }),
+  );
+  await user.click(await screen.findByRole("button", { name: "通过 表达式待审题一" }));
+  await waitFor(() =>
+    expect(statusUpdates).toContainEqual({ id: "draft-81-1", status: "ready" }),
+  );
+
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "按现有题池发布" })).toBeEnabled(),
+  );
+  expect(screen.queryByText(/「表达式」没有可用题/)).not.toBeInTheDocument();
 });

@@ -31,23 +31,25 @@ import {
   getDeckVideoStatus,
   type ChapterPrepSummary,
 } from "./chapter-prep-summary";
+import { ChapterPrepSegments } from "./chapter-prep-segments";
+import { formatChapterLabel, hasChapterPrefix } from "./chapter-title";
 import type { ChapterStudioView } from "./chapter-studio-page";
 
 const RELEASE_META = {
   published: {
     icon: LockOpen,
     label: "已开放",
-    className: "text-emerald-600 dark:text-emerald-400",
+    className: "text-foreground/70",
   },
   scheduled: {
     icon: Clock3,
     label: "定时开放",
-    className: "text-blue-600 dark:text-blue-400",
+    className: "text-muted-foreground",
   },
   paused: {
     icon: CirclePause,
     label: "已暂停",
-    className: "text-amber-600 dark:text-amber-400",
+    className: "text-amber-700/90 dark:text-amber-400/90",
   },
   unpublished: {
     icon: Lock,
@@ -152,17 +154,17 @@ export function ChapterNavRail({
   return (
     <aside
       aria-label="章节目录"
-      className="flex h-full min-h-0 flex-col overflow-hidden rounded-none border-0 border-b bg-muted/15 lg:border-r lg:border-b-0"
+      className="flex h-full min-h-0 flex-col overflow-hidden rounded-none border-0 border-b bg-muted/15 md:border-r md:border-b-0"
     >
       {/* Top header */}
-      <div className="flex shrink-0 items-center justify-between gap-1.5 border-b px-3 py-2.5">
+      <div className="flex shrink-0 items-center justify-between gap-1.5 border-b py-2.5 pl-3 pr-3.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <BookOpen className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="truncate text-sm font-semibold">章节目录</span>
           <span className="text-xs text-muted-foreground tabular-nums">{chapters.length}</span>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <Button type="button" size="xs" variant="outline" onClick={onAddChapter}>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button type="button" size="sm" variant="outline" onClick={onAddChapter}>
             <Plus /> 新章
           </Button>
           <Tooltip>
@@ -170,8 +172,9 @@ export function ChapterNavRail({
               render={
                 <Button
                   type="button"
-                  size="icon-xs"
+                  size="icon-sm"
                   variant="ghost"
+                  className="mr-0.5"
                   aria-label="收起章节目录"
                   onClick={onCollapse}
                 />
@@ -235,7 +238,7 @@ export function ChapterNavRail({
       </div>
 
       {/* Scrollable chapter list */}
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 [scrollbar-width:thin]">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-2 pb-10 [scrollbar-width:thin]">
         {chapters.length === 0 ? (
           <div className="rounded-lg border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">
             还没有章节，可点上方「批量导入课件」自动分章，或点「新章」手动创建。
@@ -246,10 +249,6 @@ export function ChapterNavRail({
               const isSelected = isChapterSectionView && selectedChapterId === chapter.id;
               const decks = decksByChapterId.get(chapter.id) ?? [];
               const prep = prepByChapterId.get(chapter.id);
-              const percent = prep?.percent ?? 0;
-              const todoCount = prep?.todoCount ?? 0;
-              const practiceCount = prep?.practiceCount ?? 0;
-              const assessmentCount = prep?.assessmentCount ?? 0;
 
               const releaseState = releaseByChapter
                 ? chapterReleaseState(releaseByChapter.get(chapter.id))
@@ -311,22 +310,24 @@ export function ChapterNavRail({
                         }}
                         className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <span
-                          className={cn(
-                            "inline-flex size-4.5 shrink-0 items-center justify-center rounded text-[10px] font-semibold tabular-nums",
-                            isSelected
-                              ? "bg-primary text-primary-foreground"
-                              : "bg-muted text-muted-foreground",
-                          )}
-                        >
-                          {chapterNo}
-                        </span>
+                        {!hasChapterPrefix(chapter.title) && (
+                          <span
+                            className={cn(
+                              "inline-flex size-4.5 shrink-0 items-center justify-center rounded text-[10px] font-semibold tabular-nums",
+                              isSelected
+                                ? "bg-primary text-primary-foreground"
+                                : "bg-muted text-muted-foreground",
+                            )}
+                          >
+                            {chapterNo}
+                          </span>
+                        )}
                         <span
                           className={cn(
                             "min-w-0 flex-1 truncate text-[13px]",
                             isSelected ? "font-semibold" : "font-medium",
                           )}
-                          title={chapter.title}
+                          title={formatChapterLabel(chapter.title, chapterNo)}
                         >
                           {chapter.title}
                         </span>
@@ -338,9 +339,9 @@ export function ChapterNavRail({
                             render={
                               <Button
                                 type="button"
-                                size="icon-xs"
+                                size="icon-sm"
                                 variant="ghost"
-                                className={cn("size-6 shrink-0", releaseMeta.className)}
+                                className={cn("shrink-0", releaseMeta.className)}
                                 aria-label={`${releaseClassroomName ?? "当前班"}「${chapter.title}」：${releaseMeta.label}，点击调整`}
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -360,38 +361,14 @@ export function ChapterNavRail({
                       )}
                     </div>
 
-                    {/* Mini progress bar + % */}
-                    <div className="mt-1.5 flex w-full items-center gap-2 text-left">
-                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
-                        <div
-                          className={cn(
-                            "h-full rounded-full transition-all duration-200",
-                            percent === 100
-                              ? "bg-emerald-600 dark:bg-emerald-500"
-                              : "bg-primary/80",
-                          )}
-                          style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
-                        />
-                      </div>
-                      <span className="shrink-0 text-[10px] font-medium text-muted-foreground tabular-nums">
-                        {percent}%
-                      </span>
-                    </div>
-
-                    {/* Meta row */}
-                    <div className="mt-1 flex w-full items-center justify-between gap-1 text-[11px] text-muted-foreground tabular-nums">
-                      <span className="truncate">
-                        课件 {decks.length} · 练习 {practiceCount} · 测验 {assessmentCount}
-                      </span>
-                      {todoCount > 0 ? (
-                        <span className="shrink-0 font-medium text-amber-600 dark:text-amber-400">
-                          {todoCount} 待办
-                        </span>
-                      ) : (
-                        <span className="shrink-0 font-medium text-emerald-600 dark:text-emerald-400">
-                          已就绪
-                        </span>
-                      )}
+                    {/* 6-segment thin readiness bar */}
+                    <div className="mt-1.5 w-full">
+                      <ChapterPrepSegments
+                        variant="rail"
+                        checks={prep?.checks}
+                        doneCount={prep?.doneCount}
+                        percent={prep?.percent}
+                      />
                     </div>
 
                     {/* Selected chapter expanded zone */}
@@ -442,8 +419,8 @@ export function ChapterNavRail({
                                       className={cn(
                                         "size-1.5 shrink-0 rounded-full",
                                         warn
-                                          ? "bg-amber-500"
-                                          : "bg-emerald-500",
+                                          ? "bg-amber-600/80 dark:bg-amber-400/85"
+                                          : "bg-[#3B7A57] dark:bg-[#529972]",
                                       )}
                                       aria-label={warn ? "待处理" : "已就绪"}
                                     />
@@ -459,9 +436,9 @@ export function ChapterNavRail({
                           {decks.length === 1 && (
                             <Button
                               type="button"
-                              size="xs"
+                              size="sm"
                               variant="ghost"
-                              className="h-6 px-1.5 text-[11px]"
+                              className="h-7 px-1.5 text-[11px]"
                               title={`打开本章课件工作台：${decks[0].title}`}
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -473,9 +450,9 @@ export function ChapterNavRail({
                           )}
                           <Button
                             type="button"
-                            size="xs"
+                            size="sm"
                             variant="ghost"
-                            className="h-6 px-1.5 text-[11px]"
+                            className="h-7 px-1.5 text-[11px]"
                             title="上传资料到本章"
                             onClick={(e) => {
                               e.stopPropagation();
@@ -487,9 +464,8 @@ export function ChapterNavRail({
                           <span className="flex-1" />
                           <Button
                             type="button"
-                            size="icon-xs"
+                            size="icon-sm"
                             variant="ghost"
-                            className="size-6"
                             disabled={idx === 0 || reorderingChapter}
                             aria-label={`上移章节：${chapter.title}`}
                             title="上移一章"
@@ -498,13 +474,12 @@ export function ChapterNavRail({
                               onMoveChapter(chapter, -1);
                             }}
                           >
-                            <ArrowUp className="size-3" />
+                            <ArrowUp className="size-3.5" />
                           </Button>
                           <Button
                             type="button"
-                            size="icon-xs"
+                            size="icon-sm"
                             variant="ghost"
-                            className="size-6"
                             disabled={idx === chapters.length - 1 || reorderingChapter}
                             aria-label={`下移章节：${chapter.title}`}
                             title="下移一章"
@@ -513,7 +488,7 @@ export function ChapterNavRail({
                               onMoveChapter(chapter, 1);
                             }}
                           >
-                            <ArrowDown className="size-3" />
+                            <ArrowDown className="size-3.5" />
                           </Button>
                         </div>
                       </div>

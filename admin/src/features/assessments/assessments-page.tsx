@@ -26,7 +26,7 @@ import {
   type ActivityAssemblyCategory,
   type CourseStudioJob,
 } from "@/lib/course-studio-api";
-import type { QuestionUsageRef } from "@/lib/types";
+import type { QuestionUsageEntry } from "@/components/question-usage-badges";
 import { ActivityAssemblyTab } from "./activity-assembly-tab";
 import { AiGenerateDialog } from "./ai-generate-dialog";
 import { ExamsTab } from "./exams-tab";
@@ -355,7 +355,7 @@ export function AssessmentsPage({
   }, []);
 
   const handleUsageClick = useCallback(
-    (ref: QuestionUsageRef) => {
+    (ref: QuestionUsageEntry) => {
       if (ref.kind === "inserted_page" && ref.material_id) {
         if (onOpenCoursewarePage) {
           onOpenCoursewarePage(ref.material_id, ref.after_page_no);
@@ -367,7 +367,10 @@ export function AssessmentsPage({
         }
         return;
       }
-      if ((ref.kind === "assessment" || ref.kind === "practice") && ref.chapter_id) {
+      if (
+        (ref.kind === "assessment" || ref.kind === "practice" || ref.kind === "dynamic_practice")
+        && ref.chapter_id
+      ) {
         if (onOpenChapterActivity) {
           onOpenChapterActivity(ref.chapter_id, ref.id || null);
         } else {
@@ -427,7 +430,7 @@ export function AssessmentsPage({
           </>
         )}
 
-        {route.tab === "exams" && !examsInSubView && (
+        {route.tab === "exams" && !examsInSubView && (examCount ?? 0) > 0 && (
           <Button
             type="button"
             size="sm"

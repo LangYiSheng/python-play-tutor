@@ -119,6 +119,7 @@ export function ClassPicker(props: ClassPickerProps) {
             id="active-class"
             aria-label={ariaLabel}
             aria-describedby="active-class-value"
+            title={triggerLabel}
             className="class-picker-trigger"
           />
         }
@@ -127,11 +128,14 @@ export function ClassPicker(props: ClassPickerProps) {
           id="active-class-value"
           className="inline-flex min-w-0 items-center gap-1.5"
         >
-          <span className="class-picker-trigger-name" title={triggerLabel}>
+          <span className="class-picker-trigger-name">
             {triggerLabel}
           </span>
           {isArchived && (
-            <Badge variant="secondary" className="h-4.5 px-1.5 text-[11px]">
+            <Badge
+              variant="secondary"
+              className="h-4.5 shrink-0 px-1.5 text-[11px]"
+            >
               已归档
             </Badge>
           )}
@@ -141,7 +145,10 @@ export function ClassPicker(props: ClassPickerProps) {
           aria-hidden="true"
         />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-auto min-w-52 max-w-72">
+      <DropdownMenuContent
+        align="end"
+        className="w-auto min-w-52 max-w-[min(24rem,calc(100vw-2rem))]"
+      >
         {props.allowAll && (
           <>
             <DropdownMenuGroup>
@@ -238,7 +245,7 @@ export function ClassPicker(props: ClassPickerProps) {
                   </span>
                 </span>
               </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-auto min-w-44 max-w-72">
+              <DropdownMenuSubContent className="w-auto min-w-44 max-w-[min(24rem,calc(100vw-2rem))]">
                 <DropdownMenuRadioGroup
                   value={selectedValue}
                   onValueChange={handleSelect}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from "react";
 import {
+  ArrowLeft,
   Check,
   Link2,
   LoaderCircle,
@@ -65,6 +66,24 @@ const PROTOCOL_NAMES: Record<string, string> = {
 };
 
 const ALLOWED_AUDIO_EXTS = /\.(wav|mp3|m4a|ogg|flac|webm)$/i;
+const MAX_WEB_RECORD_SECONDS = 30;
+const VOICE_SAMPLE_DURATION_GUIDE = "建议 10–20 秒，网页录音最长 30 秒";
+
+function formatCloneHint(capabilities: SpeechCapabilities): string {
+  const raw = capabilities.clone_hint?.trim() ?? "";
+  if (!raw) {
+    return capabilities.clone_supported
+      ? `支持录制或上传清晰干声（${VOICE_SAMPLE_DURATION_GUIDE}），复刻专属教学音色。`
+      : "";
+  }
+  if (raw.includes("直接通过阿里百炼复刻你的专属音色")) {
+    return `支持录制或上传清晰干声（${VOICE_SAMPLE_DURATION_GUIDE}），直接通过阿里百炼复刻专属教学音色。`;
+  }
+  return raw
+    .replace(/复刻你的专属音色/g, "复刻专属教学音色")
+    .replace(/你可以直接绑定/g, "可直接绑定")
+    .replace(/你可以/g, "可");
+}
 
 function isSupportedAudioFile(file: File): boolean {
   return ALLOWED_AUDIO_EXTS.test(file.name) || file.type.startsWith("audio/");
@@ -569,8 +588,8 @@ export function MyVoicesDialog({
           return;
         }
         const sec = Math.floor((Date.now() - recordStartRef.current) / 1000);
-        setRecordElapsed(sec);
-        if (sec >= 60 && mediaRecorderRef.current?.state === "recording") {
+        setRecordElapsed(Math.min(sec, MAX_WEB_RECORD_SECONDS));
+        if (sec >= MAX_WEB_RECORD_SECONDS && mediaRecorderRef.current?.state === "recording") {
           mediaRecorderRef.current.stop();
         }
       }, 250);
@@ -579,7 +598,7 @@ export function MyVoicesDialog({
         return;
       }
       stopRecordingResources();
-      setError(`无法开启麦克风：${errorMessage(err)}。你也可以直接切换到「上传本地音频」。`);
+      setError(`无法开启麦克风：${errorMessage(err)}。可直接切换到「上传本地音频」。`);
     }
   }
 
@@ -598,7 +617,7 @@ export function MyVoicesDialog({
       return;
     }
     if (picked.size > 10 * 1024 * 1024) {
-      setError("音频文件不能超过 10 MB，请裁剪为 10–30 秒清晰人声。");
+      setError("音频文件不能超过 10 MB，建议裁剪为 10–20 秒清晰人声。");
       return;
     }
     const attemptId = recordAttemptIdRef.current + 1;
@@ -610,7 +629,7 @@ export function MyVoicesDialog({
     const duration = await probeAudioDuration(picked);
     if (recordAttemptIdRef.current !== attemptId || !openRef.current) return;
     if (duration !== null && duration > 60) {
-      setError(`音频时长约 ${duration} 秒，建议裁剪到 10–30 秒（最长 60 秒）。`);
+      setError(`音频时长约 ${duration} 秒，超过 60 秒上限，建议裁剪到 10–20 秒清晰人声。`);
       clearSample();
       return;
     }
@@ -660,7 +679,7 @@ export function MyVoicesDialog({
   async function submitEnroll(e: FormEvent) {
     e.preventDefault();
     if (!sampleFile) {
-      setError("请先录制或上传一段 10–20 秒的清晰干声");
+      setError(`请先录制或上传清晰干声（${VOICE_SAMPLE_DURATION_GUIDE}）`);
       return;
     }
     if (!enrollConsent) {
@@ -924,14 +943,22 @@ export function MyVoicesDialog({
     }
   }, [loading, voices.length, onCountChange]);
 
+  function handleBackToList() {
+    if (view === "enroll") cancelRecordingFlow();
+    setError("");
+    setView("list");
+  }
+
+  const cloneHintText = capabilities ? formatCloneHint(capabilities) : "";
+
   const titleText =
     view === "list" ? "我的音色" : view === "enroll" ? "复刻我的声音" : "绑定已有音色 ID";
   const descText =
     view === "list"
-      ? "你的复刻声音仅本人账号可用，不会影响其他老师的课程。"
+      ? "专属教学音色仅限当前账号使用，不会影响其他教师的课程。"
       : view === "enroll"
-        ? "录一段 10–20 秒清晰干声，即可为全部 PPT 讲稿批量合成你的课堂原声。"
-        : "如果你已在云平台控制台创建过复刻音色，可直接粘贴音色 ID 绑定到账号下。";
+        ? `录制或上传清晰干声（${VOICE_SAMPLE_DURATION_GUIDE}），即可为全部 PPT 讲稿批量合成专属教学音色。`
+        : "如已在云平台控制台创建过复刻音色，可直接粘贴音色 ID 绑定至当前账号。";
 
   const bodyContent = (
     <div className={inline ? "space-y-4" : "min-h-0 flex-1 overflow-y-auto space-y-4 pr-1"}>
@@ -947,48 +974,51 @@ export function MyVoicesDialog({
                     <p className="font-medium text-foreground">
                       当前全站语音服务：{capabilities.speech_configured ? engineLabel : "未配置"}
                     </p>
-                    <p className="text-muted-foreground">{capabilities.clone_hint}</p>
+                    <p className="text-muted-foreground">{cloneHintText}</p>
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    <Button
-                      size="xs"
-                      disabled={!capabilities.clone_supported || Boolean(busy)}
-                      title={!capabilities.clone_supported ? capabilities.clone_hint : undefined}
-                      onClick={() => {
-                        setError("");
-                        setEnrollTab(canRecord ? "record" : "upload");
-                        setView("enroll");
-                      }}
-                    >
-                      <Plus /> 复刻新声音
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={Boolean(busy)}
-                      onClick={() => {
-                        setError("");
-                        setView("bind");
-                      }}
-                    >
-                      <Link2 /> 绑定已有音色 ID
-                    </Button>
-                  </div>
+                  {voices.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button
+                        size="xs"
+                        disabled={!capabilities.clone_supported || Boolean(busy)}
+                        title={!capabilities.clone_supported ? cloneHintText : undefined}
+                        onClick={() => {
+                          setError("");
+                          setEnrollTab(canRecord ? "record" : "upload");
+                          setView("enroll");
+                        }}
+                      >
+                        <Plus /> 复刻新声音
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={Boolean(busy)}
+                        onClick={() => {
+                          setError("");
+                          setView("bind");
+                        }}
+                      >
+                        <Link2 /> 绑定已有音色 ID
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
 
               {voices.length === 0 ? (
                 <div className="rounded-md border border-dashed p-6 text-center space-y-3">
-                  <p className="text-sm font-medium">还没有你的专属声音</p>
+                  <p className="text-sm font-medium">还没有专属教学音色</p>
                   <p className="text-xs text-muted-foreground">
                     {capabilities?.clone_supported
-                      ? "点击「复刻新声音」录制或上传 15 秒干声，即可一键生成你的声音用于课程配音。"
-                      : "你可以点击「绑定已有音色 ID」把云平台复刻好的音色加入个人音色库。"}
+                      ? `点击「开始复刻我的声音」录制或上传清晰干声（${VOICE_SAMPLE_DURATION_GUIDE}），即可生成专属教学音色用于课程配音。`
+                      : "点击「绑定已有音色 ID」即可将云平台已复刻的音色加入个人音色库。"}
                   </p>
-                  <div className="flex justify-center gap-2">
+                  <div className="flex flex-wrap justify-center gap-2">
                     {capabilities?.clone_supported && (
                       <Button
                         size="sm"
+                        disabled={Boolean(busy)}
                         onClick={() => {
                           setError("");
                           setEnrollTab(canRecord ? "record" : "upload");
@@ -1000,7 +1030,8 @@ export function MyVoicesDialog({
                     )}
                     <Button
                       size="sm"
-                      variant="outline"
+                      variant={capabilities?.clone_supported ? "outline" : "default"}
+                      disabled={Boolean(busy)}
                       onClick={() => {
                         setError("");
                         setView("bind");
@@ -1213,10 +1244,12 @@ export function MyVoicesDialog({
               )}
             </>
           ) : view === "enroll" ? (
-            <form id="enroll-voice-form" className="space-y-4" onSubmit={(e) => void submitEnroll(e)}>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="field">
-                  <Label htmlFor="enroll-voice-name">1. 声音名称</Label>
+            <form id="enroll-voice-form" className="max-w-3xl space-y-4" onSubmit={(e) => void submitEnroll(e)}>
+              <div className="grid items-start gap-4 sm:grid-cols-2">
+                <div className="grid content-start gap-1.5">
+                  <Label htmlFor="enroll-voice-name" className="min-h-5 leading-5">
+                    1. 声音名称
+                  </Label>
                   <Input
                     id="enroll-voice-name"
                     value={enrollName}
@@ -1226,8 +1259,10 @@ export function MyVoicesDialog({
                     onChange={(e) => setEnrollName(e.target.value)}
                   />
                 </div>
-                <div className="field">
-                  <Label htmlFor="enroll-voice-model">绑定模型</Label>
+                <div className="grid content-start gap-1.5">
+                  <Label htmlFor="enroll-voice-model" className="min-h-5 leading-5">
+                    绑定模型
+                  </Label>
                   <Input
                     id="enroll-voice-model"
                     value={enrollModel}
@@ -1240,7 +1275,7 @@ export function MyVoicesDialog({
               </div>
 
               <div className="space-y-2">
-                <Label>2. 录一段 10–20 秒清晰干声</Label>
+                <Label>2. 录制或上传清晰干声（{VOICE_SAMPLE_DURATION_GUIDE}）</Label>
                 <div className="rounded-md border bg-muted/30 p-3 text-xs space-y-1">
                   <p className="font-medium text-foreground">
                     参考朗读稿（安静环境 · 正常授课语速 · 离麦克风约 15 厘米）
@@ -1271,7 +1306,7 @@ export function MyVoicesDialog({
                           当前浏览器连接不支持直接调用麦克风
                         </p>
                         <p className="text-amber-800/90 dark:text-amber-300/90">
-                          网页录音要求 HTTPS 域名或本机访问。你可以用手机录音机 / 电脑录好 15 秒音频后直接上传，效果同样清晰。
+                          网页录音要求 HTTPS 域名或本机访问。可用手机录音机或电脑录制音频后直接上传（{VOICE_SAMPLE_DURATION_GUIDE}），效果同样清晰。
                         </p>
                         <Button
                           size="xs"
@@ -1303,7 +1338,7 @@ export function MyVoicesDialog({
                             </Button>
                           )}
                           <span className="text-xs font-mono tabular-nums text-muted-foreground">
-                            {formatDuration(recording ? recordElapsed : sampleSeconds ?? 0)} / 00:30
+                            {formatDuration(recording ? recordElapsed : sampleSeconds ?? 0)} / {formatDuration(MAX_WEB_RECORD_SECONDS)}
                           </span>
                           {recording && (
                             <div className="flex flex-1 items-center gap-2 min-w-28">
@@ -1320,6 +1355,7 @@ export function MyVoicesDialog({
                             <span className="text-xs text-muted-foreground">正在整理音频为标准 WAV…</span>
                           )}
                         </div>
+                        <p className="hint">{VOICE_SAMPLE_DURATION_GUIDE}，达到上限将自动停止录音。</p>
                         {sampleUrl && sampleFile && !recording && (
                           <div className="space-y-1.5 pt-1 border-t">
                             <div className="flex items-center justify-between text-xs text-muted-foreground">
@@ -1378,7 +1414,7 @@ export function MyVoicesDialog({
                           {dragActive ? "松开鼠标即可导入音频文件" : "将音频文件拖拽到此处，或点击选择文件"}
                         </p>
                         <p className="hint">
-                          支持 .wav / .mp3 / .m4a / .ogg / .flac（建议 10–20 秒，单文件 ≤ 10 MB）。
+                          支持 .wav / .mp3 / .m4a / .ogg / .flac，单文件 ≤ 10 MB（{VOICE_SAMPLE_DURATION_GUIDE}）。
                         </p>
                       </div>
                       {sampleUrl && sampleFile && (
@@ -1417,9 +1453,11 @@ export function MyVoicesDialog({
               </div>
             </form>
           ) : (
-            <form id="bind-voice-form" className="space-y-3" onSubmit={(e) => void submitBind(e)}>
-              <div className="field">
-                <Label htmlFor="bind-voice-name">声音名称</Label>
+            <form id="bind-voice-form" className="max-w-3xl space-y-4" onSubmit={(e) => void submitBind(e)}>
+              <div className="grid content-start gap-1.5">
+                <Label htmlFor="bind-voice-name" className="min-h-5 leading-5">
+                  声音名称
+                </Label>
                 <Input
                   id="bind-voice-name"
                   required
@@ -1429,8 +1467,10 @@ export function MyVoicesDialog({
                   onChange={(e) => setBindName(e.target.value)}
                 />
               </div>
-              <div className="field">
-                <Label htmlFor="bind-voice-id">平台音色 ID</Label>
+              <div className="grid content-start gap-1.5">
+                <Label htmlFor="bind-voice-id" className="min-h-5 leading-5">
+                  平台音色 ID
+                </Label>
                 <Input
                   id="bind-voice-id"
                   required
@@ -1440,8 +1480,10 @@ export function MyVoicesDialog({
                   onChange={(e) => setBindVoiceId(e.target.value)}
                 />
               </div>
-              <div className="field">
-                <Label htmlFor="bind-voice-model">绑定模型（可选）</Label>
+              <div className="grid content-start gap-1.5">
+                <Label htmlFor="bind-voice-model" className="min-h-5 leading-5">
+                  绑定模型（可选）
+                </Label>
                 <Input
                   id="bind-voice-model"
                   maxLength={120}
@@ -1526,14 +1568,27 @@ export function MyVoicesDialog({
 
   if (inline) {
     return (
-      <div className="space-y-4">
+      <div className={view !== "list" ? "max-w-3xl space-y-4" : "space-y-4"}>
         {view !== "list" && (
-          <div className="border-b pb-3">
-            <h2 className="flex items-center gap-2 text-base font-semibold">
-              <Mic className="size-4 text-primary" aria-hidden />
-              {titleText}
-            </h2>
-            <p className="mt-1 text-xs text-muted-foreground">{descText}</p>
+          <div className="space-y-2 border-b pb-3">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="-ml-2 text-muted-foreground hover:text-foreground"
+              disabled={busy === "enroll" || busy === "bind"}
+              onClick={handleBackToList}
+            >
+              <ArrowLeft aria-hidden />
+              返回音色列表
+            </Button>
+            <div>
+              <h2 className="flex items-center gap-2 text-base font-semibold">
+                <Mic className="size-4 text-primary" aria-hidden />
+                {titleText}
+              </h2>
+              <p className="mt-1 text-xs text-muted-foreground">{descText}</p>
+            </div>
           </div>
         )}
         {bodyContent}
@@ -1550,6 +1605,21 @@ export function MyVoicesDialog({
     <Dialog open={open} onOpenChange={handleDialogOpenChange}>
       <DialogContent className="sm:max-w-2xl max-h-[88vh] flex flex-col">
         <DialogHeader>
+          {view !== "list" && (
+            <div className="mb-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="-ml-2 text-muted-foreground hover:text-foreground"
+                disabled={busy === "enroll" || busy === "bind"}
+                onClick={handleBackToList}
+              >
+                <ArrowLeft aria-hidden />
+                返回音色列表
+              </Button>
+            </div>
+          )}
           <DialogTitle className="flex items-center gap-2">
             <Mic size={18} />
             {view === "list" ? "我的声音" : titleText}

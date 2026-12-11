@@ -11,6 +11,20 @@
 .case-row textarea {
   font-family: monospace;
 }
+.interactive-workspace-container {
+  container-type: inline-size;
+}
+.interactive-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+@container (min-width: 760px) {
+  .interactive-workspace {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 .interactive-preview {
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -49,7 +63,7 @@
   overflow: hidden;
 }
 .question-links-aside .knowledge-columns > :last-child {
-  height: 188px;
+  height: 236px;
   overflow: hidden;
 }
 .question-links-aside .knowledge-rows {
@@ -59,10 +73,5 @@
 .question-links-aside .knowledge-rows label {
   min-height: 2rem;
   padding: 4px 6px;
-  font-size: 12px;
-}
-.question-links-aside .pager {
-  flex-wrap: wrap;
-  gap: 6px;
   font-size: 12px;
 }

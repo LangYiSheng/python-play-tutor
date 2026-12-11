@@ -90,6 +90,30 @@ function draftFromItem(item: InsertedPageItem): EditorDraft {
   };
 }
 
+function isEditorDraftDirty(
+  draft: EditorDraft | null,
+  origin: InsertedPageItem | null,
+  availablePageNos: number[],
+): boolean {
+  if (!draft) return false;
+  if (draft.mode === "create" || draft.id === null) return true;
+  if (!origin || origin.id !== draft.id) return true;
+  if (draft.missingQuestionIds.length > 0) return true;
+  if (
+    !availablePageNos.includes(draft.afterPageNo) ||
+    (draft.reviewPageNo !== null && !availablePageNos.includes(draft.reviewPageNo))
+  ) {
+    return true;
+  }
+  if (draft.title !== origin.title) return true;
+  if (draft.afterPageNo !== origin.after_page_no) return true;
+  if (draft.knowledgePointId !== origin.knowledge_point_id) return true;
+  if (draft.reviewPageNo !== origin.review_page_no) return true;
+  const originIds = (origin.questions ?? []).map((q) => q.id);
+  if (draft.questions.length !== originIds.length) return true;
+  return draft.questions.some((q, idx) => q.id !== originIds[idx]);
+}
+
 const EMPTY_INSERTED_ITEMS: InsertedPageItem[] = [];
 
 const InsertedPagesOutline = memo(function InsertedPagesOutline({
@@ -102,6 +126,7 @@ const InsertedPagesOutline = memo(function InsertedPagesOutline({
   itemsByAfterPage,
   extraInsertedPages,
   selectedEditingId,
+  currentPageNo,
   isBusy,
   onJumpSlide,
   onStartCreateAt,
@@ -117,6 +142,7 @@ const InsertedPagesOutline = memo(function InsertedPagesOutline({
   itemsByAfterPage: Map<number, InsertedPageItem[]>;
   extraInsertedPages: InsertedPageItem[];
   selectedEditingId: number | null;
+  currentPageNo?: number | null;
   isBusy: boolean;
   onJumpSlide: (pageNo: number) => void;
   onStartCreateAt: (afterPageNo: number, kp?: KnowledgePointItem | null) => void;
@@ -127,9 +153,14 @@ const InsertedPagesOutline = memo(function InsertedPagesOutline({
     const attached = itemsByAfterPage.get(page.page_no) ?? EMPTY_INSERTED_ITEMS;
     const pageTitle = page.digest?.title || page.title || "";
     const pageIdx = availablePageNos.indexOf(page.page_no);
+    const isCurrentSlide = currentPageNo != null && page.page_no === currentPageNo;
     return (
       <div key={page.page_no} className="space-y-1">
-        <div className="group flex items-center gap-1.5 rounded-md px-2 py-1 text-xs hover:bg-muted/60">
+        <div
+          className={`group flex items-center gap-1.5 rounded-md px-2 py-1 text-xs ${
+            isCurrentSlide ? "bg-primary/10 ring-1 ring-primary/30" : "hover:bg-muted/60"
+          }`}
+        >
           <button
             type="button"
             className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
@@ -287,6 +318,7 @@ export function InsertedPagesPanel({
   slidePages,
   materialPoints,
   items,
+  currentPageNo = null,
   loading,
   error,
   selectedPageId,
@@ -302,6 +334,7 @@ export function InsertedPagesPanel({
   slidePages: NarrationPage[];
   materialPoints: KnowledgePointItem[];
   items: InsertedPageItem[];
+  currentPageNo?: number | null;
   loading: boolean;
   error: string;
   selectedPageId: number | null;
@@ -385,13 +418,17 @@ export function InsertedPagesPanel({
     }
     if (draft?.mode === "create") return;
     if (sortedItems.length > 0 && selectedPageId === null) {
-      onSelectPageId(sortedItems[0].id);
+      const matched =
+        currentPageNo != null
+          ? sortedItems.find((item) => item.after_page_no === currentPageNo)
+          : undefined;
+      onSelectPageId((matched ?? sortedItems[0]).id);
     } else if (sortedItems.length === 0) {
       setDraft(null);
     } else if (selectedPageId !== null) {
       onSelectPageId(sortedItems[0]?.id ?? null);
     }
-  }, [selectedItem, sortedItems, selectedPageId, onSelectPageId, draft?.mode]);
+  }, [selectedItem, sortedItems, selectedPageId, currentPageNo, onSelectPageId, draft?.mode]);
 
   useEffect(() => {
     setAdvancedOpen(false);
@@ -762,6 +799,10 @@ export function InsertedPagesPanel({
     return sortedItems.filter((item) => !coveredPageNos.has(item.after_page_no));
   }, [effectivePages, sortedItems]);
   const selectedEditingId = draft?.mode === "edit" ? draft.id : null;
+  const isDirty = useMemo(
+    () => isEditorDraftDirty(draft, selectedItem, availablePageNos),
+    [draft, selectedItem, availablePageNos],
+  );
   const isBusy = Boolean(busy);
 
   if (
@@ -849,6 +890,7 @@ export function InsertedPagesPanel({
           itemsByAfterPage={itemsByAfterPage}
           extraInsertedPages={extraInsertedPages}
           selectedEditingId={selectedEditingId}
+          currentPageNo={currentPageNo}
           isBusy={isBusy}
           onJumpSlide={handleJumpSlide}
           onStartCreateAt={startCreateAt}
@@ -1220,7 +1262,16 @@ export function InsertedPagesPanel({
                 <Button
                   type="button"
                   size="sm"
-                  disabled={Boolean(busy) || draft.questions.length === 0}
+                  disabled={
+                    Boolean(busy) ||
+                    draft.questions.length === 0 ||
+                    (draft.mode === "edit" && !isDirty)
+                  }
+                  title={
+                    draft.mode === "edit" && !isDirty && draft.questions.length > 0
+                      ? "当前无未保存修改"
+                      : undefined
+                  }
                   onClick={() => void handleSaveDraft()}
                 >
                   <Save />{" "}

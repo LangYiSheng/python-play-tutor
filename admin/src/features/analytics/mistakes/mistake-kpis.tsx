@@ -57,15 +57,15 @@ export function MistakeKpis({
           <CardAction>
             <KpiInfo
               label="作答覆盖口径"
-              content="同一学生同一题无论提交几次都只算一对（已排除体验学生）。"
+              content="同一学生同一题无论提交几次都只计 1 人次（已排除体验学生）。"
             />
           </CardAction>
-          <CardTitle className="font-sans text-xl font-semibold tabular-nums">
+          <CardTitle className="font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums group-data-[size=sm]/card:text-2xl">
             {students} 人
           </CardTitle>
         </CardHeader>
         <CardContent className="text-xs text-muted-foreground tabular-nums">
-          {pairs} 个学生×题 · 涉及 {questionCount} 题
+          {pairs} 人次作答 · 涉及 {questionCount} 题
         </CardContent>
       </Card>
 
@@ -78,15 +78,15 @@ export function MistakeKpis({
           <CardAction>
             <KpiInfo
               label="首次通过率口径"
-              content="学生第一次正式作答即通过的比例，按学生×题去重计算。"
+              content="学生第一次正式作答即通过的比例，按每人每题去重计算。"
             />
           </CardAction>
-          <CardTitle className="font-sans text-xl font-semibold tabular-nums">
+          <CardTitle className="font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums group-data-[size=sm]/card:text-2xl">
             {formatRate(rates?.first_pass_rate)}
           </CardTitle>
         </CardHeader>
         <CardContent className="text-xs text-muted-foreground tabular-nums">
-          首错 {firstWrongPairs} 对
+          首错 {firstWrongPairs} 人次
         </CardContent>
       </Card>
 
@@ -102,7 +102,7 @@ export function MistakeKpis({
               content="以最近一次正式作答为准；订正率只统计可以重做的随堂与练习。"
             />
           </CardAction>
-          <CardTitle className="font-sans text-xl font-semibold tabular-nums">
+          <CardTitle className="font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums group-data-[size=sm]/card:text-2xl">
             {formatRate(rates?.final_mastery_rate)}
           </CardTitle>
         </CardHeader>
@@ -133,7 +133,7 @@ export function MistakeKpis({
             />
           </CardAction>
           <CardTitle
-            className={`font-sans text-xl font-semibold tabular-nums ${
+            className={`font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums group-data-[size=sm]/card:text-2xl ${
               unresolvedStudents > 0 ? "text-destructive" : ""
             }`}
           >
@@ -141,7 +141,7 @@ export function MistakeKpis({
           </CardTitle>
         </CardHeader>
         <CardContent className="text-xs text-muted-foreground tabular-nums">
-          {unresolvedPairs} 对未订正 · 原始错答 {summary.total_wrong_attempts} 次
+          {unresolvedPairs} 人次未订正 · 原始错答 {summary.total_wrong_attempts} 次
         </CardContent>
       </Card>
     </div>

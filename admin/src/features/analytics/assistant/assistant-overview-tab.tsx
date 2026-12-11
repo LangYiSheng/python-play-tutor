@@ -1,4 +1,4 @@
-import { ArrowUpRight, BookOpen, FileQuestionMark, TrendingUp } from "lucide-react";
+import { ArrowRight, BookOpen, FileQuestionMark, TrendingUp } from "lucide-react";
 import { SelectField } from "@/components/select-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,7 @@ import {
 import { ChartLegend, type ChartConfig } from "@/components/ui/chart";
 import { RankedBars } from "../charts/ranked-bars";
 import { StackedDayBars } from "../charts/stacked-day-bars";
+import { formatChapterLabel } from "../types";
 import type {
   AssistantPageHotspot,
   AssistantQuestionHotspot,
@@ -78,8 +79,11 @@ export function AssistantOverviewTab({
             </SelectField>
           </CardAction>
         </CardHeader>
-        <CardContent className="space-y-2 pt-3">
-          <ChartLegend config={trendLegendConfig} />
+        <CardContent className="space-y-2.5 pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <ChartLegend config={trendLegendConfig} />
+            <span className="text-[11px] text-muted-foreground">单位：条提问</span>
+          </div>
           <StackedDayBars
             items={trend?.items ?? []}
             granularity={trend?.granularity ?? "day"}
@@ -102,7 +106,7 @@ export function AssistantOverviewTab({
               emptyText="暂无按章节归属的提问记录。"
               items={chapters.map((ch) => ({
                 key: String(ch.chapter_id),
-                label: `第 ${ch.chapter_order} 章 · ${ch.chapter_title}`,
+                label: formatChapterLabel(ch.chapter_title, ch.chapter_order),
                 value: ch.question_count,
                 valueLabel: `${ch.question_count} 条`,
                 meta: `${ch.student_count} 人`,
@@ -129,7 +133,7 @@ export function AssistantOverviewTab({
                 </span>
                 <Button type="button" variant="ghost" size="xs" onClick={onOpenPagesTab}>
                   查看全部
-                  <ArrowUpRight data-icon="inline-end" />
+                  <ArrowRight data-icon="inline-end" aria-hidden="true" />
                 </Button>
               </div>
               {pageHotspots.length === 0 ? (
@@ -169,7 +173,7 @@ export function AssistantOverviewTab({
                 </span>
                 <Button type="button" variant="ghost" size="xs" onClick={onOpenQuestionsTab}>
                   查看全部
-                  <ArrowUpRight data-icon="inline-end" />
+                  <ArrowRight data-icon="inline-end" aria-hidden="true" />
                 </Button>
               </div>
               {questionHotspots.length === 0 ? (

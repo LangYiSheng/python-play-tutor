@@ -6,6 +6,7 @@ import {
   ChartNoAxesCombined,
   Check,
   Copy,
+  Ellipsis,
   ExternalLink,
   LoaderCircle,
   Pencil,
@@ -32,6 +33,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   Empty,
   EmptyContent,
   EmptyDescription,
@@ -46,7 +54,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { api, errorMessage, request, token } from "@/lib/api";
 import { useDraft } from "@/lib/drafts";
-import { openTownPreview } from "@/lib/town-preview";
+import { isTownPopupBlockedError, openTownPreview } from "@/lib/town-preview";
 import { useResource } from "@/lib/use-resource";
 
 const Students = lazyRoute(() =>
@@ -164,6 +172,7 @@ export function ClassesHubPage({
     revision,
   );
   const [listFilter, setListFilter] = useState<"active" | "archived">("active");
+  const [lastActiveClassroomId, setLastActiveClassroomId] = useState<number | null>(null);
   const [syncedCourseId, setSyncedCourseId] = useState(courseId);
   const [syncedSelectedId, setSyncedSelectedId] = useState<number | null>(selectedClassroomId);
   const [hasInitializedFilter, setHasInitializedFilter] = useState(false);
@@ -184,6 +193,7 @@ export function ClassesHubPage({
     setSyncedSelectedId(selectedClassroomId);
     setHasInitializedFilter(false);
     setListFilter("active");
+    setLastActiveClassroomId(null);
     setChange(null);
   }
 
@@ -192,7 +202,7 @@ export function ClassesHubPage({
   const archivedRooms = allRooms.filter((r) => r.status === "archived");
   const allVisibleRooms = [...activeRooms, ...archivedRooms];
 
-  const selected =
+  const initialMatched =
     (selectedClassroomId !== null
       ? allVisibleRooms.find((r) => r.id === selectedClassroomId)
       : undefined) ??
@@ -203,25 +213,44 @@ export function ClassesHubPage({
   if (list.data && !hasInitializedFilter) {
     setHasInitializedFilter(true);
     setSyncedSelectedId(selectedClassroomId);
-    if (selected?.status === "archived") {
+    if (initialMatched?.status === "archived") {
       setListFilter("archived");
     } else if (activeRooms.length === 0 && archivedRooms.length > 0) {
       setListFilter("archived");
     } else {
       setListFilter("active");
+      if (initialMatched?.status === "active") {
+        setLastActiveClassroomId(initialMatched.id);
+      }
     }
   } else if (syncedSelectedId !== selectedClassroomId) {
-    setSyncedSelectedId(selectedClassroomId);
     const matched =
       selectedClassroomId !== null
         ? allVisibleRooms.find((r) => r.id === selectedClassroomId)
         : undefined;
     if (matched) {
+      setSyncedSelectedId(selectedClassroomId);
       setListFilter(matched.status === "archived" ? "archived" : "active");
+      if (matched.status === "active") {
+        setLastActiveClassroomId(matched.id);
+      }
+    } else if (selectedClassroomId === null) {
+      setSyncedSelectedId(null);
     }
   }
 
   const visibleRooms = listFilter === "archived" ? archivedRooms : activeRooms;
+
+  // Bind right-hand detail panel strictly to a valid classroom inside the current group
+  const selected =
+    (selectedClassroomId !== null
+      ? visibleRooms.find((r) => r.id === selectedClassroomId)
+      : undefined) ??
+    (listFilter === "active" && lastActiveClassroomId !== null
+      ? visibleRooms.find((r) => r.id === lastActiveClassroomId)
+      : undefined) ??
+    visibleRooms[0] ??
+    null;
 
   const tabScopeKey = selected ? `${courseId}:${selected.id}` : "";
   const effectiveMountedTabs =
@@ -235,7 +264,13 @@ export function ClassesHubPage({
           schedule: activeTab === "schedule",
         };
 
-  if (
+  if (!tabScopeKey && mountedTabs.scopeKey !== "") {
+    setMountedTabs({
+      scopeKey: "",
+      roster: false,
+      schedule: false,
+    });
+  } else if (
     tabScopeKey &&
     (mountedTabs.scopeKey !== tabScopeKey ||
       mountedTabs.roster !== effectiveMountedTabs.roster ||
@@ -256,19 +291,38 @@ export function ClassesHubPage({
       await openTownPreview(id);
     } catch (err) {
       if (captured === token()) {
-        toast.add({ title: errorMessage(err), type: "error" });
+        toast.add({
+          title: errorMessage(err),
+          type: isTownPopupBlockedError(err) ? "warning" : "error",
+        });
       }
     } finally {
       setOpeningTownId(null);
     }
   }
 
+  function handleSelectRoom(room: ManagedClass) {
+    if (room.status === "active") {
+      setLastActiveClassroomId(room.id);
+    }
+    onSelectClassroom(room.id);
+  }
+
   function handleFilterTabChange(nextValue: string) {
     const nextFilter = nextValue === "archived" ? "archived" : "active";
+    if (nextFilter === listFilter) return;
+    if (listFilter === "active" && selected?.status === "active") {
+      setLastActiveClassroomId(selected.id);
+    }
     setListFilter(nextFilter);
     const targetRooms = nextFilter === "archived" ? archivedRooms : activeRooms;
-    if (targetRooms.length > 0 && !targetRooms.some((r) => r.id === selected?.id)) {
-      onSelectClassroom(targetRooms[0].id);
+    if (targetRooms.length === 0) return;
+    const nextRoom =
+      nextFilter === "active" && lastActiveClassroomId !== null
+        ? (targetRooms.find((r) => r.id === lastActiveClassroomId) ?? targetRooms[0])
+        : targetRooms[0];
+    if (nextRoom && nextRoom.id !== selectedClassroomId) {
+      onSelectClassroom(nextRoom.id);
     }
   }
 
@@ -281,12 +335,15 @@ export function ClassesHubPage({
 
     if (mutated.action === "restore") {
       setListFilter("active");
+      setLastActiveClassroomId(mutated.row.id);
       onSelectClassroom(mutated.row.id);
     } else if (mutated.action === "archive" && selected?.id === mutated.row.id) {
       const remainingActive = activeRooms.filter((r) => r.id !== mutated.row.id);
       if (remainingActive.length > 0) {
+        setLastActiveClassroomId(remainingActive[0].id);
         onSelectClassroom(remainingActive[0].id);
       } else {
+        setLastActiveClassroomId(null);
         setListFilter("archived");
       }
     } else if (mutated.action === "delete" && selected?.id === mutated.row.id) {
@@ -294,7 +351,14 @@ export function ClassesHubPage({
       const remainingAny = allVisibleRooms.filter((r) => r.id !== mutated.row.id);
       const nextRoom = remainingSameTab[0] ?? remainingAny[0];
       if (nextRoom) {
+        if (nextRoom.status === "active") {
+          setLastActiveClassroomId(nextRoom.id);
+        } else if (lastActiveClassroomId === mutated.row.id) {
+          setLastActiveClassroomId(null);
+        }
         onSelectClassroom(nextRoom.id);
+      } else {
+        setLastActiveClassroomId(null);
       }
     }
 
@@ -387,7 +451,7 @@ export function ClassesHubPage({
                       <li key={room.id}>
                         <button
                           type="button"
-                          onClick={() => onSelectClassroom(room.id)}
+                          onClick={() => handleSelectRoom(room)}
                           aria-current={isSelected ? "true" : undefined}
                           className={cn(
                             "relative w-full rounded-lg px-3 py-2.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -428,7 +492,7 @@ export function ClassesHubPage({
               )}
             </aside>
 
-            {selected && (
+            {selected ? (
               <section className="min-w-0 flex-1 space-y-4 lg:pl-7">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -467,7 +531,7 @@ export function ClassesHubPage({
                         ) : (
                           <ExternalLink />
                         )}
-                        {openingTownId === selected.id ? "正在进入…" : "体验小镇"}
+                        {openingTownId === selected.id ? "正在进入…" : "体验本班小镇"}
                       </Button>
                     )}
                     <Button
@@ -479,28 +543,7 @@ export function ClassesHubPage({
                       <ChartNoAxesCombined />
                       学期统计
                     </Button>
-                    {selected.status === "active" && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="xs"
-                        onClick={() => setChange({ row: selected, action: "rename" })}
-                      >
-                        <Pencil />
-                        改名
-                      </Button>
-                    )}
-                    {selected.status === "active" ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="xs"
-                        onClick={() => setChange({ row: selected, action: "archive" })}
-                      >
-                        <Archive />
-                        归档班级
-                      </Button>
-                    ) : (
+                    {selected.status === "archived" && (
                       <Button
                         type="button"
                         size="xs"
@@ -510,16 +553,55 @@ export function ClassesHubPage({
                         恢复教学
                       </Button>
                     )}
-                    {(isAdmin || !selected.has_learning_records) && (
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        size="xs"
-                        onClick={() => setChange({ row: selected, action: "delete" })}
-                      >
-                        <Trash2 />
-                        删除班级
-                      </Button>
+                    {(selected.status === "active" ||
+                      isAdmin ||
+                      !selected.has_learning_records) && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="icon-xs"
+                              aria-label={`管理 ${selected.name}`}
+                              title="更多班级操作"
+                            />
+                          }
+                        >
+                          <Ellipsis aria-hidden="true" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          {selected.status === "active" && (
+                            <DropdownMenuItem
+                              onClick={() => setChange({ row: selected, action: "rename" })}
+                            >
+                              <Pencil aria-hidden="true" />
+                              改名
+                            </DropdownMenuItem>
+                          )}
+                          {selected.status === "active" && (
+                            <DropdownMenuItem
+                              onClick={() => setChange({ row: selected, action: "archive" })}
+                            >
+                              <Archive aria-hidden="true" />
+                              归档班级
+                            </DropdownMenuItem>
+                          )}
+                          {selected.status === "active" &&
+                            (isAdmin || !selected.has_learning_records) && (
+                              <DropdownMenuSeparator />
+                            )}
+                          {(isAdmin || !selected.has_learning_records) && (
+                            <DropdownMenuItem
+                              variant="destructive"
+                              onClick={() => setChange({ row: selected, action: "delete" })}
+                            >
+                              <Trash2 aria-hidden="true" />
+                              删除班级
+                            </DropdownMenuItem>
+                          )}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     )}
                   </div>
                 </div>
@@ -588,6 +670,69 @@ export function ClassesHubPage({
                     )}
                   </TabsContent>
                 </Tabs>
+              </section>
+            ) : (
+              <section
+                aria-label={
+                  listFilter === "archived" ? "已归档班级空状态" : "教学中班级空状态"
+                }
+                className="min-w-0 flex-1 py-10 lg:pl-7"
+              >
+                <Empty>
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      {listFilter === "archived" ? (
+                        <Archive aria-hidden="true" />
+                      ) : (
+                        <School aria-hidden="true" />
+                      )}
+                    </EmptyMedia>
+                    <EmptyTitle>
+                      {listFilter === "archived"
+                        ? "当前暂无已归档班级"
+                        : "当前暂无教学中班级"}
+                    </EmptyTitle>
+                    <EmptyDescription>
+                      {listFilter === "archived"
+                        ? "当前课程尚无已归档的历史班级。归档后的班级会在此以只读模式保留学生名单、章节安排与成绩记录。"
+                        : "当前课程暂无在教班级，你可以创建新教学班，或切换到「已归档」以只读模式查阅历史班级记录。"}
+                    </EmptyDescription>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    {listFilter === "archived" ? (
+                      activeRooms.length > 0 ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => handleFilterTabChange("active")}
+                        >
+                          切回「教学中」
+                        </Button>
+                      ) : (
+                        <Button type="button" onClick={onCreateClass}>
+                          <Plus />
+                          创建教学班
+                        </Button>
+                      )
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        <Button type="button" onClick={onCreateClass}>
+                          <Plus />
+                          创建教学班
+                        </Button>
+                        {archivedRooms.length > 0 && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => handleFilterTabChange("archived")}
+                          >
+                            查看已归档班级
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </EmptyContent>
+                </Empty>
               </section>
             )}
           </div>

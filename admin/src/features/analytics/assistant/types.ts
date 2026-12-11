@@ -106,6 +106,8 @@ export interface AssistantMessageItem {
   question_title: string | null;
   is_inline_exercise: boolean;
   content: string;
+  reply?: string | null;
+  reply_status?: string | null;
 }
 
 export interface MaterialAskSummary {

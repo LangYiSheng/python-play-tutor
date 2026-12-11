@@ -18,6 +18,12 @@
   --color-chart-3: var(--chart-3);
   --color-chart-2: var(--chart-2);
   --color-chart-1: var(--chart-1);
+  --color-qtype-single: var(--qtype-single);
+  --color-qtype-multi: var(--qtype-multi);
+  --color-qtype-tf: var(--qtype-tf);
+  --color-qtype-fill: var(--qtype-fill);
+  --color-qtype-coding: var(--qtype-coding);
+  --color-status-ready: var(--status-ready);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -30,6 +36,8 @@
   --color-secondary: var(--secondary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary: var(--primary);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-brand: var(--brand);
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
@@ -54,6 +62,8 @@
   --popover-foreground: oklch(0.145 0 0);
   --primary: oklch(0.205 0 0);
   --primary-foreground: oklch(0.985 0 0);
+  --brand: var(--primary);
+  --brand-foreground: var(--primary-foreground);
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
@@ -69,14 +79,20 @@
   --chart-3: oklch(0.72 0.15 76);
   --chart-4: oklch(0.61 0.16 152);
   --chart-5: oklch(0.62 0.19 25);
+  --qtype-single: #1d7cd5;
+  --qtype-multi: #80b7e7;
+  --qtype-tf: #5f6a77;
+  --qtype-fill: #42a3a8;
+  --qtype-coding: var(--primary);
+  --status-ready: #3b7a57;
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: oklch(0.955 0 0);
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar-ring: var(--ring);
   --font-heading:
     "Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, serif;
   --radius: 0.6rem;
@@ -91,6 +107,8 @@
   --popover-foreground: oklch(0.985 0 0);
   --primary: oklch(0.922 0 0);
   --primary-foreground: oklch(0.205 0 0);
+  --brand: var(--primary);
+  --brand-foreground: var(--primary-foreground);
   --secondary: oklch(0.269 0 0);
   --secondary-foreground: oklch(0.985 0 0);
   --muted: oklch(0.269 0 0);
@@ -106,12 +124,18 @@
   --chart-3: oklch(0.78 0.15 76);
   --chart-4: oklch(0.69 0.16 152);
   --chart-5: oklch(0.69 0.18 25);
+  --qtype-single: #4fa3ef;
+  --qtype-multi: #9cc6ee;
+  --qtype-tf: #94a3b8;
+  --qtype-fill: #5cc3c8;
+  --qtype-coding: var(--primary);
+  --status-ready: #5ea37c;
   --sidebar: oklch(0.205 0 0);
   --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
   --sidebar-accent: oklch(0.269 0 0);
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --sidebar-ring: var(--ring);
 }

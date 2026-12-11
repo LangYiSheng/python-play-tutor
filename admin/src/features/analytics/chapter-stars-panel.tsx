@@ -25,7 +25,11 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import {
+  formatChapterLabel,
+  normalizeChapterTitle,
+  resolveActivityAvailability,
   resolveActivityRole,
+  stripLeadingChapterPrefix,
   type ActivityStudentResult,
   type ReportActivity,
   type ReportChapterStarSummary,
@@ -136,11 +140,12 @@ export function deriveChapterStarAnalytics(
       };
       buckets.set(key, bucket);
     }
-    if (act.opened) bucket.opened = true;
+    const isOpen = resolveActivityAvailability(act) === "open";
+    if (isOpen) bucket.opened = true;
     if (act.chapter_threshold_stars != null && bucket.thresholdOverride === null) {
       bucket.thresholdOverride = act.chapter_threshold_stars;
     }
-    if (!act.opened) continue;
+    if (!isOpen) continue;
     if (role === "required") bucket.requiredTasks.push(act);
     else if (role === "optional") bucket.optionalTasks.push(act);
     else if (role === "boss") bucket.bossTasks.push(act);
@@ -288,19 +293,32 @@ function ChapterStarRow({
   onInspectScope: (scope: "below_threshold" | "skipped_required", chapterKey?: string) => void;
 }) {
   const hasAttention = row.belowThresholdCount > 0 || row.skippedRequiredCount > 0;
+  const normalizedChapter = normalizeChapterTitle(row.chapter);
+  const cleanChapterTopic = stripLeadingChapterPrefix(row.chapter);
+  const hasPureChapterNumberOnly =
+    cleanChapterTopic === normalizedChapter &&
+    /^(?:第\s*[0-9一二三四五六七八九十百千两〇零]+\s*(?:章|单元|讲|课)|Chapter\s+\d+)$/i.test(
+      normalizedChapter,
+    );
+  const chapterTooltip = formatChapterLabel(row.chapter, displayOrder);
 
   return (
     <TableRow
       data-attention={hasAttention || undefined}
       className="data-[attention]:bg-amber-50/40 dark:data-[attention]:bg-amber-950/10"
     >
-      <TableCell className="w-full max-w-0 py-2 pl-4 first:pl-4">
+      <TableCell className="py-2 pl-4 first:pl-4">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="inline-grid min-w-6 shrink-0 place-items-center rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs font-medium text-muted-foreground tabular-nums">
-            {displayOrder}
-          </span>
-          <span className="min-w-0 truncate font-medium text-foreground" title={row.chapter}>
-            {row.chapter}
+          {!hasPureChapterNumberOnly && (
+            <span className="inline-grid min-w-6 shrink-0 place-items-center rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs font-medium text-muted-foreground tabular-nums">
+              {displayOrder}
+            </span>
+          )}
+          <span
+            className="min-w-0 truncate font-medium text-foreground"
+            title={chapterTooltip}
+          >
+            {cleanChapterTopic}
           </span>
         </div>
       </TableCell>
@@ -319,7 +337,7 @@ function ChapterStarRow({
           </span>
         )}
       </TableCell>
-      <TableCell className="w-[34%] min-w-36 py-2">
+      <TableCell className="w-36 py-2 sm:w-48 lg:w-72">
         {totalStudents === 0 ? (
           <div className="flex items-center gap-2">
             <SegmentedProgress
@@ -433,9 +451,9 @@ export function ChapterStarsSupervisionCard({
   const hiddenClearedCount = rows.length - attentionRows.length;
 
   return (
-    <Card size="sm" aria-label="过程星级与门槛督学">
+    <Card size="sm" aria-label="过程星级与门槛督学" className="max-w-5xl">
       <CardHeader className="border-b">
-        <CardTitle className="flex items-center gap-2">
+        <CardTitle className="flex items-center gap-2 text-base group-data-[size=sm]/card:text-base">
           <Star className="size-4 text-amber-500" aria-hidden="true" />
           <span>过程星级与门槛督学</span>
         </CardTitle>
@@ -483,12 +501,12 @@ export function ChapterStarsSupervisionCard({
               : undefined
           }
         >
-          <Table>
+          <Table className="w-full table-fixed">
             <TableHeader className="sticky top-0 z-10 bg-card">
               <TableRow className="hover:bg-transparent">
                 <TableHead className="h-9 pl-4 first:pl-4">章节</TableHead>
                 <TableHead className="hidden h-9 w-24 sm:table-cell">门槛</TableHead>
-                <TableHead className="h-9 w-[34%] min-w-36">达标进度</TableHead>
+                <TableHead className="h-9 w-36 sm:w-48 lg:w-72">达标进度</TableHead>
                 <TableHead className="h-9 w-20 text-right">未达门槛</TableHead>
                 <TableHead className="h-9 w-24 text-right">
                   <Tooltip>

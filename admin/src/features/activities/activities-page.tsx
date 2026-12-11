@@ -3,6 +3,7 @@ import { BookOpen, CirclePause, Clock3, Lock, LockOpen, Map as MapIcon } from "l
 import { Empty, ErrorNotice, PageHeader } from "@/components/common";
 import { WorkspaceSkeleton } from "@/components/skeletons";
 import { Button } from "@/components/ui/button";
+import { formatChapterLabel, hasChapterPrefix } from "@/features/chapter-studio/chapter-title";
 import { ChapterMapDialog, chapterMapSummaryLabel } from "@/features/courseware/chapter-map-dialog";
 import { scoped } from "@/lib/api";
 import { chapterReleaseState, type ChapterRelease } from "@/lib/chapter-release";
@@ -96,8 +97,13 @@ export function LearningTasks({ courseId, classroomId, classrooms, onOpenRelease
       </nav>
       <div key={chapter.id} className="page-enter min-w-0 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="activity-chapter-heading text-xl font-semibold" aria-label={`第 ${chapterNumber} 章 ${chapter.title}`}>
-            <span className="activity-chapter-number" aria-hidden="true">{chapterNumber}</span>
+          <h2
+            className="activity-chapter-heading text-xl font-semibold"
+            aria-label={formatChapterLabel(chapter.title, chapterNumber)}
+          >
+            {!hasChapterPrefix(chapter.title) && (
+              <span className="activity-chapter-number" aria-hidden="true">{chapterNumber}</span>
+            )}
             {chapter.title}
           </h2>
           <Button

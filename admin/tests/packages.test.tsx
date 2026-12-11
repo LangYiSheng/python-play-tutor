@@ -1,6 +1,6 @@
 import { render } from "./render-with-toasts";
 import { afterEach, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Packages } from "../src/pages/packages";
 afterEach(() => vi.unstubAllGlobals());
@@ -170,15 +170,67 @@ it("lets admin confirm and clean up unavailable exchange directories and refresh
   expect(screen.queryByText(/未通过格式或清单校验/)).not.toBeInTheDocument();
 });
 
-it("does not show the unavailable cleanup button in regular teacher mode", async () => {
+it("does not show the unavailable cleanup button in regular teacher mode and expands unavailable details", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
     items: [
       { key: "preset", mine: false, shared: true, protected: true, name: "系统预置课", directory: "supplied-1", chapter_count: 7, question_count: 48, can_delete: false },
     ],
     unavailable: 2,
   }))));
+  const user = userEvent.setup();
   render(<Packages courses={[{ id: 31, name: "目标课" }]} onCreated={() => {}} />);
 
   expect(await screen.findByText("有 2 份课程包暂不可用。")).toBeVisible();
   expect(screen.queryByRole("button", { name: "清理无效目录" })).not.toBeInTheDocument();
+
+  const toggle = screen.getByRole("button", { name: "查看原因" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await user.click(toggle);
+  expect(screen.getByRole("button", { name: "收起详情" })).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText(/manifest\.yaml/)).toBeVisible();
+  expect(screen.getByText(/平台管理台 → 课程与班级 → 全站课程包/)).toBeVisible();
+  expect(screen.queryByText(/课程包管理/)).not.toBeInTheDocument();
+});
+
+it("renders unavailable package names and validation reasons, lists them in cleanup confirmation, removes jargon, and offers admin shortcut", async () => {
+  const openGlobal = vi.fn();
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+    items: [],
+    unavailable: 2,
+    unavailable_items: [
+      { dir_name: "broken-export-1", reason: "manifest YAML格式无效" },
+      { dir_name: "legacy-v4", reason: "仅支持格式 5 的章节任务点课程包" },
+    ],
+  }))));
+  const user = userEvent.setup();
+  const teacherView = render(
+    <Packages courses={[]} onCreated={() => {}} onOpenGlobalPackages={openGlobal} />,
+  );
+
+  expect(await screen.findByText("有 2 份课程包暂不可用。")).toBeVisible();
+  expect(
+    screen.getByText(/当前仅展示共享课程包与本人导出的课程包/),
+  ).toBeVisible();
+  expect(screen.queryByText(/您本人/)).not.toBeInTheDocument();
+  const shortcut = screen.getByRole("button", { name: "前往全站课程包" });
+  expect(shortcut).toBeVisible();
+  await user.click(shortcut);
+  expect(openGlobal).toHaveBeenCalledOnce();
+
+  await user.click(screen.getByRole("button", { name: "查看原因" }));
+  expect(screen.getByText("broken-export-1")).toBeVisible();
+  expect(screen.getByText("manifest YAML格式无效")).toBeVisible();
+  expect(screen.getByText("legacy-v4")).toBeVisible();
+  expect(screen.queryByText(/当前服务端列表仅返回汇总数量/)).not.toBeInTheDocument();
+  teacherView.unmount();
+
+  render(<Packages adminMode courses={[]} onCreated={() => {}} />);
+  await screen.findByText("另有 2 个交换区目录未通过格式或清单校验，暂不可用。");
+  await user.click(screen.getByRole("button", { name: "清理无效目录" }));
+  const dialog = await screen.findByRole("dialog", { name: "清理无效交换区目录" });
+  const list = within(dialog).getByRole("list", { name: "待清理无效目录清单" });
+  expect(within(list).getByText("broken-export-1")).toBeVisible();
+  expect(within(list).getByText("manifest YAML格式无效")).toBeVisible();
+  expect(within(list).getByText("legacy-v4")).toBeVisible();
+  expect(within(list).getByText("仅支持格式 5 的章节任务点课程包")).toBeVisible();
 });

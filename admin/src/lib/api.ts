@@ -1,3 +1,8 @@
+import {
+  notifyInboxRefresh,
+  shouldRefreshInboxForMutation,
+} from "./inbox-events";
+
 export const TOKEN_KEY = "pythontopia-reborn-session";
 export class ApiError extends Error {
   constructor(
@@ -53,9 +58,19 @@ export async function request<T>(
     if (init.signal?.aborted) throw toAbortError(init.signal);
     throw responseError(response.status, data, captured);
   }
-  if (response.status === 204) return undefined as T;
+  const method = (init.method ?? "GET").toUpperCase();
+  const isMutation = method !== "GET" && method !== "HEAD";
+  if (response.status === 204) {
+    if (isMutation && shouldRefreshInboxForMutation(path)) {
+      notifyInboxRefresh();
+    }
+    return undefined as T;
+  }
   const payload = (await response.json()) as T;
   if (init.signal?.aborted) throw toAbortError(init.signal);
+  if (isMutation && shouldRefreshInboxForMutation(path)) {
+    notifyInboxRefresh();
+  }
   return payload;
 }
 export const api = {

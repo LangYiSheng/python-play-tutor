@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Activity, AlertTriangle, ArrowUpRight, CheckCircle2, Clock, Eye,
+  Activity, AlertTriangle, ArrowUpRight, CheckCircle2, CircleAlert, Clock, Eye,
   Headphones, History, NotebookPen, RefreshCw, Settings, XCircle,
 } from 'lucide-react';
 import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
@@ -18,11 +18,11 @@ import { NarrationPlayer } from '@/features/materials/narration/player';
 import { api, errorMessage } from '@/lib/api';
 import { useDebouncedQuery } from '@/lib/use-debounced-query';
 import { useVisibilityPoll } from '@/lib/use-visibility-poll';
-import { StudioTaskDetail, type StudioTaskRow } from "@/features/synthesis/studio-task-detail";
+import { formatTaskDuration, StudioTaskDetail, type StudioTaskRow } from "@/features/synthesis/studio-task-detail";
 import { displayMessage, KIND_LABELS, STATUS_LABELS, StudioJobActions, studioJobRetried } from "@/features/content-workspace/studio-job-list";
 import { formatTimestamp } from '@/lib/time';
-import { TaskButtons, TaskDetail, useTaskCommands } from '@/features/content-workspace/task-queue';
-import { taskFailed, taskPercent, taskStage, taskStatus, taskTitle, taskWork, type TaskSnapshot } from '@/features/content-workspace/task-presentation';
+import { TaskButtons, useTaskCommands } from '@/features/content-workspace/task-queue';
+import { stageTitle, taskFailed, taskPercent, taskStage, taskStatus, taskTitle, taskWork, type TaskSnapshot } from '@/features/content-workspace/task-presentation';
 import '@/features/content-workspace/inspector-content.css';
 import '@/features/synthesis/synthesis.css';
 
@@ -47,19 +47,44 @@ function formatTime(value: string | null) {
   }
 }
 
-function formatDuration(startedAt: string | null, finishedAt: string | null): { text: string; slow: boolean } | null {
-  if (!startedAt) return null;
-  const start = Date.parse(startedAt);
-  const end = finishedAt ? Date.parse(finishedAt) : Date.now();
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
-  const sec = Math.round((end - start) / 1000);
-  const prefix = finishedAt ? '耗时 ' : '已运行 ';
-  if (sec < 60) return { text: `${prefix}${sec} 秒`, slow: false };
-  const min = Math.floor(sec / 60);
-  const remSec = sec % 60;
-  if (min < 60) return { text: `${prefix}${min} 分${remSec ? ` ${remSec} 秒` : ''}`, slow: !finishedAt && min >= 15 };
-  const hr = Math.floor(min / 60);
-  return { text: `${prefix}${hr} 小时 ${min % 60} 分`, slow: !finishedAt };
+function isRunCompleted(job: Task, percent: number | null): boolean {
+  if (taskFailed(job)) return false;
+  if (job.status === 'done' || job.status === 'succeeded') return true;
+  const active = job.queued || job.status === 'running' || job.status === 'cancelling';
+  const stopped = job.status === 'failed' || job.status === 'interrupted' || job.status === 'cancelled';
+  return percent === 100 && !active && !stopped;
+}
+
+function runStatusLabel(job: Task): string {
+  if (job.status === 'succeeded') return job.failed?.length ? '部分失败' : '已完成';
+  return taskStatus(job);
+}
+
+function runWorkSummary(job: Task): string {
+  const stageCount = job.stages?.length ?? 0;
+  if (stageCount > 1) {
+    const completed = isRunCompleted(job, taskPercent(job));
+    if (completed) {
+      return `已执行 ${stageCount} / ${stageCount} 步`;
+    }
+    if (job.progress_unit === 'steps' || job.stage === 'done') {
+      const cursor = job.stages!.indexOf(job.stage);
+      let doneSteps: number;
+      if (job.queued) {
+        doneSteps = 0;
+      } else if (cursor >= 0) {
+        const active = job.status === 'running' || job.status === 'cancelling';
+        const currentStepFinished = active && job.total > 0 && job.done >= job.total;
+        doneSteps = Math.min(stageCount, cursor + (currentStepFinished ? 1 : 0));
+      } else if (job.stage === 'done') {
+        doneSteps = stageCount;
+      } else {
+        doneSteps = Math.max(0, Math.min(stageCount, job.done));
+      }
+      return `已执行 ${doneSteps} / ${stageCount} 步`;
+    }
+  }
+  return taskWork(job);
 }
 
 function statusTone(item: Task): 'active' | 'danger' | 'warn' | 'ok' | 'muted' {
@@ -67,7 +92,7 @@ function statusTone(item: Task): 'active' | 'danger' | 'warn' | 'ok' | 'muted' {
   if (item.status === 'failed') return 'danger';
   if (item.status === 'interrupted' || item.status === 'cancelling') return 'warn';
   if (item.status === 'cancelled') return 'muted';
-  if (item.status === 'done') return item.failed?.length ? 'warn' : 'ok';
+  if (item.status === 'done' || item.status === 'succeeded') return item.failed?.length ? 'warn' : 'ok';
   return 'active';
 }
 
@@ -99,6 +124,15 @@ export function Synthesis({
       onOpenSettings={onOpenSettings}
     />
   );
+}
+
+function compactStudioMessage(job: StudioTaskRow["job"], statusLabel: string): string {
+  const message = displayMessage(job);
+  if (job.status === "done" && statusLabel === "已完成") {
+    const stripped = message.replace(/^已完成[：:]\s*/, "").trim();
+    if (stripped) return stripped;
+  }
+  return message;
 }
 
 function isAbortError(error: unknown): boolean {
@@ -155,13 +189,17 @@ function SynthesisPage({
           if (effectivePage > maxPage) {
             setError('');
             setPage(maxPage);
-            return;
+            return false;
           }
           setData(result);
           setError('');
           setUpdatedAt(new Date().toLocaleTimeString('zh-CN', { hour12: false }));
           firstLoad.current = false;
+          if (view === 'history' && (result.counts.running ?? 0) === 0) {
+            return false;
+          }
         }
+        return true;
       } catch (e) {
         if (!signal.aborted && !isAbortError(e)) setError(errorMessage(e));
         throw e;
@@ -294,7 +332,7 @@ function SynthesisPage({
               <TableCell>{KIND_LABELS[job.kind] ?? job.kind}<div className="hint">{item.requested_by}</div></TableCell>
               <TableCell className="max-w-72 whitespace-normal"><span className="synthesis-pill" data-tone={tone}>{status}</span>
                 {active && job.progress.total > 0 && <progress className="synthesis-progress" aria-label="AI 任务进度" max={job.progress.total} value={job.progress.done} />}
-                <div className="hint">{displayMessage(job)}</div>{job.error && <p className={retried ? "hint" : "text-destructive"}>{job.error}</p>}
+                <div className="hint">{compactStudioMessage(job, status)}</div>{job.error && <p className={retried ? "hint" : "text-destructive"}>{job.error}</p>}
                 {Array.isArray(job.result?.failures) && job.result.failures.length > 0 && <details><summary>查看失败明细</summary>
                   <ul>{job.result.failures.map((failure, index) => <li key={index}>{String(failure)}</li>)}</ul></details>}
               </TableCell>
@@ -311,7 +349,8 @@ function SynthesisPage({
           const failed = taskFailed(item);
           const superseded = item.retried || item.superseded;
           const diagnostic = item.diagnostic || item.message;
-          const duration = formatDuration(item.started_at, item.finished_at);
+          const duration = formatTaskDuration(item.started_at, item.finished_at);
+          const workSummary = runWorkSummary(item);
           return <TableRow key={item.id}>
             <TableCell>
               <span className="font-medium">{item.title}</span>
@@ -324,13 +363,13 @@ function SynthesisPage({
             </TableCell>
             <TableCell className="max-w-72 whitespace-normal">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="synthesis-pill" data-tone={statusTone(item)}>{taskStatus(item)}</span>
+                <span className="synthesis-pill" data-tone={statusTone(item)}>{runStatusLabel(item)}</span>
                 {percent !== null && <span className="text-xs font-medium tabular-nums">{percent}%</span>}
               </div>
               {percent !== null && (item.status === 'running' || item.status === 'cancelling' || failed) && (
                 <progress className="synthesis-progress" data-failed={failed} max={100} value={percent} aria-label={`${item.title}进度`} />
               )}
-              <div className="hint mt-1">{taskStage(item)}{taskWork(item) && ' · ' + taskWork(item)}</div>
+              <div className="hint mt-1">{taskStage(item)}{workSummary && ' · ' + workSummary}</div>
               {(failed || superseded) && diagnostic && <p className={superseded ? "hint mt-1" : "synthesis-diagnostic"}>{diagnostic}</p>}
             </TableCell>
             <TableCell className="text-xs text-muted-foreground">
@@ -355,10 +394,21 @@ function SynthesisPage({
       {!data.items.length && <div className="surface"><ListEmpty title={view === "running" ? "没有进行中的任务" : "暂无执行记录"} filtered={Boolean(query.trim()) || Boolean(committedQuery.trim()) || status !== "all"} reset={() => { setQuery(""); queryDebounce.flush(""); setStatus("all"); setPage(1); }} /></div>}
       <Pager total={data.total} page={effectivePage} size={size} onPage={setPage} onSize={v => { setSize(v); setPage(1); }} />
     </div>}
-    <p className="hint mt-3">每 5 秒自动更新执行状态。</p>
+    <p className="hint mt-3">
+      {view === 'history' && data !== undefined && runningCount === 0
+        ? '当前无运行中任务，已暂停自动轮询；可随时点击「刷新」获取最新记录。'
+        : '每 5 秒自动更新执行状态。'}
+    </p>
     {courseId !== undefined && review && <NarrationReview courseId={courseId} materialId={review.material_id} title={review.title} onClose={() => { setReview(undefined); setRefresh(n => n + 1); }} />}
     {courseId !== undefined && listen && <NarrationPlayer courseId={courseId} materialId={listen.material_id} title={listen.title} onClose={() => setListen(undefined)} />}
-    {selectedStudio && <StudioTaskDetail key={selectedStudio.job.id} row={selectedStudio} close={() => setSelectedStudio(undefined)}/>}
+    {selectedStudio && (
+      <StudioTaskDetail
+        key={selectedStudio.job.id}
+        row={selectedStudio}
+        onOpenCourse={courseId === undefined ? onOpenCourse : undefined}
+        close={() => setSelectedStudio(undefined)}
+      />
+    )}
     {selected && <RunDetailDialog key={selected.id} task={selected} courseId={courseId}
       onRequest={courseId !== undefined ? command => { setSelected(undefined); commands.request(command); } : undefined}
       onReview={courseId !== undefined ? (item => { setSelected(undefined); setReview(item); }) : undefined}
@@ -398,12 +448,40 @@ function RunDetailDialog({task, courseId, onRequest, onReview, onListen, onOpenC
       scopeKey: `${courseId ?? 'global'}:${task.id}`,
     },
   );
-  const duration = formatDuration(detail.started_at, detail.finished_at);
-  const actions = <>
-    {onReview && <Button variant="outline" size="sm" disabled={detail.material_available === false} onClick={() => onReview(detail)}><NotebookPen />打开课件审校</Button>}
-    {onListen && detail.kind === 'audio' && <Button variant="outline" size="sm" disabled={detail.material_available === false} onClick={() => onListen(detail)}><Headphones />试听</Button>}
-    {onOpenCourse && detail.course_id !== undefined && <Button variant="outline" size="sm" onClick={() => { close(); onOpenCourse(detail.course_id!); }}><ArrowUpRight />进入课程处理</Button>}
-  </>;
+  const duration = formatTaskDuration(detail.started_at, detail.finished_at);
+  const failed = taskFailed(detail);
+  const rawPercent = taskPercent(detail);
+  const completed = isRunCompleted(detail, rawPercent);
+  const stageCount = detail.stages?.length ?? 0;
+  const percent = rawPercent === null && completed && stageCount > 1 ? 100 : rawPercent;
+  const active = detail.queued || detail.status === 'running' || detail.status === 'cancelling';
+  const stopped = detail.status === 'failed' || detail.status === 'interrupted' || detail.status === 'cancelled';
+  const work = runWorkSummary(detail);
+  const statusLabel = runStatusLabel(detail);
+  const stageCursor = detail.stages?.indexOf(detail.stage) ?? -1;
+  const stagePrefix =
+    detail.kind === 'pipeline' && detail.stage_index && detail.stage_total
+      ? `阶段 ${detail.stage_index}/${detail.stage_total} · `
+      : detail.kind === 'pipeline' && stageCount > 1 && completed
+        ? `阶段 ${stageCount}/${stageCount} · `
+        : '';
+  const hasTaskButtons = Boolean(
+    onRequest &&
+      ((detail.cancellable && (detail.run_id || detail.started_at)) ||
+        (detail.retryable && detail.started_at)),
+  );
+  const hasBodyActions = Boolean(onReview || (onListen && detail.kind === 'audio') || hasTaskButtons);
+
+  function stageState(index: number) {
+    if (detail.status === 'done' || detail.status === 'succeeded' || (stageCursor >= 0 && index < stageCursor)) {
+      return '已完成';
+    }
+    if (stageCursor === index && !detail.queued) return statusLabel;
+    if (detail.queued) return '等待执行';
+    if (stageCursor < 0 && stopped) return '未记录';
+    return stopped ? '未执行' : '等待执行';
+  }
+
   return <Dialog open onOpenChange={open => { if (!open) close(); }}>
     <DialogContent className="synthesis-detail"><DialogHeader>
       <DialogTitle>任务详情 · {taskTitle(detail)}</DialogTitle>
@@ -416,11 +494,114 @@ function RunDetailDialog({task, courseId, onRequest, onReview, onListen, onOpenC
           <div><dt>发起人</dt><dd>{detail.requested_by}</dd></div>
           <div><dt>开始时间</dt><dd>{detail.started_at ? formatTime(detail.started_at) : '未记录'}</dd></div>
           {detail.finished_at && <div><dt>结束时间</dt><dd>{formatTime(detail.finished_at)}</dd></div>}
-          {duration && <div><dt>执行耗时</dt><dd>{duration.text}</dd></div>}
+          {duration && <div><dt>执行耗时</dt><dd>{detail.finished_at ? duration.elapsed : duration.text}</dd></div>}
         </dl>
-        <TaskDetail job={detail} material={detail.title} request={onRequest} actions={actions}/>
+        <section className="inspector-section inspector-task" data-failed={failed}>
+          <h3>
+            执行进度{' '}
+            <span
+              className={
+                completed
+                  ? 'inspector-status bg-emerald-50! text-emerald-700! dark:bg-emerald-950/50! dark:text-emerald-300!'
+                  : 'inspector-status'
+              }
+            >
+              {failed && <CircleAlert size={13} />} {statusLabel}
+            </span>
+          </h3>
+          <div className="inspector-task-progress">
+            <div>
+              <span>{stagePrefix}{taskStage(detail)}</span>
+              <strong className={completed ? 'text-emerald-700! dark:text-emerald-400!' : undefined}>
+                {percent === null ? (active ? '进度待更新' : '未记录百分比') : `${percent}%`}
+              </strong>
+            </div>
+            {percent !== null && (
+              <div
+                role="progressbar"
+                aria-label="任务进度"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={percent}
+                data-status={completed ? 'done' : failed ? 'failed' : 'running'}
+                className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted"
+              >
+                <div
+                  data-slot="progress-indicator"
+                  className={
+                    failed
+                      ? 'h-full rounded-full bg-destructive transition-[width] duration-200'
+                      : completed
+                        ? 'h-full rounded-full bg-emerald-600 transition-[width] duration-200'
+                        : 'h-full rounded-full bg-primary transition-[width] duration-200'
+                  }
+                  style={{ width: `${percent}%` }}
+                />
+              </div>
+            )}
+            {work && <small className="inspector-work">{work}</small>}
+          </div>
+          {detail.stages?.length ? (
+            <ol aria-label="本次任务阶段" className="inspector-stages">
+              {detail.stages.map((stage, index) => {
+                const stateText = stageState(index);
+                const stageDone = stateText === '已完成';
+                return (
+                  <li
+                    key={stage}
+                    aria-current={index === stageCursor ? 'step' : undefined}
+                    className={stageDone ? 'border-emerald-500/60!' : undefined}
+                  >
+                    <span>{index + 1}. {stageTitle(stage)}</span>
+                    <small className={stageDone ? 'text-emerald-700! dark:text-emerald-400!' : undefined}>
+                      {stateText}
+                    </small>
+                  </li>
+                );
+              })}
+            </ol>
+          ) : null}
+          {(detail.position || stopped) && (
+            <p className="inspector-meta">
+              {stopped ? '停止位置' : '执行位置'} · {detail.position || (detail.stage || detail.kind !== 'pipeline' ? taskStage(detail) : '尚未记录具体阶段')}
+            </p>
+          )}
+          {(detail.diagnostic || detail.message) && (
+            <p className={completed ? 'inspector-job-message text-muted-foreground!' : 'inspector-job-message'}>
+              {detail.diagnostic || detail.message}
+            </p>
+          )}
+          {Boolean(detail.failed?.length) && (
+            <details open>
+              <summary>失败记录（{detail.failed!.length}）</summary>
+              <ul>
+                {detail.failed!.map((item, index) => (
+                  <li key={index}>{item.page_no ? `第 ${item.page_no} 页 · ` : ''}{item.error || '处理失败'}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {detail.retry_note && !detail.retryable && !detail.cancellable && (
+            <p className="inspector-meta">{detail.retry_note}</p>
+          )}
+          {hasBodyActions && (
+            <div className="inspector-task-actions">
+              {onReview && <Button variant="outline" size="sm" disabled={detail.material_available === false} onClick={() => onReview(detail)}><NotebookPen />打开课件审校</Button>}
+              {onListen && detail.kind === 'audio' && <Button variant="outline" size="sm" disabled={detail.material_available === false} onClick={() => onListen(detail)}><Headphones />试听</Button>}
+              {onRequest && <TaskButtons job={detail} material={detail.title} request={onRequest} />}
+            </div>
+          )}
+        </section>
       </div>
-      <DialogFooter><Button variant="outline" onClick={close}>关闭详情</Button></DialogFooter>
+      <DialogFooter>
+        <Button variant="outline" onClick={close}>关闭详情</Button>
+        {onOpenCourse && detail.course_id !== undefined && (
+          <Button onClick={() => { close(); onOpenCourse(detail.course_id!); }}>
+            <ArrowUpRight />
+            进入课程处理
+          </Button>
+        )}
+      </DialogFooter>
     </DialogContent>
   </Dialog>;
 }

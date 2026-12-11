@@ -365,6 +365,7 @@ export interface ActivityAssemblyPreviewPayload {
   exclude_question_ids?: string[];
   keep_question_ids?: string[];
   seed?: number;
+  assessment_only?: boolean;
 }
 
 export interface ActivityReplacementCandidatesPayload {
@@ -376,6 +377,7 @@ export interface ActivityReplacementCandidatesPayload {
   difficulty?: ActivityDifficultyFilter;
   exclude_question_ids?: string[];
   prefer_knowledge_point_ids?: number[];
+  assessment_only?: boolean;
 }
 
 export interface ActivityAssemblyDraftsRequest {
@@ -384,6 +386,7 @@ export interface ActivityAssemblyDraftsRequest {
   knowledge_point_ids: number[];
   include_untagged?: boolean;
   difficulty?: ActivityDifficultyFilter;
+  assessment_only?: boolean;
 }
 
 export interface ActivityAssemblyDraftsResponse {
@@ -614,9 +617,10 @@ export const courseStudioApi = {
     category: ActivityAssemblyCategory,
     difficulty: ActivityDifficultyFilter = "all",
     signal?: AbortSignal,
+    assessmentOnly?: boolean,
   ) =>
     api.get<ActivityInventoryResponse>(
-      `${root(courseId)}/activity-assembly/inventory?chapter_id=${chapterId}&category=${category}&difficulty=${encodeURIComponent(difficulty)}`,
+      `${root(courseId)}/activity-assembly/inventory?chapter_id=${chapterId}&category=${category}&difficulty=${encodeURIComponent(difficulty)}${assessmentOnly ? "&assessment_only=true" : ""}`,
       signal,
     ),
   previewActivityAssembly: (
@@ -686,6 +690,22 @@ export const courseStudioApi = {
 
 const EMPTY_STUDIO_JOBS: CourseStudioJob[] = [];
 
+export function isChapterAiFillJob(job: CourseStudioJob, chapterId: number): boolean {
+  if (job.kind !== "exercises_generate" && job.kind !== "coding_exercises_generate") {
+    return false;
+  }
+  if (!chapterId) return true;
+  const scope = job.scope_key ?? "";
+  if (scope) {
+    const match = /^(?:chapter|ch):(\d+)(?::|$)/.exec(scope);
+    if (match) return Number(match[1]) === chapterId;
+  }
+  const resultChapterId =
+    job.result && typeof job.result.chapter_id === "number" ? job.result.chapter_id : null;
+  if (resultChapterId !== null) return resultChapterId === chapterId;
+  return true;
+}
+
 export function useCourseStudioJobs(
   courseId: number,
   onJobDone?: (job: CourseStudioJob) => void,
@@ -704,7 +724,8 @@ export function useCourseStudioJobs(
     courseId: number;
     jobs: CourseStudioJob[];
     error: string;
-  }>(() => ({ visitId: currentVisitId, courseId, jobs: EMPTY_STUDIO_JOBS, error: "" }));
+    pollCount: number;
+  }>(() => ({ visitId: currentVisitId, courseId, jobs: EMPTY_STUDIO_JOBS, error: "", pollCount: 0 }));
   const [tick, setTick] = useState(0);
   const doneRef = useRef<Set<string>>(new Set());
   const failedRef = useRef<Set<string>>(new Set());
@@ -731,7 +752,13 @@ export function useCourseStudioJobs(
         const list = Array.isArray(res?.jobs) ? res.jobs : EMPTY_STUDIO_JOBS;
         const shouldNotify = initializedVisitRef.current === pollVisitId;
         initializedVisitRef.current = pollVisitId;
-        setSnapshot({ visitId: pollVisitId, courseId, jobs: list, error: "" });
+        setSnapshot((prev) => ({
+          visitId: pollVisitId,
+          courseId,
+          jobs: list,
+          error: "",
+          pollCount: (prev.visitId === pollVisitId ? prev.pollCount : 0) + 1,
+        }));
         for (const job of list) {
           if (job.status === "done" && !doneRef.current.has(job.id)) {
             doneRef.current.add(job.id);
@@ -755,6 +782,7 @@ export function useCourseStudioJobs(
             courseId,
             jobs: prev.visitId === pollVisitId ? prev.jobs : EMPTY_STUDIO_JOBS,
             error: errorMessage(e),
+            pollCount: (prev.visitId === pollVisitId ? prev.pollCount : 0) + 1,
           }));
         }
         throw e;
@@ -772,6 +800,7 @@ export function useCourseStudioJobs(
     courseId > 0 && snapshot.courseId === courseId && snapshot.visitId === currentVisitId;
   const jobs = isCurrentSnapshot ? snapshot.jobs : EMPTY_STUDIO_JOBS;
   const error = isCurrentSnapshot ? snapshot.error : "";
+  const pollCount = isCurrentSnapshot ? snapshot.pollCount : 0;
   const activeCount = jobs.filter((j) => j.status === "queued" || j.status === "running").length;
-  return { jobs, activeCount, error, refresh };
+  return { jobs, activeCount, error, pollCount, refresh };
 }

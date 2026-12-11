@@ -5,13 +5,18 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type { QuestionUsageRef } from "@/lib/types";
 import { cn } from "cn";
 
-export type QuestionUsageKind = QuestionUsageRef["kind"];
+export type QuestionUsageKind = QuestionUsageRef["kind"] | "dynamic_practice";
+export type QuestionUsageEntry = Omit<QuestionUsageRef, "kind"> & {
+  kind: QuestionUsageKind;
+};
 type DisplayKind = QuestionUsageKind | "activity";
 
 export interface QuestionUsageSource {
-  usages?: QuestionUsageRef[] | null;
+  usages?: (QuestionUsageRef | QuestionUsageEntry)[] | null;
   used_in_assessment?: boolean | null;
   used_in_practice?: boolean | null;
+  used_in_dynamic_practice?: boolean | null;
+  dynamic_practice_count?: number | null;
   used_in_inserted_page?: boolean | null;
   activities?: { id: string; title: string; chapter_id?: number; kind?: string }[] | null;
 }
@@ -21,12 +26,18 @@ export interface QuestionUsageGroup {
   label: string;
   count: number;
   items: string[];
-  refs: QuestionUsageRef[];
+  refs: QuestionUsageEntry[];
   tooltipTitle: string;
   tooltipSummary: string;
 }
 
-const KIND_ORDER: readonly DisplayKind[] = ["assessment", "practice", "inserted_page", "activity"];
+const KIND_ORDER: readonly DisplayKind[] = [
+  "assessment",
+  "practice",
+  "dynamic_practice",
+  "inserted_page",
+  "activity",
+];
 
 const KIND_META: Record<
   DisplayKind,
@@ -57,6 +68,13 @@ const KIND_META: Record<
     badgeClassName:
       "border-blue-300 bg-blue-50 text-blue-800 dark:border-blue-700/60 dark:bg-blue-950/35 dark:text-blue-200",
   },
+  dynamic_practice: {
+    label: "动态练习池",
+    heading: "已纳入动态练习池",
+    fallbackSummary: "已纳入按知识点动态抽题练习池",
+    badgeClassName:
+      "border-dashed border-sky-300 bg-sky-50/80 text-sky-800 dark:border-sky-700/60 dark:bg-sky-950/35 dark:text-sky-200",
+  },
   inserted_page: {
     label: "随堂练习",
     heading: "已用于随堂练习",
@@ -67,10 +85,15 @@ const KIND_META: Record<
 };
 
 function isUsageKind(kind: unknown): kind is QuestionUsageKind {
-  return kind === "assessment" || kind === "practice" || kind === "inserted_page";
+  return (
+    kind === "assessment"
+    || kind === "practice"
+    || kind === "dynamic_practice"
+    || kind === "inserted_page"
+  );
 }
 
-function formatUsageItem(ref: QuestionUsageRef): string {
+function formatUsageItem(ref: QuestionUsageEntry): string {
   const title = (ref.title ?? "").trim();
   if (ref.kind === "inserted_page") {
     const pageNo =
@@ -87,6 +110,9 @@ function formatUsageItem(ref: QuestionUsageRef): string {
     }
     return title || "随堂练习";
   }
+  if (ref.kind === "dynamic_practice") {
+    return title || "按知识点练习";
+  }
   return title || (ref.kind === "assessment" ? "章节测验" : "练习活动");
 }
 
@@ -97,10 +123,11 @@ export function normalizeQuestionUsageGroups(
 
   const buckets: Record<
     DisplayKind,
-    { active: boolean; seenKeys: Set<string>; items: string[]; refs: QuestionUsageRef[] }
+    { active: boolean; seenKeys: Set<string>; items: string[]; refs: QuestionUsageEntry[] }
   > = {
     assessment: { active: false, seenKeys: new Set(), items: [], refs: [] },
     practice: { active: false, seenKeys: new Set(), items: [], refs: [] },
+    dynamic_practice: { active: false, seenKeys: new Set(), items: [], refs: [] },
     inserted_page: { active: false, seenKeys: new Set(), items: [], refs: [] },
     activity: { active: false, seenKeys: new Set(), items: [], refs: [] },
   };
@@ -149,6 +176,12 @@ export function normalizeQuestionUsageGroups(
 
   if (source.used_in_assessment) buckets.assessment.active = true;
   if (source.used_in_practice) buckets.practice.active = true;
+  if (
+    source.used_in_dynamic_practice
+    || (typeof source.dynamic_practice_count === "number" && source.dynamic_practice_count > 0)
+  ) {
+    buckets.dynamic_practice.active = true;
+  }
   if (source.used_in_inserted_page) buckets.inserted_page.active = true;
 
   const groups: QuestionUsageGroup[] = [];
@@ -157,12 +190,20 @@ export function normalizeQuestionUsageGroups(
     if (!bucket.active) continue;
     const meta = KIND_META[kind];
     const items = bucket.items;
+    const fallbackCount =
+      kind === "dynamic_practice"
+      && typeof source.dynamic_practice_count === "number"
+      && Number.isFinite(source.dynamic_practice_count)
+      && source.dynamic_practice_count > 0
+        ? Math.floor(source.dynamic_practice_count)
+        : 0;
+    const count = items.length > 0 ? items.length : fallbackCount;
     const tooltipSummary =
       items.length > 0 ? `${meta.heading}：${items.join("、")}` : meta.fallbackSummary;
     groups.push({
       kind,
       label: meta.label,
-      count: items.length,
+      count,
       items,
       refs: bucket.refs,
       tooltipTitle: meta.heading,
@@ -172,7 +213,7 @@ export function normalizeQuestionUsageGroups(
   return groups;
 }
 
-function isJumpableUsageRef(ref?: QuestionUsageRef | null): ref is QuestionUsageRef {
+function isJumpableUsageRef(ref?: QuestionUsageEntry | null): ref is QuestionUsageEntry {
   if (!ref) return false;
   if (ref.kind === "inserted_page") return typeof ref.material_id === "number" && ref.material_id > 0;
   return typeof ref.chapter_id === "number" && ref.chapter_id > 0;
@@ -191,7 +232,7 @@ export function QuestionUsageBadges({
   compact?: boolean;
   prefix?: string;
   className?: string;
-  onUsageClick?: (ref: QuestionUsageRef) => void;
+  onUsageClick?: (ref: QuestionUsageEntry) => void;
 }) {
   const groups = useMemo(() => normalizeQuestionUsageGroups(source), [source]);
   if (groups.length === 0) {

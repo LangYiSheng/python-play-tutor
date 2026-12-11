@@ -39,7 +39,7 @@ import { buildKnowledgeTree, cleanGraphLabel, type GNode } from "./studio-graph-
 import { nodePathIds, type RadialViewMode } from "./studio-graph-radial";
 import { outstandingJob, StudioJobList } from "./studio-job-list";
 import type { TaskSnapshot } from "./task-presentation";
-import { useGraphData } from "./use-graph-data";
+import { hasActiveCourseGraphTasks, useGraphData } from "./use-graph-data";
 import "./inspector-content.css";
 import "./studio-graph.css";
 
@@ -86,7 +86,12 @@ function GraphPage({ courseId }: GraphProps) {
     `/teacher/courses/${courseId}/course-studio/knowledge`,
     revision,
   );
-  const pipelineTasks = useGraphData<TaskSnapshot[]>(endpoint("/tasks"), revision, 4000);
+  const pipelineTasks = useGraphData<TaskSnapshot[]>(
+    endpoint("/tasks"),
+    revision,
+    4000,
+    { shouldPoll: hasActiveCourseGraphTasks },
+  );
   const activePipelineKeys = useRef<Set<string>>(new Set());
   useEffect(() => {
     const jobs = Array.isArray(pipelineTasks?.data) ? pipelineTasks.data : [];

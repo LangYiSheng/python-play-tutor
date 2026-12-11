@@ -276,13 +276,20 @@ it("manages chapter material roles, reading rules, reference foldout, and chapte
   expect(screen.queryByText(/Boss/)).not.toBeInTheDocument();
   expect(screen.queryByText(/必做未完成不会拦截学生/)).not.toBeInTheDocument();
 
-  // Star rules popover reflects exact backend rules for courseware, objective practice, and programming practice
+  // Star rules popover reflects exact visual rules for courseware, objective practice, and programming practice
   await user.click(screen.getByRole("button", { name: "查看计星规则" }));
-  expect(await screen.findByText(/课件（含随堂小测）：★ 达成全部阅读要求/)).toBeVisible();
-  expect(screen.getByText(/课件（无随堂小测）：★ 阅读 ≥ 1\/3/)).toBeVisible();
-  expect(await screen.findByText(/客观题练习：整轮结算按答对比例/)).toBeVisible();
-  expect(screen.getByText(/编程题练习：按各题最高公开样例通过率的均值/)).toBeVisible();
-  expect(screen.getByText(/多题拿 1★ 须至少完整通过 1 题/)).toBeVisible();
+  const rulesFlow = await screen.findByText("完成课件阅读 / 练习攒星");
+  const rulesPopover = rulesFlow.closest('[data-slot="popover-content"]') as HTMLElement;
+  expect(rulesPopover).not.toBeNull();
+  expect(within(rulesPopover).getByText("课件（无随堂小测）")).toBeVisible();
+  expect(within(rulesPopover).getByText("阅读 ≥ 1/3")).toBeVisible();
+  expect(within(rulesPopover).getByText("课件（含随堂小测）")).toBeVisible();
+  expect(within(rulesPopover).getByText("读完且小测全对（可订正）")).toBeVisible();
+  expect(within(rulesPopover).getByText("客观题练习")).toBeVisible();
+  expect(within(rulesPopover).getByText("支持整轮重刷与错题补星")).toBeVisible();
+  expect(within(rulesPopover).getByText("编程题练习")).toBeVisible();
+  expect(within(rulesPopover).getByText("公开样例均值 ≥ 1/3")).toBeVisible();
+  expect(within(rulesPopover).getByText(/多题至少完整过 1 题/)).toBeVisible();
   await user.keyboard("{Escape}");
 
   // Switch PDF from optional -> required via RoleMenu and verify threshold bar updates live (K=1 -> 2/3★)

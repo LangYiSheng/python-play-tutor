@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from types import SimpleNamespace
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -11,6 +11,7 @@ from app.auth import as_utc
 from app.course_content.analytics_scope import RoomScope, formal_students
 from app.course_content.insights_hotspots import (
     AssistantHotspotItem,
+    AssistantQuestionCounts,
     DifficultQuestionItem,
     compute_assistant_hotspots,
     compute_difficult_questions,
@@ -39,8 +40,33 @@ from app.models import (
     Membership,
     PracticeRound,
     Submission,
+    User,
     now,
 )
+
+
+AttentionReason = Literal["not_started", "below_threshold", "lagging"]
+
+
+class AttentionStudentItem(TypedDict):
+    user_id: int
+    student_id: str | None
+    name: str
+    classroom_id: int
+    classroom_name: str
+    reason: AttentionReason
+    required_completed: int
+    required_total: int
+    below_threshold_chapters: int
+    open_chapters: int
+
+
+class AttentionStudentsSummary(TypedDict):
+    total: int
+    not_started: int
+    below_threshold: int
+    lagging: int
+    items: list[AttentionStudentItem]
 
 
 class ClassroomInsightItem(TypedDict):
@@ -57,11 +83,14 @@ class ClassroomInsightItem(TypedDict):
     assessment_expected: int
     average_score: float | None
     assistant_messages: int
+    assistant_questions: int
 
 
 class CourseInsightsExtras(TypedDict):
     active_students: int
     assistant_students: int
+    assistant_questions: AssistantQuestionCounts
+    attention_students: AttentionStudentsSummary
     completion: CompletionSummary
     assessment_summary: AssessmentSummary
     assessment_averages: list[AssessmentAverageItem]
@@ -76,6 +105,14 @@ def _empty_extras() -> CourseInsightsExtras:
     return {
         "active_students": 0,
         "assistant_students": 0,
+        "assistant_questions": {"learning": 0, "practice": 0, "total": 0},
+        "attention_students": {
+            "total": 0,
+            "not_started": 0,
+            "below_threshold": 0,
+            "lagging": 0,
+            "items": [],
+        },
         "completion": {
             "required_completed": 0,
             "required_total": 0,
@@ -281,14 +318,104 @@ def build_course_insights_extras(
         assessment_sub_status=assessment_sub_status,
     )
 
-    assistant_learners, room_assistant_msgs, assistant_hotspots = compute_assistant_hotspots(
-        db, course_id, rooms, chapter_titles
-    )
+    (
+        assistant_learners,
+        room_assistant_msgs,
+        room_assistant_questions,
+        assistant_questions,
+        assistant_hotspots,
+    ) = compute_assistant_hotspots(db, course_id, rooms, chapter_titles)
     difficult_questions, inline_active_by_room = compute_difficult_questions(
         db, course_id, rooms, chapter_titles
     )
     for room_id, uids in inline_active_by_room.items():
         active_learners_by_room[room_id].update(uids & roster_by_room[room_id])
+
+    attention_candidates: list[
+        tuple[int, float, int, int, int, int, Classroom, AttentionReason, int, int, int, int]
+    ] = []
+    not_started_count = 0
+    below_threshold_count = 0
+    lagging_count = 0
+    for room in scoped_rooms:
+        open_ch_count = len(open_chapter_ids_by_room[room.id])
+        if open_ch_count == 0:
+            continue
+        active_set = active_learners_by_room[room.id]
+        for uid in roster_by_room[room.id]:
+            skey = (room.id, uid)
+            req_total = progress.student_req_total[skey]
+            req_done = progress.student_req_completed[skey]
+            below_ch = progress.student_below_threshold[skey]
+            threshold_ch = progress.student_threshold_chapters[skey]
+            if req_total == 0 and threshold_ch == 0:
+                continue
+            reason: AttentionReason
+            priority: int
+            if uid not in active_set:
+                reason = "not_started"
+                priority = 0
+                not_started_count += 1
+            elif below_ch > 0:
+                reason = "below_threshold"
+                priority = 1
+                below_threshold_count += 1
+            elif req_total > 0 and req_done < req_total:
+                reason = "lagging"
+                priority = 2
+                lagging_count += 1
+            else:
+                continue
+            ratio = (req_done / req_total) if req_total > 0 else 0.0
+            attention_candidates.append(
+                (
+                    priority,
+                    ratio,
+                    -below_ch,
+                    -(req_total - req_done),
+                    room.id,
+                    uid,
+                    room,
+                    reason,
+                    req_done,
+                    req_total,
+                    below_ch,
+                    open_ch_count,
+                )
+            )
+    attention_candidates.sort(key=lambda row: row[:6])
+    top_candidates = attention_candidates[:5]
+    top_uids = {row[5] for row in top_candidates}
+    user_lookup: dict[int, tuple[str, str | None]] = {}
+    if top_uids:
+        for uid, uname, ustudent_id in db.execute(
+            select(User.id, User.name, User.student_id).where(User.id.in_(top_uids))
+        ):
+            user_lookup[uid] = (uname, ustudent_id)
+    attention_items: list[AttentionStudentItem] = []
+    for _prio, _ratio, _neg_below, _neg_rem, _rid, uid, room, reason, req_done, req_total, below_ch, open_ch in top_candidates:
+        uname, ustudent_id = user_lookup.get(uid, (f"学生 #{uid}", None))
+        attention_items.append(
+            {
+                "user_id": uid,
+                "student_id": ustudent_id,
+                "name": uname,
+                "classroom_id": room.id,
+                "classroom_name": room.name,
+                "reason": reason,
+                "required_completed": req_done,
+                "required_total": req_total,
+                "below_threshold_chapters": below_ch,
+                "open_chapters": open_ch,
+            }
+        )
+    attention_summary: AttentionStudentsSummary = {
+        "total": len(attention_candidates),
+        "not_started": not_started_count,
+        "below_threshold": below_threshold_count,
+        "lagging": lagging_count,
+        "items": attention_items,
+    }
 
     classroom_items: list[ClassroomInsightItem] = []
     all_active_learners: set[int] = set()
@@ -310,6 +437,7 @@ def build_course_insights_extras(
                 "assessment_expected": progress.room_exam_expected[room.id],
                 "average_score": round(sum(scores) / len(scores), 1) if scores else None,
                 "assistant_messages": room_assistant_msgs[room.id],
+                "assistant_questions": room_assistant_questions[room.id],
             }
         )
 
@@ -319,6 +447,8 @@ def build_course_insights_extras(
     return {
         "active_students": len(all_active_learners),
         "assistant_students": len(assistant_learners),
+        "assistant_questions": assistant_questions,
+        "attention_students": attention_summary,
         "completion": {
             "required_completed": req_completed_sum,
             "required_total": req_total_sum,

@@ -29,7 +29,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  Award,
   BookOpen,
   CalendarDays,
   Check,
@@ -41,7 +40,6 @@ import {
   CirclePause,
   Clock,
   Clock3,
-  Code2,
   ExternalLink,
   Eye,
   FileText,
@@ -49,13 +47,11 @@ import {
   FolderOpen,
   FolderUp,
   GripVertical,
-  Link2,
   ListTodo,
   LoaderCircle,
   Lock,
   LockOpen,
   Map as MapIcon,
-  Mic,
   MoreHorizontal,
   Network,
   PanelLeftOpen,
@@ -65,7 +61,6 @@ import {
   RefreshCw,
   Save,
   Send,
-  SlidersHorizontal,
   Star,
   Trash2,
   Unlink,
@@ -86,14 +81,7 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
-import { Button, ButtonLink } from "@/components/ui/button";
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import {
   Collapsible,
   CollapsibleContent,
@@ -115,9 +103,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
-import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { MaterialOptions } from "@/features/activities/chapter-materials";
@@ -129,10 +115,14 @@ import {
   formatActivityConciseMeta,
   SortableActivities,
 } from "@/features/activities/sortable-activities";
+import { ReplyMarkdown } from "@/features/analytics/assistant/reply-markdown";
 import { cleanGraphLabel } from "@/features/content-workspace/studio-graph-layout";
 import type { TaskSnapshot } from "@/features/content-workspace/task-presentation";
 import { useTaskCommands } from "@/features/content-workspace/task-queue";
-import { useGraphData } from "@/features/content-workspace/use-graph-data";
+import {
+  hasActiveCourseGraphTasks,
+  useGraphData,
+} from "@/features/content-workspace/use-graph-data";
 import type { CoursewareTourTarget } from "@/features/courseware/courseware-tour";
 import type { FocusInspectorPanel } from "@/features/materials/narration/workbench";
 import type { MaterialPreview } from "@/features/materials/types";
@@ -153,7 +143,6 @@ import {
   type KnowledgePointItem,
 } from "@/lib/course-studio-api";
 import { materialKindLabel, materialStatusLabel } from "@/lib/material-kind";
-import { formatTimestamp } from "@/lib/time";
 import { openTownPreview } from "@/lib/town-preview";
 import type {
   Activity,
@@ -171,19 +160,17 @@ import type {
 } from "@/lib/types";
 import { useResource } from "@/lib/use-resource";
 import { useVisibilityPoll } from "@/lib/use-visibility-poll";
-import {
-  defaultThemeForChapterOrder,
-  SCALE_MODES,
-  THEME_MAP,
-} from "../../../../shared/world/chapterMap/themes";
-import type { ChapterMapThemeId } from "../../../../shared/world/chapterMap/types";
+import { readReferenceSolution } from "../../../../shared/codingQuestions";
 import { ChapterNavRail } from "./chapter-nav-rail";
+import { ChapterPrepSegments } from "./chapter-prep-segments";
 import {
   computeChapterPrepSummary,
   getDeckVideoStatus,
+  groupChapterPrepTodos,
   type ChapterPrepSummary,
   type ChapterPrepTodoItem,
 } from "./chapter-prep-summary";
+import { formatChapterLabel } from "./chapter-title";
 import "@/features/activities/workspace.css";
 
 const KnowledgeGraph = lazyRoute(() =>
@@ -247,18 +234,9 @@ const ContentDeleteDialog = lazyRoute(() =>
   })),
 );
 
-const THEME_SWATCHES: Record<ChapterMapThemeId | "fixed_hub", readonly string[]> = {
-  fixed_hub: ["#7ca869", "#d6c39c", "#5ea4b8", "#c98548", "#8d5b4c"],
-  spring_academy: ["#89b677", "#e3d2b4", "#68b0c4", "#c97b96", "#9a5d73"],
-  cascade_foothills: ["#6c9472", "#c8b99f", "#4c7a8c", "#74a3b5", "#5a6875"],
-  water_boardwalk: ["#78a883", "#d4be96", "#3f8384", "#63a6a0", "#7c6752"],
-  pastoral_harvest: ["#98b068", "#dfc596", "#649db0", "#b57b3c", "#9c5c34"],
-  starlit_woods: ["#485d54", "#6b6e82", "#3a4d75", "#5c6b9c", "#98a8d4"],
-};
-
 const RELEASE_BADGE_META = {
-  published: { icon: LockOpen, label: "已开放", variant: "success" as const },
-  scheduled: { icon: Clock3, label: "定时开放", variant: "info" as const },
+  published: { icon: LockOpen, label: "已开放", variant: "secondary" as const },
+  scheduled: { icon: Clock3, label: "定时开放", variant: "secondary" as const },
   paused: { icon: CirclePause, label: "已暂停", variant: "warning" as const },
   unpublished: { icon: Lock, label: "未开放", variant: "outline" as const },
 } as const;
@@ -401,126 +379,9 @@ function inlineQuestionCountOf(task: ChapterMaterialTask): number {
   return task.has_inline_exercises ? 1 : 0;
 }
 
-function resolveChapterMapVisual(chapter: Chapter) {
-  const isFixed =
-    chapter.map_mode === "fixed_hub" || (!chapter.map_mode && chapter.order_index === 1);
-  if (isFixed) {
-    return {
-      isFixed: true,
-      swatches: THEME_SWATCHES.fixed_hub,
-      name: "经典青松主镇",
-      meta: "56×44 格 · 新生统一引导动线",
-    };
-  }
-  const themeId: ChapterMapThemeId =
-    chapter.map_config?.theme ?? defaultThemeForChapterOrder(chapter.order_index || 2);
-  const spec = THEME_MAP[themeId] ?? THEME_MAP.spring_academy;
-  const scaleSpec =
-    SCALE_MODES.find((s) => s.id === chapter.map_config?.scale_mode) ?? SCALE_MODES[0];
-  const seed = chapter.map_config?.seed ? `种子 ${chapter.map_config.seed}` : "默认种子";
-  return {
-    isFixed: false,
-    swatches: THEME_SWATCHES[themeId] ?? THEME_SWATCHES.spring_academy,
-    name: spec.name,
-    meta: `${scaleSpec.label} · ${seed}`,
-  };
-}
-
 // =========================================================================
-// Inline Modals: Attach Existing Material, Threshold Editor, Star Rules,
-// and Activity Questions Preview
+// Inline Modals: Threshold Editor, Star Rules, and Activity Questions Preview
 // =========================================================================
-
-function AttachExistingMaterialDialog({
-  chapter,
-  materials,
-  existingCount,
-  onClose,
-  onAttached,
-}: {
-  chapter: Chapter;
-  materials: Material[];
-  existingCount: number;
-  onClose: () => void;
-  onAttached: () => void;
-}) {
-  const [choice, setChoice] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const choices = useMemo(
-    () => materials.filter((material) => !material.chapter_ids.includes(chapter.id)),
-    [materials, chapter.id],
-  );
-
-  async function handleSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (!choice || busy) return;
-    const target = choices.find((m) => String(m.id) === choice);
-    const taskRole: MaterialTaskRole =
-      target && isStarCoursewareKind(target.kind) ? "optional" : "reference";
-    setBusy(true);
-    setError("");
-    try {
-      await api.put(`/teacher/chapters/${chapter.id}/material-tasks/${choice}`, {
-        task_role: taskRole,
-        rule: {},
-        order_index: existingCount + 1,
-      });
-      toast.add({
-        title: target ? `已将「${target.title}」关联到本章` : "已关联资料到本章",
-        type: "success",
-      });
-      onAttached();
-    } catch (cause) {
-      setError(errorMessage(cause));
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !busy) onClose();
-      }}
-    >
-      <DialogContent showCloseButton={!busy}>
-        <DialogHeader>
-          <DialogTitle>关联已有资料</DialogTitle>
-          <DialogDescription>{chapter.title}</DialogDescription>
-        </DialogHeader>
-        <form className="space-y-4" onSubmit={(e) => void handleSubmit(e)}>
-          <ErrorNotice message={error} />
-          {choices.length > 0 ? (
-            <SelectField
-              aria-label="选择已有课程资料"
-              value={choice}
-              onValueChange={setChoice}
-              disabled={busy}
-            >
-              <option value="">选择已有资料</option>
-              {choices.map((material) => (
-                <option key={material.id} value={material.id}>
-                  {material.title}（{materialKindLabel(material.kind)}）
-                </option>
-              ))}
-            </SelectField>
-          ) : (
-            <p className="text-sm text-muted-foreground">当前没有尚未关联到本章的课程资料。</p>
-          )}
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
-              <X /> 取消
-            </Button>
-            <Button type="submit" disabled={!choice || busy}>
-              <Link2 /> {busy ? "关联中…" : "确认关联"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
 
 type ThresholdPreset = "none" | "relaxed" | "standard" | "strict" | "custom";
 
@@ -756,14 +617,14 @@ function ChapterThresholdDialog({
             </CollapsibleTrigger>
             <CollapsibleContent>
               <div className="border-t px-3 py-2.5">
-                <StarRulesContent />
+                <StarRulesContent compact />
               </div>
             </CollapsibleContent>
           </Collapsible>
 
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-              <X /> 取消
+              取消
             </Button>
             <Button
               type="submit"
@@ -784,7 +645,363 @@ interface PreviewQuestionItem {
   kind: string;
   prompt: string;
   difficulty?: string | null;
-  kpTitles: string[];
+  knowledgePointIds: number[];
+}
+
+function formatPreviewOption(opt: unknown, index: number): { label: string; text: string } {
+  const fallback = String.fromCharCode(65 + index);
+  if (typeof opt === "string") return { label: fallback, text: opt };
+  if (opt && typeof opt === "object") {
+    const record = opt as Record<string, unknown>;
+    const label =
+      typeof record.key === "string"
+        ? record.key
+        : typeof record.label === "string"
+          ? record.label
+          : fallback;
+    const text =
+      typeof record.text === "string"
+        ? record.text
+        : typeof record.content === "string"
+          ? record.content
+          : typeof record.value === "string"
+            ? record.value
+            : JSON.stringify(opt);
+    return { label, text };
+  }
+  return { label: fallback, text: String(opt ?? "") };
+}
+
+function unwrapPreviewAnswer(
+  raw: unknown,
+  kind: string,
+): string | boolean | string[] | null {
+  if (raw == null) return null;
+  const value =
+    typeof raw === "object" && !Array.isArray(raw) && "value" in raw
+      ? (raw as { value: unknown }).value
+      : raw;
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return String(value);
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    if (kind === "boolean") {
+      const lower = trimmed.toLowerCase();
+      if (lower === "true" || lower === "正确" || lower === "对" || lower === "是") {
+        return true;
+      }
+      if (lower === "false" || lower === "错误" || lower === "错" || lower === "否") {
+        return false;
+      }
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const items = value
+      .filter(
+        (item): item is string | number =>
+          (typeof item === "string" && item.trim().length > 0) || typeof item === "number",
+      )
+      .map((item) => String(item));
+    return items.length > 0 ? items : null;
+  }
+  return null;
+}
+
+function resolvePreviewCorrectOptionIndexes(
+  options: unknown[],
+  formatted: { label: string; text: string }[],
+  unwrappedAnswer: string | boolean | string[] | null,
+  kind: string,
+): Set<number> {
+  const matched = new Set<number>();
+  if (unwrappedAnswer === null || formatted.length === 0) return matched;
+
+  if (typeof unwrappedAnswer === "boolean") {
+    const expectedTokens = unwrappedAnswer
+      ? new Set(["正确", "对", "true", "是"])
+      : new Set(["错误", "错", "false", "否"]);
+    formatted.forEach((item, idx) => {
+      if (expectedTokens.has(item.text.trim().toLowerCase())) {
+        matched.add(idx);
+      }
+    });
+    return matched;
+  }
+
+  const targets = (Array.isArray(unwrappedAnswer) ? unwrappedAnswer : [unwrappedAnswer])
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (targets.length === 0) return matched;
+  const targetSet = new Set(targets);
+
+  formatted.forEach((item, idx) => {
+    const rawOpt = options[idx];
+    if (
+      targetSet.has(item.text.trim()) ||
+      (typeof rawOpt === "string" && targetSet.has(rawOpt.trim()))
+    ) {
+      matched.add(idx);
+    }
+  });
+
+  if (matched.size === 0 && kind !== "boolean") {
+    const upperTargets = new Set(targets.map((entry) => entry.toUpperCase()));
+    formatted.forEach((item, idx) => {
+      if (upperTargets.has(item.label.trim().toUpperCase())) {
+        matched.add(idx);
+      }
+    });
+  }
+
+  return matched;
+}
+
+function extractQuestionExplanation(question: Question): string {
+  const record = question as Question & { explanation?: unknown; analysis?: unknown };
+  const source = question.source && typeof question.source === "object" ? question.source : null;
+  const candidates = [
+    record.explanation,
+    record.analysis,
+    source?.explanation,
+    source?.analysis,
+  ];
+  for (const item of candidates) {
+    if (typeof item === "string" && item.trim()) {
+      return item.trim();
+    }
+  }
+  return "";
+}
+
+function PreviewQuestionExpandedBody({
+  question,
+  fallbackPrompt,
+  loading,
+  error,
+  onRetry,
+}: {
+  question?: Question;
+  fallbackPrompt: string;
+  loading: boolean;
+  error?: string;
+  onRetry: () => void;
+}) {
+  if (loading && !question) {
+    return (
+      <div
+        role="status"
+        className="mt-2.5 flex items-center gap-2 border-t pt-2.5 text-xs text-muted-foreground"
+      >
+        <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+        <span>正在加载题目详情…</span>
+      </div>
+    );
+  }
+
+  if (error && !question) {
+    return (
+      <div className="mt-2.5 space-y-2 border-t pt-2.5">
+        <ErrorNotice message={error} />
+        <Button type="button" size="sm" variant="outline" onClick={onRetry}>
+          <RefreshCw /> 重试加载
+        </Button>
+      </div>
+    );
+  }
+
+  if (!question) return null;
+
+  const isPython = question.kind === "python";
+  const rawOptions = isPython
+    ? []
+    : Array.isArray(question.options) && question.options.length > 0
+      ? question.options
+      : question.kind === "boolean"
+        ? ["正确", "错误"]
+        : [];
+  const formattedOptions = rawOptions.map((opt, idx) => formatPreviewOption(opt, idx));
+  const unwrappedAnswer = isPython ? null : unwrapPreviewAnswer(question.answer, question.kind);
+  const correctOptionIndexes = resolvePreviewCorrectOptionIndexes(
+    rawOptions,
+    formattedOptions,
+    unwrappedAnswer,
+    question.kind,
+  );
+  const showStandaloneAnswer =
+    !isPython &&
+    unwrappedAnswer !== null &&
+    (formattedOptions.length === 0 || correctOptionIndexes.size === 0);
+  const publicSamples = isPython && Array.isArray(question.samples) ? question.samples : [];
+  const referenceSolution = isPython ? readReferenceSolution(question.answer).trim() : "";
+  const explanation = extractQuestionExplanation(question);
+  const promptText = question.prompt?.trim() ? question.prompt : fallbackPrompt;
+
+  return (
+    <div className="mt-2.5 space-y-3 border-t pt-2.5 text-xs">
+      <div className="space-y-1">
+        <h4 className="text-[11px] font-medium text-muted-foreground">完整题干</h4>
+        <div className="min-w-0 rounded-md border bg-muted/20 p-2.5">
+          {promptText.trim() ? (
+            <ReplyMarkdown content={promptText} className="space-y-1.5 text-xs leading-relaxed" />
+          ) : (
+            <span className="text-muted-foreground">（无题干内容）</span>
+          )}
+        </div>
+      </div>
+
+      {formattedOptions.length > 0 && (
+        <div className="space-y-1">
+          <h4 className="text-[11px] font-medium text-muted-foreground">选项与标准答案</h4>
+          <ul className="space-y-1.5">
+            {formattedOptions.map((item, idx) => {
+              const isCorrect = correctOptionIndexes.has(idx);
+              return (
+                <li
+                  key={`${item.label}-${idx}`}
+                  data-correct={isCorrect ? "true" : undefined}
+                  className={cn(
+                    "flex items-start gap-2 rounded-md border px-2.5 py-2 text-xs",
+                    isCorrect
+                      ? "border-foreground/30 bg-muted/45"
+                      : "bg-background",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "mt-0.5 shrink-0 font-mono font-semibold",
+                      isCorrect
+                        ? "text-foreground"
+                        : "text-muted-foreground",
+                    )}
+                  >
+                    {item.label}.
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    {item.text.trim() ? (
+                      <ReplyMarkdown
+                        content={item.text}
+                        className="space-y-1 text-xs leading-relaxed"
+                      />
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </div>
+                  {isCorrect && (
+                    <Badge
+                      variant="secondary"
+                      className="mt-0.5 shrink-0 gap-1 text-[11px] font-medium"
+                    >
+                      <CheckCircle2 className="size-3" aria-hidden="true" />
+                      正确答案
+                    </Badge>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
+      {showStandaloneAnswer && (
+        <div className="space-y-1">
+          <h4 className="text-[11px] font-medium text-muted-foreground">参考答案</h4>
+          <div
+            data-correct="true"
+            className="flex flex-wrap items-center gap-2 rounded-md border border-foreground/30 bg-muted/45 px-2.5 py-2 text-xs"
+          >
+            <Badge
+              variant="secondary"
+              className="shrink-0 gap-1 text-[11px] font-medium"
+            >
+              <CheckCircle2 className="size-3" aria-hidden="true" />
+              正确答案
+            </Badge>
+            <div className="min-w-0 flex-1">
+              {typeof unwrappedAnswer === "boolean" ? (
+                <span className="font-medium text-foreground">
+                  {unwrappedAnswer ? "正确" : "错误"}
+                </span>
+              ) : Array.isArray(unwrappedAnswer) ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {unwrappedAnswer.map((ans, idx) => (
+                    <code
+                      key={`${ans}-${idx}`}
+                      className="rounded border bg-background px-1.5 py-0.5 font-mono text-xs text-foreground"
+                    >
+                      {ans}
+                    </code>
+                  ))}
+                </div>
+              ) : (
+                <ReplyMarkdown
+                  content={unwrappedAnswer}
+                  className="space-y-1 text-xs leading-relaxed"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isPython && (
+        <div className="space-y-1.5">
+          <h4 className="text-[11px] font-medium text-muted-foreground">公开样例</h4>
+          {publicSamples.length > 0 ? (
+            <div className="space-y-1.5">
+              {publicSamples.map((sample, idx) => (
+                <div
+                  key={idx}
+                  className="space-y-1 rounded-md border bg-muted/20 p-2.5 text-xs"
+                >
+                  <div className="font-medium text-foreground">公开样例 {idx + 1}</div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <span className="text-[11px] text-muted-foreground">输入</span>
+                      <pre className="m-0 overflow-x-auto rounded border bg-background px-2 py-1.5 font-mono text-[11px] whitespace-pre-wrap break-all text-foreground">
+                        {sample.input || "（无输入）"}
+                      </pre>
+                    </div>
+                    <div className="min-w-0 space-y-0.5">
+                      <span className="text-[11px] text-muted-foreground">期望输出</span>
+                      <pre className="m-0 overflow-x-auto rounded border bg-background px-2 py-1.5 font-mono text-[11px] whitespace-pre-wrap break-all text-foreground">
+                        {sample.expected_output ?? sample.output ?? ""}
+                      </pre>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">暂无公开样例</p>
+          )}
+          {referenceSolution && (
+            <div className="space-y-1 pt-1">
+              <h4 className="text-[11px] font-medium text-muted-foreground">参考答案代码</h4>
+              <pre className="m-0 overflow-x-auto rounded-md border bg-muted/35 p-2.5 font-mono text-[11px] leading-relaxed whitespace-pre text-foreground">
+                {referenceSolution}
+              </pre>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="space-y-1">
+        <h4 className="text-[11px] font-medium text-muted-foreground">题目解析</h4>
+        {explanation ? (
+          <div className="min-w-0 rounded-md border bg-muted/15 p-2.5">
+            <ReplyMarkdown
+              content={explanation}
+              className="space-y-1.5 text-xs leading-relaxed"
+            />
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">暂未填写题目解析</p>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function ActivityQuestionsPreviewDialog({
@@ -805,6 +1022,14 @@ function ActivityQuestionsPreviewDialog({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [questions, setQuestions] = useState<PreviewQuestionItem[]>([]);
+  const [selectedKpId, setSelectedKpId] = useState<number | null>(null);
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+  const [detailCache, setDetailCache] = useState<Record<string, Question>>({});
+  const [detailLoading, setDetailLoading] = useState<Record<string, boolean>>({});
+  const [detailErrors, setDetailErrors] = useState<Record<string, string>>({});
+
+  const detailCacheRef = useRef<Record<string, Question>>({});
+  const inFlightRef = useRef<Map<string, AbortController>>(new Map());
 
   const isGoalPractice =
     activity.kind === "practice" &&
@@ -817,7 +1042,23 @@ function ActivityQuestionsPreviewDialog({
   );
 
   useEffect(() => {
+    const inFlight = inFlightRef.current;
+    return () => {
+      for (const ctrl of inFlight.values()) ctrl.abort();
+      inFlight.clear();
+    };
+  }, [activity.id, courseId]);
+
+  useEffect(() => {
     const controller = new AbortController();
+    for (const ctrl of inFlightRef.current.values()) ctrl.abort();
+    inFlightRef.current.clear();
+    detailCacheRef.current = {};
+    setSelectedKpId(null);
+    setExpandedIds(new Set());
+    setDetailCache({});
+    setDetailLoading({});
+    setDetailErrors({});
     setLoading(true);
     setError("");
     api
@@ -850,9 +1091,7 @@ function ActivityQuestionsPreviewDialog({
               kind: q.kind,
               prompt: q.prompt_preview ?? "",
               difficulty: q.difficulty,
-              kpTitles: q.knowledge_point_ids
-                .map((kid) => kpTitleMap.get(kid))
-                .filter((v): v is string => Boolean(v)),
+              knowledgePointIds: q.knowledge_point_ids,
             }));
           setQuestions(matched);
           return;
@@ -869,9 +1108,7 @@ function ActivityQuestionsPreviewDialog({
               kind: hit.kind,
               prompt: hit.prompt_preview ?? "",
               difficulty: hit.difficulty,
-              kpTitles: hit.knowledge_point_ids
-                .map((kid) => kpTitleMap.get(kid))
-                .filter((v): v is string => Boolean(v)),
+              knowledgePointIds: hit.knowledge_point_ids,
             });
           } else {
             missingIds.push(qid);
@@ -887,19 +1124,25 @@ function ActivityQuestionsPreviewDialog({
             ),
           );
           if (controller.signal.aborted) return;
+          const seeded: Record<string, Question> = {};
           for (const res of fetched) {
             if (res.status === "fulfilled" && res.value) {
               const q = res.value;
+              seeded[q.id] = q;
               out.push({
                 id: q.id,
                 title: q.title,
                 kind: q.kind,
                 prompt: q.prompt,
-                kpTitles: q.knowledge_point_ids
-                  .map((kid) => kpTitleMap.get(kid))
-                  .filter((v): v is string => Boolean(v)),
+                difficulty:
+                  typeof q.source?.difficulty === "string" ? q.source.difficulty : null,
+                knowledgePointIds: q.knowledge_point_ids,
               });
             }
+          }
+          if (Object.keys(seeded).length > 0) {
+            detailCacheRef.current = { ...detailCacheRef.current, ...seeded };
+            setDetailCache((prev) => ({ ...prev, ...seeded }));
           }
         }
         // Preserve original activity.question_ids order
@@ -919,7 +1162,121 @@ function ActivityQuestionsPreviewDialog({
       });
 
     return () => controller.abort();
-  }, [activity, chapterId, courseId, isGoalPractice, kpTitleMap]);
+  }, [activity, chapterId, courseId, isGoalPractice]);
+
+  const ensureQuestionDetail = useCallback(
+    (qid: string) => {
+      if (detailCacheRef.current[qid] || inFlightRef.current.has(qid)) return;
+      const ctrl = new AbortController();
+      inFlightRef.current.set(qid, ctrl);
+      setDetailLoading((prev) => ({ ...prev, [qid]: true }));
+      setDetailErrors((prev) => {
+        if (!prev[qid]) return prev;
+        const next = { ...prev };
+        delete next[qid];
+        return next;
+      });
+      api
+        .get<Question>(
+          scoped(`/teacher/questions/${encodeURIComponent(qid)}`, courseId),
+          ctrl.signal,
+        )
+        .then((full) => {
+          if (ctrl.signal.aborted || !full) return;
+          detailCacheRef.current = { ...detailCacheRef.current, [qid]: full };
+          setDetailCache((prev) => ({ ...prev, [qid]: full }));
+        })
+        .catch((cause) => {
+          if (ctrl.signal.aborted) return;
+          setDetailErrors((prev) => ({ ...prev, [qid]: errorMessage(cause) }));
+        })
+        .finally(() => {
+          inFlightRef.current.delete(qid);
+          if (!ctrl.signal.aborted) {
+            setDetailLoading((prev) => {
+              if (!prev[qid]) return prev;
+              const next = { ...prev };
+              delete next[qid];
+              return next;
+            });
+          }
+        });
+    },
+    [courseId],
+  );
+
+  const goalMatchCounts = useMemo(() => {
+    const counts = new Map<number, number>();
+    if (!isGoalPractice) return counts;
+    for (const q of questions) {
+      for (const kid of new Set(q.knowledgePointIds)) {
+        counts.set(kid, (counts.get(kid) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [isGoalPractice, questions]);
+
+  const fixedKpFilters = useMemo(() => {
+    if (isGoalPractice) return [];
+    const counts = new Map<number, number>();
+    for (const q of questions) {
+      for (const kid of new Set(q.knowledgePointIds)) {
+        counts.set(kid, (counts.get(kid) ?? 0) + 1);
+      }
+    }
+    const ids = Array.from(counts.keys());
+    if (ids.length < 2) return [];
+    const chapterOrder = new Map(chapterPoints.map((kp, i) => [kp.id, i]));
+    ids.sort((a, b) => (chapterOrder.get(a) ?? 9999) - (chapterOrder.get(b) ?? 9999));
+    return ids.map((id) => ({
+      id,
+      title: kpTitleMap.get(id) ?? `知识点 #${id}`,
+      count: counts.get(id) ?? 0,
+    }));
+  }, [isGoalPractice, questions, chapterPoints, kpTitleMap]);
+
+  const filteredQuestions = useMemo(
+    () =>
+      selectedKpId === null
+        ? questions
+        : questions.filter((q) => q.knowledgePointIds.includes(selectedKpId)),
+    [questions, selectedKpId],
+  );
+
+  const allVisibleExpanded =
+    filteredQuestions.length > 0 && filteredQuestions.every((q) => expandedIds.has(q.id));
+
+  function toggleExpand(qid: string) {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(qid)) {
+        next.delete(qid);
+      } else {
+        next.add(qid);
+        ensureQuestionDetail(qid);
+      }
+      return next;
+    });
+  }
+
+  function toggleExpandAllVisible() {
+    if (allVisibleExpanded) {
+      setExpandedIds((prev) => {
+        const next = new Set(prev);
+        for (const q of filteredQuestions) next.delete(q.id);
+        return next;
+      });
+      return;
+    }
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      for (const q of filteredQuestions) {
+        next.add(q.id);
+        ensureQuestionDetail(q.id);
+      }
+      return next;
+    });
+  }
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -928,7 +1285,7 @@ function ActivityQuestionsPreviewDialog({
           <DialogTitle>预览题目 · {activity.title}</DialogTitle>
           <DialogDescription>
             {isGoalPractice
-              ? `按知识点自动抽题：共 ${(activity.practice_rules?.goals ?? []).length} 个知识点目标（下方展示当前可用题池）`
+              ? `按知识点自动抽题：共 ${(activity.practice_rules?.goals ?? []).length} 个知识点目标（点击知识点可筛选对应题池）`
               : `固定题单：共 ${activity.question_ids.length} 道题目`}
           </DialogDescription>
         </DialogHeader>
@@ -937,13 +1294,97 @@ function ActivityQuestionsPreviewDialog({
           <ErrorNotice message={error} />
 
           {isGoalPractice && activity.practice_rules?.goals && (
-            <div className="flex flex-wrap gap-1.5 rounded-lg border bg-muted/20 p-2.5 text-xs">
-              {activity.practice_rules.goals.map((g) => (
-                <Badge key={g.knowledge_point_id} variant="secondary" className="tabular-nums">
-                  {kpTitleMap.get(g.knowledge_point_id) ?? `知识点 #${g.knowledge_point_id}`} · 每轮{" "}
-                  {g.total} 题
-                </Badge>
-              ))}
+            <div
+              role="group"
+              aria-label="按知识点筛选题目"
+              className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-muted/20 p-2.5 text-xs"
+            >
+              <button
+                type="button"
+                aria-pressed={selectedKpId === null}
+                title="查看全部题目"
+                onClick={() => setSelectedKpId(null)}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-xs font-medium tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  selectedKpId === null
+                    ? "border-primary bg-primary text-primary-foreground shadow-2xs"
+                    : "border-border bg-background text-foreground/85 hover:border-primary/40 hover:bg-muted/50",
+                )}
+              >
+                全部（{questions.length}）
+              </button>
+              {activity.practice_rules.goals.map((g) => {
+                const kpId = g.knowledge_point_id;
+                const active = selectedKpId === kpId;
+                const kpName = kpTitleMap.get(kpId) ?? `知识点 #${kpId}`;
+                const matchCount = goalMatchCounts.get(kpId) ?? 0;
+                return (
+                  <button
+                    key={kpId}
+                    type="button"
+                    aria-pressed={active}
+                    title="点击按该知识点筛选"
+                    onClick={() => setSelectedKpId((prev) => (prev === kpId ? null : kpId))}
+                    className={cn(
+                      "inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-xs font-medium tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      active
+                        ? "border-primary bg-primary text-primary-foreground shadow-2xs"
+                        : "border-border bg-background text-foreground/85 hover:border-primary/40 hover:bg-muted/50",
+                    )}
+                  >
+                    <span>{kpName}</span>
+                    <span className={active ? "text-primary-foreground/85" : "text-muted-foreground"}>
+                      · 每轮 {g.total} 题{!loading ? `（${matchCount}）` : ""}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {!isGoalPractice && !loading && fixedKpFilters.length >= 2 && (
+            <div
+              role="group"
+              aria-label="按知识点筛选题目"
+              className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-muted/20 p-2.5 text-xs"
+            >
+              <button
+                type="button"
+                aria-pressed={selectedKpId === null}
+                title="查看全部题目"
+                onClick={() => setSelectedKpId(null)}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-xs font-medium tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  selectedKpId === null
+                    ? "border-primary bg-primary text-primary-foreground shadow-2xs"
+                    : "border-border bg-background text-foreground/85 hover:border-primary/40 hover:bg-muted/50",
+                )}
+              >
+                全部（{questions.length}）
+              </button>
+              {fixedKpFilters.map((kp) => {
+                const active = selectedKpId === kp.id;
+                return (
+                  <button
+                    key={kp.id}
+                    type="button"
+                    aria-pressed={active}
+                    title="点击按该知识点筛选"
+                    onClick={() => setSelectedKpId((prev) => (prev === kp.id ? null : kp.id))}
+                    className={cn(
+                      "inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-xs font-medium tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      active
+                        ? "border-primary bg-primary text-primary-foreground shadow-2xs"
+                        : "border-border bg-background text-foreground/85 hover:border-primary/40 hover:bg-muted/50",
+                    )}
+                  >
+                    <span>{kp.title}</span>
+                    <span className={active ? "text-primary-foreground/85" : "text-muted-foreground"}>
+                      （{kp.count}）
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           )}
 
@@ -952,49 +1393,124 @@ function ActivityQuestionsPreviewDialog({
           ) : questions.length === 0 ? (
             <Empty
               title={isGoalPractice ? "题池暂无匹配的可用题目" : "当前活动尚未配置题目"}
-              description="可点击下方「编辑 / 组题」进入向导选题或使用 AI 补题。"
+              description="可点击下方「编辑」进入向导选题或使用 AI 补题。"
             />
+          ) : filteredQuestions.length === 0 ? (
+            <Empty
+              title="该知识点下暂无匹配题目"
+              description="可切换其他知识点筛选，或查看全部题目。"
+            >
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setSelectedKpId(null)}
+              >
+                查看全部题目
+              </Button>
+            </Empty>
           ) : (
-            <ol className="space-y-2">
-              {questions.map((q, idx) => (
-                <li
-                  key={q.id}
-                  className="rounded-lg border bg-card p-3 text-xs"
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2 px-0.5 text-xs text-muted-foreground tabular-nums">
+                <span>
+                  {selectedKpId === null
+                    ? `共 ${filteredQuestions.length} 道题目`
+                    : `筛选结果：${filteredQuestions.length} / ${questions.length} 道题目`}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  onClick={toggleExpandAllVisible}
                 >
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="inline-flex size-5 shrink-0 items-center justify-center rounded bg-muted font-semibold text-muted-foreground tabular-nums">
-                      {idx + 1}
-                    </span>
-                    <Badge variant="outline" className="h-4.5 px-1.5 text-[10px]">
-                      {kinds[q.kind as keyof typeof kinds] ?? q.kind}
-                    </Badge>
-                    {q.difficulty && (
-                      <Badge variant="secondary" className="h-4.5 px-1.5 text-[10px]">
-                        难度：{q.difficulty}
-                      </Badge>
-                    )}
-                    <span className="font-semibold text-foreground">{q.title}</span>
-                  </div>
-                  {q.prompt && (
-                    <p className="mt-1.5 line-clamp-3 leading-relaxed text-muted-foreground whitespace-pre-wrap">
-                      {q.prompt}
-                    </p>
-                  )}
-                  {q.kpTitles.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap gap-1">
-                      {q.kpTitles.map((kpName) => (
-                        <span
-                          key={kpName}
-                          className="rounded bg-muted/70 px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                  {allVisibleExpanded ? <ChevronUp /> : <ChevronDown />}
+                  {allVisibleExpanded ? "收起全部" : "展开全部"}
+                </Button>
+              </div>
+              <ol className="space-y-2">
+                {filteredQuestions.map((q, idx) => {
+                  const isExpanded = expandedIds.has(q.id);
+                  const kpBadges = q.knowledgePointIds
+                    .map((kid) => {
+                      const title = kpTitleMap.get(kid);
+                      return title ? { id: kid, title } : null;
+                    })
+                    .filter((entry): entry is { id: number; title: string } => Boolean(entry));
+                  return (
+                    <li
+                      key={q.id}
+                      className="rounded-lg border bg-card p-3 text-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 pt-0.5">
+                          <span className="inline-flex size-5 shrink-0 items-center justify-center rounded bg-muted font-semibold text-muted-foreground tabular-nums">
+                            {idx + 1}
+                          </span>
+                          <Badge variant="outline" className="h-4.5 px-1.5 text-[10px]">
+                            {kinds[q.kind as keyof typeof kinds] ?? q.kind}
+                          </Badge>
+                          {q.difficulty && (
+                            <Badge variant="secondary" className="h-4.5 px-1.5 text-[10px]">
+                              难度：{q.difficulty}
+                            </Badge>
+                          )}
+                          <span className="min-w-0 break-words font-semibold text-foreground">
+                            {q.title}
+                          </span>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          aria-expanded={isExpanded}
+                          aria-label={`${isExpanded ? "收起详情" : "展开详情"}：${q.title}`}
+                          className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
+                          onClick={() => toggleExpand(q.id)}
                         >
-                          {kpName}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ol>
+                          {isExpanded ? <ChevronUp /> : <ChevronDown />}
+                          {isExpanded ? "收起详情" : "展开详情"}
+                        </Button>
+                      </div>
+
+                      {!isExpanded && q.prompt && (
+                        <p className="mt-1.5 line-clamp-3 leading-relaxed text-muted-foreground whitespace-pre-wrap">
+                          {q.prompt}
+                        </p>
+                      )}
+
+                      {kpBadges.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {kpBadges.map((kp) => (
+                            <span
+                              key={kp.id}
+                              className={cn(
+                                "rounded px-1.5 py-0.5 text-[10px]",
+                                selectedKpId === kp.id
+                                  ? "bg-primary/12 font-medium text-primary"
+                                  : "bg-muted/70 text-muted-foreground",
+                              )}
+                            >
+                              {kp.title}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {isExpanded && (
+                        <PreviewQuestionExpandedBody
+                          question={detailCache[q.id]}
+                          fallbackPrompt={q.prompt}
+                          loading={Boolean(detailLoading[q.id])}
+                          error={detailErrors[q.id]}
+                          onRetry={() => ensureQuestionDetail(q.id)}
+                        />
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
           )}
         </div>
 
@@ -1009,7 +1525,7 @@ function ActivityQuestionsPreviewDialog({
               onEdit();
             }}
           >
-            <Pencil /> {activity.kind === "assessment" ? "编辑 / 换题" : "编辑 / 组题"}
+            <Pencil /> 编辑
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -1070,10 +1586,15 @@ function DeckRowItem({
       (status === "failed" || material.kind === "presentation"),
   );
 
-  const hasScriptStats = Boolean(videoInfo && videoInfo.total_pages > 0);
+  const hasScriptStats = Boolean(
+    videoInfo &&
+      (!videoInfo.status || videoInfo.status === "ready") &&
+      videoInfo.total_pages > 0,
+  );
   const acceptedPages = videoInfo?.accepted_pages ?? 0;
   const totalPages = videoInfo?.total_pages ?? 0;
   const unacceptedPages = Math.max(0, totalPages - acceptedPages);
+  const isScriptDone = hasScriptStats && unacceptedPages === 0;
 
   const videoStatus = getDeckVideoStatus(videoInfo, liveVideoJob);
   const videoChipLabel =
@@ -1086,16 +1607,12 @@ function DeckRowItem({
           : videoStatus.state === "running"
             ? "视频合成中…"
             : "未合成视频";
-  const videoChipClass =
-    videoStatus.state === "ready"
-      ? "border-emerald-300/70 bg-emerald-50/70 text-emerald-700 dark:border-emerald-700/60 dark:bg-emerald-950/30 dark:text-emerald-300"
-      : videoStatus.state === "failed"
-        ? "border-destructive/40 bg-destructive/10 text-destructive"
-        : videoStatus.state === "stale"
-          ? "border-amber-300/70 bg-amber-50/70 text-amber-800 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-300"
-          : videoStatus.state === "running"
-            ? "border-blue-300/70 bg-blue-50/70 text-blue-700 dark:border-blue-700/60 dark:bg-blue-950/30 dark:text-blue-300"
-            : "border-border bg-muted/30 text-muted-foreground hover:text-foreground";
+  const videoInlineClass =
+    videoStatus.state === "failed"
+      ? "font-medium text-destructive underline decoration-destructive/40 underline-offset-3 hover:text-destructive/80"
+      : videoStatus.state === "stale"
+        ? "font-medium text-[#B4691F] underline decoration-[#B4691F]/45 underline-offset-3 hover:text-[#7A4512] dark:text-amber-400 dark:hover:text-amber-300"
+        : "text-muted-foreground hover:text-foreground hover:underline hover:underline-offset-3";
 
   return (
     <li
@@ -1105,7 +1622,7 @@ function DeckRowItem({
         transition: drag.transition,
       }}
       data-dragging={drag.isDragging || undefined}
-      className="group/row flex flex-wrap items-center gap-2.5 px-2 py-2.5 transition-colors hover:bg-muted/35 data-[dragging]:relative data-[dragging]:z-10 data-[dragging]:rounded-md data-[dragging]:bg-accent/80 data-[dragging]:shadow-sm"
+      className="group/row flex flex-wrap items-center gap-3 px-4 py-3.5 transition-colors hover:bg-muted/30 data-[dragging]:relative data-[dragging]:z-10 data-[dragging]:rounded-md data-[dragging]:bg-accent/80 data-[dragging]:shadow-sm"
     >
       {/* Drag-and-drop reorder grip */}
       {sortable && (
@@ -1125,18 +1642,16 @@ function DeckRowItem({
         </Button>
       )}
 
-      {/* Kind tag */}
-      <Badge variant="outline" className="h-6 shrink-0 gap-1 px-2 text-[11px] font-semibold">
-        {isPpt ? (
-          <Presentation className="size-3 text-muted-foreground" aria-hidden="true" />
-        ) : (
-          <FileText className="size-3 text-muted-foreground" aria-hidden="true" />
-        )}
-        {isPpt ? "PPT" : "PDF"}
-      </Badge>
+      {/* Document icon */}
+      <span
+        aria-hidden="true"
+        className="grid size-8.5 shrink-0 place-items-center rounded-lg bg-muted/70 text-muted-foreground"
+      >
+        {isPpt ? <Presentation className="size-4" /> : <FileText className="size-4" />}
+      </span>
 
-      {/* Main title + 4 status pills */}
-      <div className="min-w-0 flex-1 space-y-1">
+      {/* Main title + concise inline meta row */}
+      <div className="min-w-0 flex-1 space-y-0.5">
         <div className="flex flex-wrap items-center gap-1.5">
           {material ? (
             <button
@@ -1160,73 +1675,95 @@ function DeckRowItem({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          {/* Pill 1: Reading rule */}
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+          <span>{isPpt ? "PPT" : "PDF"}</span>
+          <span aria-hidden="true" className="text-border">
+            ·
+          </span>
+
+          {/* Reading rule */}
           <button
             type="button"
             disabled={busy}
             onClick={() => onEditRule(task)}
             title="点击修改阅读要求"
-            className="inline-flex items-center gap-1 rounded-md border bg-background px-1.5 py-0.5 text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+            className="rounded-xs text-muted-foreground transition-colors hover:text-foreground hover:underline hover:underline-offset-3 outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <Clock className="size-3" aria-hidden="true" />
-            <span>{formatReadingRuleConcise(task.rule)}</span>
+            {formatReadingRuleConcise(task.rule)}
           </button>
 
-          {/* Pill 2: Script acceptance progress */}
-          {hasScriptStats &&
-            (material && isReady ? (
-              <button
-                type="button"
-                onClick={() => onOpenDeckPanel(material, "script")}
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 tabular-nums transition-colors",
-                  unacceptedPages > 0
-                    ? "border-amber-300/70 bg-amber-50/70 text-amber-800 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-300"
-                    : "border-emerald-300/70 bg-emerald-50/70 text-emerald-700 dark:border-emerald-700/60 dark:bg-emerald-950/30 dark:text-emerald-300",
-                )}
-              >
-                讲稿 {acceptedPages}/{totalPages}
-                {unacceptedPages > 0 ? ` · ${unacceptedPages} 待审` : ""}
-              </button>
-            ) : (
-              <span className="inline-flex items-center rounded-md border bg-muted/30 px-1.5 py-0.5 text-muted-foreground tabular-nums">
-                讲稿 {acceptedPages}/{totalPages}
+          {/* Script acceptance progress */}
+          {hasScriptStats && (
+            <>
+              <span aria-hidden="true" className="text-border">
+                ·
               </span>
-            ))}
+              {material && isReady ? (
+                <button
+                  type="button"
+                  data-script-status={isScriptDone ? "done" : "pending"}
+                  onClick={() => onOpenDeckPanel(material, "script")}
+                  className={cn(
+                    "rounded-xs tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    isScriptDone
+                      ? "text-muted-foreground hover:text-foreground hover:underline hover:underline-offset-3"
+                      : "font-medium text-[#B4691F] underline decoration-[#B4691F]/45 underline-offset-3 hover:text-[#7A4512] dark:text-amber-400 dark:hover:text-amber-300",
+                  )}
+                >
+                  讲稿 {acceptedPages}/{totalPages}
+                  {unacceptedPages > 0 ? ` · ${unacceptedPages} 待审` : ""}
+                </button>
+              ) : (
+                <span
+                  data-script-status={isScriptDone ? "done" : "pending"}
+                  className="text-muted-foreground tabular-nums"
+                >
+                  讲稿 {acceptedPages}/{totalPages}
+                </span>
+              )}
+            </>
+          )}
 
-          {/* Pill 3: Inserted quiz count */}
+          {/* Inserted quiz count */}
+          <span aria-hidden="true" className="text-border">
+            ·
+          </span>
           {material && isReady ? (
             <button
               type="button"
               onClick={() => onOpenDeckPanel(material, "inserted")}
               className={cn(
-                "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 tabular-nums transition-colors",
+                "rounded-xs tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 inlineCount > 0
-                  ? "border-emerald-300/70 bg-emerald-50/70 font-medium text-emerald-700 dark:border-emerald-700/60 dark:bg-emerald-950/30 dark:text-emerald-300"
-                  : "border-border bg-muted/30 text-muted-foreground hover:text-foreground",
+                  ? "text-muted-foreground hover:text-foreground hover:underline hover:underline-offset-3"
+                  : "font-medium text-[#B4691F] underline decoration-[#B4691F]/45 underline-offset-3 hover:text-[#7A4512] dark:text-amber-400 dark:hover:text-amber-300",
               )}
             >
               {inlineCount > 0 ? `随堂 ${inlineCount} 题` : "无随堂"}
             </button>
           ) : (
-            <span className="inline-flex items-center rounded-md border bg-muted/30 px-1.5 py-0.5 text-muted-foreground tabular-nums">
+            <span className="text-muted-foreground tabular-nums">
               {inlineCount > 0 ? `随堂 ${inlineCount} 题` : "无随堂"}
             </span>
           )}
 
-          {/* Pill 4: Video status */}
+          {/* Video status */}
           {material && isReady ? (
-            <button
-              type="button"
-              onClick={() => onOpenDeckPanel(material, "video")}
-              className={cn(
-                "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 transition-colors",
-                videoChipClass,
-              )}
-            >
-              {videoChipLabel}
-            </button>
+            <>
+              <span aria-hidden="true" className="text-border">
+                ·
+              </span>
+              <button
+                type="button"
+                onClick={() => onOpenDeckPanel(material, "video")}
+                className={cn(
+                  "rounded-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  videoInlineClass,
+                )}
+              >
+                {videoChipLabel}
+              </button>
+            </>
           ) : null}
         </div>
       </div>
@@ -1245,7 +1782,7 @@ function DeckRowItem({
             aria-pressed={isRequired}
             onClick={() => onChangeRole(task, "required")}
             className={cn(
-              "rounded px-2 py-0.5 font-medium transition-colors",
+              "rounded px-2 py-1 font-medium transition-colors",
               isRequired
                 ? "bg-background text-foreground shadow-2xs"
                 : "text-muted-foreground hover:text-foreground",
@@ -1259,7 +1796,7 @@ function DeckRowItem({
             aria-pressed={!isRequired}
             onClick={() => onChangeRole(task, "optional")}
             className={cn(
-              "rounded px-2 py-0.5 font-medium transition-colors",
+              "rounded px-2 py-1 font-medium transition-colors",
               !isRequired
                 ? "bg-background text-foreground shadow-2xs"
                 : "text-muted-foreground hover:text-foreground",
@@ -1272,7 +1809,9 @@ function DeckRowItem({
         {material && (
           <Button
             type="button"
-            size="xs"
+            size="sm"
+            variant="default"
+            className="h-7.5 px-2.5 text-xs font-medium shadow-xs"
             onClick={() => onOpenDeck(material)}
           >
             <Pencil /> 精编课件
@@ -1285,7 +1824,7 @@ function DeckRowItem({
             render={
               <Button
                 type="button"
-                size="icon-xs"
+                size="icon-sm"
                 variant="ghost"
                 aria-label={`更多操作：${task.title}`}
               />
@@ -1532,7 +2071,7 @@ function ChapterDecksList({
           items={visibleEntries.map((entry) => entry.task.material_id)}
           strategy={verticalListSortingStrategy}
         >
-          <ul className="divide-y border-y">
+          <ul className="divide-y divide-border/70">
             {visibleEntries.map((entry) => (
               <DeckRowItem
                 key={entry.task.material_id}
@@ -1689,14 +2228,14 @@ function UnassignedMaterialsView({
                       </option>
                       {chapters.map((ch, idx) => (
                         <option key={ch.id} value={ch.id}>
-                          第 {ch.order_index ?? idx + 1} 章 · {ch.title}
+                          {formatChapterLabel(ch.title, ch.order_index ?? idx + 1, " · ")}
                         </option>
                       ))}
                     </SelectField>
                     {isDeck && (
                       <Button
                         type="button"
-                        size="xs"
+                        size="sm"
                         variant="outline"
                         onClick={() => onOpenDeck(mat)}
                       >
@@ -1705,7 +2244,7 @@ function UnassignedMaterialsView({
                     )}
                     <Button
                       type="button"
-                      size="xs"
+                      size="sm"
                       variant="outline"
                       disabled={mat.status !== "ready"}
                       onClick={() => onPreview(mat)}
@@ -1714,7 +2253,7 @@ function UnassignedMaterialsView({
                     </Button>
                     <Button
                       type="button"
-                      size="icon-xs"
+                      size="icon-sm"
                       variant="ghost"
                       aria-label={`编辑${mat.title}`}
                       onClick={() => onEdit(mat)}
@@ -1723,7 +2262,7 @@ function UnassignedMaterialsView({
                     </Button>
                     <Button
                       type="button"
-                      size="icon-xs"
+                      size="icon-sm"
                       variant="ghost"
                       aria-label={`删除${mat.title}`}
                       onClick={() => onDelete(mat)}
@@ -1797,6 +2336,10 @@ function ChapterStudioInner({
   } | null>(null);
 
   const [prepShowAll, setPrepShowAll] = useState(false);
+  const [checklistOpen, setChecklistOpen] = useState(false);
+  const [practiceFilter, setPracticeFilter] = useState<
+    "all" | "required" | "optional" | "draft"
+  >("all");
   const [kpsInitialOnlyZero, setKpsInitialOnlyZero] = useState(false);
   const [refsOpen, setRefsOpen] = useState(false);
   const [chapterDialog, setChapterDialog] = useState<{
@@ -1804,7 +2347,6 @@ function ChapterStudioInner({
     editing: Chapter | null;
   }>({ open: false, editing: null });
   const [deletingChapter, setDeletingChapter] = useState<Chapter | null>(null);
-  const [attachChapter, setAttachChapter] = useState<Chapter | null>(null);
   const [mapChapter, setMapChapter] = useState<Chapter | null>(null);
   const [thresholdDialogOpen, setThresholdDialogOpen] = useState(false);
   const [starRulesOpen, setStarRulesOpen] = useState(false);
@@ -1817,7 +2359,10 @@ function ChapterStudioInner({
   const [previewActivity, setPreviewActivity] = useState<Activity | null>(null);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [previewData, setPreviewData] = useState<MaterialPreview | null>(null);
-  const [listening, setListening] = useState<Material | null>(null);
+  const [listening, setListening] = useState<{
+    material: Material;
+    initialPage?: number | null;
+  } | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewError, setPreviewError] = useState("");
   const [enteringTown, setEnteringTown] = useState(false);
@@ -1986,11 +2531,14 @@ function ChapterStudioInner({
   );
 
   // Studio & pipeline background tasks
+  // 在「全课知识图谱」视图下由 KnowledgeGraph 自身管理任务队列，避免双路并发轮询；
+  // 并且仅在存在 running/queued 任务时维持定时轮询，空闲时立即停止。
   const [taskRev, setTaskRev] = useState(0);
   const taskList = useGraphData<TaskSnapshot[]>(
-    scoped("/teacher/course-graph/tasks", courseId),
+    view === "graph" && !tasksOpen ? null : scoped("/teacher/course-graph/tasks", courseId),
     taskRev,
     4000,
+    { shouldPoll: hasActiveCourseGraphTasks },
   );
   const refreshTasks = useCallback(() => setTaskRev((n) => n + 1), []);
   const taskCommands = useTaskCommands(courseId, refreshTasks);
@@ -2208,6 +2756,54 @@ function ChapterStudioInner({
     activeChapter ? scoped(`/teacher/chapters/${activeChapter.id}/material-tasks`, courseId) : null,
   );
   const reloadMaterialTasks = materialTasks.reload;
+
+  // Sync videos & chapter material-tasks as soon as a converting deck finishes parsing
+  // (or a newly uploaded ready deck first appears after initial load), without polling loops.
+  const prevMaterialStatusesRef = useRef<{
+    courseId: number;
+    initialized: boolean;
+    statuses: Map<number, Material["status"]>;
+  }>({ courseId, initialized: false, statuses: new Map() });
+
+  useEffect(() => {
+    const prev = prevMaterialStatusesRef.current;
+    const isSameCourse = prev.courseId === courseId;
+    const wasInitialized = isSameCourse && prev.initialized;
+    const hasLoadedMaterials = effectiveMaterialsPayload !== null;
+    const nextStatuses = new Map<number, Material["status"]>();
+    let shouldRefreshDeckDetails = false;
+
+    for (const mat of materials) {
+      nextStatuses.set(mat.id, mat.status);
+      if (!wasInitialized) continue;
+      const prevStatus = prev.statuses.get(mat.id);
+      if (
+        mat.status === "ready" &&
+        (prevStatus === "queued" ||
+          prevStatus === "processing" ||
+          (prevStatus === undefined && isStarCoursewareKind(mat.kind)))
+      ) {
+        shouldRefreshDeckDetails = true;
+      }
+    }
+
+    prevMaterialStatusesRef.current = {
+      courseId,
+      initialized: wasInitialized || hasLoadedMaterials,
+      statuses: nextStatuses,
+    };
+
+    if (shouldRefreshDeckDetails) {
+      reloadVideos();
+      reloadMaterialTasks();
+    }
+  }, [
+    courseId,
+    effectiveMaterialsPayload,
+    materials,
+    reloadVideos,
+    reloadMaterialTasks,
+  ]);
 
   const reloadAll = useCallback(() => {
     reloadCourse();
@@ -2490,6 +3086,8 @@ function ChapterStudioInner({
     setSelectedMaterialId(null);
     setSelectedChapterId(chapterId);
     setPrepShowAll(false);
+    setChecklistOpen(false);
+    setPracticeFilter("all");
     setView("chapter");
     syncLocalNavigation("chapter", { chapter: String(chapterId) });
   }
@@ -2643,7 +3241,6 @@ function ChapterStudioInner({
             focusRuleTask ||
             chapterDialog.open ||
             deletingChapter ||
-            attachChapter ||
             mapChapter,
         );
 
@@ -2681,7 +3278,6 @@ function ChapterStudioInner({
     focusRuleTask,
     chapterDialog.open,
     deletingChapter,
-    attachChapter,
     mapChapter,
     exitDeckFocus,
   ]);
@@ -2790,6 +3386,36 @@ function ChapterStudioInner({
     () => chapterActivities.filter((a) => a.kind === "practice"),
     [chapterActivities],
   );
+
+  const practiceCounts = useMemo(() => {
+    let required = 0;
+    let optional = 0;
+    let draft = 0;
+    for (const p of chapterPractices) {
+      if (p.required !== false) required += 1;
+      else optional += 1;
+      if (p.published === false) draft += 1;
+    }
+    return {
+      all: chapterPractices.length,
+      required,
+      optional,
+      draft,
+    };
+  }, [chapterPractices]);
+
+  const filteredPractices = useMemo(() => {
+    if (practiceFilter === "required") {
+      return chapterPractices.filter((p) => p.required !== false);
+    }
+    if (practiceFilter === "optional") {
+      return chapterPractices.filter((p) => p.required === false);
+    }
+    if (practiceFilter === "draft") {
+      return chapterPractices.filter((p) => p.published === false);
+    }
+    return chapterPractices;
+  }, [chapterPractices, practiceFilter]);
 
   const chapterAssessments = useMemo(
     () => chapterActivities.filter((a) => a.kind === "assessment"),
@@ -2932,7 +3558,7 @@ function ChapterStudioInner({
           mode: "blocked",
           activity,
           reason: "empty_fixed",
-          message: "当前尚未选入任何题目，请先进入编辑 / 组题后再发布。",
+          message: "当前尚未选入任何题目，请先进入编辑后再发布。",
           issues: [],
         });
         return;
@@ -3173,12 +3799,6 @@ function ChapterStudioInner({
     }
   }
 
-  function scrollToStage(stageNum: 1 | 2 | 3) {
-    document
-      .getElementById(`stage-${stageNum}`)
-      ?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
-
   // Deck switcher & reading rule lookup in Focus Mode
   const focusChapter = useMemo(() => {
     if (!activeMaterial) return null;
@@ -3229,61 +3849,63 @@ function ChapterStudioInner({
     const isAssessment = activity.kind === "assessment";
     const isProgramming =
       activity.kind === "practice" && activity.practice_kind === "programming";
-    const isObjectiveGoal =
-      activity.kind === "practice" && !isProgramming && Boolean(activity.practice_rules);
     const isRequired = isAssessment || activity.required !== false;
     const isPublished = activity.published !== false;
     const meta = formatActivityConciseMeta(activity);
-    const kindLabel = isAssessment
-      ? "测验"
-      : isProgramming
-        ? "编程"
-        : isObjectiveGoal
-          ? "客观 · 按知识点"
-          : "客观 · 固定题单";
+    const kindLabel = isAssessment ? "测验" : isProgramming ? "编程" : "客观";
     const rowBusy = updatingActivityId === activity.id;
 
     return (
       <>
         <Badge
-          variant={isAssessment ? "info" : "outline"}
-          className="h-6 shrink-0 px-2 text-[11px] font-medium"
+          variant="secondary"
+          className="h-6 shrink-0 border-border/70 bg-muted/65 px-2 text-[11px] font-medium text-foreground/85"
         >
           {kindLabel}
         </Badge>
 
         <div className="min-w-0 flex-1 space-y-0.5">
-          <button
-            type="button"
-            onClick={() =>
-              setWizardState({
-                open: true,
-                editing: activity,
-                initialKind: isAssessment
-                  ? "assessment"
-                  : isProgramming
-                    ? "programming"
-                    : "objective",
-              })
-            }
-            title={activity.title}
-            className="block max-w-full truncate text-left text-sm font-medium text-foreground transition-colors hover:text-primary hover:underline"
-          >
-            {activity.title}
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                setWizardState({
+                  open: true,
+                  editing: activity,
+                  initialKind: isAssessment
+                    ? "assessment"
+                    : isProgramming
+                      ? "programming"
+                      : "objective",
+                })
+              }
+              title={activity.title}
+              className="min-w-0 max-w-full truncate text-left text-sm font-medium text-foreground transition-colors hover:text-primary hover:underline"
+            >
+              {activity.title}
+            </button>
+            {!isPublished && (
+              <Badge
+                variant="warning"
+                data-draft-activity="true"
+                className="h-5 shrink-0 border-[#B4691F]/30 bg-[#FAF4EC] px-1.5 text-[11px] font-semibold text-[#7A4512] dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200"
+              >
+                草稿
+              </Badge>
+            )}
+          </div>
           <p className="text-xs text-muted-foreground tabular-nums">{meta}</p>
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           {/* 1-click 必做 | 选做 toggle for practices; fixed 必做 for assessments */}
           {isAssessment ? (
-            <Badge
-              variant="info"
-              className="h-6 px-2 text-[11px]"
+            <span
+              className="px-2 py-1 text-xs text-muted-foreground"
               title="章末测验固定必做"
             >
               必做
-            </Badge>
+            </span>
           ) : (
             <div
               role="group"
@@ -3305,7 +3927,7 @@ function ChapterStudioInner({
                   }
                 }}
                 className={cn(
-                  "rounded px-2 py-0.5 font-medium transition-colors",
+                  "rounded px-2 py-1 font-medium transition-colors",
                   isRequired
                     ? "bg-background text-foreground shadow-2xs"
                     : "text-muted-foreground hover:text-foreground",
@@ -3327,7 +3949,7 @@ function ChapterStudioInner({
                   }
                 }}
                 className={cn(
-                  "rounded px-2 py-0.5 font-medium transition-colors",
+                  "rounded px-2 py-1 font-medium transition-colors",
                   !isRequired
                     ? "bg-background text-foreground shadow-2xs"
                     : "text-muted-foreground hover:text-foreground",
@@ -3338,52 +3960,36 @@ function ChapterStudioInner({
             </div>
           )}
 
-          {/* Publish switch */}
-          <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-[11px] text-muted-foreground select-none">
-            <Switch
+          {/* Warm amber solid Publish CTA ONLY on draft rows */}
+          {!isPublished && (
+            <Button
+              type="button"
               size="sm"
-              checked={isPublished}
+              variant="outline"
               disabled={rowBusy}
-              aria-label={`切换「${activity.title}」发布状态`}
-              onCheckedChange={(checked) => {
-                if (checked) {
-                  void requestPublishActivity(activity);
-                } else {
-                  void updateActivityFlags(
-                    activity,
-                    { published: false },
-                    `已将「${activity.title}」设为草稿`,
-                  );
-                }
-              }}
-            />
-            <span
-              className={
-                isPublished
-                  ? "font-medium text-emerald-700 dark:text-emerald-400"
-                  : undefined
-              }
+              className="border-transparent bg-[#B4691F] text-white shadow-none hover:bg-[#9A5818] hover:text-white dark:bg-amber-600 dark:hover:bg-amber-500"
+              onClick={() => void requestPublishActivity(activity)}
             >
-              {isPublished ? "已发布" : "草稿"}
-            </span>
-          </label>
+              发布
+            </Button>
+          )}
 
           {/* Preview questions */}
           <Button
             type="button"
-            size="icon-xs"
+            size="sm"
             variant="ghost"
             aria-label={`预览题目：${activity.title}`}
-            title="预览题目"
+            className="px-2 text-xs text-muted-foreground hover:text-foreground"
             onClick={() => setPreviewActivity(activity)}
           >
-            <Eye />
+            预览题目
           </Button>
 
-          {/* Primary Edit / Assemble button opening ActivityWizardModal */}
+          {/* Primary Edit button opening ActivityWizardModal */}
           <Button
             type="button"
-            size="xs"
+            size="sm"
             variant="outline"
             onClick={() =>
               setWizardState({
@@ -3397,7 +4003,7 @@ function ChapterStudioInner({
               })
             }
           >
-            <Pencil /> {isAssessment ? "编辑 / 换题" : "编辑 / 组题"}
+            编辑
           </Button>
 
           <DropdownMenu>
@@ -3405,7 +4011,7 @@ function ChapterStudioInner({
               render={
                 <Button
                   type="button"
-                  size="icon-xs"
+                  size="icon-sm"
                   variant="ghost"
                   aria-label={`更多操作：${activity.title}`}
                 />
@@ -3413,7 +4019,24 @@ function ChapterStudioInner({
             >
               <MoreHorizontal />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-32">
+            <DropdownMenuContent align="end" className="w-36">
+              {isPublished && (
+                <>
+                  <DropdownMenuItem
+                    disabled={rowBusy}
+                    onClick={() =>
+                      void updateActivityFlags(
+                        activity,
+                        { published: false },
+                        `已将「${activity.title}」设为草稿`,
+                      )
+                    }
+                  >
+                    <CirclePause /> 转为草稿
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              )}
               <DropdownMenuItem
                 variant="destructive"
                 onClick={() => activityDelete.ask([activity])}
@@ -3456,19 +4079,59 @@ function ChapterStudioInner({
   const activeChapterRefMeta = activeChapterRefState
     ? RELEASE_BADGE_META[activeChapterRefState]
     : null;
-  const ActiveRefReleaseIcon = activeChapterRefMeta?.icon;
 
-  const activeMapVisual = activeChapter ? resolveChapterMapVisual(activeChapter) : null;
-  const visibleTodos = prepSummary
-    ? prepShowAll
-      ? prepSummary.todos
-      : prepSummary.todos.slice(0, 5)
-    : [];
-  const stageNameMap: Record<1 | 2 | 3, string> = {
-    1: "课件准备",
-    2: "练习与测验",
-    3: "开放安排",
-  };
+  const groupedPrepTodos = prepSummary ? groupChapterPrepTodos(prepSummary.todos) : [];
+  const visiblePrepEntries = prepShowAll
+    ? groupedPrepTodos
+    : groupedPrepTodos.slice(0, 4);
+  const hiddenPrepTodoCount =
+    prepShowAll || groupedPrepTodos.length <= 4
+      ? 0
+      : groupedPrepTodos.slice(4).reduce((sum, entry) => {
+          if (entry.kind === "item") return sum + 1;
+          return sum + entry.items.length;
+        }, 0);
+  let primaryPrepTodoKey: string | null = null;
+  for (const entry of visiblePrepEntries) {
+    if (entry.kind === "item") {
+      if (entry.item.actionKind && entry.item.actionLabel) {
+        primaryPrepTodoKey = entry.item.key;
+        break;
+      }
+    } else if (entry.kind === "deck_group") {
+      const hit = entry.items.find((t) => Boolean(t.actionKind && t.actionLabel));
+      if (hit) {
+        primaryPrepTodoKey = hit.key;
+        break;
+      }
+    }
+  }
+
+  function renderPrepTodoActionButton(todo: ChapterPrepTodoItem, isPrimary: boolean) {
+    if (!todo.actionKind || !todo.actionLabel) return null;
+    const isDanger = todo.level === "danger";
+    return (
+      <Button
+        type="button"
+        size="sm"
+        data-prep-cta={isDanger ? "danger" : isPrimary ? "primary" : "secondary"}
+        variant={isDanger ? "destructive" : "outline"}
+        className={
+          isDanger
+            ? "h-7 shrink-0 gap-1.5 px-2.5 text-xs font-medium"
+            : isPrimary
+              ? "h-7 shrink-0 gap-1.5 border-transparent bg-foreground px-2.5 text-xs font-medium text-background shadow-none hover:bg-foreground/90 hover:text-background"
+              : "h-7 shrink-0 gap-1.5 border-border/80 bg-muted/35 px-2.5 text-xs font-medium text-foreground shadow-none hover:bg-muted/70 hover:text-foreground"
+        }
+        onClick={() => handlePrepTodoAction(todo)}
+      >
+        <span>{todo.actionLabel}</span>
+        <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
+      </Button>
+    );
+  }
+  const activityRowClassName =
+    "flex flex-wrap items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/30 has-[[data-draft-activity]]:bg-[#FAF4EC]/65 hover:has-[[data-draft-activity]]:bg-[#FAF4EC] dark:has-[[data-draft-activity]]:bg-amber-950/20";
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
@@ -3488,7 +4151,7 @@ function ChapterStudioInner({
                 </span>
                 <Button
                   type="button"
-                  size="xs"
+                  size="sm"
                   variant="outline"
                   onClick={() => setMissingMaterialNotice(null)}
                 >
@@ -3513,7 +4176,7 @@ function ChapterStudioInner({
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <Button
                 type="button"
-                size="xs"
+                size="sm"
                 variant="outline"
                 onClick={exitDeckFocus}
                 title="返回（快捷键 Esc）"
@@ -3540,7 +4203,7 @@ function ChapterStudioInner({
                           onClick={exitDeckFocus}
                           className="max-w-44 truncate text-xs text-muted-foreground transition-colors hover:text-foreground"
                         >
-                          第 {focusChapterNumber} 章 · {focusChapter.title}
+                          {formatChapterLabel(focusChapter.title, focusChapterNumber, " · ")}
                         </button>
                       </BreadcrumbItem>
                       <BreadcrumbSeparator />
@@ -3586,7 +4249,7 @@ function ChapterStudioInner({
               <div className="flex shrink-0 items-center gap-1.5">
                 <Button
                   type="button"
-                  size="xs"
+                  size="sm"
                   variant="outline"
                   disabled={!prevFocusDeck}
                   onClick={() =>
@@ -3604,7 +4267,7 @@ function ChapterStudioInner({
                 </span>
                 <Button
                   type="button"
-                  size="xs"
+                  size="sm"
                   variant="outline"
                   disabled={!nextFocusDeck}
                   onClick={() =>
@@ -3645,7 +4308,10 @@ function ChapterStudioInner({
               onConsumeFocusPanel={consumeRequestedFocusPanel}
               requestedPage={requestedPage}
               onConsumePageIntent={consumeRequestedPage}
-              onOpenTasks={() => setTasksOpen(true)}
+              onOpenTasks={() => {
+                refreshTasks();
+                setTasksOpen(true);
+              }}
               onExtractKnowledge={() => void extractMaterialKnowledge(activeMaterial)}
               onKnowledgeUpdated={reloadKnowledge}
               onOpenChapterKps={
@@ -3662,7 +4328,7 @@ function ChapterStudioInner({
               }
               taskRevision={taskRev}
               onPreview={previewMaterial}
-              onListen={setListening}
+              onListen={(mat, pageNo) => setListening({ material: mat, initialPage: pageNo ?? null })}
               onOpenVideo={(matId) => {
                 appliedDeepLinkRef.current = null;
                 setSelectedMaterialId(null);
@@ -3706,15 +4372,15 @@ function ChapterStudioInner({
         /* =============================================================== */
         /* 3. Split Studio Layout (D1 Rail + D2–D5 Blueprint / Full Views)  */
         /* =============================================================== */
-        <div className="flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden">
+        <div className="flex min-h-0 flex-1 flex-col md:flex-row md:overflow-hidden">
           <div
             aria-hidden={!railOpen || undefined}
             inert={!railOpen || undefined}
             className={cn(
-              "flex shrink-0 flex-col transition-[width,opacity,max-height] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none lg:h-full lg:min-h-0 lg:overflow-hidden",
+              "flex shrink-0 flex-col transition-[width,opacity,max-height] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none md:h-full md:min-h-0 md:overflow-hidden",
               railOpen
-                ? "max-h-[56vh] opacity-100 lg:max-h-none lg:w-68"
-                : "pointer-events-none max-h-0 overflow-hidden opacity-0 lg:w-0",
+                ? "max-h-[56vh] opacity-100 md:max-h-none md:w-60 xl:w-68"
+                : "pointer-events-none max-h-0 overflow-hidden opacity-0 md:w-0",
             )}
           >
             <ChapterNavRail
@@ -3751,16 +4417,16 @@ function ChapterStudioInner({
           </div>
 
           {!railOpen && (
-            <div className="flex shrink-0 items-center border-b bg-muted/15 px-3 py-1.5 lg:w-10 lg:flex-col lg:border-r lg:border-b-0 lg:px-0 lg:pt-3">
+            <div className="flex shrink-0 items-center border-b bg-muted/15 px-3 py-1.5 md:w-10 md:flex-col md:border-r md:border-b-0 md:px-0 md:pt-3">
               <Tooltip>
                 <TooltipTrigger
                   render={
                     <Button
                       type="button"
-                      size="icon-xs"
+                      size="icon-sm"
                       variant="ghost"
                       aria-label="展开章节目录"
-                      className="size-7 text-muted-foreground hover:text-foreground"
+                      className="text-muted-foreground hover:text-foreground"
                       onClick={() => setRailOpen(true)}
                     />
                   }
@@ -3826,547 +4492,782 @@ function ChapterStudioInner({
               /* Single-Page Chapter Planning Canvas */
               <section
                 key={activeChapter.id}
-                aria-label={`第 ${activeChapterNumber} 章 ${activeChapter.title}`}
-                className="min-h-0 flex-1 overflow-y-auto px-6 py-5 pb-12 lg:px-10 lg:py-7 [scrollbar-width:thin]"
+                aria-label={formatChapterLabel(activeChapter.title, activeChapterNumber)}
+                className="min-h-0 flex-1 overflow-y-auto px-6 py-6 pb-14 lg:px-10 lg:py-8 [scrollbar-width:thin]"
               >
-                <div className="mx-auto w-full max-w-[1160px] space-y-6">
-                  {/* D5 Streamlined Borderless Chapter Header */}
-                  <header className="flex flex-wrap items-start justify-between gap-4 border-b pb-4">
-                    <div className="min-w-0 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2.5">
-                        <h2 className="flex min-w-0 items-center gap-2.5 text-xl font-bold tracking-tight text-foreground">
-                          <Badge
-                            variant="secondary"
-                            className="h-6 shrink-0 px-2 text-xs font-semibold tabular-nums"
-                          >
-                            第 {activeChapterNumber} 章
-                          </Badge>
-                          <span className="min-w-0 truncate">{activeChapter.title}</span>
-                        </h2>
-                        {refClassroom && activeChapterRefMeta && ActiveRefReleaseIcon && (
+                <div className="mx-auto w-full max-w-[1080px] space-y-7">
+                  {/* Opus × Neon V1 Chapter Header: Breadcrumb + Serif Title + Inline Reference Classroom */}
+                  <header className="space-y-2">
+                    <nav
+                      aria-label="面包屑"
+                      className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-muted-foreground"
+                    >
+                      <span>课程内容</span>
+                      <span aria-hidden="true" className="text-muted-foreground/45">
+                        /
+                      </span>
+                      <span>备课与章节</span>
+                      <span aria-hidden="true" className="text-muted-foreground/45">
+                        /
+                      </span>
+                      <span className="tabular-nums">第 {activeChapterNumber} 章</span>
+                    </nav>
+
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <h2
+                        style={{ fontFamily: "var(--font-heading)" }}
+                        className="min-w-0 flex-1 font-serif text-2xl leading-snug font-bold tracking-tight text-foreground"
+                      >
+                        {formatChapterLabel(activeChapter.title, activeChapterNumber)}
+                      </h2>
+
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        {taskJobs.length > 0 && (
                           <Button
                             type="button"
-                            size="xs"
-                            variant="ghost"
-                            className="h-6 gap-1 px-1.5"
-                            title="前往章节安排调整"
-                            onClick={() => openReleaseForChapter(activeChapter.id)}
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => {
+                              refreshTasks();
+                              setTasksOpen(true);
+                            }}
                           >
-                            <ActiveRefReleaseIcon className="size-3.5" />
-                            <Badge variant={activeChapterRefMeta.variant} className="h-5 text-[11px]">
-                              {refClassroom.name} · {activeChapterRefMeta.label}
-                            </Badge>
+                            <ListTodo /> 制作任务 {taskJobs.length}
                           </Button>
                         )}
-                      </div>
-                      <p className="text-xs text-muted-foreground">
-                        按学生的学习路径编排：先读课件与知识点，再做练习，达星级门槛后解锁章末测验。
-                      </p>
-                    </div>
-
-                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                      {taskJobs.length > 0 && (
                         <Button
                           type="button"
-                          size="xs"
-                          variant="secondary"
-                          onClick={() => setTasksOpen(true)}
-                        >
-                          <ListTodo /> 制作任务 {taskJobs.length}
-                        </Button>
-                      )}
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        disabled={(!refClassroom && !onOpenTownPreview) || enteringTown}
-                        title={
-                          refClassroom
-                            ? `以「${refClassroom.name}」体验本章学镇`
-                            : "请先创建活跃班级后再体验本章"
-                        }
-                        onClick={() => void handleEnterTown(activeChapter)}
-                      >
-                        <ExternalLink /> {enteringTown ? "进入中…" : "体验本章"}
-                      </Button>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger
-                          render={
-                            <Button
-                              type="button"
-                              size="icon-xs"
-                              variant="outline"
-                              aria-label="更多章节操作"
-                            />
+                          size="sm"
+                          variant="outline"
+                          disabled={(!refClassroom && !onOpenTownPreview) || enteringTown}
+                          title={
+                            refClassroom
+                              ? `以「${refClassroom.name}」体验本章学镇`
+                              : "请先创建活跃班级后再体验本章"
                           }
+                          onClick={() => void handleEnterTown(activeChapter)}
                         >
-                          <MoreHorizontal />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-36">
-                          <DropdownMenuItem
-                            onClick={() =>
-                              setChapterDialog({ open: true, editing: activeChapter })
+                          <ExternalLink /> {enteringTown ? "进入中…" : "体验本章"}
+                        </Button>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger
+                            render={
+                              <Button
+                                type="button"
+                                size="icon-sm"
+                                variant="ghost"
+                                aria-label="更多章节操作"
+                              />
                             }
                           >
-                            <Pencil /> 修改章名
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => setMapChapter(activeChapter)}>
-                            <MapIcon /> 章节地图
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            variant="destructive"
-                            onClick={() => setDeletingChapter(activeChapter)}
+                            <MoreHorizontal />
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-36">
+                            <DropdownMenuItem
+                              onClick={() =>
+                                setChapterDialog({ open: true, editing: activeChapter })
+                              }
+                            >
+                              <Pencil /> 修改章名
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => setMapChapter(activeChapter)}>
+                              <MapIcon /> 章节地图
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onClick={() => openReleaseForChapter(activeChapter.id)}
+                            >
+                              <CalendarDays /> 章节安排
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              variant="destructive"
+                              onClick={() => setDeletingChapter(activeChapter)}
+                            >
+                              <Trash2 /> 删除章节…
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                      {activeClassrooms.length > 0 && refClassroom ? (
+                        <>
+                          <span className="font-medium text-muted-foreground">参考班</span>
+                          <SelectField
+                            aria-label="切换参考班级"
+                            value={refClassroom.id}
+                            onValueChange={(value) => {
+                              const parsed = Number(value);
+                              if (Number.isFinite(parsed) && parsed > 0) {
+                                setRefClassroomId(parsed);
+                              }
+                            }}
+                            className="h-6 w-auto max-w-60 gap-1 border-transparent bg-transparent px-1.5 py-0 text-xs font-medium text-foreground shadow-none hover:bg-muted/60"
                           >
-                            <Trash2 /> 删除章节…
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                            {activeClassrooms.map((room) => (
+                              <option key={room.id} value={room.id}>
+                                {room.name}
+                              </option>
+                            ))}
+                          </SelectField>
+                          {activeChapterRefMeta && (
+                            <>
+                              <span aria-hidden="true" className="text-muted-foreground/45">
+                                ·
+                              </span>
+                              <button
+                                type="button"
+                                title="前往章节安排调整本章开放状态"
+                                aria-label={`${refClassroom.name} · ${activeChapterRefMeta.label}`}
+                                onClick={() => openReleaseForChapter(activeChapter.id)}
+                                className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className={cn(
+                                    "size-1.5 shrink-0 rounded-full",
+                                    activeChapterRefState === "paused"
+                                      ? "bg-amber-600 dark:bg-amber-500"
+                                      : activeChapterRefState === "published"
+                                        ? "bg-[#3B7A57] dark:bg-[#529972]"
+                                        : "bg-muted-foreground/70",
+                                  )}
+                                />
+                                <span>{activeChapterRefMeta.label}</span>
+                              </button>
+                            </>
+                          )}
+                        </>
+                      ) : (
+                        <span>尚未创建教学班，建班后可配置本章开放安排</span>
+                      )}
                     </div>
                   </header>
 
-                  {/* D2 Borderless Prep Check-up Strip: 3 Clickable Stage Pills + % + Lightweight Todos */}
+                  {/* Opus × Neon V1 Prep Readiness Strip: 6-Segment Thin Line + Summary + Checklist + Warm Amber Callout */}
                   {prepSummary && (
-                    <section aria-label="本章备课度" className="space-y-3 border-b pb-5">
-                      <div className="flex flex-wrap items-center justify-between gap-4">
-                        <div className="flex flex-wrap items-center gap-2">
-                          {prepSummary.stages.map((st, idx) => (
-                            <div key={st.key} className="flex items-center gap-2">
-                              {idx > 0 && (
-                                <ChevronRight
-                                  className="size-3.5 text-muted-foreground/50"
-                                  aria-hidden="true"
-                                />
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => scrollToStage(st.key)}
-                                title={`定位到第 ${st.key} 部分`}
-                                className={cn(
-                                  "flex items-center gap-2 rounded-full px-3 py-1.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                                  st.done
-                                    ? "bg-emerald-50/90 hover:bg-emerald-100/70 dark:bg-emerald-950/35 dark:hover:bg-emerald-950/55"
-                                    : st.todoCount > 0
-                                      ? "bg-amber-50/90 hover:bg-amber-100/60 dark:bg-amber-950/30 dark:hover:bg-amber-950/50"
-                                      : "bg-muted/50 hover:bg-muted/80",
-                                )}
-                              >
-                                <span
-                                  className={cn(
-                                    "grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold tabular-nums",
-                                    st.done
-                                      ? "bg-emerald-600 text-white"
-                                      : st.todoCount > 0
-                                        ? "bg-amber-500/20 text-amber-800 dark:text-amber-200"
-                                        : "bg-background text-muted-foreground",
-                                  )}
-                                >
-                                  {st.done ? <Check className="size-3" /> : st.key}
-                                </span>
-                                <span className="flex items-baseline gap-1.5">
-                                  <span className="text-xs font-semibold text-foreground">
-                                    {st.label}
-                                  </span>
-                                  <span className="text-[11px] text-muted-foreground tabular-nums">
-                                    {st.done
-                                      ? "已就绪"
-                                      : st.todoCount > 0
-                                        ? `${st.todoCount} 待办`
-                                        : `${st.passed}/${st.total}`}
-                                  </span>
-                                </span>
-                              </button>
-                            </div>
-                          ))}
+                    <section aria-label="本章备课度" className="space-y-3 border-b pb-6">
+                      <ChapterPrepSegments
+                        variant="header"
+                        checks={prepSummary.checks}
+                        doneCount={prepSummary.doneCount}
+                        percent={prepSummary.percent}
+                      />
+
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-baseline gap-2 text-sm tabular-nums">
+                          <strong className="font-semibold text-foreground">
+                            {prepSummary.doneCount}/6 就绪
+                          </strong>
+                          <span aria-hidden="true" className="text-muted-foreground/50">
+                            ·
+                          </span>
+                          <span className="font-medium text-muted-foreground">
+                            {prepSummary.percent}%
+                          </span>
+                          {prepSummary.doneCount < prepSummary.totalCount ? (
+                            <span className="text-xs font-medium text-amber-700/90 dark:text-amber-400/90">
+                              还差 {prepSummary.totalCount - prepSummary.doneCount} 项
+                            </span>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">全部就绪</span>
+                          )}
                         </div>
 
-                        <div
-                          className="flex items-baseline gap-1.5"
-                          title="按 7 项核心备课步骤实时计算（课件导入、一键梳理、配音、随堂测试、练习、测验、开放安排）"
+                        <button
+                          type="button"
+                          aria-expanded={checklistOpen}
+                          aria-controls="chapter-prep-checklist"
+                          onClick={() => setChecklistOpen((prev) => !prev)}
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
-                          <strong
+                          <span>查看 6 项检查</span>
+                          <ChevronDown
                             className={cn(
-                              "text-3xl leading-none font-bold tracking-tight tabular-nums",
-                              prepSummary.percent === 100
-                                ? "text-emerald-600 dark:text-emerald-400"
-                                : "text-foreground",
+                              "size-3.5 shrink-0 transition-transform duration-150",
+                              checklistOpen && "rotate-180",
                             )}
-                          >
-                            {prepSummary.percent}%
-                          </strong>
-                          <span className="text-xs font-medium text-muted-foreground">
-                            本章备课度
-                          </span>
-                        </div>
+                            aria-hidden="true"
+                          />
+                        </button>
                       </div>
 
-                      {prepSummary.todos.length === 0 ? (
-                        <div className="flex items-center gap-2 rounded-lg bg-emerald-50/60 px-3 py-2 text-xs font-medium text-emerald-700 dark:bg-emerald-950/25 dark:text-emerald-400">
-                          <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
-                          <span>本章备课已就绪，并已配置开放安排。</span>
-                        </div>
-                      ) : (
-                        <div className="space-y-1">
-                          <ul className="divide-y divide-border/70 border-t border-border/70">
-                            {visibleTodos.map((todo) => {
-                              const ActionIcon =
-                                todo.actionKind === "upload_deck"
-                                  ? Upload
-                                  : todo.actionKind === "open_deck_script"
-                                    ? todo.actionLabel?.includes("配音")
-                                      ? Mic
-                                      : Pencil
-                                    : todo.actionKind === "open_deck_inserted"
-                                      ? ListTodo
-                                      : todo.actionKind === "create_practice" ||
-                                          todo.actionKind === "create_assessment"
-                                        ? Plus
-                                        : todo.actionKind === "publish_activity"
-                                          ? Send
-                                          : todo.actionKind === "open_jobs"
-                                            ? RefreshCw
-                                            : todo.actionKind === "open_release"
-                                              ? CalendarDays
-                                              : ArrowRight;
+                      {checklistOpen && (
+                        <ul
+                          id="chapter-prep-checklist"
+                          aria-label="6 项备课检查清单"
+                          className="grid gap-x-6 gap-y-2 rounded-lg border border-border/70 bg-muted/25 px-4 py-3 text-xs sm:grid-cols-2"
+                        >
+                          {prepSummary.checks.map((check) => (
+                            <li key={check.key} className="flex min-w-0 items-center gap-2">
+                              {check.done ? (
+                                <Check
+                                  className="size-3.5 shrink-0 text-[#3B7A57] dark:text-[#529972]"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <span
+                                  aria-hidden="true"
+                                  className="inline-flex size-3.5 shrink-0 items-center justify-center"
+                                >
+                                  <span className="size-2 rounded-full border border-muted-foreground/40 dark:border-muted-foreground/45" />
+                                </span>
+                              )}
+                              <span
+                                className={cn(
+                                  "shrink-0 font-medium",
+                                  check.done ? "text-muted-foreground" : "text-foreground",
+                                )}
+                              >
+                                {check.label}
+                              </span>
+                              <span
+                                className="min-w-0 truncate text-muted-foreground"
+                                title={check.detail}
+                              >
+                                {check.detail}
+                              </span>
+                              {!check.done &&
+                                check.todo?.actionKind &&
+                                check.todo?.actionLabel && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handlePrepTodoAction(check.todo!)}
+                                    className="ml-auto shrink-0 font-medium text-amber-700/90 underline decoration-amber-700/35 underline-offset-2 transition-colors hover:text-amber-800 dark:text-amber-400/90 dark:hover:text-amber-300"
+                                  >
+                                    {check.todo.actionLabel}
+                                  </button>
+                                )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
 
+                      {prepSummary.todos.length === 0 ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/45 px-3.5 py-2.5 text-xs font-medium text-muted-foreground">
+                          <span className="inline-flex items-center gap-2">
+                            <CheckCircle2
+                              className="size-4 shrink-0 text-[#3B7A57] dark:text-[#529972]"
+                              aria-hidden="true"
+                            />
+                            <span>
+                              {prepSummary.releaseReady
+                                ? "本章备课内容已全部就绪，当前参考班已配置开放安排。"
+                                : "本章备课内容已就绪"}
+                            </span>
+                          </span>
+                          {!prepSummary.releaseReady && prepSummary.releaseTodo && (
+                            <span className="inline-flex flex-wrap items-center gap-2 font-normal text-muted-foreground">
+                              <span>{prepSummary.releaseTodo.text}</span>
+                              {prepSummary.releaseTodo.actionKind &&
+                                prepSummary.releaseTodo.actionLabel && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() =>
+                                      prepSummary.releaseTodo &&
+                                      handlePrepTodoAction(prepSummary.releaseTodo)
+                                    }
+                                  >
+                                    <CalendarDays /> {prepSummary.releaseTodo.actionLabel}
+                                  </Button>
+                                )}
+                            </span>
+                          )}
+                        </div>
+                      ) : prepSummary.todos.length === 1 ? (
+                        (() => {
+                          const soleTodo = prepSummary.todos[0];
+                          return (
+                            <div
+                              data-prep-todo-callout="single"
+                              className="flex flex-wrap items-center justify-between gap-3 rounded-r-lg border border-border/80 border-l-[3px] border-l-amber-600/75 bg-card px-4 py-3 dark:border-l-amber-500/75"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="text-sm font-semibold text-foreground">
+                                  {soleTodo.text}
+                                </div>
+                                {soleTodo.sub && (
+                                  <div className="mt-0.5 text-xs text-muted-foreground">
+                                    {soleTodo.sub}
+                                  </div>
+                                )}
+                              </div>
+                              {renderPrepTodoActionButton(soleTodo, true)}
+                            </div>
+                          );
+                        })()
+                      ) : (
+                        <div
+                          data-prep-todo-callout="grouped"
+                          className="rounded-r-lg border border-border/80 border-l-[3px] border-l-amber-600/75 bg-card px-4 py-3 dark:border-l-amber-500/75"
+                        >
+                          <ul className="divide-y divide-border/60">
+                            {visiblePrepEntries.map((entry) => {
+                              if (entry.kind === "deck_group") {
+                                const deckKind = (
+                                  entry.materialKind ??
+                                  materialsById.get(entry.materialId)?.kind ??
+                                  ""
+                                )
+                                  .trim()
+                                  .toLowerCase();
+                                const isPptDeck =
+                                  deckKind === "presentation" ||
+                                  (!deckKind && /\.pptx?$/i.test(entry.materialTitle));
+                                return (
+                                  <li
+                                    key={entry.key}
+                                    data-prep-group="deck"
+                                    className="space-y-2 py-2.5 first:pt-0 last:pb-0"
+                                  >
+                                    <div className="flex min-w-0 items-center gap-2">
+                                      {isPptDeck ? (
+                                        <Presentation
+                                          data-deck-icon="presentation"
+                                          className="size-3.5 shrink-0 text-muted-foreground"
+                                          aria-hidden="true"
+                                        />
+                                      ) : (
+                                        <FileText
+                                          data-deck-icon="pdf"
+                                          className="size-3.5 shrink-0 text-muted-foreground"
+                                          aria-hidden="true"
+                                        />
+                                      )}
+                                      <span
+                                        className="truncate text-sm font-semibold text-foreground"
+                                        title={entry.materialTitle}
+                                      >
+                                        {entry.materialTitle}
+                                      </span>
+                                      <span className="shrink-0 rounded-md border border-border/70 bg-muted/55 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground tabular-nums">
+                                        {entry.items.length} 项待办
+                                      </span>
+                                    </div>
+                                    <ul className="ml-1.5 space-y-1.5 border-l border-border/70 pl-3.5">
+                                      {entry.items.map((todo) => (
+                                        <li
+                                          key={todo.key}
+                                          className="flex flex-wrap items-center justify-between gap-3 py-1"
+                                        >
+                                          <div className="min-w-0 flex-1">
+                                            <div className="text-sm font-semibold text-foreground">
+                                              {todo.shortText ?? todo.text}
+                                            </div>
+                                            {todo.sub && (
+                                              <div className="mt-0.5 text-xs text-muted-foreground">
+                                                {todo.sub}
+                                              </div>
+                                            )}
+                                          </div>
+                                          {renderPrepTodoActionButton(
+                                            todo,
+                                            todo.key === primaryPrepTodoKey,
+                                          )}
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </li>
+                                );
+                              }
+
+                              if (entry.kind === "waiting_deck_group") {
+                                return (
+                                  <li
+                                    key={entry.key}
+                                    data-prep-group="waiting-deck"
+                                    className="space-y-1.5 py-2.5 first:pt-0 last:pb-0"
+                                  >
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="rounded-md border border-border/70 bg-muted/55 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                                        {entry.badgeLabel}
+                                      </span>
+                                      <span className="text-xs text-muted-foreground">
+                                        导入课件后即可依次完成以下 {entry.items.length} 项
+                                      </span>
+                                    </div>
+                                    <ul className="ml-1.5 space-y-1 border-l border-border/70 pl-3.5">
+                                      {entry.items.map((todo) => (
+                                        <li
+                                          key={todo.key}
+                                          className="flex flex-wrap items-baseline gap-1.5 text-xs"
+                                        >
+                                          <span className="font-medium text-foreground/85">
+                                            {todo.shortText ?? todo.text}
+                                          </span>
+                                          {todo.sub && (
+                                            <span className="text-muted-foreground">
+                                              · {todo.sub}
+                                            </span>
+                                          )}
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </li>
+                                );
+                              }
+
+                              const todo = entry.item;
                               return (
                                 <li
                                   key={todo.key}
-                                  className="flex flex-wrap items-center gap-2.5 px-1 py-2 text-xs transition-colors hover:bg-muted/30"
+                                  className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
                                 >
-                                  <span
-                                    className={cn(
-                                      "size-2 shrink-0 rounded-full",
-                                      todo.level === "danger"
-                                        ? "bg-destructive"
-                                        : todo.level === "warn"
-                                          ? "bg-amber-500"
-                                          : "bg-sky-500",
-                                    )}
-                                    aria-hidden="true"
-                                  />
                                   <div className="min-w-0 flex-1">
-                                    <div className="font-medium text-foreground">{todo.text}</div>
+                                    <div className="text-sm font-semibold text-foreground">
+                                      {todo.text}
+                                    </div>
                                     {todo.sub && (
-                                      <div className="text-[11px] text-muted-foreground">
+                                      <div className="mt-0.5 text-xs text-muted-foreground">
                                         {todo.sub}
                                       </div>
                                     )}
                                   </div>
-                                  <span className="shrink-0 text-[11px] text-muted-foreground">
-                                    {stageNameMap[todo.stage]}
-                                    {todo.level === "info"
-                                      ? " · 建议"
-                                      : todo.level === "danger"
-                                        ? " · 异常"
-                                        : ""}
-                                  </span>
-                                  {todo.actionKind && todo.actionLabel && (
-                                    <Button
-                                      type="button"
-                                      size="xs"
-                                      variant={todo.level === "danger" ? "destructive" : "outline"}
-                                      onClick={() => handlePrepTodoAction(todo)}
-                                    >
-                                      <ActionIcon /> {todo.actionLabel}
-                                    </Button>
+                                  {renderPrepTodoActionButton(
+                                    todo,
+                                    todo.key === primaryPrepTodoKey,
                                   )}
                                 </li>
                               );
                             })}
                           </ul>
-                          {prepSummary.todos.length > 5 && (
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="ghost"
-                              className="w-full text-muted-foreground"
-                              onClick={() => setPrepShowAll((prev) => !prev)}
-                            >
-                              {prepShowAll ? <ChevronUp /> : <ChevronDown />}
-                              <span>
-                                {prepShowAll
-                                  ? "收起待办"
-                                  : `展开其余 ${prepSummary.todos.length - 5} 条`}
-                              </span>
-                            </Button>
+                          {groupedPrepTodos.length > 4 && (
+                            <div className="mt-2.5 border-t border-border/60 pt-2">
+                              <button
+                                type="button"
+                                onClick={() => setPrepShowAll((prev) => !prev)}
+                                className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                              >
+                                {prepShowAll ? (
+                                  <ChevronUp className="size-3.5" />
+                                ) : (
+                                  <ChevronDown className="size-3.5" />
+                                )}
+                                <span>
+                                  {prepShowAll
+                                    ? "收起待办"
+                                    : `展开其余 ${hiddenPrepTodoCount} 项待办`}
+                                </span>
+                              </button>
+                            </div>
                           )}
                         </div>
                       )}
                     </section>
                   )}
 
-                  {/* D3 Stage 1 — 1 · 教学资料 */}
-                  <section id="stage-1" aria-label="教学资料" className="space-y-3.5 border-b pb-6">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex flex-wrap items-baseline gap-2.5">
-                        <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary tabular-nums">
-                          1
-                        </span>
-                        <h3 className="text-base font-semibold tracking-tight text-foreground">
-                          教学资料
-                        </h3>
-                        <span className="text-xs text-muted-foreground">
-                          PPT / PDF 课件计 0–3★
-                        </span>
-                      </div>
-                      {/* EXACT action order: 管理知识点 -> 关联已有资料 -> 上传课件 / 资料 */}
-                      <div className="flex flex-wrap items-center justify-end gap-1.5">
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          onClick={() => openKpsView(false)}
-                        >
-                          <Network />
-                          <span>管理知识点 ({activeChapterKps.length})</span>
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          onClick={() => setAttachChapter(activeChapter)}
-                        >
-                          <Link2 /> 关联已有资料
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          onClick={() => openUploadDialog(activeChapter.id)}
-                        >
-                          <Upload /> 上传课件 / 资料
-                        </Button>
-                      </div>
-                    </div>
+                  {/* Carbon V2 Learning Journey Spine: ① 教学资料 -> ② 闯关练习 -> ★ 达标解锁线 -> ③ 章末测验 */}
+                  <div data-learning-spine="true" className="space-y-6">
+                    {/* Node ①: 教学资料 */}
+                    <section
+                      id="stage-1"
+                      aria-label="教学资料"
+                      className="relative space-y-3 pl-8 sm:pl-9"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-6 -bottom-6 left-[11.5px] w-px bg-border"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-0.5 left-0 z-10 flex size-6 items-center justify-center rounded-full border border-foreground/55 bg-background font-mono text-xs font-semibold text-foreground tabular-nums shadow-2xs"
+                      >
+                        1
+                      </span>
 
-                    <div className="space-y-3">
-                      <ErrorNotice message={materialTasks.error} />
-                      {chapterDecks.length === 0 ? (
-                        <div className="rounded-lg border border-dashed py-6">
-                          <Empty
-                            title="本章还没有课件"
-                            description="上传 PPT 或 PDF 后默认设为必做、读完整份，支持精编口播讲稿与随堂小测。"
-                          >
-                            <div className="flex flex-wrap justify-center gap-2">
-                              <Button
-                                type="button"
-                                size="sm"
-                                onClick={() => openUploadDialog(activeChapter.id)}
-                              >
-                                <Upload /> 上传课件 / 资料
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                onClick={() => setAttachChapter(activeChapter)}
-                              >
-                                <Link2 /> 关联已有资料
-                              </Button>
-                            </div>
-                          </Empty>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-baseline gap-2.5">
+                          <h3 className="text-base font-semibold tracking-tight text-foreground">
+                            教学资料
+                          </h3>
+                          <span className="text-xs text-muted-foreground">PPT / PDF 课件</span>
                         </div>
-                      ) : (
-                        <ChapterDecksList
-                          courseId={courseId}
-                          chapterId={activeChapter.id}
-                          allTasks={materialTasks.data?.items ?? []}
-                          materialsById={materialsById}
-                          chapterMaterials={chapterMaterials}
-                          videosByMaterialId={videosByMaterialId}
-                          liveVideoJobsByMaterialId={liveVideoJobsByMaterialId}
-                          onReload={reloadAll}
-                          onOpenDeck={(mat) =>
-                            openDeckFocus(mat, { chapterId: activeChapter.id, fromView: "chapter" })
-                          }
-                          onOpenDeckPanel={(mat, panel) =>
-                            openDeckFocus(mat, {
-                              chapterId: activeChapter.id,
-                              panel,
-                              fromView: "chapter",
-                            })
-                          }
-                          onPreview={(mat) => void previewMaterial(mat)}
-                          onEditMaterial={editMaterial}
-                          onRetryMaterial={(mat) => void retryMaterial(mat)}
-                          onDetachMaterial={(mat) =>
-                            void handleDetachMaterial(mat, activeChapter.id)
-                          }
-                          onDeleteMaterial={askDeleteMaterial}
-                        />
-                      )}
-
-                      {/* Reference materials — ONLY render when count > 0, collapsible */}
-                      {referenceMaterials.length > 0 && (
-                        <Collapsible
-                          open={refsOpen}
-                          onOpenChange={setRefsOpen}
-                          className="border-b border-border/60"
-                        >
-                          <CollapsibleTrigger
+                        {/* EXACT action order: 管理知识点 -> 上传课件 / 资料 */}
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <Button
                             type="button"
-                            className="flex w-full items-center justify-between gap-2 px-1 py-2 text-left text-xs font-medium text-foreground transition-colors hover:text-primary"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => openKpsView(false)}
                           >
-                            <span className="inline-flex items-center gap-2">
-                              <FolderOpen className="size-3.5 text-muted-foreground" />
-                              <span>参考资料 · {referenceMaterials.length} 份</span>
-                              <span className="font-normal text-muted-foreground">
-                                视频与文本，不计星
-                              </span>
-                            </span>
-                            <ChevronDown
-                              className={cn(
-                                "size-3.5 text-muted-foreground transition-transform duration-150",
-                                refsOpen && "rotate-180",
-                              )}
-                            />
-                          </CollapsibleTrigger>
-                          <CollapsibleContent>
-                            <ul className="divide-y divide-border/60 border-t border-border/60 pb-1">
-                              {referenceMaterials.map((mat) => {
-                                const isVideo = mat.kind.trim().toLowerCase() === "video";
-                                return (
-                                  <li
-                                    key={mat.id}
-                                    className="flex flex-wrap items-center justify-between gap-2 px-2 py-2 text-xs transition-colors hover:bg-muted/30"
+                            <Network />
+                            <span>管理知识点 ({activeChapterKps.length})</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => openUploadDialog(activeChapter.id)}
+                          >
+                            <Upload /> 上传课件 / 资料
+                          </Button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        <ErrorNotice message={materialTasks.error} />
+                        <div
+                          className={cn(
+                            "overflow-hidden rounded-xl border bg-card",
+                            chapterDecks.length === 0 &&
+                              referenceMaterials.length === 0 &&
+                              "border-dashed",
+                          )}
+                        >
+                          {chapterDecks.length === 0 ? (
+                            <div className="py-6">
+                              <Empty
+                                title="本章还没有课件"
+                                description="上传 PPT 或 PDF 后默认设为必做、读完整份，支持精编口播讲稿与随堂小测。"
+                              >
+                                <div className="flex flex-wrap justify-center gap-2">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="secondary"
+                                    onClick={() => openUploadDialog(activeChapter.id)}
                                   >
-                                    <div className="flex min-w-0 items-center gap-2">
-                                      <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
-                                        {isVideo ? "视频" : "文本"}
-                                      </Badge>
-                                      <span className="truncate font-medium text-foreground">
-                                        {mat.title}
-                                      </span>
-                                      {mat.status !== "ready" && (
-                                        <Badge
-                                          variant={
-                                            mat.status === "failed" || mat.status === "missing"
-                                              ? "destructive"
-                                              : "secondary"
-                                          }
-                                          className="h-4.5 px-1.5 text-[10px]"
-                                        >
-                                          {materialStatusLabel(mat.status)}
-                                        </Badge>
-                                      )}
-                                    </div>
-                                    <div className="flex shrink-0 items-center gap-1">
-                                      {isVideo ? (
-                                        <Button
-                                          type="button"
-                                          size="xs"
-                                          variant="outline"
-                                          onClick={() => {
-                                            setView("videos");
-                                            syncLocalNavigation("videos", {
-                                              material: String(mat.id),
-                                            });
-                                          }}
-                                        >
-                                          <Film /> 在视频管理查看
-                                        </Button>
-                                      ) : (
-                                        <Button
-                                          type="button"
-                                          size="xs"
-                                          variant="outline"
-                                          disabled={mat.status !== "ready"}
-                                          onClick={() => void previewMaterial(mat)}
-                                        >
-                                          <Eye /> 预览
-                                        </Button>
-                                      )}
-                                      <Button
-                                        type="button"
-                                        size="xs"
-                                        variant="ghost"
-                                        onClick={() =>
-                                          void handleDetachMaterial(mat, activeChapter.id)
-                                        }
+                                    <Upload /> 上传课件 / 资料
+                                  </Button>
+                                </div>
+                              </Empty>
+                            </div>
+                          ) : (
+                            <ChapterDecksList
+                              courseId={courseId}
+                              chapterId={activeChapter.id}
+                              allTasks={materialTasks.data?.items ?? []}
+                              materialsById={materialsById}
+                              chapterMaterials={chapterMaterials}
+                              videosByMaterialId={videosByMaterialId}
+                              liveVideoJobsByMaterialId={liveVideoJobsByMaterialId}
+                              onReload={reloadAll}
+                              onOpenDeck={(mat) =>
+                                openDeckFocus(mat, {
+                                  chapterId: activeChapter.id,
+                                  fromView: "chapter",
+                                })
+                              }
+                              onOpenDeckPanel={(mat, panel) =>
+                                openDeckFocus(mat, {
+                                  chapterId: activeChapter.id,
+                                  panel,
+                                  fromView: "chapter",
+                                })
+                              }
+                              onPreview={(mat) => void previewMaterial(mat)}
+                              onEditMaterial={editMaterial}
+                              onRetryMaterial={(mat) => void retryMaterial(mat)}
+                              onDetachMaterial={(mat) =>
+                                void handleDetachMaterial(mat, activeChapter.id)
+                              }
+                              onDeleteMaterial={askDeleteMaterial}
+                            />
+                          )}
+
+                          {/* Reference materials attached smoothly at the bottom of Stage 1 card */}
+                          {referenceMaterials.length > 0 && (
+                            <Collapsible
+                              open={refsOpen}
+                              onOpenChange={setRefsOpen}
+                              className="border-t border-border/70 bg-muted/20"
+                            >
+                              <CollapsibleTrigger
+                                type="button"
+                                className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
+                              >
+                                <ChevronRight
+                                  className={cn(
+                                    "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
+                                    refsOpen && "rotate-90",
+                                  )}
+                                  aria-hidden="true"
+                                />
+                                <span className="text-foreground/85">
+                                  参考资料 {referenceMaterials.length} 份
+                                </span>
+                                <span className="font-normal text-muted-foreground">
+                                  （视频与文本，不计星）
+                                </span>
+                              </CollapsibleTrigger>
+                              <CollapsibleContent>
+                                <ul className="divide-y divide-border/60 border-t border-border/60 bg-muted/10">
+                                  {referenceMaterials.map((mat) => {
+                                    const isVideo = mat.kind.trim().toLowerCase() === "video";
+                                    return (
+                                      <li
+                                        key={mat.id}
+                                        className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs transition-colors hover:bg-muted/30"
                                       >
-                                        <Unlink /> 移出本章
-                                      </Button>
-                                    </div>
-                                  </li>
+                                        <div className="flex min-w-0 items-center gap-2">
+                                          <Badge
+                                            variant="outline"
+                                            className="h-5 px-1.5 text-[10px]"
+                                          >
+                                            {isVideo ? "视频" : "文本"}
+                                          </Badge>
+                                          <span className="truncate font-medium text-foreground">
+                                            {mat.title}
+                                          </span>
+                                          {mat.status !== "ready" && (
+                                            <Badge
+                                              variant={
+                                                mat.status === "failed" || mat.status === "missing"
+                                                  ? "destructive"
+                                                  : "secondary"
+                                              }
+                                              className="h-4.5 px-1.5 text-[10px]"
+                                            >
+                                              {materialStatusLabel(mat.status)}
+                                            </Badge>
+                                          )}
+                                        </div>
+                                        <div className="flex shrink-0 items-center gap-1">
+                                          {isVideo ? (
+                                            <Button
+                                              type="button"
+                                              size="sm"
+                                              variant="outline"
+                                              onClick={() => {
+                                                setView("videos");
+                                                syncLocalNavigation("videos", {
+                                                  material: String(mat.id),
+                                                });
+                                              }}
+                                            >
+                                              <Film /> 在视频管理查看
+                                            </Button>
+                                          ) : (
+                                            <Button
+                                              type="button"
+                                              size="sm"
+                                              variant="outline"
+                                              disabled={mat.status !== "ready"}
+                                              onClick={() => void previewMaterial(mat)}
+                                            >
+                                              <Eye /> 预览
+                                            </Button>
+                                          )}
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="ghost"
+                                            onClick={() =>
+                                              void handleDetachMaterial(mat, activeChapter.id)
+                                            }
+                                          >
+                                            <Unlink /> 移出本章
+                                          </Button>
+                                        </div>
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              </CollapsibleContent>
+                            </Collapsible>
+                          )}
+                        </div>
+                      </div>
+                    </section>
+
+                    {/* Node ②: 闯关练习 */}
+                    <section
+                      id="stage-2"
+                      aria-label="闯关练习"
+                      className="relative space-y-3 pl-8 sm:pl-9"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-6 -bottom-6 left-[11.5px] w-px bg-border"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-0.5 left-0 z-10 flex size-6 items-center justify-center rounded-full border border-foreground/55 bg-background font-mono text-xs font-semibold text-foreground tabular-nums shadow-2xs"
+                      >
+                        2
+                      </span>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <h3 className="text-base font-semibold tracking-tight text-foreground">
+                            闯关练习
+                          </h3>
+                          {chapterPractices.length > 0 && (
+                            <div
+                              role="group"
+                              aria-label="筛选闯关练习"
+                              className="inline-flex items-center gap-0.5 rounded-lg bg-muted/70 p-0.5 text-xs tabular-nums"
+                            >
+                              {(
+                                [
+                                  { key: "all", label: `全部 ${practiceCounts.all}` },
+                                  { key: "required", label: `必做 ${practiceCounts.required}` },
+                                  { key: "optional", label: `选做 ${practiceCounts.optional}` },
+                                  { key: "draft", label: `草稿 ${practiceCounts.draft}` },
+                                ] as const
+                              ).map((tab) => {
+                                const active = practiceFilter === tab.key;
+                                return (
+                                  <button
+                                    key={tab.key}
+                                    type="button"
+                                    aria-pressed={active}
+                                    onClick={() => setPracticeFilter(tab.key)}
+                                    className={cn(
+                                      "rounded-md px-2.5 py-1 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                      active
+                                        ? "bg-background font-medium text-foreground shadow-2xs"
+                                        : "text-muted-foreground hover:text-foreground",
+                                    )}
+                                  >
+                                    {tab.label}
+                                  </button>
                                 );
                               })}
-                            </ul>
-                          </CollapsibleContent>
-                        </Collapsible>
-                      )}
-                    </div>
-                  </section>
-
-                  {/* D4 Stage 2 — 2 · 练习与测验 (Grouped Practices + Boss Assessments) */}
-                  <section id="stage-2" aria-label="练习与测验" className="space-y-4 border-b pb-6">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex flex-wrap items-baseline gap-2.5">
-                        <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary tabular-nums">
-                          2
-                        </span>
-                        <h3 className="text-base font-semibold tracking-tight text-foreground">
-                          练习与测验
-                        </h3>
-                        <span className="text-xs text-muted-foreground">
-                          练习计 0–3★；章末测验全部判完后解锁下一章
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center justify-end gap-1.5">
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          onClick={() =>
-                            setWizardState({
-                              open: true,
-                              editing: null,
-                              initialKind: "objective",
-                            })
-                          }
-                        >
-                          <Plus /> 客观练习
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          onClick={() =>
-                            setWizardState({
-                              open: true,
-                              editing: null,
-                              initialKind: "programming",
-                            })
-                          }
-                        >
-                          <Code2 /> 编程练习
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          onClick={() =>
-                            setWizardState({
-                              open: true,
-                              editing: null,
-                              initialKind: "assessment",
-                            })
-                          }
-                        >
-                          <Award /> 章末测验
-                        </Button>
-                      </div>
-                    </div>
-
-                    <div className="space-y-4">
-                      {/* Group 1: 闯关练习 */}
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between text-xs font-semibold text-muted-foreground">
-                          <span>闯关练习 · {chapterPractices.length}</span>
+                            </div>
+                          )}
                         </div>
-                        {chapterPractices.length === 0 ? (
-                          <div className="rounded-lg border border-dashed px-4 py-4 text-center text-xs text-muted-foreground">
-                            还没有练习。客观练习可按知识点自动抽题，编程练习在浏览器评测公开样例。
-                          </div>
-                        ) : (
+
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              setWizardState({
+                                open: true,
+                                editing: null,
+                                initialKind: "objective",
+                              })
+                            }
+                          >
+                            <Plus /> 客观练习
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              setWizardState({
+                                open: true,
+                                editing: null,
+                                initialKind: "programming",
+                              })
+                            }
+                          >
+                            <Plus /> 编程练习
+                          </Button>
+                        </div>
+                      </div>
+
+                      {chapterPractices.length === 0 ? (
+                        <div className="rounded-xl border border-dashed bg-card px-4 py-5 text-center text-xs text-muted-foreground">
+                          还没有练习。客观练习可按知识点自动抽题，编程练习在浏览器评测公开样例。
+                        </div>
+                      ) : practiceFilter === "all" ? (
+                        <div className="overflow-hidden rounded-xl border bg-card">
                           <SortableActivities
                             items={chapterPractices}
                             allItems={chapterActivities}
@@ -4374,24 +5275,139 @@ function ChapterStudioInner({
                             chapterId={activeChapter.id}
                             reload={reloadCourse}
                             renderRow={renderActivityRow}
-                            listClassName="divide-y border-y"
-                            rowClassName="flex flex-wrap items-center gap-2.5 px-2 py-2.5 transition-colors hover:bg-muted/35"
+                            listClassName="divide-y divide-border/70"
+                            rowClassName={activityRowClassName}
                           />
-                        )}
-                      </div>
+                        </div>
+                      ) : filteredPractices.length === 0 ? (
+                        <div className="rounded-xl border bg-card px-4 py-5 text-center text-xs text-muted-foreground">
+                          <span>当前筛选下暂无练习 · </span>
+                          <button
+                            type="button"
+                            onClick={() => setPracticeFilter("all")}
+                            className="font-medium text-foreground/85 underline decoration-border underline-offset-3 transition-colors hover:text-foreground"
+                          >
+                            查看全部练习
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="overflow-hidden rounded-xl border bg-card">
+                          <ul className="divide-y divide-border/70">
+                            {filteredPractices.map((item) => (
+                              <li key={item.id} className={activityRowClassName}>
+                                {renderActivityRow(item)}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </section>
 
-                      {/* Group 2: 章末测验（Boss） */}
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between text-xs font-semibold text-muted-foreground">
-                          <span>
-                            章末测验（Boss）· 达到 {prepSummary?.effectiveThreshold ?? 0}★ 解锁
+                    {/* Node ★: 达标解锁线 (directly between ② 闯关练习 and ③ 章末测验) */}
+                    <section
+                      id="stage-unlock-gate"
+                      aria-label="达标解锁线"
+                      className="relative pl-8 sm:pl-9"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute -top-6 -bottom-6 left-[11.5px] w-px bg-border"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-1/2 left-0.5 z-10 flex size-5 -translate-y-1/2 items-center justify-center rounded-full bg-foreground text-[10px] leading-none text-background shadow-2xs"
+                      >
+                        ★
+                      </span>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-border bg-muted/25 px-4 py-2.5 text-xs">
+                        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                          <span className="text-foreground/90">
+                            达标解锁线：集满{" "}
+                            <strong className="font-semibold text-foreground tabular-nums">
+                              {prepSummary?.effectiveThreshold ?? 0} /{" "}
+                              {prepSummary?.maxStars ?? 0} ★
+                            </strong>
+                            （{prepSummary?.thresholdTierLabel ?? "标准"}）
+                            {chapterAssessments.length > 0 ? "解锁章末测验" : "达标通关本章"}
+                          </span>
+                          <span className="text-muted-foreground tabular-nums">
+                            必做 {prepSummary?.requiredCount ?? 0} 项满星{" "}
+                            {prepSummary?.maxStars ?? 0}★ · 选做{" "}
+                            {prepSummary?.optionalCount ?? 0} 项可补星
+                          </span>
+                          {prepSummary?.thresholdOutOfRange && (
+                            <span className="font-medium text-destructive">
+                              保存值超过满星，现在按 {prepSummary.maxStars}★ 生效
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => setThresholdDialogOpen(true)}
+                            className="rounded-xs text-xs font-medium text-foreground/80 underline decoration-border underline-offset-3 transition-colors hover:text-foreground hover:decoration-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            调整门槛
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setStarRulesOpen(true)}
+                            className="rounded-xs text-xs font-medium text-foreground/80 underline decoration-border underline-offset-3 transition-colors hover:text-foreground hover:decoration-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            计星规则
+                          </button>
+                        </div>
+                      </div>
+                    </section>
+
+                    {/* Node ③: 章末测验 */}
+                    <section
+                      id="stage-3"
+                      aria-label="章末测验"
+                      className="relative space-y-3 pl-8 sm:pl-9"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-0.5 left-0 z-10 flex size-6 items-center justify-center rounded-full border border-foreground/55 bg-background font-mono text-xs font-semibold text-foreground tabular-nums shadow-2xs"
+                      >
+                        3
+                      </span>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-baseline gap-2.5">
+                          <h3 className="text-base font-semibold tracking-tight text-foreground">
+                            章末测验
+                          </h3>
+                          <span className="text-xs text-muted-foreground tabular-nums">
+                            {chapterAssessments.length} 项（均必做）
                           </span>
                         </div>
-                        {chapterAssessments.length === 0 ? (
-                          <div className="rounded-lg border border-dashed px-4 py-4 text-center text-xs text-muted-foreground">
-                            没有章末测验。学生达到门槛后直接通关本章。
-                          </div>
-                        ) : (
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              setWizardState({
+                                open: true,
+                                editing: null,
+                                initialKind: "assessment",
+                              })
+                            }
+                          >
+                            <Plus /> 章末测验
+                          </Button>
+                        </div>
+                      </div>
+
+                      {chapterAssessments.length === 0 ? (
+                        <div className="rounded-xl border border-dashed bg-card px-4 py-5 text-center text-xs text-muted-foreground">
+                          还没有章末测验。学生完成一定量的练习和阅读后即可直接通关本章。
+                        </div>
+                      ) : (
+                        <div className="overflow-hidden rounded-xl border bg-card">
                           <SortableActivities
                             items={chapterAssessments}
                             allItems={chapterActivities}
@@ -4399,238 +5415,13 @@ function ChapterStudioInner({
                             chapterId={activeChapter.id}
                             reload={reloadCourse}
                             renderRow={renderActivityRow}
-                            listClassName="divide-y border-y"
-                            rowClassName="flex flex-wrap items-center gap-2.5 px-2 py-2.5 transition-colors hover:bg-muted/35"
+                            listClassName="divide-y divide-border/70"
+                            rowClassName={activityRowClassName}
                           />
-                        )}
-                      </div>
-                    </div>
-                  </section>
-
-                  {/* D5 Stage 3 — 3 · 门槛、地图与章节安排 (3-Card Summary Grid) */}
-                  <section
-                    id="stage-3"
-                    aria-label="门槛、地图与章节安排"
-                    className="space-y-4"
-                  >
-                    <div className="flex flex-wrap items-baseline gap-2.5">
-                      <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary tabular-nums">
-                        3
-                      </span>
-                      <h3 className="text-base font-semibold tracking-tight text-foreground">
-                        门槛、地图与章节安排
-                      </h3>
-                      <span className="text-xs text-muted-foreground">
-                        攒多少星进考场、在哪张地图上学、哪个班什么时候能进
-                      </span>
-                    </div>
-
-                    <div className="grid gap-4 lg:grid-cols-3">
-                      {/* Card 1: 星级门槛 */}
-                      <Card size="sm" className="flex flex-col justify-between">
-                        <CardHeader className="pb-2">
-                          <div className="flex items-center gap-1.5">
-                            <Star className="size-4 text-amber-500" aria-hidden="true" />
-                            <CardTitle className="text-sm">星级门槛</CardTitle>
-                          </div>
-                          <CardAction>
-                            <Badge variant="outline">
-                              {prepSummary?.thresholdTierLabel ?? "标准"}
-                            </Badge>
-                          </CardAction>
-                        </CardHeader>
-                        <CardContent className="flex flex-1 flex-col justify-between gap-4">
-                          <div className="space-y-3">
-                            <div className="flex items-baseline gap-1.5 pt-0.5 tabular-nums">
-                              <span className="text-4xl leading-none font-bold tracking-tight text-foreground">
-                                {prepSummary?.effectiveThreshold ?? 0}
-                              </span>
-                              <span className="inline-flex items-baseline gap-1 text-base font-medium text-muted-foreground">
-                                <span className="text-muted-foreground/70">/</span>
-                                <span>{prepSummary?.maxStars ?? 0}</span>
-                                <Star
-                                  className="size-4 shrink-0 self-center fill-amber-400 text-amber-500"
-                                  aria-hidden="true"
-                                />
-                              </span>
-                            </div>
-                            <Progress
-                              value={
-                                prepSummary && prepSummary.maxStars > 0
-                                  ? Math.round(
-                                      (prepSummary.effectiveThreshold / prepSummary.maxStars) * 100,
-                                    )
-                                  : 0
-                              }
-                              indicatorClassName="bg-amber-500"
-                            />
-                            <p className="text-xs leading-relaxed text-muted-foreground tabular-nums">
-                              必做 {prepSummary?.requiredCount ?? 0} 项（满星{" "}
-                              {prepSummary?.maxStars ?? 0}★）· 选做 {prepSummary?.optionalCount ?? 0}{" "}
-                              项可补星 · 测验 {chapterAssessments.length} 场
-                            </p>
-                            {prepSummary?.thresholdOutOfRange && (
-                              <p className="text-xs font-medium text-destructive">
-                                保存值超过满星，现在按 {prepSummary.maxStars}★ 生效
-                              </p>
-                            )}
-                            {chapterAssessments.length === 0 && (
-                              <p className="text-xs text-muted-foreground">
-                                没有已发布测验：达到门槛就通关本章
-                              </p>
-                            )}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2 pt-1">
-                            <Button
-                              type="button"
-                              size="xs"
-                              onClick={() => setThresholdDialogOpen(true)}
-                            >
-                              <SlidersHorizontal /> 调整门槛
-                            </Button>
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="outline"
-                              onClick={() => setStarRulesOpen(true)}
-                            >
-                              <Star /> 计星规则
-                            </Button>
-                          </div>
-                        </CardContent>
-                      </Card>
-
-                      {/* Card 2: 章节地图 */}
-                      <Card size="sm" className="flex flex-col justify-between">
-                        <CardHeader className="pb-2">
-                          <div className="flex items-center gap-1.5">
-                            <MapIcon className="size-4 text-muted-foreground" aria-hidden="true" />
-                            <CardTitle className="text-sm">章节地图</CardTitle>
-                          </div>
-                          <CardAction>
-                            <Badge variant={activeMapVisual?.isFixed ? "info" : "outline"}>
-                              {activeMapVisual?.isFixed ? "首章固定" : "可定制"}
-                            </Badge>
-                          </CardAction>
-                        </CardHeader>
-                        <CardContent className="flex flex-1 flex-col justify-between gap-4">
-                          <div className="space-y-2.5">
-                            {/* 5-color theme palette swatch */}
-                            <div
-                              aria-hidden="true"
-                              className="flex h-2.5 w-full overflow-hidden rounded-full"
-                            >
-                              {(activeMapVisual?.swatches ?? THEME_SWATCHES.spring_academy).map(
-                                (color, idx) => (
-                                  <span
-                                    key={idx}
-                                    className="flex-1"
-                                    style={{ backgroundColor: color }}
-                                  />
-                                ),
-                              )}
-                            </div>
-                            <div className="text-base font-semibold text-foreground">
-                              {activeMapVisual?.name ?? "动态地图"}
-                            </div>
-                            <p className="text-xs text-muted-foreground">
-                              {activeMapVisual?.meta}
-                            </p>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2 pt-1">
-                            <Button
-                              type="button"
-                              size="xs"
-                              onClick={() => setMapChapter(activeChapter)}
-                            >
-                              <MapIcon />
-                              {activeMapVisual?.isFixed ? "查看地图" : "设置地图"}
-                            </Button>
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="outline"
-                              disabled={(!refClassroom && !onOpenTownPreview) || enteringTown}
-                              onClick={() => void handleEnterTown(activeChapter)}
-                            >
-                              <ExternalLink /> 体验本章
-                            </Button>
-                          </div>
-                        </CardContent>
-                      </Card>
-
-                      {/* Card 3: 各班章节安排 */}
-                      <Card size="sm" className="flex flex-col justify-between">
-                        <CardHeader className="pb-2">
-                          <div className="flex items-center gap-1.5">
-                            <CalendarDays
-                              className="size-4 text-muted-foreground"
-                              aria-hidden="true"
-                            />
-                            <CardTitle className="text-sm">各班章节安排</CardTitle>
-                          </div>
-                          <CardAction>
-                            <span className="text-[11px] text-muted-foreground">每个班单独安排</span>
-                          </CardAction>
-                        </CardHeader>
-                        <CardContent className="flex flex-1 flex-col justify-between gap-4">
-                          {activeClassrooms.length === 0 ? (
-                            <p className="text-xs text-muted-foreground">还没有在教班级。</p>
-                          ) : !releasesLoaded ? (
-                            <p className="text-xs text-muted-foreground">正在加载各班开放状态…</p>
-                          ) : (
-                            <ul className="max-h-36 space-y-1.5 overflow-y-auto pr-1 [scrollbar-width:thin]">
-                              {activeClassrooms.map((room) => {
-                                const release = (releasesByClassroom.get(room.id) ?? []).find(
-                                  (r) => r.chapter_id === activeChapter.id,
-                                );
-                                const state = chapterReleaseState(release);
-                                const meta = RELEASE_BADGE_META[state];
-                                return (
-                                  <li
-                                    key={room.id}
-                                    className="flex items-center justify-between gap-2 text-xs"
-                                  >
-                                    <div className="min-w-0 flex-1">
-                                      <span className="truncate font-medium text-foreground">
-                                        {room.name}
-                                      </span>
-                                      {state === "scheduled" && release?.opens_at && (
-                                        <span className="ml-1.5 text-[11px] text-muted-foreground tabular-nums">
-                                          {formatTimestamp(release.opens_at)}
-                                        </span>
-                                      )}
-                                    </div>
-                                    <Badge variant={meta.variant}>{meta.label}</Badge>
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          )}
-                          <div className="pt-1">
-                            {onOpenRelease ? (
-                              <Button
-                                type="button"
-                                size="xs"
-                                variant="outline"
-                                onClick={() => onOpenRelease(activeChapter.id)}
-                              >
-                                <CalendarDays /> 去章节安排
-                              </Button>
-                            ) : (
-                              <ButtonLink
-                                size="xs"
-                                variant="outline"
-                                href={`/teacher/teaching?course=${courseId}&chapter=${activeChapter.id}`}
-                              >
-                                <CalendarDays /> 去章节安排
-                              </ButtonLink>
-                            )}
-                          </div>
-                        </CardContent>
-                      </Card>
-                    </div>
-                  </section>
+                        </div>
+                      )}
+                    </section>
+                  </div>
                 </div>
               </section>
             )}
@@ -4705,10 +5496,11 @@ function ChapterStudioInner({
 
         {listening && (
           <NarrationPlayer
-            key={`${courseId}:${listening.id}`}
+            key={`${courseId}:${listening.material.id}`}
             courseId={courseId}
-            materialId={listening.id}
-            title={listening.title}
+            materialId={listening.material.id}
+            title={listening.material.title}
+            initialPage={listening.initialPage}
             onClose={() => setListening(null)}
           />
         )}
@@ -4745,19 +5537,6 @@ function ChapterStudioInner({
         )}
       </Suspense>
 
-      {attachChapter && (
-        <AttachExistingMaterialDialog
-          chapter={attachChapter}
-          materials={materials}
-          existingCount={(materialTasks.data?.items ?? []).length}
-          onClose={() => setAttachChapter(null)}
-          onAttached={() => {
-            setAttachChapter(null);
-            reloadAll();
-          }}
-        />
-      )}
-
       {thresholdDialogOpen && activeChapter && prepSummary && (
         <ChapterThresholdDialog
           chapter={activeChapter}
@@ -4771,9 +5550,12 @@ function ChapterStudioInner({
 
       {starRulesOpen && (
         <Dialog open onOpenChange={(next) => !next && setStarRulesOpen(false)}>
-          <DialogContent className="sm:max-w-md">
+          <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
             <DialogHeader>
-              <DialogTitle>章节计星规则</DialogTitle>
+              <DialogTitle className="flex items-center gap-2">
+                <Star className="size-4 fill-amber-400 text-amber-500" aria-hidden="true" />
+                章节计星规则
+              </DialogTitle>
               <DialogDescription>
                 学生完成课件阅读、随堂小测与闯关练习获得星级，达到门槛后解锁章末测验。
               </DialogDescription>
@@ -4912,7 +5694,7 @@ function ChapterStudioInner({
                     }}
                   >
                     <Pencil />
-                    {publishGate.reason === "empty_fixed" ? "去编辑 / 组题" : "去编辑 / 补题"}
+                    {publishGate.reason === "empty_fixed" ? "去编辑" : "去编辑 / 补题"}
                   </Button>
                 </>
               ) : (

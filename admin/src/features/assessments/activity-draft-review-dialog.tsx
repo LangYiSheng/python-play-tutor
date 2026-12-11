@@ -447,7 +447,7 @@ function DraftReviewRow({
               ) : (
                 <Check aria-hidden="true" />
               )}
-              {approving ? "处理中" : "通过入池"}
+              {approving ? "处理中" : "通过审核"}
             </Button>
           ) : canApprove && isInteractive ? (
             <Badge variant="warning">需编辑器校验</Badge>
@@ -687,7 +687,7 @@ export function ActivityDraftReviewPanel({
       });
       setTotal((prev) => Math.max(0, prev - 1));
       setApprovedCount((prev) => prev + 1);
-      toast.add({ title: `已通过入池：${item.title.slice(0, 24)}`, type: "success" });
+      toast.add({ title: `已审核通过：${item.title.slice(0, 24)}`, type: "success" });
       onApproved();
     } catch (cause) {
       if (!mountedRef.current || controller.signal.aborted) return;
@@ -779,7 +779,7 @@ export function ActivityDraftReviewPanel({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
+    <div className={embedded ? "space-y-3" : "flex min-h-0 flex-1 flex-col gap-3"}>
       <ErrorNotice message={error} />
       {loading ? (
         <DialogSkeleton rows={3} />
@@ -932,7 +932,7 @@ export function ActivityDraftReviewPanel({
           {pageItems.length === 0 ? (
             <Empty title="没有匹配的待审草稿" description="请调整搜索关键词或题型筛选条件。" />
           ) : (
-            <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+            <ul className={embedded ? "space-y-2" : "min-h-0 flex-1 space-y-2 overflow-y-auto pr-1"}>
               {pageItems.map((item) => (
                 <DraftReviewRow
                   key={item.id}
@@ -1049,7 +1049,7 @@ export function ActivityDraftReviewDialog(props: ActivityDraftReviewDialogProps)
       }}
     >
       <DialogContent className="flex max-h-[85vh] flex-col overflow-hidden sm:max-w-3xl">
-        <DialogHeader className="shrink-0">
+        <DialogHeader className="shrink-0 pr-8">
           <DialogTitle>审核本范围待审草稿</DialogTitle>
           <DialogDescription>
             默认折叠预览以便快速浏览；点击卡片或「展开详情」可核对完整题干、正确选项、参考答案与解析。

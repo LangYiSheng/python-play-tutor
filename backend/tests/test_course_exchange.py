@@ -1147,8 +1147,32 @@ def test_cleanup_unavailable_packages_requires_admin_and_preserves_valid_entries
 
     before = client.get("/api/teacher/course/packages", headers=admin_account["headers"])
     assert before.status_code == 200
-    assert before.json()["unavailable"] == 2
-    assert any(item["directory"] == valid_dir_name for item in before.json()["items"])
+    before_payload = before.json()
+    assert before_payload["unavailable"] == 2
+    assert [item["dir_name"] for item in before_payload["unavailable_items"]] == ["broken-yaml", "legacy-v4"]
+    for detail in before_payload["unavailable_items"]:
+        assert set(detail) == {"dir_name", "reason"}
+        assert detail["reason"]
+        assert str(root) not in detail["reason"]
+        assert str(root.resolve()) not in detail["reason"]
+    assert any(item["directory"] == valid_dir_name for item in before_payload["items"])
+
+    # Another teacher cannot see another teacher's broken private export directory name
+    from app.auth import issue
+
+    other_teacher = User(
+        student_id="918273645512",
+        name="隔离教师",
+        role="teacher",
+        password_hash=db.get(User, teacher["id"]).password_hash,
+    )
+    db.add(other_teacher)
+    db.commit()
+    other_headers = {"Authorization": "Bearer " + issue(db, other_teacher)["access_token"]}
+    other_listed = client.get("/api/teacher/course/packages", headers=other_headers)
+    assert other_listed.status_code == 200
+    assert other_listed.json()["unavailable"] == 1
+    assert [item["dir_name"] for item in other_listed.json()["unavailable_items"]] == ["broken-yaml"]
 
     cleaned = client.post("/api/teacher/course/packages/cleanup-unavailable", headers=admin_account["headers"])
     assert cleaned.status_code == 200, cleaned.text
@@ -1173,6 +1197,7 @@ def test_cleanup_unavailable_packages_requires_admin_and_preserves_valid_entries
     after = client.get("/api/teacher/course/packages", headers=admin_account["headers"])
     assert after.status_code == 200
     assert after.json()["unavailable"] == 0
+    assert after.json()["unavailable_items"] == []
     assert any(item["directory"] == valid_dir_name for item in after.json()["items"])
 
     # Repeated cleanup is a safe no-op.

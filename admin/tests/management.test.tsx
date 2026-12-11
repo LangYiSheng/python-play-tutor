@@ -1,12 +1,16 @@
+import { useState } from "react";
 import { render } from "./render-with-toasts";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ClassroomManagement } from "@/features/management/classrooms";
+import { ClassesHubPage, type ClassesHubTab } from "@/features/management/classes-hub-page";
+import { GlobalInboxSheet } from "@/features/inbox/global-inbox-sheet";
 import { Accounts } from "@/features/management/accounts";
 import { GlobalCourses } from "@/features/management/global-courses";
 import { GlobalOverview } from "@/features/management/overview";
 import { ApiError, fileBlob, setToken } from "@/lib/api";
+import { CourseOverview } from "@/pages/course-overview";
 import { RecordViewer } from "@/pages/teaching";
 import { Students } from "@/pages/students";
 
@@ -127,14 +131,38 @@ it("shows the learner's chapter tasks and measured reading time", async () => {
   expect(await screen.findByText("已读 2 页，有效阅读 15 秒")).toBeVisible();
 });
 
-it("includes completed wrong answers and timeouts in the overview", async () => {
+it("includes completed wrong answers, timeouts, unified heading, and course names in the overview", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ items: [{
     classroom_id: 7, classroom_name: "一班", teacher_id: 12, teacher_name: "任老师", student_count: 2, task_completed: 1, task_total: 2,
     synthesis_counts: {}, judge_counts: { prepared: 1, accepted: 2, wrong_answer: 3, time_limit: 1 },
   }] })));
-  render(<GlobalOverview onOpen={vi.fn()} />);
-  expect(await screen.findByText("共 7 次提交")).toBeVisible();
+  render(
+    <GlobalOverview
+      courses={[{ id: 3, name: "Python程序设计" }]}
+      classes={[{ id: 7, course_id: 3 }]}
+      onOpen={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole("heading", { name: "全站运行概览" })).toBeVisible();
+  expect(await screen.findByText("Python程序设计")).toBeVisible();
+  expect(screen.getByText("共 7 次提交")).toBeVisible();
   expect(screen.getByText(/解答错误 3/)).toHaveTextContent("运行超时 1");
+  expect(screen.getByRole("button", { name: "进入班级" }).className).toContain("border-slate-300");
+});
+
+it("keeps admin teacher rows at least 48px tall and shows a subtle 当前账号 badge in the action column", async () => {
+  const adminAccount = { id: 1, name: "超级管理员", student_id: "0001", role: "admin", classrooms: [], must_change_password: false, disabled: false };
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ items: [adminAccount], total: 1 })));
+  render(<Accounts role="teacher" />);
+  const adminCell = (await screen.findByText("超级管理员")).closest("td")!;
+  expect(adminCell.className).toContain("min-h-[48px]");
+  const rowEl = adminCell.closest("tr")!;
+  expect(rowEl.className).toContain("min-h-[48px]");
+  const currentBadge = within(rowEl).getByText("当前账号");
+  expect(currentBadge).toBeVisible();
+  expect(currentBadge.className).toContain("text-muted-foreground");
+  expect(within(rowEl).queryByRole("button", { name: "修改姓名" })).toBeNull();
+  expect(within(rowEl).queryByRole("button", { name: "重置密码" })).toBeNull();
 });
 
 it("copies the class join code and opens its student roster", async () => {
@@ -143,8 +171,9 @@ it("copies the class join code and opens its student roster", async () => {
   render(<ClassroomManagement {...props} isAdmin={false} />);
   await user.click(await screen.findByRole("button", { name: "复制一班的加入码" }));
   expect(await navigator.clipboard.readText()).toBe("test-code");
-  expect(screen.getByRole("button", { name: "进入小镇" })).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "学生管理" }));
+  expect(screen.getByRole("button", { name: "体验小镇" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "进入小镇" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "学生名单" }));
   expect(props.onOpen).toHaveBeenCalledWith(row.id);
   expect(screen.queryByRole("columnheader", { name: "任课教师" })).toBeNull();
   expect(screen.queryByRole("button", { name: "学习记录" })).toBeNull();
@@ -249,6 +278,40 @@ it("preserves numeric Chinese sorting, cross-page selection, and 500-student cap
   expect(screen.getByText("已选择 10 名学生")).toBeVisible();
   await user.click(screen.getByRole("checkbox", { name: "选择00000011" }));
   expect(screen.getByText("已选择 11 名学生")).toBeVisible();
+});
+
+it("hides redundant select-all-filtered button at 100% selection and omits redundant X icon on 取消选择 in Students", async () => {
+  const roster = Array.from({ length: 12 }, (_, idx) => ({
+    id: idx + 1,
+    student_id: `202500${String(idx + 1).padStart(2, "0")}`,
+    name: `同学${idx + 1}`,
+    must_change_password: false,
+    disabled: false,
+  }));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(roster)));
+  const user = userEvent.setup();
+  render(<Students classroomId={7} />);
+
+  await screen.findByText("20250001");
+  // Select page 1 (10 of 12): select-all-filtered button should be visible
+  await user.click(screen.getByRole("checkbox", { name: "选择本页学生" }));
+  expect(screen.getByText("已选择 10 名学生")).toBeVisible();
+  const selectAllFiltered = screen.getByRole("button", { name: "选择全部筛选结果（12）" });
+  expect(selectAllFiltered).toBeVisible();
+
+  // 取消选择 button is concise with no redundant X svg icon
+  const cancelBtn = screen.getByRole("button", { name: "取消选择" });
+  expect(cancelBtn.querySelector("svg")).toBeNull();
+
+  // Click 选择全部筛选结果（12） -> 100% selected, redundant button hides to keep single-row bar
+  await user.click(selectAllFiltered);
+  expect(screen.getByText("已选择 12 名学生")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /选择全部筛选结果/ })).toBeNull();
+
+  // Uncheck one student -> drops below 100%, button reappears
+  await user.click(screen.getByRole("checkbox", { name: "选择20250001" }));
+  expect(screen.getByText("已选择 11 名学生")).toBeVisible();
+  expect(screen.getByRole("button", { name: "选择全部筛选结果（12）" })).toBeVisible();
 });
 
 it("indexes classrooms by courseId and slices rows before rendering in GlobalCourses, and supports AbortSignal in fileBlob", async () => {
@@ -357,4 +420,699 @@ it("indexes classrooms by courseId and slices rows before rendering in GlobalCou
     status: 503,
     message: "文件读取失败或无权访问",
   });
+});
+
+it("tucks rename, archive, and delete classroom actions into the overflow menu in ClassesHubPage", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/classrooms")) return Response.json([{ ...row, has_learning_records: false }]);
+      return Response.json([]);
+    }),
+  );
+  const user = userEvent.setup();
+  render(
+    <ClassesHubPage
+      courseId={3}
+      isAdmin={false}
+      selectedClassroomId={7}
+      activeTab="roster"
+      onSelectClassroom={vi.fn()}
+      onTabChange={vi.fn()}
+      onCreateClass={vi.fn()}
+      onOpenAnalytics={vi.fn()}
+      onChanged={vi.fn()}
+    />,
+  );
+
+  expect(await screen.findByRole("button", { name: "体验本班小镇" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "学期统计" })).toBeVisible();
+  // Destructive & secondary management buttons are tucked away in the ··· menu
+  expect(screen.queryByRole("button", { name: "改名" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "归档班级" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "删除班级" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "管理 一班" }));
+  expect(await screen.findByRole("menuitem", { name: "改名" })).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "归档班级" })).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "删除班级" })).toBeVisible();
+});
+
+it("clears right-hand classroom details and all write actions when switching to an empty 已归档 (0) group in both roster and schedule tabs", async () => {
+  const activeRooms = [
+    { id: 101, name: "计科一班", teacher_id: 12, teacher_name: "任老师", join_code: "PY0101", status: "active" as const, student_count: 110, has_learning_records: true },
+    { id: 102, name: "计科二班", teacher_id: 12, teacher_name: "任老师", join_code: "PY0102", status: "active" as const, student_count: 45, has_learning_records: false },
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/classrooms")) return Response.json(activeRooms);
+      if (url.includes("/releases")) return Response.json([{ chapter_id: 1, status: "published", opens_at: null }]);
+      if (url.includes("/catalog")) {
+        return Response.json({
+          id: 7,
+          name: "Python 基础",
+          chapters: [{ id: 1, title: "第一章：Python 入门", order_index: 1, owner_id: 1 }],
+          activities: [],
+          knowledge_points: [],
+          npcs: [],
+        });
+      }
+      if (url.includes("/course-studio/videos")) return Response.json({ items: [] });
+      if (url.includes("/material-tasks")) return Response.json({ items: [] });
+      return Response.json([]);
+    }),
+  );
+
+  function HubHarness({ initialTab }: { initialTab: ClassesHubTab }) {
+    const [selectedId, setSelectedId] = useState<number | null>(102);
+    const [tab, setTab] = useState<ClassesHubTab>(initialTab);
+    return (
+      <ClassesHubPage
+        courseId={7}
+        isAdmin={false}
+        selectedClassroomId={selectedId}
+        activeTab={tab}
+        onSelectClassroom={setSelectedId}
+        onTabChange={setTab}
+        onCreateClass={vi.fn()}
+        onOpenAnalytics={vi.fn()}
+        onChanged={vi.fn()}
+      />
+    );
+  }
+
+  const user = userEvent.setup();
+  const rosterView = render(<HubHarness initialTab="roster" />);
+  expect(await screen.findByRole("heading", { level: 2, name: "计科二班" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "添加学生" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "批量导入" })).toBeVisible();
+
+  // Switch to empty 已归档 (0): right side must clear active classroom and all write buttons
+  await user.click(screen.getByRole("tab", { name: "已归档 (0)" }));
+  expect(screen.getByText("暂无已归档班级")).toBeVisible();
+  expect(screen.getByText("当前暂无已归档班级")).toBeVisible();
+  expect(screen.queryByRole("heading", { level: 2, name: "计科二班" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { level: 2, name: "计科一班" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "添加学生" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "批量导入" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "体验本班小镇" })).not.toBeInTheDocument();
+
+  // Quick button restores previously selected active classroom (计科二班, not 计科一班)
+  await user.click(screen.getByRole("button", { name: "切回「教学中」" }));
+  expect(await screen.findByRole("heading", { level: 2, name: "计科二班" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "添加学生" })).toBeVisible();
+  rosterView.unmount();
+
+  // Schedule tab (章节安排): switching to empty 已归档 (0) also clears 暂停开放 / 立即开放 and shows identical empty state
+  render(<HubHarness initialTab="schedule" />);
+  expect(await screen.findByRole("heading", { level: 2, name: "计科二班" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "暂停开放" })).toBeVisible();
+
+  await user.click(screen.getByRole("tab", { name: "已归档 (0)" }));
+  expect(screen.getByText("当前暂无已归档班级")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "暂停开放" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "立即开放" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { level: 2, name: "计科二班" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "切回「教学中」" }));
+  expect(await screen.findByRole("heading", { level: 2, name: "计科二班" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "暂停开放" })).toBeVisible();
+});
+
+it("selects first archived class in read-only mode on 已归档 tab and restores previously selected active class when returning to 教学中", async () => {
+  const mixedRooms = [
+    { id: 101, name: "计科一班", teacher_id: 12, teacher_name: "任老师", join_code: "PY0101", status: "active" as const, student_count: 50, has_learning_records: true },
+    { id: 102, name: "计科二班", teacher_id: 12, teacher_name: "任老师", join_code: "PY0102", status: "active" as const, student_count: 42, has_learning_records: true },
+    { id: 201, name: "2025秋历史一班", teacher_id: 12, teacher_name: "任老师", status: "archived" as const, student_count: 38, has_learning_records: true },
+    { id: 202, name: "2025秋历史二班", teacher_id: 12, teacher_name: "任老师", status: "archived" as const, student_count: 36, has_learning_records: true },
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/classrooms")) return Response.json(mixedRooms);
+      return Response.json([]);
+    }),
+  );
+
+  const selectSpy = vi.fn();
+  function MixedHubHarness() {
+    const [selectedId, setSelectedId] = useState<number | null>(102);
+    const [tab, setTab] = useState<ClassesHubTab>("roster");
+    return (
+      <ClassesHubPage
+        courseId={9}
+        isAdmin={false}
+        selectedClassroomId={selectedId}
+        activeTab={tab}
+        onSelectClassroom={(id) => {
+          selectSpy(id);
+          setSelectedId(id);
+        }}
+        onTabChange={setTab}
+        onCreateClass={vi.fn()}
+        onOpenAnalytics={vi.fn()}
+        onChanged={vi.fn()}
+      />
+    );
+  }
+
+  const user = userEvent.setup();
+  render(<MixedHubHarness />);
+  expect(await screen.findByRole("heading", { level: 2, name: "计科二班" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "添加学生" })).toBeVisible();
+
+  // Switch to 已归档 (2): defaults to first archived class (201) in read-only mode
+  await user.click(screen.getByRole("tab", { name: "已归档 (2)" }));
+  expect(await screen.findByRole("heading", { level: 2, name: "2025秋历史一班" })).toBeVisible();
+  expect(selectSpy).toHaveBeenLastCalledWith(201);
+  expect(screen.getByText("已归档 · 只读查阅")).toBeVisible();
+  expect(screen.getByRole("button", { name: "恢复教学" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "添加学生" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "体验本班小镇" })).not.toBeInTheDocument();
+
+  // Browse second archived class (202), then switch back to 教学中 -> restores previously selected active class (102)
+  await user.click(screen.getByRole("button", { name: /2025秋历史二班/ }));
+  expect(await screen.findByRole("heading", { level: 2, name: "2025秋历史二班" })).toBeVisible();
+
+  await user.click(screen.getByRole("tab", { name: "教学中 (2)" }));
+  expect(await screen.findByRole("heading", { level: 2, name: "计科二班" })).toBeVisible();
+  expect(selectSpy).toHaveBeenLastCalledWith(102);
+  expect(await screen.findByRole("button", { name: "添加学生" })).toBeVisible();
+});
+
+it("shows 暂无已归档班级 empty state in ClassroomManagement when filtering an empty archived group", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([row])));
+  const user = userEvent.setup();
+  render(<ClassroomManagement {...props} isAdmin={false} />);
+
+  await user.click(await screen.findByRole("combobox", { name: "班级状态" }));
+  await user.click(await screen.findByRole("option", { name: "已归档" }));
+  expect(await screen.findByText("暂无已归档班级")).toBeVisible();
+  expect(screen.queryByText("一班")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "重置筛选" }));
+  expect(await screen.findByText("一班")).toBeVisible();
+});
+
+it("avoids duplicate chapter prefix badges and keeps Today's Action Items card natural height in CourseOverview", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/onboarding")) {
+        return Response.json({
+          classrooms: [{ id: 7, name: "一班", join_code: "PY1001", student_count: 10 }],
+          student_count: 10,
+          chapter_count: 2,
+          material_count: 0,
+          ready_material_count: 0,
+          narratable_material_count: 0,
+          narration_accepted_pages: 0,
+          narration_draft_pages: 0,
+          audio_ready_pages: 0,
+          knowledge_point_count: 0,
+          ready_question_count: 0,
+          draft_question_count: 0,
+          published_practice_count: 0,
+          published_assessment_count: 0,
+          required_reading_count: 0,
+          open_chapter_count: 1,
+          scheduled_chapter_count: 0,
+        });
+      }
+      if (url.includes("/catalog")) {
+        return Response.json({
+          chapters: [
+            { id: 1, order_index: 1, title: "第一章：Python 入门", owner_id: 1 },
+            { id: 2, order_index: 2, title: "变量与表达式", owner_id: 1 },
+          ],
+          knowledge_points: [],
+          activities: [],
+          npcs: [],
+        });
+      }
+      if (url.includes("/content-review/summary")) {
+        return Response.json({ material_count: 0, question_count: 0, narration_count: 0 });
+      }
+      return Response.json({ items: [], jobs: [], chapters: [] });
+    }),
+  );
+
+  render(
+    <CourseOverview
+      courseId={3}
+      courseName="Python程序设计"
+      classroomId={7}
+      openingTown={false}
+      onEnterTown={vi.fn()}
+      onCreateClass={vi.fn()}
+      onOpenStudents={vi.fn()}
+      onOpenSchedule={vi.fn()}
+      onOpenAnalytics={vi.fn()}
+      onOpenReview={vi.fn()}
+      onOpenChapter={vi.fn()}
+      pageHref={() => "/teacher/guide"}
+      onNavigate={vi.fn()}
+    />,
+  );
+
+  const ch1Btn = (await screen.findByText("第一章：Python 入门")).closest("button")!;
+  expect(within(ch1Btn).queryByText("第 1 章")).not.toBeInTheDocument();
+
+  const ch2Btn = screen.getByText("变量与表达式").closest("button")!;
+  expect(within(ch2Btn).getByText("第 2 章")).toBeVisible();
+
+  const todayCardHeading = screen.getByRole("heading", { name: "今天要处理" });
+  const twoColGrid = todayCardHeading.closest("div.lg\\:grid-cols-2");
+  expect(twoColGrid).toHaveClass("items-start");
+  const activeRoomsHeading = screen.getByRole("heading", { name: "在教班级" });
+  expect(activeRoomsHeading.closest("div.lg\\:grid-cols-2")).toBe(twoColGrid);
+  expect(todayCardHeading.closest("div.space-y-4")).toBe(activeRoomsHeading.closest("div.space-y-4"));
+});
+
+it("uses natural completed-job wording in GlobalInboxSheet when all drafts are reviewed while keeping partial-failure wording", async () => {
+  const onOpenQuestionBank = vi.fn();
+  const onOpenChange = vi.fn();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.includes("/content-review/materials")) {
+        return Response.json({ items: [], total: 0, page: 1, question_count: 0 });
+      }
+      if (url.includes("/questions?")) {
+        return Response.json({ items: [], total: 0, page: 1, size: 10 });
+      }
+      if (url.includes("/synthesis?view=running")) {
+        return Response.json({ items: [], total: 0, counts: {} });
+      }
+      if (url.includes("/synthesis?view=history")) {
+        return Response.json({
+          items: [
+            {
+              source: "studio",
+              job: {
+                id: "job-done",
+                course_instance_id: 3,
+                kind: "exercises_generate",
+                status: "done",
+                progress: { done: 1, total: 1, message: "" },
+                result: { created: 6 },
+                error: "",
+                retried: false,
+                created_at: "2026-12-10T01:00:00Z",
+                finished_at: "2026-12-10T01:01:00Z",
+              },
+            },
+            {
+              source: "studio",
+              job: {
+                id: "job-partial",
+                course_instance_id: 3,
+                kind: "exercises_generate",
+                status: "failed",
+                progress: { done: 1, total: 2, message: "" },
+                result: { created: 2 },
+                error: "模型超时",
+                retried: false,
+                created_at: "2026-12-10T00:30:00Z",
+                finished_at: "2026-12-10T00:31:00Z",
+              },
+            },
+          ],
+          total: 2,
+          counts: {},
+        });
+      }
+      return Response.json({ knowledge_points: [] });
+    }),
+  );
+
+  const user = userEvent.setup();
+  render(
+    <GlobalInboxSheet
+      open
+      onOpenChange={onOpenChange}
+      courseId={3}
+      initialTab="jobs"
+      onOpenMaterial={vi.fn()}
+      onOpenQuestionBank={onOpenQuestionBank}
+    />,
+  );
+
+  expect(await screen.findByText("已生成 6 题（均已审结）")).toBeVisible();
+  expect(screen.getByText("已保留 2 项成功")).toBeVisible();
+  expect(screen.queryByText("已保留 6 项成功")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "审校已保留草稿" })).not.toBeInTheDocument();
+
+  const viewResultButtons = screen.getAllByRole("button", { name: "查看生成结果" });
+  expect(viewResultButtons.length).toBe(2);
+  await user.click(viewResultButtons[0]);
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+  expect(onOpenQuestionBank).toHaveBeenCalledOnce();
+});
+
+it("uses scoped /teacher/courses/:id/catalog instead of 404 /teacher/catalog, stops polling when 0 tasks run, and renders static idle icon in GlobalInboxSheet", async () => {
+  vi.useFakeTimers();
+  try {
+    const requestedUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        requestedUrls.push(url);
+        if (url === "/api/teacher/courses/9/catalog") {
+          return Response.json({
+            knowledge_points: [{ id: 101, title: "列表推导式" }],
+          });
+        }
+        if (url.includes("/content-review/materials")) {
+          return Response.json({ items: [], total: 0, page: 1, question_count: 1 });
+        }
+        if (url.includes("/questions?")) {
+          return Response.json({
+            items: [
+              {
+                id: "q-draft-1",
+                title: "列表推导式辨析",
+                kind: "single_choice",
+                status: "draft",
+                source_type: "ai_generated",
+                prompt_preview: "以下写法正确的是？",
+              },
+            ],
+            total: 1,
+            page: 1,
+            size: 10,
+          });
+        }
+        if (url.endsWith("/questions/q-draft-1")) {
+          return Response.json({
+            id: "q-draft-1",
+            title: "列表推导式辨析",
+            kind: "single_choice",
+            status: "draft",
+            prompt: "以下写法正确的是？",
+            options: ["[x for x in range(3)]", "range(3)"],
+            answer: "A",
+            knowledge_point_ids: [101],
+          });
+        }
+        if (url.includes("/synthesis?view=running")) {
+          return Response.json({ items: [], total: 0, counts: {} });
+        }
+        if (url.includes("/synthesis?view=history")) {
+          return Response.json({ items: [], total: 0, counts: {} });
+        }
+        return Response.json({});
+      }),
+    );
+
+    render(
+      <GlobalInboxSheet
+        open
+        onOpenChange={vi.fn()}
+        courseId={9}
+        initialTab="jobs"
+        onOpenMaterial={vi.fn()}
+        onOpenQuestionBank={vi.fn()}
+      />,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Must never call deprecated /api/teacher/catalog?course_id=...
+    expect(requestedUrls.some((u) => u.includes("/api/teacher/catalog"))).toBe(false);
+    expect(requestedUrls).toContain("/api/teacher/courses/9/catalog");
+
+    // 0 running tasks -> static idle icon instead of spinning LoaderCircle
+    const runningHeading = screen.getByRole("heading", { name: /进行中任务/ });
+    expect(runningHeading.querySelector('[data-icon="idle-tasks"]')).not.toBeNull();
+    expect(runningHeading.querySelector('[data-icon="running-tasks"]')).toBeNull();
+    expect(runningHeading.querySelector(".animate-spin")).toBeNull();
+
+    // Advance 16 seconds: 0 running tasks must NOT keep polling synthesis?view=running/history
+    const initialRunningCalls = requestedUrls.filter((u) => u.includes("/synthesis?view=running")).length;
+    const initialHistoryCalls = requestedUrls.filter((u) => u.includes("/synthesis?view=history")).length;
+    expect(initialRunningCalls).toBe(1);
+    expect(initialHistoryCalls).toBe(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16_000);
+    });
+    expect(requestedUrls.filter((u) => u.includes("/synthesis?view=running"))).toHaveLength(1);
+    expect(requestedUrls.filter((u) => u.includes("/synthesis?view=history"))).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps polling GlobalInboxSheet while a task is running and stops once running drops to 0", async () => {
+  vi.useFakeTimers();
+  try {
+    let runningPollCount = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("/synthesis?view=running")) {
+          runningPollCount += 1;
+          if (runningPollCount === 1) {
+            return Response.json({
+              items: [
+                {
+                  source: "studio",
+                  job: {
+                    id: "job-run-1",
+                    course_instance_id: 9,
+                    kind: "exercises_generate",
+                    status: "running",
+                    progress: { done: 1, total: 3, message: "正在生成题目" },
+                    result: null,
+                    error: "",
+                    cancel_requested: false,
+                    created_at: "2026-12-10T01:00:00Z",
+                    started_at: "2026-12-10T01:00:01Z",
+                    finished_at: null,
+                    updated_at: "2026-12-10T01:00:05Z",
+                  },
+                },
+              ],
+              total: 1,
+              counts: {},
+            });
+          }
+          return Response.json({ items: [], total: 0, counts: {} });
+        }
+        return Response.json({ items: [], total: 0, counts: {}, knowledge_points: [] });
+      }),
+    );
+
+    render(
+      <GlobalInboxSheet
+        open
+        onOpenChange={vi.fn()}
+        courseId={9}
+        initialTab="jobs"
+        onOpenMaterial={vi.fn()}
+        onOpenQuestionBank={vi.fn()}
+      />,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(runningPollCount).toBe(1);
+    const heading = screen.getByRole("heading", { name: /进行中任务/ });
+    expect(heading.querySelector('[data-icon="running-tasks"]')).not.toBeNull();
+
+    // Advances 4s -> polls again, sees 0 running -> switches to idle icon and stops polling
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_000);
+    });
+    expect(runningPollCount).toBe(2);
+    expect(heading.querySelector('[data-icon="idle-tasks"]')).not.toBeNull();
+
+    // Advances another 16s -> stays stopped at 2 polls
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16_000);
+    });
+    expect(runningPollCount).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("resolves kpNames from /teacher/courses/:id/catalog in expanded review cards", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url === "/api/teacher/courses/9/catalog") {
+        return Response.json({
+          knowledge_points: [{ id: 101, title: "列表推导式" }],
+        });
+      }
+      if (url.includes("/content-review/materials")) {
+        return Response.json({ items: [], total: 0, page: 1, question_count: 1 });
+      }
+      if (url.includes("/questions?")) {
+        return Response.json({
+          items: [
+            {
+              id: "q-draft-1",
+              title: "列表推导式辨析",
+              kind: "single_choice",
+              status: "draft",
+              source_type: "ai_generated",
+              prompt_preview: "以下写法正确的是？",
+            },
+          ],
+          total: 1,
+          page: 1,
+          size: 10,
+        });
+      }
+      if (url.endsWith("/questions/q-draft-1")) {
+        return Response.json({
+          id: "q-draft-1",
+          title: "列表推导式辨析",
+          kind: "single_choice",
+          status: "draft",
+          prompt: "以下写法正确的是？",
+          options: ["[x for x in range(3)]", "range(3)"],
+          answer: "A",
+          knowledge_point_ids: [101],
+        });
+      }
+      return Response.json({ items: [], total: 0, counts: {} });
+    }),
+  );
+
+  const user = userEvent.setup();
+  render(
+    <GlobalInboxSheet
+      open
+      onOpenChange={vi.fn()}
+      courseId={9}
+      initialTab="review"
+      onOpenMaterial={vi.fn()}
+      onOpenQuestionBank={vi.fn()}
+    />,
+  );
+
+  const expandBtn = await screen.findByRole("button", { name: "展开题目详情" });
+  await user.click(expandBtn);
+  expect(await screen.findByText("列表推导式")).toBeVisible();
+  expect(screen.queryByText("知识点 #101")).not.toBeInTheDocument();
+});
+
+it("collapses 7/7 completed onboarding into a light-green summary bar by default, reconciles published vs draft activity counts, and skips duplicate content-review/summary fetch when provided", async () => {
+  localStorage.setItem("pythontopia_onboard_collapsed_9", "0");
+  const requestedUrls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      requestedUrls.push(url);
+      if (url.endsWith("/onboarding")) {
+        return Response.json({
+          classrooms: [{ id: 7, name: "计科一班", join_code: "PY1001", student_count: 35 }],
+          student_count: 35,
+          chapter_count: 6,
+          material_count: 6,
+          ready_material_count: 6,
+          narratable_material_count: 6,
+          narration_accepted_pages: 40,
+          narration_draft_pages: 0,
+          audio_ready_pages: 40,
+          knowledge_point_count: 24,
+          ready_question_count: 60,
+          draft_question_count: 0,
+          published_practice_count: 6,
+          published_assessment_count: 6,
+          required_reading_count: 6,
+          open_chapter_count: 6,
+          scheduled_chapter_count: 0,
+        });
+      }
+      if (url.includes("/catalog")) {
+        const publishedPractices = Array.from({ length: 6 }, (_, i) => ({
+          id: `p-${i}`,
+          chapter_id: 1,
+          title: `练习 ${i}`,
+          kind: "practice",
+          published: true,
+        }));
+        const publishedAssessments = Array.from({ length: 6 }, (_, i) => ({
+          id: `a-${i}`,
+          chapter_id: 1,
+          title: `测验 ${i}`,
+          kind: "assessment",
+          published: true,
+        }));
+        return Response.json({
+          chapters: [{ id: 1, order_index: 1, title: "第一章：Python 入门", owner_id: 1 }],
+          knowledge_points: [],
+          activities: [
+            ...publishedPractices,
+            ...publishedAssessments,
+            { id: "draft-1", chapter_id: 1, title: "草稿测验", kind: "assessment", published: false },
+          ],
+          npcs: [],
+        });
+      }
+      return Response.json({ items: [], jobs: [], chapters: [] });
+    }),
+  );
+
+  const user = userEvent.setup();
+  render(
+    <CourseOverview
+      courseId={9}
+      courseName="Python 程序设计"
+      classroomId={7}
+      reviewSummary={{ material_count: 0, question_count: 0, narration_count: 0 }}
+      openingTown={false}
+      onEnterTown={vi.fn()}
+      onCreateClass={vi.fn()}
+      onOpenStudents={vi.fn()}
+      onOpenSchedule={vi.fn()}
+      onOpenAnalytics={vi.fn()}
+      onOpenReview={vi.fn()}
+      onOpenChapter={vi.fn()}
+      pageHref={() => "/teacher/guide"}
+      onNavigate={vi.fn()}
+    />,
+  );
+
+  // 7/7 completed defaults to collapsed light-green bar with non-misleading copy & 展开查看 toggle
+  const summaryText = await screen.findByText("已满足开课条件（7/7）");
+  const bar = summaryText.closest('[data-slot="onboarding-summary-bar"]')!;
+  expect(bar).toHaveAttribute("data-complete", "true");
+  expect(bar.className).toContain("bg-emerald-50");
+  expect(within(bar as HTMLElement).getByText("基础开课流程已就绪，可按授课进度继续完善各章备课")).toBeVisible();
+  expect(screen.queryByText(/开课准备已全部完成/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/均已就位/)).not.toBeInTheDocument();
+  expect(screen.queryByText("配置练习与测验")).not.toBeInTheDocument();
+  // Chapter prep progress & pending todo indicator remain visible below the 7/7 summary bar
+  const chapterRow = screen.getByRole("button", { name: /第一章：Python 入门/ });
+  expect(chapterRow).toBeVisible();
+  expect(within(chapterRow).getByText(/\d+%/)).toBeVisible();
+  expect(within(chapterRow).getByText(/\d+ 待办/)).toBeVisible();
+
+  // KPI Card 1 reconciles 12 published + 1 draft unambiguously
+  expect(screen.getByText(/24 知识点 · 练习测验 12 已发布 · 1 草稿/)).toBeVisible();
+
+  // Expand to inspect Step 6 -> also avoids misleading "全部完成" copy and shows matching published + draft breakdown
+  await user.click(screen.getByRole("button", { name: "展开查看" }));
+  expect(await screen.findByText("配置练习与测验")).toBeVisible();
+  expect(screen.getByText("已满足开课条件，可按授课进度继续完善各章备课")).toBeVisible();
+  expect(screen.queryByText(/开课准备已全部完成/)).not.toBeInTheDocument();
+  expect(screen.getByText("已发布 练习 6 · 测验 6（1 草稿）")).toBeVisible();
+
+  // Collapse again
+  await user.click(screen.getByRole("button", { name: "收起" }));
+  expect(screen.getByText("已满足开课条件（7/7）")).toBeVisible();
+
+  // Because external reviewSummary was passed, CourseOverview did NOT make a duplicate summary request
+  expect(requestedUrls.some((u) => u.includes("/content-review/summary"))).toBe(false);
 });

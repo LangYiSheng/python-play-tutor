@@ -103,7 +103,7 @@ export const ActivityAssemblyGapTable = memo(function ActivityAssemblyGapTable({
                   <>
                     +{rowReserve}
                     <span className="ml-1 text-muted-foreground">
-                      （池需 {rowPoolTarget}）
+                      （题池需 {rowPoolTarget}）
                     </span>
                   </>
                 ) : (

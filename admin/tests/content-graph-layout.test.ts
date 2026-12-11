@@ -4,10 +4,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { StudioGraphCanvas } from "@/features/content-workspace/studio-graph-canvas";
 import { buildKnowledgeTree } from "@/features/content-workspace/studio-graph-layout";
 import { computeRadialScene } from "@/features/content-workspace/studio-graph-radial";
+import {
+  hasActiveCourseGraphTasks,
+  useGraphData,
+} from "@/features/content-workspace/use-graph-data";
 import type { KnowledgeOverview } from "@/lib/course-studio-api";
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("教师课程图谱", () => {
@@ -170,5 +175,81 @@ describe("教师课程图谱", () => {
     // Chapter 1 strictly stays in right hemisphere (cos > 0), Chapter 2 strictly in left hemisphere (cos < 0)
     expect(ch1Leaves.every((n) => Math.cos(n.theta) > 0)).toBe(true);
     expect(ch2Leaves.every((n) => Math.cos(n.theta) < 0)).toBe(true);
+  });
+
+  it("stops /course-graph/tasks polling when idle and aborts immediately on unmount", async () => {
+    vi.useFakeTimers();
+    try {
+      const signals: AbortSignal[] = [];
+      let callCount = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((_url: string, init?: RequestInit) => {
+          callCount += 1;
+          if (init?.signal) signals.push(init.signal);
+          if (callCount === 1) {
+            return Promise.resolve(
+              Response.json([{ material_id: 1, kind: "pipeline", running: true, queued: false }]),
+            );
+          }
+          if (callCount === 2) {
+            return Promise.resolve(
+              Response.json([{ material_id: 1, kind: "pipeline", running: false, queued: false }]),
+            );
+          }
+          return new Promise<Response>(() => {});
+        }),
+      );
+
+      function TaskProbe({ url }: { url: string | null }) {
+        const res = useGraphData<{ running?: boolean; queued?: boolean }[]>(url, 0, 2000, {
+          shouldPoll: hasActiveCourseGraphTasks,
+        });
+        return createElement("div", null, `count:${res?.data?.length ?? -1}`);
+      }
+
+      const view = render(createElement(TaskProbe, { url: "/teacher/course-graph/tasks?course=1" }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(callCount).toBe(1);
+
+      // Active task keeps polling once -> returns idle -> stops polling permanently
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(callCount).toBe(2);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20_000);
+      });
+      expect(callCount).toBe(2);
+
+      // Mount a second probe with a never-resolving request, then unmount -> must abort immediately & never fire again
+      view.unmount();
+      callCount = 0;
+      const pendingSignals: AbortSignal[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((_url: string, init?: RequestInit) => {
+          callCount += 1;
+          if (init?.signal) pendingSignals.push(init.signal);
+          return new Promise<Response>(() => {});
+        }),
+      );
+      const view2 = render(createElement(TaskProbe, { url: "/teacher/course-graph/tasks?course=2" }));
+      expect(callCount).toBe(1);
+      expect(pendingSignals[0]?.aborted).toBe(false);
+
+      view2.unmount();
+      expect(pendingSignals[0]?.aborted).toBe(true);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20_000);
+      });
+      expect(callCount).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

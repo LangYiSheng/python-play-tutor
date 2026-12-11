@@ -316,11 +316,12 @@ export function ImportStudentsDialog({
               </Button>
               <Button
                 type="button"
-                variant="ghost"
+                variant="outline"
                 size="sm"
                 disabled={busy}
                 onClick={() => void downloadRosterTemplate("csv")}
               >
+                <Download aria-hidden="true" />
                 下载 CSV 模板
               </Button>
             </div>
@@ -522,8 +523,9 @@ export function ImportStudentsDialog({
                       : "将 .xlsx / .csv 文件拖到此处，或点击选择文件"}
                   </p>
                   <p className="max-w-md text-xs leading-relaxed text-muted-foreground">
-                    自动识别表头包含「学号」「姓名」的列（重复列取靠前者），学号须为文本格式；最多
-                    500 人，2 MB。
+                    自动识别表头包含「学号」「姓名」的列（重复列取靠前者），学号须为文本格式；
+                    <span className="whitespace-nowrap">最多 500 人</span>，
+                    <span className="whitespace-nowrap">2 MB</span>。
                   </p>
                 </>
               )}

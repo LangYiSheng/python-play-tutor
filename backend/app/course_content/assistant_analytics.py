@@ -40,22 +40,50 @@ def plain_text(message: object, inputs: object) -> str | None:
     return None
 
 
+def _clean_text(value: object) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value
+    return None
+
+
 @dataclass
 class Turn:
     id: str
     created_at: datetime
     content: str | None
     state: Mapping[str, object]
+    reply: str | None = None
+    reply_status: str | None = None
 
 
 def turns(session_id: str, created_at: datetime, history: list[object], calls: list[Turn]) -> Iterator[Turn]:
-    users = [
-        msg
-        for m in history
-        if (msg := obj(m)).get("role") == "user"
-        and isinstance(content := msg.get("content"), str)
-        and content.strip()
-    ]
+    users: list[Mapping[str, object]] = []
+    history_replies: list[tuple[str | None, str | None]] = []
+    for raw_idx, raw_entry in enumerate(history):
+        msg = obj(raw_entry)
+        if msg.get("role") != "user":
+            continue
+        raw_content = msg.get("content")
+        if not isinstance(raw_content, str) or not raw_content.strip():
+            continue
+        paired_reply: str | None = None
+        paired_status: str | None = None
+        for next_raw in history[raw_idx + 1 :]:
+            next_msg = obj(next_raw)
+            next_role = next_msg.get("role")
+            if next_role == "user":
+                break
+            if next_role == "assistant":
+                paired_reply = _clean_text(next_msg.get("content"))
+                raw_status = next_msg.get("status")
+                paired_status = (
+                    raw_status
+                    if isinstance(raw_status, str) and raw_status.strip()
+                    else ("complete" if paired_reply is not None else None)
+                )
+                break
+        users.append(msg)
+        history_replies.append((paired_reply, paired_status))
     # Sessions may have untraced older turns. Match exact call texts from newest to oldest
     # before using chronological position for calls without an extractable prompt.
     positions: dict[str, list[int]] = defaultdict(list)
@@ -82,13 +110,26 @@ def turns(session_id: str, created_at: datetime, history: list[object], calls: l
         previous_call, previous_user = call_index, user_index
     matched = set(matches.values())
     for index, call in enumerate(calls):
-        msg = users[matches[index]] if index in matches else {}
+        matched_idx = matches.get(index)
+        msg = users[matched_idx] if matched_idx is not None else {}
+        hist_reply, hist_status = (
+            history_replies[matched_idx] if matched_idx is not None else (None, None)
+        )
         content = call.content or ""
         if not content.strip():
             content = str(msg.get("content", ""))
         if not content.strip():
             continue
-        yield Turn(call.id, call.created_at, content, call.state or obj(msg.get("state")))
+        reply = _clean_text(call.reply) or hist_reply
+        reply_status = call.reply_status or hist_status or ("complete" if reply is not None else None)
+        yield Turn(
+            call.id,
+            call.created_at,
+            content,
+            call.state or obj(msg.get("state")),
+            reply,
+            reply_status,
+        )
     for index, msg in enumerate(users):
         if index not in matched:
             stamp = created_at
@@ -97,7 +138,15 @@ def turns(session_id: str, created_at: datetime, history: list[object], calls: l
                     stamp = datetime.fromisoformat(raw)
                 except ValueError:
                     pass
-            yield Turn(f"{session_id}:{index:08}", stamp, str(msg["content"]), obj(msg.get("state")))
+            hist_reply, hist_status = history_replies[index]
+            yield Turn(
+                f"{session_id}:{index:08}",
+                stamp,
+                str(msg["content"]),
+                obj(msg.get("state")),
+                hist_reply,
+                hist_status,
+            )
 
 
 @dataclass(frozen=True)
@@ -170,9 +219,19 @@ def collect_messages(
     )
     c = AssistantCall
     message_text = c.trace["message"].as_string()
+    reply_text = c.trace["reply"].as_string()
     legacy_input = case((message_text.is_(None), c.trace["input"]))
     calls = (
-        select(c.session_id, c.id, c.created_at, message_text, legacy_input, c.trace["state"])
+        select(
+            c.session_id,
+            c.id,
+            c.created_at,
+            message_text,
+            legacy_input,
+            c.trace["state"],
+            reply_text,
+            c.status,
+        )
         .join(
             s,
             (s.id == c.session_id) & (s.user_id == c.user_id) & (s.classroom_id == c.classroom_id),
@@ -181,8 +240,17 @@ def collect_messages(
         .order_by(c.created_at, c.id)
     )
     by_session: dict[str, list[Turn]] = defaultdict(list)
-    for sid, call_id, stamp, raw, inputs, state in db.execute(calls):
-        by_session[sid].append(Turn(call_id, stamp, plain_text(raw, inputs), obj(state)))
+    for sid, call_id, stamp, raw, inputs, state, raw_reply, call_status in db.execute(calls):
+        by_session[sid].append(
+            Turn(
+                call_id,
+                stamp,
+                plain_text(raw, inputs),
+                obj(state),
+                _clean_text(raw_reply),
+                call_status if isinstance(call_status, str) and call_status.strip() else None,
+            )
+        )
 
     enriched: list[EnrichedMessage] = []
     used_chapters: set[int] = set()
@@ -242,6 +310,8 @@ def collect_messages(
                 "question_title": q_title,
                 "is_inline_exercise": bool(inline),
                 "content": content,
+                "reply": turn.reply,
+                "reply_status": turn.reply_status,
             }
             enriched.append(EnrichedMessage(msg, utc_stamp, ch_id, ch_title))
 

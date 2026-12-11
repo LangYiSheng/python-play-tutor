@@ -1880,3 +1880,368 @@ def test_activity_assembly_avoids_historical_cross_kind_twins_and_deprioritizes_
     assert cands.status_code == 200, cands.text
     ordered_ids = [c["id"] for c in cands.json()["candidates"]]
     assert ordered_ids.index(q_fill_distinct.id) < ordered_ids.index(q7_twin.id)
+
+
+def test_assessment_only_filter_across_inventory_preview_candidates_and_drafts(
+    client: Any,
+    db: Any,
+    teacher: dict[str, Any],
+) -> None:
+    ws = _setup_workspace(client, db, teacher)
+    cid, ch1, kp1, kp2 = ws["course_id"], ws["ch1"], ws["kp1"], ws["kp2"]
+    owner = teacher["id"]
+
+    # Ready questions: general vs assessment-only (tagged, untagged, coding, and practice-occupied)
+    q_sc_general = _seed_question(
+        db,
+        instance_id=cid,
+        owner_id=owner,
+        qid=f"c{cid}-ao-sc-gen",
+        title="通用单选",
+        kind="single_choice",
+        prompt="通用单选题干",
+        chapter_ids=[ch1],
+        kp_ids=[kp1],
+        options=["A", "B"],
+        source={"difficulty": "易", "usage": "both"},
+        answer="A",
+    )
+    q_sc_general_prac_occ = _seed_question(
+        db,
+        instance_id=cid,
+        owner_id=owner,
+        qid=f"c{cid}-ao-sc-gen-occ",
+        title="练习占用通用单选",
+        kind="single_choice",
+        prompt="练习占用通用题干",
+        chapter_ids=[ch1],
+        kp_ids=[kp1],
+        options=["A", "B"],
+        source={"difficulty": "易", "usage": "both"},
+        answer="A",
+    )
+    q_sc_exam_kp1 = _seed_question(
+        db,
+        instance_id=cid,
+        owner_id=owner,
+        qid=f"c{cid}-ao-sc-exam-1",
+        title="测验专用单选1",
+        kind="single_choice",
+        prompt="测验专用单选题干一",
+        chapter_ids=[ch1],
+        kp_ids=[kp1],
+        options=["A", "B"],
+        source={"difficulty": "易", "usage": "assessment"},
+        answer="A",
+    )
+    q_sc_exam_kp1_b = _seed_question(
+        db,
+        instance_id=cid,
+        owner_id=owner,
+        qid=f"c{cid}-ao-sc-exam-2",
+        title="测验专用单选2",
+        kind="single_choice",
+        prompt="测验专用单选题干二（完全不同内容）",
+        chapter_ids=[ch1],
+        kp_ids=[kp1],
+        options=["C", "D"],
+        source={"difficulty": "中", "usage": "assessment"},
+        answer="C",
+    )
+    q_sc_exam_untagged = _seed_question(
+        db,
+        instance_id=cid,
+        owner_id=owner,
+        qid=f"c{cid}-ao-sc-exam-untagged",
+        title="未关联测验专用单选",
+        kind="single_choice",
+        prompt="未关联测验专用题干",
+        chapter_ids=[ch1],
+        kp_ids=[],
+        options=["A", "B"],
+        source={"difficulty": "难", "usage": "assessment"},
+        answer="A",
+    )
+    q_py_general = _seed_question(
+        db,
+        instance_id=cid,
+        owner_id=owner,
+        qid=f"c{cid}-ao-py-gen",
+        title="通用编程题",
+        kind="python",
+        prompt="计算两个数之和",
+        chapter_ids=[ch1],
+        kp_ids=[kp2],
+        samples=[{"input": "1 2", "output": "3"}],
+        source={"coding_type": "fill_code", "difficulty": "易", "usage": "both"},
+        answer={"reference_solution": "CANARY_REF_CODE"},
+    )
+    q_py_exam = _seed_question(
+        db,
+        instance_id=cid,
+        owner_id=owner,
+        qid=f"c{cid}-ao-py-exam",
+        title="测验专用编程题",
+        kind="python",
+        prompt="实现冒泡排序并返回逆序数",
+        chapter_ids=[ch1],
+        kp_ids=[kp2],
+        samples=[{"input": "3 2 1", "output": "3"}],
+        source={"coding_type": "design", "difficulty": "难", "usage": "assessment"},
+        answer={"reference_solution": "CANARY_REF_CODE"},
+    )
+
+    # Draft questions: general vs assessment-only
+    q_draft_general = _seed_question(
+        db,
+        instance_id=cid,
+        owner_id=owner,
+        qid=f"c{cid}-ao-draft-gen",
+        title="通用单选草稿",
+        kind="single_choice",
+        prompt="通用草稿题干",
+        chapter_ids=[ch1],
+        kp_ids=[kp1],
+        status="draft",
+        options=["A", "B"],
+        source={"difficulty": "易", "usage": "both", "created_at": "2026-01-01T00:00:00Z"},
+        answer="A",
+    )
+    q_draft_exam = _seed_question(
+        db,
+        instance_id=cid,
+        owner_id=owner,
+        qid=f"c{cid}-ao-draft-exam",
+        title="测验专用单选草稿",
+        kind="single_choice",
+        prompt="测验专用草稿题干",
+        chapter_ids=[ch1],
+        kp_ids=[kp1],
+        status="draft",
+        options=["A", "B"],
+        source={"difficulty": "易", "usage": "assessment", "created_at": "2026-01-02T00:00:00Z"},
+        answer="A",
+    )
+    q_draft_py_general = _seed_question(
+        db,
+        instance_id=cid,
+        owner_id=owner,
+        qid=f"c{cid}-ao-draft-py-gen",
+        title="通用编程草稿",
+        kind="python",
+        prompt="通用编程草稿题干",
+        chapter_ids=[ch1],
+        kp_ids=[kp2],
+        status="draft",
+        samples=[{"input": "1", "output": "1"}],
+        source={"coding_type": "fill_code", "difficulty": "易", "usage": "both", "created_at": "2026-01-03T00:00:00Z"},
+        answer={"reference_solution": "CANARY_REF_CODE"},
+    )
+
+    # Bind q_sc_general_prac_occ to a practice activity so it conflicts with assessment when assessment_only=False
+    act_p = Activity(
+        id=f"c{cid}-ao-act-p",
+        stable_id="ao-act-p",
+        course_instance_id=cid,
+        chapter_id=ch1,
+        owner_id=owner,
+        title="练习占用活动",
+        kind="practice",
+        content={"practice_kind": "objective", "published": True},
+    )
+    db.add(act_p)
+    db.flush()
+    set_activity_questions(db, act_p, [q_sc_general_prac_occ.id])
+    db.commit()
+
+    # 1) Inventory: default (omitted) == explicit assessment_only=False, while assessment_only=True filters strictly
+    inv_default = client.get(
+        f"{ws['base_url']}/inventory",
+        params={"chapter_id": ch1, "category": "assessment"},
+        headers=teacher["headers"],
+    ).json()
+    inv_false = client.get(
+        f"{ws['base_url']}/inventory",
+        params={"chapter_id": ch1, "category": "assessment", "assessment_only": "false"},
+        headers=teacher["headers"],
+    ).json()
+    assert inv_default == inv_false
+    assert inv_default["total_ready"] == 6  # sc_gen, sc_exam_1, sc_exam_2, sc_exam_untagged, py_gen, py_exam
+    assert inv_default["excluded_conflict_count"] == 1  # sc_gen_occ
+    assert inv_default["total_draft"] == 3  # draft_gen, draft_exam, draft_py_gen
+    assert inv_default["ready_by_slot"]["single_choice"] == 4
+    assert inv_default["ready_by_slot"]["python"] == 2
+    assert inv_default["draft_by_slot"]["single_choice"] == 2
+    assert inv_default["draft_by_slot"]["python"] == 1
+
+    inv_true = client.get(
+        f"{ws['base_url']}/inventory",
+        params={"chapter_id": ch1, "category": "assessment", "assessment_only": "true"},
+        headers=teacher["headers"],
+    ).json()
+    assert inv_true["total_ready"] == 4  # sc_exam_1, sc_exam_2, sc_exam_untagged, py_exam
+    assert inv_true["excluded_conflict_count"] == 0  # sc_gen_occ is general, not counted in assessment-only mode
+    assert inv_true["total_draft"] == 1  # only draft_exam (general drafts excluded)
+    assert inv_true["untagged_ready"] == 1
+    assert inv_true["untagged_draft"] == 0
+    assert inv_true["ready_by_slot"]["single_choice"] == 3
+    assert inv_true["ready_by_slot"]["python"] == 1
+    assert inv_true["ready_by_slot"]["fill_code"] == 0
+    assert inv_true["ready_by_slot"]["design"] == 1
+    assert inv_true["draft_by_slot"]["single_choice"] == 1
+    assert inv_true["draft_by_slot"]["python"] == 0
+    pts_true = {p["id"]: p for p in inv_true["points"]}
+    assert pts_true[kp1]["ready_total"] == 2
+    assert pts_true[kp1]["ready_by_slot"]["single_choice"] == 2
+    assert pts_true[kp1]["draft_total"] == 1
+    assert pts_true[kp1]["draft_by_slot"]["single_choice"] == 1
+    assert pts_true[kp2]["ready_total"] == 1
+    assert pts_true[kp2]["ready_by_slot"]["design"] == 1
+    assert pts_true[kp2]["draft_total"] == 0
+
+    # Non-assessment categories ignore assessment_only and keep original behavior unchanged
+    inv_obj_false = client.get(
+        f"{ws['base_url']}/inventory",
+        params={"chapter_id": ch1, "category": "objective_practice", "assessment_only": "false"},
+        headers=teacher["headers"],
+    ).json()
+    inv_obj_true = client.get(
+        f"{ws['base_url']}/inventory",
+        params={"chapter_id": ch1, "category": "objective_practice", "assessment_only": "true"},
+        headers=teacher["headers"],
+    ).json()
+    assert inv_obj_true == inv_obj_false
+    assert inv_obj_true["total_ready"] == 2  # q_sc_general + q_sc_general_prac_occ
+
+    # 2) Preview (fixed): assessment_only=False picks both; assessment_only=True picks only usage="assessment"
+    prev_false = client.post(
+        f"{ws['base_url']}/preview",
+        json={
+            "chapter_id": ch1,
+            "category": "assessment",
+            "mode": "fixed",
+            "knowledge_point_ids": [kp1, kp2],
+            "quotas": {"single_choice": 3, "python": 2},
+            "keep_question_ids": [q_sc_general.id, q_sc_exam_kp1.id],
+            "seed": 1,
+            "assessment_only": False,
+        },
+        headers=teacher["headers"],
+    ).json()
+    assert prev_false["ok"] is True
+    assert prev_false["total_picked"] == 5
+    assert prev_false["total_draft_available"] == 3
+    assert prev_false["invalid_keep_question_ids"] == []
+    assert {q["id"] for q in prev_false["questions"]} == {
+        q_sc_general.id,
+        q_sc_exam_kp1.id,
+        q_sc_exam_kp1_b.id,
+        q_py_general.id,
+        q_py_exam.id,
+    }
+
+    prev_true = client.post(
+        f"{ws['base_url']}/preview",
+        json={
+            "chapter_id": ch1,
+            "category": "assessment",
+            "mode": "fixed",
+            "knowledge_point_ids": [kp1, kp2],
+            "quotas": {"single_choice": 3, "python": 2},
+            "keep_question_ids": [q_sc_general.id, q_sc_exam_kp1.id],
+            "seed": 1,
+            "assessment_only": True,
+        },
+        headers=teacher["headers"],
+    ).json()
+    assert prev_true["ok"] is False
+    assert prev_true["total_picked"] == 3
+    assert prev_true["total_shortage"] == 2
+    assert prev_true["total_draft_available"] == 1
+    assert {q["id"] for q in prev_true["questions"]} == {q_sc_exam_kp1.id, q_sc_exam_kp1_b.id, q_py_exam.id}
+    assert all(q["usage"] == "assessment" for q in prev_true["questions"])
+    assert prev_true["invalid_keep_question_ids"] == [q_sc_general.id]
+    slot_map = {row["slot"]: row for row in prev_true["slot_rows"]}
+    assert slot_map["single_choice"]["available_ready"] == 2
+    assert slot_map["single_choice"]["available_draft"] == 1
+    assert slot_map["python"]["available_ready"] == 1
+    assert slot_map["python"]["available_draft"] == 0
+
+    # Preview (goals, objective_practice) accepts assessment_only=True with unchanged behavior
+    prev_goals = client.post(
+        f"{ws['base_url']}/preview",
+        json={
+            "chapter_id": ch1,
+            "category": "objective_practice",
+            "mode": "goals",
+            "goals": [{"knowledge_point_id": kp1, "total": 2}],
+            "assessment_only": True,
+        },
+        headers=teacher["headers"],
+    )
+    assert prev_goals.status_code == 200, prev_goals.text
+    assert prev_goals.json()["ok"] is True
+    assert prev_goals.json()["goal_rows"][0]["available_ready"] == 2
+
+    # 3) Replacement candidates: assessment_only=False vs True (including general ID in exclude_question_ids)
+    cands_default = client.post(
+        f"{ws['base_url']}/candidates",
+        json={
+            "chapter_id": ch1,
+            "category": "assessment",
+            "slot": "single_choice",
+            "knowledge_point_ids": [kp1],
+        },
+        headers=teacher["headers"],
+    ).json()
+    assert {c["id"] for c in cands_default["candidates"]} == {
+        q_sc_general.id,
+        q_sc_exam_kp1.id,
+        q_sc_exam_kp1_b.id,
+    }
+
+    cands_true = client.post(
+        f"{ws['base_url']}/candidates",
+        json={
+            "chapter_id": ch1,
+            "category": "assessment",
+            "slot": "single_choice",
+            "knowledge_point_ids": [kp1],
+            "exclude_question_ids": [q_sc_general.id],
+            "assessment_only": True,
+        },
+        headers=teacher["headers"],
+    ).json()
+    assert {c["id"] for c in cands_true["candidates"]} == {q_sc_exam_kp1.id, q_sc_exam_kp1_b.id}
+    assert all(c["usage"] == "assessment" for c in cands_true["candidates"])
+
+    # 4) Drafts: assessment_only=False vs True
+    drafts_default = client.post(
+        f"{ws['base_url']}/drafts",
+        json={
+            "chapter_id": ch1,
+            "category": "assessment",
+            "knowledge_point_ids": [kp1, kp2],
+        },
+        headers=teacher["headers"],
+    ).json()
+    assert drafts_default["total"] == 3
+    assert {it["id"] for it in drafts_default["items"]} == {
+        q_draft_general.id,
+        q_draft_exam.id,
+        q_draft_py_general.id,
+    }
+
+    drafts_true = client.post(
+        f"{ws['base_url']}/drafts",
+        json={
+            "chapter_id": ch1,
+            "category": "assessment",
+            "knowledge_point_ids": [kp1, kp2],
+            "assessment_only": True,
+        },
+        headers=teacher["headers"],
+    ).json()
+    assert drafts_true["total"] == 1
+    assert [it["id"] for it in drafts_true["items"]] == [q_draft_exam.id]
+    assert drafts_true["items"][0]["usage"] == "assessment"

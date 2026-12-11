@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import { ChevronDown, FolderUp, Save, Sparkles, Upload, X } from "lucide-react";
 import { ErrorNotice } from "@/components/common";
@@ -15,7 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { UploadPreview } from "./upload-preview";
+import { UploadPreview, type UploadPreviewSummary } from "./upload-preview";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { Course } from "@/lib/types";
@@ -48,12 +48,38 @@ export function MaterialDialog({
   } = editor;
   const [dragging, setDragging] = useState(false);
   const [chaptersOpen, setChaptersOpen] = useState(false);
+  const [previewSummary, setPreviewSummary] = useState<UploadPreviewSummary | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open || files.length === 0) {
+      setPreviewSummary(null);
+    }
+  }, [open, files]);
 
   const accept = ".pdf,.txt,.md,.ppt,.pptx,.mp4,.webm";
   const isAutoChapterUpload = !editing && chapterIds.length === 0;
   const showSingleTitleField =
     Boolean(editing) || (!isBatchMode && !(autoBatchMode && files.length === 0));
+  const allPreviewSkipped = Boolean(
+    previewSummary?.ready &&
+      previewSummary.validCount === 0 &&
+      previewSummary.skippedCount > 0,
+  );
+  const submitDisabledReason = busy
+    ? ""
+    : editing
+      ? !title.trim()
+        ? "请先填写资料名称"
+        : ""
+      : files.length === 0
+        ? "请先选择需要上传的有效文件"
+        : allPreviewSkipped
+          ? "所选文件均不可导入，请重新选择有效文件"
+          : showSingleTitleField && !title.trim()
+            ? "请先填写资料名称"
+            : "";
+  const submitDisabled = busy || Boolean(submitDisabledReason);
   const chapters = course.data?.chapters ?? [];
   const dialogTitle = editing
     ? "编辑资料"
@@ -284,6 +310,7 @@ export function MaterialDialog({
               files={files}
               title={isBatchMode ? undefined : title}
               chapters={chapters.filter((ch) => chapterIds.includes(ch.id))}
+              onSummaryChange={setPreviewSummary}
             />
           )}
           <DialogFooter>
@@ -295,7 +322,11 @@ export function MaterialDialog({
             >
               <X aria-hidden="true" /> 取消
             </Button>
-            <Button type="submit" disabled={busy}>
+            <Button
+              type="submit"
+              disabled={submitDisabled}
+              title={submitDisabledReason || undefined}
+            >
               {editing ? <Save /> : autoBatchMode || isBatchMode ? <FolderUp /> : <Upload />}
               {busy
                 ? "处理中…"

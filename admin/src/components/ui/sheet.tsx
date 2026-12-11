@@ -41,17 +41,50 @@ function SheetContent({
   children,
   side = "right",
   showCloseButton = true,
+  initialFocus,
+  ref: forwardedRef,
   ...props
 }: SheetPrimitive.Popup.Props & {
   side?: "right" | "left";
   showCloseButton?: boolean;
+  ref?: React.Ref<HTMLDivElement>;
 }) {
+  const popupRef = React.useRef<HTMLDivElement | null>(null);
+  const closeButtonRef = React.useRef<HTMLButtonElement | null>(null);
+
+  const setPopupRef = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      popupRef.current = node;
+      if (node) {
+        node.scrollTop = 0;
+      }
+      if (typeof forwardedRef === "function") {
+        forwardedRef(node);
+      } else if (forwardedRef && typeof forwardedRef === "object") {
+        forwardedRef.current = node;
+      }
+    },
+    [forwardedRef],
+  );
+
+  const defaultInitialFocus = React.useCallback((): HTMLElement | boolean => {
+    if (popupRef.current) {
+      popupRef.current.scrollTop = 0;
+    }
+    if (showCloseButton && closeButtonRef.current) {
+      return closeButtonRef.current;
+    }
+    return popupRef.current ?? false;
+  }, [showCloseButton]);
+
   return (
     <SheetPortal>
       <SheetOverlay />
       <SheetPrimitive.Popup
+        ref={setPopupRef}
         data-slot="sheet-content"
         data-side={side}
+        initialFocus={initialFocus ?? defaultInitialFocus}
         className={cn(
           "fixed inset-y-0 z-50 flex h-full w-full flex-col bg-background text-sm text-foreground shadow-xl ring-1 ring-foreground/10 duration-240 ease-[cubic-bezier(0.22,1,0.36,1)] outline-none data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:duration-170 data-closed:ease-out data-closed:fill-mode-forwards motion-reduce:animate-none",
           side === "right"
@@ -64,6 +97,7 @@ function SheetContent({
         {children}
         {showCloseButton && (
           <SheetPrimitive.Close
+            ref={closeButtonRef}
             data-slot="sheet-close"
             render={
               <Button
@@ -86,7 +120,7 @@ function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="sheet-header"
-      className={cn("flex flex-col gap-1.5 border-b px-5 py-4 pr-12", className)}
+      className={cn("flex shrink-0 flex-col gap-1.5 border-b px-5 py-4 pr-12", className)}
       {...props}
     />
   );
@@ -96,7 +130,7 @@ function SheetFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="sheet-footer"
-      className={cn("mt-auto flex items-center justify-end gap-2 border-t bg-muted/40 px-5 py-3", className)}
+      className={cn("mt-auto flex shrink-0 items-center justify-end gap-2 border-t bg-muted/40 px-5 py-3", className)}
       {...props}
     />
   );

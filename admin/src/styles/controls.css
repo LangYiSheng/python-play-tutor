@@ -5,6 +5,13 @@
   gap: 20px;
   margin-bottom: 28px;
 }
+.page-heading > :first-child {
+  min-width: 0;
+}
+.page-heading > :last-child {
+  flex-shrink: 0;
+  max-width: 100%;
+}
 .page-heading h1 {
   font-size: 25px;
   font-weight: 650;
@@ -40,7 +47,26 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-[data-slot="select-trigger"] { min-width: 0; max-width: 100%; }
+[data-slot="select-trigger"] {
+  min-width: 0;
+  max-width: 100%;
+}
+[data-slot="select-trigger"] > [data-slot="select-value"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+  -webkit-line-clamp: unset;
+}
+[data-slot="tabs-list"][data-variant="line"] > [data-slot="tabs-indicator"],
+[data-slot="tabs-list"][data-variant="line"] > [data-slot="tabs-trigger"]::after {
+  background-color: var(--primary);
+}
+[data-slot="tabs-list"][data-variant="line"] > [data-slot="tabs-trigger"]:is([data-active], [aria-selected="true"]) {
+  color: var(--primary);
+}
 .search {
   position: relative;
   max-width: 360px;
@@ -141,7 +167,7 @@
   flex-wrap: wrap;
   gap: 8px;
   padding: 10px 20px;
-  background: #f5f7f4;
+  background: color-mix(in oklch, var(--primary) 6%, var(--background));
   border-bottom: 1px solid var(--border);
   font-size: 12px;
 }
@@ -183,8 +209,8 @@
   height: 42px;
   display: grid;
   place-items: center;
-  background: #f0f3ee;
-  color: #38513b;
+  background: var(--accent);
+  color: var(--primary);
   border-radius: 10px;
 }
 .join-code {
@@ -216,7 +242,7 @@
 .editor-list { display: grid; gap: 4px; max-height: 320px; overflow: auto; padding: 8px; border: 1px solid var(--border); border-radius: 7px; }
 .editor-list-item { flex: 1; text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px; border-radius: 4px; }
 .editor-list-item small { color: var(--muted-foreground); }
-.editor-list-item[aria-pressed="true"] { background: var(--accent); font-weight: 600; }
+.editor-list-item[aria-pressed="true"] { background: var(--accent); color: var(--accent-foreground); font-weight: 600; }
 @media(max-width: 720px) { .editor-columns { grid-template-columns: minmax(0,1fr); } .editor-list { max-height: 210px; } }
 
 .activity-editor {
@@ -274,6 +300,7 @@
   border-style: solid;
   border-color: var(--primary);
   background: var(--accent);
+  color: var(--accent-foreground);
 }
 @media (max-width: 720px) {
   .activity-editor { height: 94dvh; }

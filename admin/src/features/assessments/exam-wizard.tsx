@@ -9,8 +9,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
+import { formatChapterLabel } from "@/features/chapter-studio/chapter-title";
 import { errorMessage } from "@/lib/api";
-import { useDraft } from "@/lib/drafts";
+import { useCanLeave, useDraft } from "@/lib/drafts";
 import {
   courseStudioApi,
   type ExamGapsResult,
@@ -18,6 +19,10 @@ import {
   type ExamSectionConfig,
   type KnowledgeChapter,
 } from "@/lib/course-studio-api";
+
+const DEFAULT_EXAM_TITLE = "期末综合测试卷";
+const DEFAULT_EXAM_MODE = "闭卷";
+const DEFAULT_DURATION_MINUTES = 90;
 
 const DEFAULT_SECTIONS: ExamSectionConfig[] = [
   { type: "single", count: 10, scoreEach: 2 },
@@ -47,10 +52,10 @@ export function ExamWizard({
   onFillGapJob: () => void;
 }) {
   const [step, setStep] = useState<1 | 2>(1);
-  const [title, setTitle] = useState("期末综合测试卷");
+  const [title, setTitle] = useState(DEFAULT_EXAM_TITLE);
   const [subtitle, setSubtitle] = useState("");
-  const [examMode, setExamMode] = useState("闭卷");
-  const [durationMinutes, setDurationMinutes] = useState(90);
+  const [examMode, setExamMode] = useState(DEFAULT_EXAM_MODE);
+  const [durationMinutes, setDurationMinutes] = useState(DEFAULT_DURATION_MINUTES);
   const [abMode, setAbMode] = useState(false);
   const [maxOverlapRate, setMaxOverlapRate] = useState(0);
   const [includeUnreviewed, setIncludeUnreviewed] = useState(false);
@@ -62,7 +67,45 @@ export function ExamWizard({
   const [busy, setBusy] = useState<"" | "gaps" | "fill" | "create">("");
   const [error, setError] = useState("");
 
-  useDraft(true);
+  const dirty = useMemo(() => {
+    if (step !== 1 || gaps !== null) return true;
+    if (title !== DEFAULT_EXAM_TITLE) return true;
+    if (subtitle !== "") return true;
+    if (examMode !== DEFAULT_EXAM_MODE) return true;
+    if (durationMinutes !== DEFAULT_DURATION_MINUTES) return true;
+    if (abMode) return true;
+    if (includeUnreviewed) return true;
+    if (selectedIds.length > 0) return true;
+    if (selectedIds.some((cid) => (weights[cid] ?? 1) !== 1)) return true;
+    if (sections.length !== DEFAULT_SECTIONS.length) return true;
+    return sections.some(
+      (sec, idx) =>
+        sec.type !== DEFAULT_SECTIONS[idx].type
+        || sec.count !== DEFAULT_SECTIONS[idx].count
+        || sec.scoreEach !== DEFAULT_SECTIONS[idx].scoreEach,
+    );
+  }, [
+    step,
+    gaps,
+    title,
+    subtitle,
+    examMode,
+    durationMinutes,
+    abMode,
+    includeUnreviewed,
+    selectedIds,
+    weights,
+    sections,
+  ]);
+
+  useDraft(dirty);
+  const canLeave = useCanLeave();
+
+  function handleCancel() {
+    if (busy) return;
+    if (dirty && !canLeave()) return;
+    onCancel();
+  }
 
   const activeSections = useMemo(
     () => sections.filter((s) => s.count > 0 && s.scoreEach > 0),
@@ -164,7 +207,7 @@ export function ExamWizard({
             步骤 {step} / 2 · {step === 1 ? "配置命题蓝图与章节权重" : "检查题库缺口并生成试卷"}
           </p>
         </div>
-        <Button type="button" variant="outline" size="sm" disabled={Boolean(busy)} onClick={onCancel}>
+        <Button type="button" variant="outline" size="sm" disabled={Boolean(busy)} onClick={handleCancel}>
           返回列表
         </Button>
       </header>
@@ -325,7 +368,7 @@ export function ExamWizard({
                       <label className="flex items-center gap-2 cursor-pointer min-w-0">
                         <Checkbox checked={checked} onCheckedChange={(c: boolean) => toggleChapter(ch.id, c)} />
                         <span className="truncate">
-                          第 {ch.order_index} 章 · {ch.title}
+                          {formatChapterLabel(ch.title, ch.order_index, " · ")}
                         </span>
                       </label>
                       {checked && (
@@ -353,7 +396,7 @@ export function ExamWizard({
           </div>
 
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={onCancel}>
+            <Button type="button" variant="outline" disabled={Boolean(busy)} onClick={handleCancel}>
               取消
             </Button>
             <Button type="button" disabled={busy === "gaps"} onClick={() => void inspectGaps(true)}>

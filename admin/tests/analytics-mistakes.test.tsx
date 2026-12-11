@@ -578,4 +578,149 @@ describe("MistakesPage star map & details (F-S01..F-S07, F-Q01..F-Q03)", () => {
     expect(within(freshSheet).getByText("3 人")).toBeVisible();
     expect(within(freshSheet).queryByText("10 人")).not.toBeInTheDocument();
   });
+
+  it("replaces pair jargon with 人次 across KPIs, diagnosis panel, and treemap focus options while enlarging KPI numbers", async () => {
+    const p1 = makePoint(101);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(makeReport([p1], [makeQuestion("q-101-1", 101)]))),
+    );
+    const user = userEvent.setup();
+    render(<MistakesPage courseId={9} scope={{ kind: "active" }} />);
+
+    expect(await screen.findByText("首错 8 人次")).toBeVisible();
+    expect(screen.getByText(/4 人次未订正/)).toBeVisible();
+    expect(screen.getByText(/20 人次作答/)).toBeVisible();
+    expect(document.body.textContent).not.toContain("首错 8 对");
+    expect(document.body.textContent).not.toContain("对未订正");
+    expect(document.body.textContent).not.toContain("可订正首错对数");
+
+    // Single KP auto-selects -> diagnosis panel uses 人次 instead of 对
+    expect(screen.getByText(/5 人次 · 首通 40%/)).toBeVisible();
+
+    // KPI CardTitle uses 24px override inside Card size="sm"
+    const firstPassTitle = screen.getByText("60%").closest('[data-slot="card-title"]');
+    expect(firstPassTitle?.className).toContain("group-data-[size=sm]/card:text-2xl");
+
+    // Switch focus metric to correction -> description uses 可订正首错人次
+    await user.click(screen.getByRole("combobox", { name: "关注指标" }));
+    await user.click(await screen.findByRole("option", { name: "订正率最低" }));
+    expect(screen.getByText(/区块面积 = 可订正首错人次/)).toBeVisible();
+  });
+
+  it("uses sticky layout with top-close initial focus, renders Markdown in QuestionDetailSheet, and highlights standard answers", async () => {
+    const markdownQuestion: MistakeQuestionItem = {
+      ...makeQuestion("q-md-1", 101),
+      title: "切片与可变类型辨析",
+      kind: "multiple_choice",
+      prompt: "以下关于 **Python** 中 `list` 与 `tuple` 的说法，哪些是正确的？",
+      options: [
+        "`list` 支持原地修改元素",
+        "**`tuple`** 创建后不可原地修改",
+        "`int` 属于可变容器类型",
+      ],
+      answer: ["`list` 支持原地修改元素", "**`tuple`** 创建后不可原地修改"],
+      explanation: "因为 `list` 是**可变对象**，而 `tuple` 是不可变序列。",
+    };
+    const boolQuestion: MistakeQuestionItem = {
+      ...makeQuestion("q-bool-1", 101),
+      title: "布尔判断题",
+      kind: "boolean",
+      prompt: "`None == False` 的结果为 `True`。",
+      options: [],
+      answer: false,
+      explanation: "`None` 与 `False` 类型不同，因此为 **错误**。",
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(makeReport([makePoint(101)], [markdownQuestion, boolQuestion])),
+      ),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <MistakesPage
+        courseId={9}
+        scope={{ kind: "active" }}
+        onOpenCoursewarePage={vi.fn()}
+        onOpenQuestionBank={vi.fn()}
+        onOpenAssistant={vi.fn()}
+      />,
+    );
+
+    await user.click(await screen.findByRole("tab", { name: /错题明细/ }));
+    const detailBtns = await screen.findAllByRole("button", { name: /查看详情/ });
+    await user.click(detailBtns[0]!);
+
+    const sheet = await screen.findByRole("dialog");
+    // Sticky flex-col layout with overflow-hidden on SheetContent and initial focus on close button
+    expect(sheet.className).toContain("overflow-hidden");
+    expect(sheet.className).toContain("p-0");
+    expect(sheet.querySelector('[data-slot="sheet-header"]')?.className).toContain("shrink-0");
+    const closeBtn = within(sheet).getByRole("button", { name: "关闭抽屉" });
+    const coursewareBtn = within(sheet).getByRole("button", { name: /打开对应课件页/ });
+    await waitFor(() => expect(document.activeElement).toBe(closeBtn));
+    expect(document.activeElement).not.toBe(coursewareBtn);
+
+    // Markdown rendered safely in prompt, options, and explanation with zero raw ** or backticks
+    const mdBlocks = sheet.querySelectorAll('[data-slot="reply-markdown"]');
+    expect(mdBlocks.length).toBeGreaterThanOrEqual(5);
+    expect(sheet.textContent).not.toContain("**Python**");
+    expect(sheet.textContent).not.toContain("`list`");
+    expect(sheet.textContent).not.toContain("**可变对象**");
+    expect(Array.from(sheet.querySelectorAll("code")).map((el) => el.textContent)).toContain("list");
+    expect(Array.from(sheet.querySelectorAll("strong")).map((el) => el.textContent)).toContain("可变对象");
+
+    // Standard answers highlighted in emerald green with 「正确答案」 badges
+    const correctOptions = sheet.querySelectorAll('li[data-correct="true"]');
+    expect(correctOptions).toHaveLength(2);
+    expect(within(sheet).getAllByText("正确答案")).toHaveLength(2);
+    expect(correctOptions[0]?.className).toContain("emerald");
+
+    // Switch to boolean question (empty options) -> shows standalone 标准答案 card
+    await user.click(closeBtn);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await user.click(detailBtns[1]!);
+    const boolSheet = await screen.findByRole("dialog");
+    expect(within(boolSheet).getByText("标准答案")).toBeVisible();
+    const answerBox = boolSheet.querySelector('[data-correct="true"]') as HTMLElement;
+    expect(within(answerBox).getByText("正确答案")).toBeVisible();
+    expect(within(answerBox).getByText("错误")).toBeVisible();
+    expect(boolSheet.textContent).not.toContain("**错误**");
+  });
+
+  it("orders treemap color-ramp legend cleanly (< 40% ■ ■ ■ ■ ■ ≥ 90%), spells out 未掌握 in chapter headers, and removes unexplained red tab dot", async () => {
+    const p1 = makePoint(101, {
+      chapter_id: 1,
+      chapter_title: "第一章 变量",
+      chapter_order: 1,
+      unresolved_learners: 1,
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(makeReport([p1], [makeQuestion("q-101-1", 101)]))),
+    );
+
+    const { container } = render(<MistakesPage courseId={9} scope={{ kind: "active" }} />);
+    await screen.findByRole("group", { name: /薄弱知识点矩形树图/ });
+
+    // Legend order: < 40% comes BEFORE the 5 swatches, ≥ 90% comes AFTER the 5 swatches
+    const legend = container.querySelector('[data-slot="treemap-rate-legend"]') as HTMLElement;
+    expect(legend).not.toBeNull();
+    const children = Array.from(legend.children);
+    expect(children).toHaveLength(3);
+    expect(children[0]?.textContent).toBe("< 40%");
+    expect(children[1]?.querySelectorAll("[data-rate-swatch]")).toHaveLength(5);
+    expect(children[2]?.textContent).toBe("≥ 90%");
+
+    // Chapter header uses complete 未掌握 instead of truncated 未掌
+    expect(screen.getByText("未掌握 1 人次")).toBeInTheDocument();
+    expect(container.textContent).not.toContain("未掌 1 人次");
+
+    // Tab trigger has no unexplained red dot next to 薄弱知识点分布
+    const mapTab = screen.getByRole("tab", { name: /薄弱知识点分布/ });
+    expect(mapTab.querySelector(".bg-destructive")).toBeNull();
+  });
 });

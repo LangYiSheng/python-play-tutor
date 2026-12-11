@@ -58,39 +58,47 @@ export function CalibrationPanel({
   return (
     <section className="surface space-y-4 p-4 text-sm">
       <p className="font-medium">
-        校准报告 · {report.windows} 个窗口 · {report.pages} 页
+        校准报告 · 共 {report.pages} 页
       </p>
       {report.complete === false && (
         <p className="hint" role="status">
-          已跑到 {report.windows_done ?? 0}/{report.windows} 个窗口，后台会自己接着跑完；
-          任务中断时再点「一键梳理文本」从断点继续。
+          整册校准仍在进行中，后台会自己接着跑完；任务中断时再点「一键梳理文本」从断点继续。
         </p>
       )}
       <p className="hint">
         校准修正已自动应用到整理稿（保持草稿，原始文本不动）；审校页正文就是修正后的整理稿。
       </p>
-      {report.reused && (
-        <p className="hint">整册输入未变，直接复用了上一次的报告。</p>
-      )}
-      {cachePercent !== null && (
-        <p className="hint">
-          模型缓存命中 {cachePercent}%（{usage?.cache_hit_tokens ?? 0} / {cachedTokens} tokens）
-        </p>
-      )}
       <p className="whitespace-pre-wrap">{report.summary || "（无摘要）"}</p>
       {(report.terms ?? []).length > 0 && (
         <p className="hint">术语：{report.terms.join("、")}</p>
       )}
-      {shrunk.length > 0 && (
-        <p className="hint" role="note">
-          第 {shrunk.join("、")} 窗因输入过长按缩减预算完成，覆盖可能不完整。
-        </p>
-      )}
-      {renderErrors.length > 0 && (
-        <p className="hint" role="note">
-          {renderErrors.length} 页无法渲染页图，已改用文本校对。
-        </p>
-      )}
+      <details className="rounded-md border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+        <summary className="cursor-pointer select-none font-medium text-foreground/80">
+          技术详情 / 校准明细
+        </summary>
+        <div className="mt-2 space-y-1 tabular-nums">
+          <p>
+            校准窗口：{report.windows} 个
+            {report.complete === false ? `（已完成 ${report.windows_done ?? 0} 个）` : ""}
+          </p>
+          {report.reused && <p>整册输入未变，直接复用了上一次的校准报告。</p>}
+          {cachePercent !== null && (
+            <p>
+              模型缓存命中：{cachePercent}%（{usage?.cache_hit_tokens ?? 0} / {cachedTokens} tokens）
+            </p>
+          )}
+          {shrunk.length > 0 && (
+            <p role="note">
+              第 {shrunk.join("、")} 窗因输入过长按缩减预算完成，覆盖可能不完整。
+            </p>
+          )}
+          {renderErrors.length > 0 && (
+            <p role="note">
+              {renderErrors.length} 页无法渲染页图，已改用文本校对。
+            </p>
+          )}
+        </div>
+      </details>
       {(report.fixes ?? []).length > 0 && (
         <details open>
           <summary className="cursor-pointer font-medium">

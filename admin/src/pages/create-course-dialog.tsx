@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
-import { BookOpen, LoaderCircle, Package, Plus, RefreshCw, X } from "lucide-react";
+import { ArrowUpRight, BookOpen, LoaderCircle, Package, Plus, RefreshCw } from "lucide-react";
 import { ErrorNotice } from "@/components/common";
 import { SelectField } from "@/components/select-field";
 import { Button } from "@/components/ui/button";
@@ -28,17 +28,19 @@ export function CreateCourseDialog({
   initialPackageKey = "",
   onClose,
   onCreated,
+  onOpenPackages,
 }: {
   teacherName?: string;
   initialSource?: "empty" | "package";
   initialPackageKey?: string;
   onClose: () => void;
   onCreated: (course: { id: number; name: string }) => void;
+  onOpenPackages?: () => void;
 }) {
   const defaultTitle = teacherName.trim() ? `${teacherName.trim()}的课程` : "我的课程";
   const [source, setSource] = useState<"empty" | "package">(initialSource);
   const [packageKey, setPackageKey] = useState(initialPackageKey);
-  const [name, setName] = useState(defaultTitle);
+  const [name, setName] = useState(initialSource === "package" ? "" : defaultTitle);
   const [customName, setCustomName] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -50,8 +52,8 @@ export function CreateCourseDialog({
   const selectedPkg = packages.find((item) => item.key === packageKey);
   const effectiveName = customName
     ? name
-    : source === "package" && selectedPkg
-      ? selectedPkg.name
+    : source === "package"
+      ? (selectedPkg?.name ?? "")
       : name;
   const ready = Boolean(
     effectiveName.trim() &&
@@ -62,9 +64,24 @@ export function CreateCourseDialog({
     setSource(kind);
     setError("");
     if (!customName) {
-      const matched =
-        kind === "package" ? packages.find((item) => item.key === packageKey) : undefined;
-      setName(matched ? matched.name : defaultTitle);
+      if (kind === "package") {
+        const matched = packages.find((item) => item.key === packageKey);
+        setName(matched ? matched.name : "");
+      } else {
+        setName(defaultTitle);
+      }
+    }
+  }
+
+  function handleOpenPackages() {
+    onClose();
+    if (onOpenPackages) {
+      onOpenPackages();
+      return;
+    }
+    if (location.pathname !== "/teacher/packages") {
+      history.pushState({}, "", "/teacher/packages");
+      window.dispatchEvent(new PopStateEvent("popstate"));
     }
   }
 
@@ -201,9 +218,21 @@ export function CreateCourseDialog({
                 </>
               )}
               {catalog.data && !packages.length && (
-                <p className="hint" role="status">
-                  暂无可导入的课程包。
-                </p>
+                <div
+                  role="status"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed bg-muted/30 px-3 py-2.5 text-xs text-muted-foreground"
+                >
+                  <span>暂无可导入的课程包，可先前往课程包中心查看或导出。</span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={handleOpenPackages}
+                  >
+                    前往课程包中心
+                    <ArrowUpRight aria-hidden />
+                  </Button>
+                </div>
               )}
             </div>
           )}
@@ -216,6 +245,13 @@ export function CreateCourseDialog({
               required
               maxLength={200}
               disabled={busy}
+              placeholder={
+                source === "package"
+                  ? packages.length > 0
+                    ? "选择课程包后将自动带入，也可自定义名称"
+                    : "请先选择可用课程包"
+                  : "例如：Python 程序设计基础"
+              }
               onChange={(e) => {
                 setName(e.target.value);
                 setCustomName(true);
@@ -231,16 +267,23 @@ export function CreateCourseDialog({
           <ErrorNotice message={error} />
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-              <X aria-hidden />
               取消
             </Button>
             <Button type="submit" disabled={busy || !ready}>
               {busy ? (
                 <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden />
+              ) : source === "package" ? (
+                <Package aria-hidden />
               ) : (
                 <Plus aria-hidden />
               )}
-              {busy ? "正在创建…" : "创建并进入课程"}
+              {busy
+                ? source === "package"
+                  ? "正在导入…"
+                  : "正在创建…"
+                : source === "package"
+                  ? "导入并进入课程"
+                  : "创建并进入课程"}
             </Button>
           </DialogFooter>
         </form>

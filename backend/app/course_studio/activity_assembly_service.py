@@ -164,6 +164,7 @@ def _is_eligible_for_category(
     record: _QuestionRecord,
     category: ActivityAssemblyCategory,
     *,
+    assessment_only: bool = False,
     assessment_occupied: frozenset[str] = frozenset(),
     practice_occupied: frozenset[str] = frozenset(),
     inserted_page_occupied: frozenset[str] = frozenset(),
@@ -171,6 +172,7 @@ def _is_eligible_for_category(
     if category == "assessment":
         return (
             record.kind in {"single_choice", "multiple_choice", "boolean", "fill", "python"}
+            and (not assessment_only or record.usage == "assessment")
             and record.id not in practice_occupied
             and record.id not in inserted_page_occupied
         )
@@ -713,6 +715,7 @@ def get_inventory(
     chapter_id: int,
     category: ActivityAssemblyCategory,
     difficulty: ActivityDifficultyFilter = "all",
+    assessment_only: bool = False,
 ) -> dict[str, Any]:
     """Return chapter question inventory by slot and knowledge point plus existing activities."""
     course = own_course(db, user, course_id)
@@ -752,11 +755,12 @@ def get_inventory(
     for rec in all_records:
         if not _matches_difficulty(rec, difficulty):
             continue
-        if not _is_eligible_for_category(rec, category):
+        if not _is_eligible_for_category(rec, category, assessment_only=assessment_only):
             continue
         if not _is_eligible_for_category(
             rec,
             category,
+            assessment_only=assessment_only,
             assessment_occupied=assessment_occupied,
             practice_occupied=practice_occupied,
             inserted_page_occupied=inserted_page_occupied,
@@ -861,6 +865,7 @@ def _preview_fixed(
         if not _is_eligible_for_category(
             rec,
             body.category,
+            assessment_only=body.assessment_only,
             assessment_occupied=assessment_occupied,
             practice_occupied=practice_occupied,
             inserted_page_occupied=inserted_page_occupied,
@@ -1045,6 +1050,7 @@ def _preview_goals(
         if not _is_eligible_for_category(
             rec,
             body.category,
+            assessment_only=body.assessment_only,
             assessment_occupied=assessment_occupied,
             practice_occupied=practice_occupied,
             inserted_page_occupied=inserted_page_occupied,
@@ -1300,6 +1306,7 @@ def list_replacement_candidates(
         if not _is_eligible_for_category(
             rec,
             body.category,
+            assessment_only=body.assessment_only,
             assessment_occupied=assessment_occupied,
             practice_occupied=practice_occupied,
             inserted_page_occupied=inserted_page_occupied,
@@ -1365,6 +1372,7 @@ def list_scoped_drafts(
         if not _is_eligible_for_category(
             rec,
             body.category,
+            assessment_only=body.assessment_only,
             assessment_occupied=assessment_occupied,
             practice_occupied=practice_occupied,
             inserted_page_occupied=inserted_page_occupied,

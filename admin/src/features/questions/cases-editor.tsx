@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { CheckCircle2, Play, Sparkles, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { errorMessage } from "@/lib/api";
 import type { Case, CodingType } from "./types";
@@ -28,6 +29,7 @@ export function Cases({
   starterCode?: string;
   referenceSolution?: string;
 }) {
+  const idPrefix = useId();
   const [group, setGroup] = useState<"公开样例" | "私有用例">("公开样例");
   const [positions, setPositions] = useState({ 公开样例: 0, 私有用例: 0 });
   const [busyMode, setBusyMode] = useState<"verify" | "fill" | null>(null);
@@ -205,18 +207,29 @@ export function Cases({
           )}
         </section>
       )}
-      <div className="editor-columns">
-        <div className="editor-list">
+      <div className="space-y-3">
+        <div
+          className="flex flex-wrap items-center gap-1.5 rounded-md border bg-muted/20 p-2"
+          role="group"
+          aria-label={`${group}列表`}
+        >
           {rows.map((_, i) => {
             const check = report?.cases.find(
               (c) => c.scope === (isPublic ? "sample" : "hidden") && c.index === i + 1,
             );
+            const activeItem = index === i;
             return (
-              <button
+              <Button
                 type="button"
                 key={i}
-                className="editor-list-item flex items-center justify-between gap-1"
-                aria-pressed={index === i}
+                size="xs"
+                variant={activeItem ? "secondary" : "ghost"}
+                aria-pressed={activeItem}
+                className={
+                  activeItem
+                    ? "border border-primary/40 bg-primary/10 font-medium text-primary hover:bg-primary/15"
+                    : "text-foreground"
+                }
                 onClick={() => select(i)}
               >
                 <span>
@@ -227,18 +240,18 @@ export function Cases({
                     {check.status === "accepted" ? "✓" : "✕"}
                   </span>
                 )}
-              </button>
+              </Button>
             );
           })}
-          <Button type="button" variant="outline" disabled={full} onClick={() => insert(false)}>
+          <Button type="button" size="xs" variant="outline" disabled={full} onClick={() => insert(false)}>
             添加用例
           </Button>
         </div>
-        <div>
+        <div className="min-w-0">
           {active ? (
             <>
-              <div className="mb-3 flex items-center gap-2">
-                <strong className="mr-auto">
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <strong className="mr-auto text-sm">
                   {group} {index + 1}
                 </strong>
                 <Button type="button" variant="outline" size="sm" disabled={full} onClick={() => insert(true)}>
@@ -254,20 +267,32 @@ export function Cases({
                 </Button>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
-                {(["input", "expected_output"] as const).map((key) => (
-                  <label className="field" key={key}>
-                    {key === "input" ? "标准输入" : "预期输出"}
-                    <Textarea
-                      rows={7}
-                      className="field-sizing-fixed h-40 max-h-60 resize-y overflow-y-auto font-mono"
-                      value={active[key]}
-                      onChange={(e) =>
-                        change(rows.map((r, i) => (i === index ? { ...r, [key]: e.target.value } : r)))
-                      }
-                    />
-                  </label>
-                ))}
+                {(["input", "expected_output"] as const).map((key) => {
+                  const fieldId = `${idPrefix}-${key}`;
+                  return (
+                    <div className="field !mb-0 min-w-0" key={key}>
+                      <div className="flex items-center justify-between gap-2">
+                        <Label htmlFor={fieldId}>
+                          {key === "input" ? "标准输入" : "预期输出"}
+                        </Label>
+                        <span className="text-[11px] text-muted-foreground">按实际换行匹配</span>
+                      </div>
+                      <Textarea
+                        id={fieldId}
+                        rows={7}
+                        wrap="off"
+                        spellCheck={false}
+                        className="field-sizing-fixed h-40 max-h-60 min-w-0 resize-y overflow-x-auto overflow-y-auto whitespace-pre font-mono text-xs leading-relaxed"
+                        value={active[key]}
+                        onChange={(e) =>
+                          change(rows.map((r, i) => (i === index ? { ...r, [key]: e.target.value } : r)))
+                        }
+                      />
+                    </div>
+                  );
+                })}
               </div>
+              <p className="hint mt-1.5">超长行横向滚动展示，不自动软折行，便于准确核对换行符。</p>
               {caseCheck && caseCheck.status !== "accepted" && (
                 <div className="mt-2 rounded-md border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive">
                   {caseCheck.stderr ? (

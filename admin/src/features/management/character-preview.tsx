@@ -7,12 +7,15 @@ export function CharacterPreview({
   direction = "down",
   animate = false,
   compact = false,
+  size,
 }: {
   asset?: CharacterAsset;
   direction?: "down" | "left" | "right" | "up";
   animate?: boolean;
   compact?: boolean;
+  size?: "default" | "compact" | "thumb";
 }) {
+  const mode = size ?? (compact ? "compact" : "default");
   const [loaded, setLoaded] = useState<{
     source: string;
     url: string;
@@ -54,25 +57,32 @@ export function CharacterPreview({
     : import.meta.env.DEV
       ? import.meta.env.BASE_URL.replace(/\/$/, "") + source
       : source;
-  if (!url) return <span role="status">{current?.error ?? "加载素材…"}</span>;
+  if (!url) {
+    return (
+      <span role="status" className="text-xs text-muted-foreground">
+        {current?.error ?? "加载素材…"}
+      </span>
+    );
+  }
   if (asset.kind === "portrait")
     return (
       <img
         src={url}
         alt={asset.name}
         className={
-          compact
-            ? "h-12 w-10 shrink-0 object-contain"
-            : "h-40 w-full object-contain"
+          mode === "thumb"
+            ? "h-10 w-8 shrink-0 object-contain"
+            : mode === "compact"
+              ? "h-12 w-10 shrink-0 object-contain"
+              : "max-h-36 max-w-full object-contain"
         }
       />
     );
   const width = asset.frame_width ?? 16;
   const height = asset.frame_height ?? 20;
-  const scale = Math.min(
-    compact ? 2 : 4,
-    (compact ? 48 : 128) / Math.max(width, height),
-  );
+  const maxScale = mode === "default" ? 4 : 2;
+  const maxBox = mode === "thumb" ? 40 : mode === "compact" ? 48 : 112;
+  const scale = Math.min(maxScale, maxBox / Math.max(width, height));
   const row = ["down", "left", "right", "up"].indexOf(direction);
   return (
     <span

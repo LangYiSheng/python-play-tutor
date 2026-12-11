@@ -453,13 +453,24 @@ export function KnowledgeTreemap({
                 {hiddenMasteredCount > 0 ? `（已隐藏 ${hiddenMasteredCount} 个全掌握知识点）` : ""}
               </span>
             </label>
-            <div className="hidden items-center gap-1.5 sm:flex" aria-hidden="true">
-              {RATE_BAND_COLORS.map((c, idx) => (
-                <span key={RATE_BAND_LABELS[idx]} className="inline-flex items-center gap-1 text-[11px]">
-                  <span className="size-2 rounded-xs" style={{ backgroundColor: c }} />
-                  {idx === 0 || idx === 4 ? RATE_BAND_LABELS[idx] : ""}
-                </span>
-              ))}
+            <div
+              data-slot="treemap-rate-legend"
+              className="hidden items-center gap-1.5 text-[11px] sm:flex"
+              aria-label="通过/掌握率色带：从低于 40% 到 90% 及以上"
+            >
+              <span>{RATE_BAND_LABELS[0]}</span>
+              <span className="inline-flex items-center gap-1" aria-hidden="true">
+                {RATE_BAND_COLORS.map((c, idx) => (
+                  <span
+                    key={RATE_BAND_LABELS[idx]}
+                    data-rate-swatch={RATE_BAND_LABELS[idx]}
+                    className="size-2.5 rounded-[2px]"
+                    style={{ backgroundColor: c }}
+                    title={RATE_BAND_LABELS[idx]}
+                  />
+                ))}
+              </span>
+              <span>{RATE_BAND_LABELS[RATE_BAND_LABELS.length - 1]}</span>
             </div>
           </div>
         )}
@@ -526,7 +537,7 @@ export function KnowledgeTreemap({
                     CHAPTER_DOT_COLORS[(Math.max(0, cluster.order - 1) || clusterIdx) % CHAPTER_DOT_COLORS.length];
                   const countText =
                     cluster.unresolvedSum > 0
-                      ? `未掌 ${cluster.unresolvedSum} 人次`
+                      ? `未掌握 ${cluster.unresolvedSum} 人次`
                       : `${cluster.count} 项`;
                   const showCount = cluster.w >= 136;
                   const countW = showCount ? estimateTextWidthPx(countText, 9.5, 500) + 12 : 0;

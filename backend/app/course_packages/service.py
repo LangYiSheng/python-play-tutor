@@ -7,6 +7,7 @@ import tempfile
 import time
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -21,6 +22,7 @@ from app.teacher_scope import own_course
 from app.course_exchange_models import CourseExport, CourseImportPreview
 from app.models import CourseInstance
 from app.course_packages.apply import import_bundle
+from app.course_packages.catalog import UnavailablePackageItem
 from app.course_packages.cleanup import exchange_guard
 from app.course_packages.contracts import LIMITS, ApplyInput, AvailablePackageInput, CreateFromPackageInput
 from app.course_packages.impact import preview_impact
@@ -33,7 +35,7 @@ from app.integration_models import AssistantCall
 from app.models import User, now
 
 
-def _replace_staged(source, destination):
+def _replace_staged(source: Path, destination: Path) -> None:
     # Windows scanners can briefly hold freshly validated media directories open.
     # Preserve atomic publication; never remove a destination or copy over it.
     for attempt in range(5):
@@ -46,7 +48,7 @@ def _replace_staged(source, destination):
             time.sleep(0.05 * (attempt + 1))
 
 
-def export_course(course_id: int, db: Session, user: User):
+def export_course(course_id: int, db: Session, user: User) -> dict[str, str]:
     user_id = user.id
     if db.in_transaction():
         db.commit()
@@ -86,7 +88,16 @@ def export_course(course_id: int, db: Session, user: User):
             raise HTTPException(422, str(exc) if isinstance(exc, PackageError) else "课程导出失败") from exc
 
 
-def _save_preview(db, user, course_id, bundle, directory, digest, *, instance=None):
+def _save_preview(
+    db: Session,
+    user: User,
+    course_id: int,
+    bundle: dict[str, Any],
+    directory: Path,
+    digest: str,
+    *,
+    instance: CourseInstance | None = None,
+) -> dict[str, Any]:
     instance = instance or db.get(CourseInstance, course_id, populate_existing=True)
     impact = preview_impact(db, instance, bundle)
     preview = CourseImportPreview(
@@ -121,19 +132,31 @@ def _save_preview(db, user, course_id, bundle, directory, digest, *, instance=No
     }
 
 
-def visible_packages(db, user):
-    from app.course_packages.catalog import mounted_catalog
+def visible_packages_with_unavailable(
+    db: Session, user: User
+) -> tuple[list[dict[str, Any]], list[UnavailablePackageItem]]:
+    from app.course_packages.catalog import mounted_catalog_with_unavailable
 
-    mounted, unavailable = mounted_catalog(exchange_root(), LIMITS)
-    owner_rows = db.execute(
-        select(CourseExport.directory, CourseExport.exporter_id, User.name)
-        .outerjoin(User, User.id == CourseExport.exporter_id)
-        .where(CourseExport.directory.in_([item["directory"] for item in mounted]))
-    ).all()
-    owners = {directory: (exporter_id, exporter_name) for directory, exporter_id, exporter_name in owner_rows}
-    visible = []
+    mounted, unavailable_items = mounted_catalog_with_unavailable(exchange_root(), LIMITS)
+    directories = [str(item["directory"]) for item in mounted] + [
+        item["dir_name"] for item in unavailable_items
+    ]
+    owner_rows = (
+        db.execute(
+            select(CourseExport.directory, CourseExport.exporter_id, User.name)
+            .outerjoin(User, User.id == CourseExport.exporter_id)
+            .where(CourseExport.directory.in_(directories))
+        ).all()
+        if directories
+        else []
+    )
+    owners: dict[str, tuple[int | None, str | None]] = {
+        directory: (exporter_id, exporter_name)
+        for directory, exporter_id, exporter_name in owner_rows
+    }
+    visible: list[dict[str, Any]] = []
     for item in mounted:
-        owner = owners.get(item["directory"])
+        owner = owners.get(str(item["directory"]))
         shared = owner is None
         mine = owner is not None and owner[0] == user.id
         if shared or mine or user.role == "admin":
@@ -143,12 +166,24 @@ def visible_packages(db, user):
                 "shared": shared,
                 "exporter_name": owner[1] if owner else None,
                 "protected": not item["can_delete"],
-                "can_delete": item["can_delete"] and (mine or user.role == "admin"),
+                "can_delete": bool(item["can_delete"]) and (mine or user.role == "admin"),
             })
-    return visible, unavailable
+    visible_unavailable: list[UnavailablePackageItem] = []
+    for entry in unavailable_items:
+        owner = owners.get(entry["dir_name"])
+        shared = owner is None
+        mine = owner is not None and owner[0] == user.id
+        if shared or mine or user.role == "admin":
+            visible_unavailable.append(entry)
+    return visible, visible_unavailable
 
 
-def selected_package(db, user, key):
+def visible_packages(db: Session, user: User) -> tuple[list[dict[str, Any]], int]:
+    visible, unavailable_items = visible_packages_with_unavailable(db, user)
+    return visible, len(unavailable_items)
+
+
+def selected_package(db: Session, user: User, key: str) -> dict[str, Any]:
     items, _ = visible_packages(db, user)
     item = next((item for item in items if item["key"] == key), None)
     if item is None:
@@ -156,11 +191,11 @@ def selected_package(db, user, key):
     return item
 
 
-def available_packages(course_id: int | None, db: Session, user: User):
+def available_packages(course_id: int | None, db: Session, user: User) -> JSONResponse:
     if course_id is not None:
         own_course(db, user, course_id)
     try:
-        mounted, unavailable = visible_packages(db, user)
+        mounted, unavailable_items = visible_packages_with_unavailable(db, user)
         items = [
             {
                 **{key: item[key] for key in ("key", "name", "package_id", "package_version", "source", "directory", "created_at", "chapter_count", "question_count")},
@@ -169,7 +204,14 @@ def available_packages(course_id: int | None, db: Session, user: User):
             }
             for item in mounted
         ]
-        return JSONResponse({"items": items, "unavailable": unavailable}, headers={"Cache-Control": "private, no-store"})
+        return JSONResponse(
+            {
+                "items": items,
+                "unavailable": len(unavailable_items),
+                "unavailable_items": unavailable_items,
+            },
+            headers={"Cache-Control": "private, no-store"},
+        )
     except (PackageError, OSError) as exc:
         raise HTTPException(422, str(exc) if isinstance(exc, PackageError) else "无法读取可选课程包，请稍后刷新") from exc
 
@@ -194,7 +236,9 @@ def _verify_package_still_visible(db: Session, user: User, directory_name: str, 
         raise HTTPException(404, "课程包已变化或不存在，请刷新列表")
 
 
-def preview_available_course(course_id: int, body: AvailablePackageInput, db: Session, user: User):
+def preview_available_course(
+    course_id: int, body: AvailablePackageInput, db: Session, user: User
+) -> dict[str, Any]:
     user_id = user.id
     if db.in_transaction():
         db.commit()
@@ -239,7 +283,9 @@ def preview_available_course(course_id: int, body: AvailablePackageInput, db: Se
             ) from exc
 
 
-def apply_course(course_id: int, preview_id: str, body: ApplyInput, db: Session, user: User):
+def apply_course(
+    course_id: int, preview_id: str, body: ApplyInput, db: Session, user: User
+) -> dict[str, Any]:
     user_id = user.id
     if db.in_transaction():
         db.commit()
@@ -260,7 +306,7 @@ def apply_course(course_id: int, preview_id: str, body: ApplyInput, db: Session,
             if preview.applied_request_id:
                 if preview.applied_request_id != str(body.request_id) or body.expected_revision != preview.expected_revision:
                     raise HTTPException(409, "此预览已由另一次操作导入")
-                duplicate_res = {**preview.result, "duplicate": True}
+                duplicate_res: dict[str, Any] = {**(preview.result or {}), "duplicate": True}
                 db.commit()
                 return duplicate_res
             receipt = db.scalar(
@@ -272,7 +318,7 @@ def apply_course(course_id: int, preview_id: str, body: ApplyInput, db: Session,
             if receipt:
                 if receipt.archive_sha256 != preview.archive_sha256:
                     raise HTTPException(409, "请求ID已经用于不同的课程包")
-                receipt_res = {**receipt.result, "duplicate": True}
+                receipt_res: dict[str, Any] = {**(receipt.result or {}), "duplicate": True}
                 db.commit()
                 return receipt_res
             if as_utc(preview.expires_at) <= now():
@@ -326,7 +372,7 @@ def apply_course(course_id: int, preview_id: str, body: ApplyInput, db: Session,
             raise HTTPException(422, str(exc) if isinstance(exc, PackageError) else "课程包导入失败，未修改班级课程") from exc
 
 
-def create_from_package(body: CreateFromPackageInput, db: Session, user: User):
+def create_from_package(body: CreateFromPackageInput, db: Session, user: User) -> dict[str, Any]:
     from app.course_packages.catalog import copy_directory
 
     user_id = user.id
@@ -348,7 +394,7 @@ def create_from_package(body: CreateFromPackageInput, db: Session, user: User):
                 if receipt:
                     if receipt.summary.get("create_course") != signature:
                         raise HTTPException(409, "此请求已用于其他课程操作")
-                    return receipt.result
+                    return dict(receipt.result or {})
                 selected = selected_package(db, fresh_user, body.package_key)
                 selected_path = Path(selected["path"])
                 selected_dir = str(selected["directory"])
@@ -371,7 +417,7 @@ def create_from_package(body: CreateFromPackageInput, db: Session, user: User):
                 if existing_receipt:
                     if existing_receipt.summary.get("create_course") != signature:
                         raise HTTPException(409, "此请求已用于其他课程操作")
-                    saved_res = existing_receipt.result
+                    saved_res = dict(existing_receipt.result or {})
                     db.commit()
                     return saved_res
                 course = CourseInstance(

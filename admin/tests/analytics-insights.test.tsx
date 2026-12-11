@@ -564,4 +564,231 @@ describe("InsightsPage redesign (F-I01..F-I09)", () => {
       screen.getByText("覆盖 30 名学生 · 门槛 0/6★ · 均星 4★ · 已解锁考核 0/30 人"),
     ).toBeVisible();
   });
+
+  it("unifies assistant question metric with message footnote, renders Top 5 attention students with matrix jump, and enlarges KPI numbers", async () => {
+    const onOpenAttention = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          makeOverview({
+            assistant: { learning: { sessions: 2, messages: 4 }, practice: { sessions: 1, messages: 2 } },
+            assistant_questions: { learning: 2, practice: 1, total: 3 },
+            assistant_hotspots: [
+              {
+                key: "material:1",
+                kind: "material",
+                title: "第一章讲义",
+                chapter_title: "第一章 变量",
+                learners: 2,
+                sessions: 2,
+                messages: 4,
+                questions: 2,
+              },
+            ],
+            attention_students: {
+              total: 6,
+              not_started: 2,
+              below_threshold: 2,
+              lagging: 2,
+              items: [
+                {
+                  user_id: 201,
+                  student_id: "2026011",
+                  name: "赵未开",
+                  classroom_id: 11,
+                  classroom_name: "计科一班",
+                  reason: "not_started",
+                  required_completed: 0,
+                  required_total: 3,
+                  below_threshold_chapters: 1,
+                  open_chapters: 1,
+                },
+                {
+                  user_id: 202,
+                  student_id: "2026012",
+                  name: "钱未达",
+                  classroom_id: 12,
+                  classroom_name: "计科二班",
+                  reason: "below_threshold",
+                  required_completed: 1,
+                  required_total: 3,
+                  below_threshold_chapters: 1,
+                  open_chapters: 1,
+                },
+              ],
+            },
+          }),
+        ),
+      ),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <InsightsPage
+        courseId={9}
+        courseName="Python 程序设计"
+        onNavigateAnalytics={vi.fn()}
+        onOpenAttentionStudents={onOpenAttention}
+      />,
+    );
+
+    // Unified student question count as primary KPI + total messages note
+    expect(await screen.findByText(/条学生提问 · 3 次会话/)).toBeVisible();
+    expect(screen.getByText("含助教回复共 6 条消息")).toBeVisible();
+    expect(screen.getByText("2 条提问")).toBeVisible();
+
+    // KPI CardTitle overrides Card size="sm" text-sm shrink with 24px text-2xl
+    const coverageTitle = screen.getByText("75%").closest('[data-slot="card-title"]');
+    expect(coverageTitle?.className).toContain("group-data-[size=sm]/card:text-2xl");
+    expect(coverageTitle?.className).toContain("tracking-tight");
+
+    // Attention students card renders Top 5 breakdown, overflow note, and drills to student matrix
+    expect(screen.getByText("需关注学生")).toBeVisible();
+    expect(screen.getByText("共 6 人")).toBeVisible();
+    expect(screen.getByText("赵未开")).toBeVisible();
+    expect(screen.getByText("钱未达")).toBeVisible();
+    expect(screen.getByText(/另有 4 名需关注学生/)).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: /前往学生矩阵/ }));
+    expect(onOpenAttention).toHaveBeenCalledWith({
+      classroomId: 11,
+      studentScope: "lagging",
+    });
+
+    await user.click(screen.getByRole("button", { name: /钱未达/ }));
+    expect(onOpenAttention).toHaveBeenCalledWith({
+      classroomId: 12,
+      studentScope: "below_threshold",
+      query: "2026012",
+    });
+  });
+
+  it("renders positive empty state on attention card when all students are on track and empty state when no classrooms", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          makeOverview({
+            attention_students: { total: 0, not_started: 0, below_threshold: 0, lagging: 0, items: [] },
+          }),
+        ),
+      ),
+    );
+    const { unmount } = render(<InsightsPage courseId={9} courseName="Python 程序设计" />);
+    expect(await screen.findByText("全部跟上")).toBeVisible();
+    expect(screen.getByText(/全部在籍学生均已跟上已开放章节进度/)).toBeVisible();
+    unmount();
+
+    clearCourseInsightsCache();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          makeOverview({
+            totals: { classrooms: 0, students: 0, chapters: 1, materials: 1, points: 1, questions: 1 },
+            classrooms: [],
+            attention_students: { total: 0, not_started: 0, below_threshold: 0, lagging: 0, items: [] },
+          }),
+        ),
+      ),
+    );
+    render(<InsightsPage courseId={9} courseName="Python 程序设计" />);
+    expect(await screen.findByText(/当前范围暂无教学班级/)).toBeVisible();
+  });
+
+  it("uses concise 开放必做完成率 KPI label and clearly distinguishes opened vs published assessments", async () => {
+    const chapters = [
+      { id: 1, title: "第一章", order_index: 1, open_classrooms: 1, target_students: 1, stages: { reading: { task_count: 1, completed: 0, total: 1 }, objective: { task_count: 0, completed: 0, total: 0 }, programming: { task_count: 0, completed: 0, total: 0 }, assessment: { task_count: 1, completed: 0, total: 1 } } },
+      { id: 2, title: "第二章", order_index: 2, open_classrooms: 1, target_students: 1, stages: { reading: { task_count: 1, completed: 0, total: 1 }, objective: { task_count: 0, completed: 0, total: 0 }, programming: { task_count: 0, completed: 0, total: 0 }, assessment: { task_count: 1, completed: 0, total: 1 } } },
+      { id: 3, title: "第三章", order_index: 3, open_classrooms: 1, target_students: 1, stages: { reading: { task_count: 1, completed: 0, total: 1 }, objective: { task_count: 0, completed: 0, total: 0 }, programming: { task_count: 0, completed: 0, total: 0 }, assessment: { task_count: 1, completed: 0, total: 1 } } },
+      { id: 4, title: "第四章 未开放", order_index: 4, open_classrooms: 0, target_students: 0, stages: { reading: { task_count: 1, completed: 0, total: 0 }, objective: { task_count: 0, completed: 0, total: 0 }, programming: { task_count: 0, completed: 0, total: 0 }, assessment: { task_count: 1, completed: 0, total: 0 } } },
+      { id: 5, title: "第五章", order_index: 5, open_classrooms: 1, target_students: 1, stages: { reading: { task_count: 1, completed: 0, total: 1 }, objective: { task_count: 0, completed: 0, total: 0 }, programming: { task_count: 0, completed: 0, total: 0 }, assessment: { task_count: 1, completed: 0, total: 1 } } },
+    ];
+    const averages = chapters.map((ch) => ({
+      activity_id: `exam-${ch.id}`,
+      title: `${ch.title}测验`,
+      chapter_id: ch.id,
+      chapter_title: ch.title,
+      expected_students: ch.open_classrooms > 0 ? 1 : 0,
+      tested_students: 0,
+      graded_students: 0,
+      average_score: null,
+      pass_count: 0,
+      pass_rate: null,
+    }));
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          makeOverview({
+            scope: { classroom_id: 11, scope: "active", room_count: 1, archived_only: false },
+            totals: { classrooms: 1, students: 1, chapters: 5, materials: 5, points: 10, questions: 20 },
+            classrooms: [makeOverview().classrooms[0]],
+            chapters,
+            assessment_summary: {
+              expected: 4,
+              submitted: 0,
+              graded: 0,
+              grading: 0,
+              attention: 0,
+              average_score: null,
+              pass_count: 0,
+            },
+            assessment_averages: averages,
+          }),
+        ),
+      ),
+    );
+
+    render(<InsightsPage courseId={9} courseName="Python 程序设计" scope={{ kind: "room", id: 11 }} />);
+
+    // Concise label avoids single-character wrap at 1280px
+    const reqDesc = await screen.findByText("开放必做完成率");
+    expect(reqDesc).toBeVisible();
+    expect(reqDesc.className).toContain("whitespace-nowrap");
+    expect(screen.queryByText("开放必做总完成率")).not.toBeInTheDocument();
+
+    // KPI and Assessments card reconcile opened (4) vs published (5) exams clearly
+    expect(screen.getByText("0 / 4 份（0%）")).toBeVisible();
+    expect(screen.getByText("已开放 4 / 已发布 5 场测验")).toBeVisible();
+    expect(screen.getByText("已开放 4 / 已发布 5 场")).toBeVisible();
+    expect(
+      screen.getByText("已开放 4 场测验暂无出分；另 1 场已发布测验所属章节尚未开放。"),
+    ).toBeVisible();
+  });
+
+  it("harmonizes KPI progress bar colors and separates objective practice from unit assessment hues in chapter overview", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(makeOverview())),
+    );
+
+    const { container } = render(<InsightsPage courseId={9} courseName="Python 程序设计" />);
+    await screen.findByText("章节推进总览");
+
+    // Card 1 progress bar softened from harsh bg-primary to slate blue
+    const coverageBar = screen.getByRole("progressbar", { name: "活跃学生覆盖率" });
+    const coverageIndicator = coverageBar.querySelector('[data-slot="progress-indicator"]') as HTMLElement;
+    expect(coverageIndicator.className).toContain("bg-slate-500/85");
+    expect(coverageIndicator.className).not.toContain("bg-primary");
+
+    const reqBar = screen.getByRole("progressbar", { name: "开放必做完成率" });
+    expect(reqBar.querySelector('[data-slot="progress-indicator"]')?.className).toContain("bg-teal-600/80");
+
+    const examBar = screen.getByRole("progressbar", { name: "测验交卷率" });
+    expect(examBar.querySelector('[data-slot="progress-indicator"]')?.className).toContain("bg-amber-500/80");
+
+    // 4-stage chapter chart defines 4 distinct hues separating 客观练习 (indigo) & 单元测验 (amber gold)
+    const chartEl = container.querySelector('[data-slot="chart"]') as HTMLElement;
+    expect(chartEl).not.toBeNull();
+    const readingColor = chartEl.style.getPropertyValue("--color-reading");
+    const objectiveColor = chartEl.style.getPropertyValue("--color-objective");
+    const programmingColor = chartEl.style.getPropertyValue("--color-programming");
+    const assessmentColor = chartEl.style.getPropertyValue("--color-assessment");
+    expect(new Set([readingColor, objectiveColor, programmingColor, assessmentColor]).size).toBe(4);
+    expect(objectiveColor).toContain("276");
+    expect(assessmentColor).toContain("78");
+  });
 });

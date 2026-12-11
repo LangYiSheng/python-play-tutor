@@ -7,19 +7,13 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { GroupedBarChart, type ChartConfig } from "@/components/ui/chart";
+import { GroupedBarChart } from "@/components/ui/chart";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { CHAPTER_STAGE_CHART_CONFIG } from "../shared/stage-palette";
 import type { ChapterFunnel } from "../types";
 
 const CHAPTER_STAGE_KEYS = ["reading", "objective", "programming", "assessment"] as const;
 const ZERO_CHAPTER_PREVIEW_LIMIT = 10;
-
-const stageChartConfig: ChartConfig = {
-  reading: { label: "必读资料", color: "var(--chart-1)" },
-  objective: { label: "客观练习", color: "var(--chart-2)" },
-  programming: { label: "编程练习", color: "var(--chart-3)" },
-  assessment: { label: "单元测验", color: "var(--chart-4)" },
-};
 
 export function hasChapterProgress(ch: ChapterFunnel): boolean {
   return CHAPTER_STAGE_KEYS.some((key) => (ch.stages[key]?.completed ?? 0) > 0);
@@ -161,7 +155,7 @@ export function InsightsChaptersCard({
           </div>
         ) : (
           <div className="space-y-2.5">
-            <GroupedBarChart config={stageChartConfig} rows={funnelRows} />
+            <GroupedBarChart config={CHAPTER_STAGE_CHART_CONFIG} rows={funnelRows} />
             {zeroProgressChapters.length > 0 && (
               <div className="pt-0.5">
                 <ZeroProgressChaptersTooltip

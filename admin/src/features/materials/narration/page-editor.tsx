@@ -7,6 +7,7 @@ import { useDraft } from "@/lib/drafts";
 import {
   AlertTriangle,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   FileText,
@@ -20,6 +21,29 @@ import {
 import { StatusBadge } from "./status-badge";
 import type { usePageMedia } from "./use-page-media";
 import type { useNarrationReview } from "./use-review";
+import { formatVoiceDisplayName } from "./voice-labels";
+
+export function getNarrationVisibilityHint(
+  status: string | undefined,
+  dirty: boolean,
+): { text: string; tone: "published" | "dirty" | "pending" } {
+  if (status === "accepted") {
+    if (dirty) {
+      return {
+        text: "当前有未保存修改，保存后学生才能看到更新后的本页讲稿。",
+        tone: "dirty",
+      };
+    }
+    return {
+      text: "当前讲稿已对学生可见，支持配音与视频收录。",
+      tone: "published",
+    };
+  }
+  return {
+    text: "接受后学生才能看到本页讲稿，并支持配音与视频收录。",
+    tone: "pending",
+  };
+}
 
 export function NarrationPageEditor({
   review,
@@ -50,7 +74,6 @@ export function NarrationPageEditor({
     busyNow,
     audioPage,
     setPageNo,
-    next,
   } = review;
   const { clip, audioLoading, loadPageAudio, invalidateAudio } = media;
   const [rawOpen, setRawOpen] = useState(false);
@@ -69,14 +92,19 @@ export function NarrationPageEditor({
 
   const pageBusy = busyNow || audioLoading;
   const isAccepted = page.narration?.status === "accepted";
+  const visibilityHint = getNarrationVisibilityHint(page.narration?.status, dirty);
+  const isPendingStatus = (status?: string) => status === "draft" || status === "stale";
   const nextDraftPage =
     data.pages.find(
-      (item) => item.page_no > page.page_no && item.narration?.status === "draft",
+      (item) => item.page_no > page.page_no && isPendingStatus(item.narration?.status),
     )?.page_no ??
     data.pages.find(
-      (item) => item.page_no !== page.page_no && item.narration?.status === "draft",
+      (item) => item.page_no !== page.page_no && isPendingStatus(item.narration?.status),
     )?.page_no ??
-    next;
+    null;
+  const allPagesAccepted =
+    data.pages.length > 0 &&
+    data.pages.every((item) => item.narration?.status === "accepted");
 
   async function acceptAndNext() {
     if (!page || pageBusy || !draft.trim()) return;
@@ -129,9 +157,19 @@ export function NarrationPageEditor({
         placeholder="还没有草稿，可以先点“生成本页”，也可以自己写。"
       />
       <p className="hint">
-        {draft.trim().length} 字（约 {Math.round(draft.trim().length / 4.2)}{" "}
-        秒）
+        {draft.trim().length > 0
+          ? `${draft.trim().length} 字 · 约 ${Math.max(5, Math.round(draft.trim().length / 4.2))} 秒`
+          : "0 字 · —"}
         {audioPage?.seconds ? ` · 实际音频 ${audioPage.seconds} 秒` : ""}
+      </p>
+      <p
+        className={
+          visibilityHint.tone === "dirty"
+            ? "text-xs leading-relaxed text-amber-700 dark:text-amber-300"
+            : "hint"
+        }
+      >
+        {visibilityHint.text}
       </p>
       {page.narration?.anchors?.length ? (
         <p className="hint">要点锚点：{page.narration.anchors.join(" / ")}</p>
@@ -208,7 +246,7 @@ export function NarrationPageEditor({
         >
           <Check /> 接受
         </Button>
-        {nextDraftPage && (
+        {nextDraftPage ? (
           <Button
             size="sm"
             variant="secondary"
@@ -223,7 +261,17 @@ export function NarrationPageEditor({
             {isAccepted && !dirty ? "下一待审页" : "接受并下一页"}{" "}
             <ChevronRight />
           </Button>
-        )}
+        ) : allPagesAccepted && !dirty ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled
+            className="text-muted-foreground"
+            title="全部页面讲稿均已审校接受"
+          >
+            <CheckCircle2 /> 全部已审
+          </Button>
+        ) : null}
         <Button
           size="sm"
           variant="outline"
@@ -272,7 +320,7 @@ export function NarrationPageEditor({
             {audioState?.available === false
               ? "未配置语音合成服务"
               : audioState
-                ? `音色 ${audioState.voice_name || audioState.voice} · ${audioState.model}`
+                ? `音色 ${formatVoiceDisplayName(audioState.voice_name, audioState.voice)} · ${audioState.model}`
                 : ""}
           </span>
           {audioPage?.ready ? (

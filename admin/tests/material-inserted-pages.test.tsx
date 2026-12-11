@@ -1,8 +1,14 @@
+import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CoursewarePage } from "../src/features/courseware/courseware-page";
 import { RecommendInsertedPagesDialog } from "../src/features/courseware/recommend-inserted-pages-dialog";
+import {
+  NarrationWorkbench,
+  type FocusInspectorPanel,
+} from "../src/features/materials/narration/workbench";
+import type { InsertedPageItem } from "../src/lib/material-blocks-api";
 import { render } from "./render-with-toasts";
 
 const chapter = { id: 17, title: "基础语法", order_index: 1, owner_id: 2 };
@@ -1630,7 +1636,9 @@ it("supports select-all, editing already-configured KPs with inserted_page_id up
 
   const recDialog = await screen.findByRole("dialog", { name: "按知识点一键推荐随堂练习页" });
   expect(recDialog.className).toContain("sm:max-w-5xl");
-  expect(within(recDialog).getByText("本地临时草稿 · 确认后落库")).toBeVisible();
+  expect(within(recDialog).getByText("确认后加入课件")).toBeVisible();
+  expect(within(recDialog).getByText(/确认后才会加入课件，取消将放弃本次选择/)).toBeVisible();
+  expect(within(recDialog).queryByText(/本地临时草稿|落库|重摇/)).not.toBeInTheDocument();
   expect(await within(recDialog).findByText("已配置原题")).toBeVisible();
   expect(within(recDialog).getByText("已配置")).toBeVisible();
 
@@ -1988,7 +1996,7 @@ it("supports global and per-KP question count controls, question deletion/replac
   expect(within(recDialog).queryByText("变量概念题C")).not.toBeInTheDocument();
 
   // Card-level reroll on KP 81 (1/1, currently q-81-a) picks from unused candidates (q-81-b or q-81-c)
-  await user.click(within(recDialog).getByRole("button", { name: "重摇知识点「变量概念」题目" }));
+  await user.click(within(recDialog).getByRole("button", { name: "为知识点「变量概念」重新选题" }));
   expect(within(recDialog).queryByText("变量概念题A")).not.toBeInTheDocument();
 
   // On KP 82 (currently 1/1 with '命名题A'): delete '命名题A' -> creates 1 empty slot; fill back or swap, then set KP 82 targetCount to 3
@@ -2028,12 +2036,12 @@ it("supports global and per-KP question count controls, question deletion/replac
   await user.clear(firstDraftTitleInput);
   await user.type(firstDraftTitleInput, "AI关键字规避题（已审）");
 
-  await user.click(within(reviewDialog).getByRole("button", { name: "采用已审题目到草稿（2）" }));
+  await user.click(within(reviewDialog).getByRole("button", { name: "加入当前方案（2）" }));
 
-  // Back in main draft workbench: reviewed AI items show 'AI 已审校 · 待入库' badge, DB still untouched!
+  // Back in main draft workbench: reviewed AI items show 'AI 已审校 · 待保存' badge, DB still untouched!
   const backToDraftDialog = await screen.findByRole("dialog", { name: "按知识点一键推荐随堂练习页" });
   expect(within(backToDraftDialog).getByText("AI关键字规避题（已审）")).toBeVisible();
-  expect(within(backToDraftDialog).getAllByText("AI 已审校 · 待入库")).toHaveLength(2);
+  expect(within(backToDraftDialog).getAllByText("AI 已审校 · 待保存")).toHaveLength(2);
   expect(approveBatchBody).toBeNull();
   expect(within(backToDraftDialog).getByRole("button", { name: "批量 AI 补全题目" })).toBeDisabled();
 
@@ -2112,16 +2120,16 @@ it("prefers bank questions unused on other selected cards and keeps reviewed que
   expect(card.getByText("独有候选")).toBeVisible();
   await user.click(card.getByRole("button", { name: "从题库补入「知识点81」题目" }));
   expect(card.getByText("原题81")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "全部重摇" }));
+  await user.click(screen.getByRole("button", { name: "全部重新选题" }));
   expect(card.queryByText("原题82")).toBeNull();
   await user.click(card.getByRole("button", { name: "删除题目：原题81" }));
   await user.click(screen.getByRole("button", { name: /批量 AI 补全题目/ }));
-  await user.click(await screen.findByRole("button", { name: "采用已审题目到草稿（1）" }));
+  await user.click(await screen.findByRole("button", { name: "加入当前方案（1）" }));
   const resumed = within(screen.getByLabelText("选择知识点「知识点81」的推荐插页").closest("div.rounded-xl") as HTMLElement);
   await user.click(resumed.getByRole("button", { name: "增加知识点「知识点81」题数" }));
   await user.click(resumed.getByRole("button", { name: "从题库补入「知识点81」题目" }));
   expect(resumed.getAllByRole("listitem").at(-1)).toHaveTextContent("补题81");
-  await user.click(resumed.getByRole("button", { name: /重摇/ }));
+  await user.click(resumed.getByRole("button", { name: /重新选题/ }));
   expect(resumed.queryByText("原题82")).toBeNull();
   expect(resumed.getAllByRole("listitem").at(-1)).toHaveTextContent("补题81");
 });
@@ -2151,11 +2159,11 @@ it("discards old review groups when the next generation fails after deselecting 
   await user.click(screen.getByRole("button", { name: /批量 AI 补全题目/ }));
   expect(await screen.findByText("本轮生成失败")).toBeVisible();
   expect(screen.queryByDisplayValue("补题81")).toBeNull();
-  expect(screen.getByRole("button", { name: /采用已审题目到草稿/ })).toBeDisabled();
-  expect(screen.getByRole("button", { name: /审核通过并批量落库/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /加入当前方案/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /审核通过并加入课件/ })).toBeDisabled();
   await user.click(screen.getByRole("button", { name: "重新批量生成" }));
   await screen.findByDisplayValue("补题82");
-  await user.click(screen.getByRole("button", { name: /审核通过并批量落库/ }));
+  await user.click(screen.getByRole("button", { name: /审核通过并加入课件/ }));
   expect(targets).toEqual([[81, 82], [82], [82]]);
   expect(approvals).toEqual([expect.objectContaining({ items: [
     expect.objectContaining({ knowledge_point_id: 82 }),
@@ -2215,34 +2223,34 @@ it("reuses the batch request_id across unchanged retries, difficulty tweaks, and
 
   // Attempt 1 fails with 503 -> records UUID
   await openBatchAndWait();
-  await user.click(screen.getByRole("button", { name: /审核通过并批量落库/ }));
+  await user.click(screen.getByRole("button", { name: /审核通过并加入课件/ }));
   await screen.findByText("保存失败1");
   expect(attempts[0].request_id).toMatch(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i);
 
   // Attempt 2: changing next-gen difficulty without altering payload reuses exact request_id
   await user.click(screen.getByLabelText("批量补题难度"));
   await user.click(await screen.findByRole("option", { name: "综合拔高" }));
-  await user.click(screen.getByRole("button", { name: /审核通过并批量落库/ }));
+  await user.click(screen.getByRole("button", { name: /审核通过并加入课件/ }));
   await screen.findByText("保存失败2");
   expect(attempts[1]).toEqual(attempts[0]);
 
   // Attempt 3: closing & reopening dialog with identical payload still reuses unconfirmed request_id and succeeds
   reopen();
   await openBatchAndWait();
-  await user.click(screen.getByRole("button", { name: /审核通过并批量落库/ }));
+  await user.click(screen.getByRole("button", { name: /审核通过并加入课件/ }));
   await waitFor(() => expect(attempts).toHaveLength(3));
   expect(attempts[2]).toEqual(attempts[0]);
 
   // Attempt 4: after 200 confirmation, reopening gets a fresh request_id
   reopen();
   await openBatchAndWait();
-  await user.click(screen.getByRole("button", { name: /审核通过并批量落库/ }));
+  await user.click(screen.getByRole("button", { name: /审核通过并加入课件/ }));
   await screen.findByText("保存失败4");
   expect(attempts[3].request_id).not.toBe(attempts[0].request_id);
 
   // Attempt 5: editing payload items rotates request_id immediately
   fireEvent.change(screen.getByLabelText("「知识点81」草稿 1 标题"), { target: { value: "修订题目" } });
-  await user.click(screen.getByRole("button", { name: /审核通过并批量落库/ }));
+  await user.click(screen.getByRole("button", { name: /审核通过并加入课件/ }));
   await waitFor(() => expect(attempts).toHaveLength(5));
   expect(attempts[4].request_id).not.toBe(attempts[3].request_id);
   expect(attempts[4].items).not.toEqual(attempts[3].items);
@@ -2349,7 +2357,7 @@ it("keeps RecommendInsertedPagesDialog open and preserves Card A adopted AI draf
   // 1) Batch-generate and adopt an AI-reviewed question onto Card A (KP 81)
   await user.click(await screen.findByRole("button", { name: /批量 AI 补全题目/ }));
   await screen.findByDisplayValue("补题81");
-  await user.click(screen.getByRole("button", { name: /采用已审题目到草稿/ }));
+  await user.click(screen.getByRole("button", { name: /加入当前方案/ }));
   expect(await screen.findByText("补题81")).toBeVisible();
 
   // 2) Trigger single-card AI on Card B (KP 82) while Card A holds unsaved adopted AI question
@@ -2433,4 +2441,192 @@ it("locks knowledge point selector when opening single-card AI dialog from a rec
   const standaloneAiDialog = await screen.findByRole("dialog", { name: "AI 随堂生题与教师审核" });
   const editableKpSelect = within(standaloneAiDialog).getByRole("combobox", { name: "聚焦知识点" });
   expect(editableKpSelect).not.toBeDisabled();
+});
+
+it("renders two-state FocusInsertedPanel: defaults to list overview when unselected, never auto-opens editor on slide flip, and enters/exits detail editor only on explicit selection or creation", async () => {
+  const initialQuizzes: InsertedPageItem[] = [
+    {
+      id: 401,
+      material_id: 9,
+      after_page_no: 1,
+      sort_order: 0,
+      block_type: "exercise",
+      title: "封面导入 · 随堂小测",
+      knowledge_point_id: 81,
+      knowledge_point_title: "变量概念",
+      review_page_no: 1,
+      config: { question_ids: ["q-1"] },
+      questions: [
+        {
+          id: "q-1",
+          title: "第一页概念题",
+          kind: "single_choice",
+          prompt: "什么是变量？",
+          options: ["对象标签", "固定内存"],
+          status: "ready",
+          knowledge_point_ids: [81],
+          source_page_no: 1,
+          usages: [],
+          used_in_assessment: false,
+          used_in_practice: false,
+          used_in_inserted_page: true,
+        },
+      ],
+      missing_question_ids: [],
+    },
+    {
+      id: 402,
+      material_id: 9,
+      after_page_no: 3,
+      sort_order: 0,
+      block_type: "exercise",
+      title: "命名规则 · 随堂小测",
+      knowledge_point_id: 82,
+      knowledge_point_title: "命名规则",
+      review_page_no: 3,
+      config: { question_ids: ["q-2", "q-3"] },
+      questions: [
+        {
+          id: "q-2",
+          title: "合法命名题",
+          kind: "single_choice",
+          prompt: "合法变量名是？",
+          options: ["score_1", "1_score"],
+          status: "ready",
+          knowledge_point_ids: [82],
+          source_page_no: 3,
+          usages: [],
+          used_in_assessment: false,
+          used_in_practice: false,
+          used_in_inserted_page: true,
+        },
+        {
+          id: "q-3",
+          title: "关键字规避题",
+          kind: "boolean",
+          prompt: "class 不能作为变量名。",
+          options: ["正确", "错误"],
+          status: "ready",
+          knowledge_point_ids: [82],
+          source_page_no: 3,
+          usages: [],
+          used_in_assessment: false,
+          used_in_practice: false,
+          used_in_inserted_page: true,
+        },
+      ],
+      missing_question_ids: [],
+    },
+  ];
+
+  const putBodies: unknown[] = [];
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    const method = init?.method ?? "GET";
+    if (url.pathname.endsWith("/narrations")) return json(sampleNarrations);
+    if (url.pathname.endsWith("/narrations/quota")) return json({ available: true, used_today: 0, daily_limit: 50 });
+    if (url.pathname.endsWith("/narrations/audio")) return json({ available: true, voice: "Meilin", model: "tts-1", pages: [] });
+    if (url.pathname.endsWith("/narrations/job")) {
+      return json({ running: false, queued: false, status: "done", done: 3, total: 3, message: "", failed: [] });
+    }
+    if (url.pathname.includes("/calibrate")) return json({ report: null });
+    if (url.pathname.endsWith("/voices")) return json({ voices: [] });
+    if (url.pathname.endsWith("/course-studio/videos")) return json({ ffmpeg_available: true, chapters: [], items: [] });
+    if (url.pathname.includes("/page-image")) return new Response(new Blob(["img"], { type: "image/png" }));
+    if (url.pathname.endsWith("/inserted-pages/401") && method === "PUT") {
+      const payload = JSON.parse(String(init?.body));
+      putBodies.push(payload);
+      return json({ ...initialQuizzes[0], title: payload.title });
+    }
+    return json({});
+  });
+
+  function FocusInsertedHarness() {
+    const [activePanel, setActivePanel] = useState<FocusInspectorPanel>("inserted");
+    const [selectedInsertedId, setSelectedInsertedId] = useState<number | null>(null);
+    const [items, setItems] = useState<InsertedPageItem[]>(initialQuizzes);
+    return (
+      <NarrationWorkbench
+        courseId={12}
+        materialId={9}
+        title={deck.title}
+        mode="focus"
+        materialPoints={sampleKnowledge.chapters[0].points}
+        insertedPages={items}
+        focusContext={{
+          activePanel,
+          onPanelChange: setActivePanel,
+          hasChapters: true,
+          selectedInsertedId,
+          onSelectInsertedId: setSelectedInsertedId,
+          onInsertedItemsChanged: setItems,
+          onReloadInserted: async () => undefined,
+        }}
+      />
+    );
+  }
+
+  const user = userEvent.setup();
+  render(<FocusInsertedHarness />);
+
+  // 1) Default List Overview when selectedInsertedId === null: NO edit form or question list is auto-opened!
+  const overview = await screen.findByTestId("focus-inserted-overview");
+  expect(overview).toBeVisible();
+  expect(screen.queryByTestId("focus-inserted-detail")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("随堂标题")).not.toBeInTheDocument();
+  expect(screen.queryByText("第一页概念题")).not.toBeInTheDocument();
+
+  expect(within(overview).getByText("已配置随堂（2 处 · 共 3 题）")).toBeVisible();
+  expect(within(overview).getByRole("button", { name: "+ 插在第 1 页后" })).toBeVisible();
+  expect(within(overview).getByRole("button", { name: /按知识点推荐随堂/ })).toBeVisible();
+
+  const card1 = screen.getByTestId("focus-inserted-card-401");
+  const card2 = screen.getByTestId("focus-inserted-card-402");
+  expect(within(card1).getByText("P1 后")).toBeVisible();
+  expect(within(card1).getByText("当前页")).toBeVisible();
+  expect(within(card1).getByText("1 题")).toBeVisible();
+  expect(within(card2).getByText("P3 后")).toBeVisible();
+  expect(within(card2).queryByText("当前页")).not.toBeInTheDocument();
+  expect(within(card2).getByText("2 题")).toBeVisible();
+
+  // 2) Flipping center slide from Page 1 -> Page 3 MUST stay in list overview (only updates CTA pageNo & 当前页 tag!)
+  await user.click(screen.getByRole("button", { name: /第 3 页/ }));
+  expect(await screen.findByText("第 3 / 3 页")).toBeVisible();
+  expect(screen.queryByLabelText("随堂标题")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "+ 插在第 3 页后" })).toBeVisible();
+  expect(within(screen.getByTestId("focus-inserted-card-401")).queryByText("当前页")).not.toBeInTheDocument();
+  expect(within(screen.getByTestId("focus-inserted-card-402")).getByText("当前页")).toBeVisible();
+
+  // 3) Explicitly clicking Card 1 enters Edit Detail state and jumps center slide to Page 1
+  await user.click(screen.getByTestId("focus-inserted-card-401"));
+  expect(await screen.findByText("第 1 / 3 页")).toBeVisible();
+  const detail = await screen.findByTestId("focus-inserted-detail");
+  expect(within(detail).getByRole("button", { name: /返回随堂列表（共 2 处）/ })).toBeVisible();
+
+  const titleInput = within(detail).getByLabelText("随堂标题");
+  expect(titleInput).toHaveValue("封面导入 · 随堂小测");
+  expect(within(detail).getByText("第一页概念题")).toBeVisible();
+
+  const saveBtn = within(detail).getByRole("button", { name: "保存随堂" });
+  expect(saveBtn).toBeDisabled();
+  await user.clear(titleInput);
+  await user.type(titleInput, "封面导入 · 精编随堂");
+  expect(saveBtn).toBeEnabled();
+  await user.click(saveBtn);
+  await waitFor(() => expect(putBodies).toHaveLength(1));
+  expect(saveBtn).toBeDisabled();
+
+  // 4) Clicking ← 返回随堂列表 returns cleanly to List Overview
+  await user.click(within(detail).getByRole("button", { name: /返回随堂列表（共 2 处）/ }));
+  const returnedOverview = await screen.findByTestId("focus-inserted-overview");
+  expect(returnedOverview).toBeVisible();
+  expect(screen.queryByLabelText("随堂标题")).not.toBeInTheDocument();
+  expect(within(returnedOverview).getByText("封面导入 · 精编随堂")).toBeVisible();
+
+  // 5) Clicking + 插在第 1 页后 enters Create Detail state; backing out untouched returns without confirm prompt
+  await user.click(screen.getByRole("button", { name: "+ 插在第 1 页后" }));
+  expect(await screen.findByText("新建未保存")).toBeVisible();
+  expect(screen.getByLabelText("随堂标题")).toHaveValue("第 1 页随堂练习");
+  await user.click(screen.getByRole("button", { name: /返回随堂列表（共 2 处）/ }));
+  expect(await screen.findByTestId("focus-inserted-overview")).toBeVisible();
 });

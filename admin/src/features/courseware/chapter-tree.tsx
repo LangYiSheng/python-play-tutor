@@ -35,6 +35,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { formatChapterLabel, hasChapterPrefix } from "@/features/chapter-studio/chapter-title";
 import { materialKindLabel, materialStatusLabel } from "@/lib/material-kind";
 import type { Chapter, Material } from "@/lib/types";
 
@@ -213,13 +214,14 @@ export function ChapterTree({
       className="flex min-h-0 max-h-[60vh] w-full flex-1 flex-col gap-2 border-b border-border/60 p-2.5 lg:h-full lg:max-h-none lg:w-60 lg:border-r lg:border-b-0"
       aria-label="章节与资料目录"
     >
-      <div className="flex shrink-0 items-center justify-between gap-1">
+      <div className="flex shrink-0 items-center justify-between gap-1 pr-1">
         <span className="px-0.5 text-xs font-medium text-muted-foreground">章节目录</span>
         {onCollapse && (
           <Button
             type="button"
             size="xs"
             variant="ghost"
+            className="mr-0.5"
             aria-label="收起左侧目录"
             title="收起左侧目录（快捷键 [）"
             onClick={onCollapse}
@@ -230,7 +232,7 @@ export function ChapterTree({
       </div>
 
       <div className="flex shrink-0 gap-1.5">
-        <Button size="xs" className="flex-1" onClick={onAddChapter}>
+        <Button size="xs" variant="outline" className="flex-1" onClick={onAddChapter}>
           <Plus /> 新增章节
         </Button>
         <Button size="xs" variant="outline" className="flex-1" onClick={() => onUploadMaterial()}>
@@ -288,11 +290,13 @@ export function ChapterTree({
                       aria-current={active ? "true" : undefined}
                       className="min-w-0 flex-1 truncate text-left text-[13px]"
                       onClick={() => onSelectChapter(ch.id)}
-                      title={`第 ${ch.order_index} 章 ${ch.title}`}
+                      title={formatChapterLabel(ch.title, ch.order_index)}
                     >
-                      <span className="mr-1 text-xs text-muted-foreground tabular-nums">
-                        {ch.order_index}.
-                      </span>
+                      {!hasChapterPrefix(ch.title) && (
+                        <span className="mr-1 text-xs text-muted-foreground tabular-nums">
+                          {ch.order_index}.
+                        </span>
+                      )}
                       {ch.title}
                     </button>
                     <span

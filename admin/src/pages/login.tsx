@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Eye, EyeOff } from "lucide-react";
 import brandIconUrl from "@/assets/favicon.svg";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +10,7 @@ import type { AuthResult, User } from "@/lib/types";
 export function Login({ onLogin }: { onLogin: (user: User) => void }) {
   const [id, setId] = useState(""),
     [password, setPassword] = useState(""),
+    [showPassword, setShowPassword] = useState(false),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   async function submit(e: FormEvent) {
@@ -28,6 +29,7 @@ export function Login({ onLogin }: { onLogin: (user: User) => void }) {
       }
       setToken(result.access_token);
       setPassword("");
+      setShowPassword(false);
       onLogin(result.user);
     } catch (e) {
       setError(errorMessage(e));
@@ -60,7 +62,7 @@ export function Login({ onLogin }: { onLogin: (user: User) => void }) {
         <form onSubmit={submit}>
           <h2>登录工作台</h2>
           <p className="text-muted-foreground mb-8">
-            使用你的教师或管理员账号。
+            使用教师或管理员账号登录。
           </p>
           <ErrorNotice message={error} />
           <div className="field">
@@ -77,23 +79,42 @@ export function Login({ onLogin }: { onLogin: (user: User) => void }) {
           </div>
           <div className="field">
             <Label htmlFor="login-password">密码</Label>
-            <Input
-              id="login-password"
-              autoComplete="current-password"
-              type="password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
+            <div className="relative">
+              <Input
+                id="login-password"
+                autoComplete="current-password"
+                type={showPassword ? "text" : "password"}
+                className="pr-9"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="absolute top-1/2 right-1.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                aria-label={showPassword ? "隐藏密码" : "显示密码"}
+                aria-pressed={showPassword}
+                onClick={() => setShowPassword((prev) => !prev)}
+              >
+                {showPassword ? (
+                  <EyeOff className="size-4" aria-hidden="true" />
+                ) : (
+                  <Eye className="size-4" aria-hidden="true" />
+                )}
+              </Button>
+            </div>
+            <p className="hint mt-1.5">忘记密码请联系管理员重置</p>
           </div>
           <Button
             type="submit"
-            className="w-full mt-3"
+            className="login-submit w-full mt-3"
             size="lg"
             disabled={busy}
           >
             {busy ? "正在登录…" : "进入工作台"}
-            <ArrowRight size={16} />
+            <ArrowRight size={16} aria-hidden="true" />
           </Button>
           <a
             className="text-sm text-muted-foreground mt-6 block text-center underline-offset-4 hover:underline"

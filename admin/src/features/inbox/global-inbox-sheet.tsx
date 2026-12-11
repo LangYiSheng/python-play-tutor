@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -68,15 +68,19 @@ import { codingTypeLabels, type CodingType } from "@/features/questions/types";
 import type { StudioTaskRow } from "@/features/synthesis/studio-task-detail";
 import { api, errorMessage } from "@/lib/api";
 import { type CourseStudioJob } from "@/lib/course-studio-api";
+import { notifyInboxRefresh, subscribeInboxRefresh } from "@/lib/inbox-events";
 import { formatTimestamp } from "@/lib/time";
 import type { Question } from "@/lib/types";
 import { useDebouncedQuery } from "@/lib/use-debounced-query";
+import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 
 export type InboxTab = "review" | "jobs";
 
-interface ReviewSummary {
+export interface ReviewSummary {
+  total?: number;
   material_count: number;
   question_count: number;
+  narration_count?: number;
 }
 
 interface PendingMaterial {
@@ -251,6 +255,7 @@ export interface CourseInboxBadge {
   activeJobsCount: number;
   failedJobsCount: number;
   totalBadge: number;
+  reviewSummary: ReviewSummary | null;
   refresh: () => void;
 }
 
@@ -258,20 +263,59 @@ export function useCourseInboxBadge(
   courseId: number | null,
   revision = 0,
 ): CourseInboxBadge {
-  const [summary, setSummary] = useState<ReviewSummary>({
-    material_count: 0,
-    question_count: 0,
-  });
+  const [summaryState, setSummaryState] = useState<{
+    courseId: number | null;
+    data: ReviewSummary | null;
+  }>({ courseId: null, data: null });
   const [materialPagesCount, setMaterialPagesCount] = useState(0);
   const [activeJobsCount, setActiveJobsCount] = useState(0);
   const [failedJobsCount, setFailedJobsCount] = useState(0);
   const [tick, setTick] = useState(0);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const postCompleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevActiveJobsRef = useRef(0);
 
-  const refresh = useCallback(() => setTick((n) => n + 1), []);
+  const clearDebounceTimer = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
+
+  const clearPostCompleteTimer = useCallback(() => {
+    if (postCompleteTimerRef.current !== null) {
+      clearTimeout(postCompleteTimerRef.current);
+      postCompleteTimerRef.current = null;
+    }
+  }, []);
+
+  const refresh = useCallback(() => {
+    clearDebounceTimer();
+    setTick((n) => n + 1);
+  }, [clearDebounceTimer]);
+
+  const scheduleDebouncedRefresh = useCallback(() => {
+    clearDebounceTimer();
+    debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null;
+      setTick((n) => n + 1);
+    }, 200);
+  }, [clearDebounceTimer]);
 
   useEffect(() => {
+    prevActiveJobsRef.current = 0;
+    clearDebounceTimer();
+    clearPostCompleteTimer();
+    return () => {
+      clearDebounceTimer();
+      clearPostCompleteTimer();
+    };
+  }, [courseId, clearDebounceTimer, clearPostCompleteTimer]);
+
+  useEffect(() => {
+    clearDebounceTimer();
     if (!courseId) {
-      setSummary({ material_count: 0, question_count: 0 });
+      setSummaryState({ courseId: null, data: null });
       setMaterialPagesCount(0);
       setActiveJobsCount(0);
       setFailedJobsCount(0);
@@ -298,15 +342,9 @@ export function useCourseInboxBadge(
       ),
     ]).then(([sumRes, matRes, runRes, histRes]) => {
       if (controller.signal.aborted) return;
-      if (
-        sumRes.status === "fulfilled" &&
-        sumRes.value &&
-        typeof sumRes.value.material_count === "number"
-      ) {
-        setSummary(sumRes.value);
-      }
+      let pagesSum = 0;
       if (matRes.status === "fulfilled" && Array.isArray(matRes.value?.items)) {
-        const pagesSum = matRes.value.items.reduce(
+        pagesSum = matRes.value.items.reduce(
           (acc, m) => acc + (typeof m.narration_count === "number" ? m.narration_count : 0),
           0,
         );
@@ -314,9 +352,34 @@ export function useCourseInboxBadge(
       } else {
         setMaterialPagesCount(0);
       }
+      if (
+        sumRes.status === "fulfilled" &&
+        sumRes.value &&
+        typeof sumRes.value.material_count === "number"
+      ) {
+        const nextSummary: ReviewSummary = {
+          ...sumRes.value,
+          narration_count:
+            typeof sumRes.value.narration_count === "number"
+              ? sumRes.value.narration_count
+              : pagesSum,
+        };
+        setSummaryState({ courseId, data: nextSummary });
+      }
       if (runRes.status === "fulfilled" && Array.isArray(runRes.value?.items)) {
-        setActiveJobsCount(runRes.value.items.filter(isRowRunning).length);
+        const nextActive = runRes.value.items.filter(isRowRunning).length;
+        const prevActive = prevActiveJobsRef.current;
+        prevActiveJobsRef.current = nextActive;
+        setActiveJobsCount(nextActive);
+        if (prevActive > 0 && nextActive === 0) {
+          clearPostCompleteTimer();
+          postCompleteTimerRef.current = setTimeout(() => {
+            postCompleteTimerRef.current = null;
+            setTick((n) => n + 1);
+          }, 600);
+        }
       } else {
+        prevActiveJobsRef.current = 0;
         setActiveJobsCount(0);
       }
       if (histRes.status === "fulfilled" && Array.isArray(histRes.value?.items)) {
@@ -329,27 +392,63 @@ export function useCourseInboxBadge(
       }
     });
     return () => controller.abort();
-  }, [courseId, revision, tick]);
+  }, [courseId, revision, tick, clearDebounceTimer, clearPostCompleteTimer]);
 
   useEffect(() => {
     if (!courseId) return;
-    const onFocus = () => setTick((n) => n + 1);
+    const onFocus = () => refresh();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        refresh();
+      }
+    };
+    const unsubscribe = subscribeInboxRefresh((eventCourseId) => {
+      if (eventCourseId === null || eventCourseId === courseId) {
+        scheduleDebouncedRefresh();
+      }
+    });
     window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [courseId]);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [courseId, refresh, scheduleDebouncedRefresh]);
 
-  const effectiveMaterials = materialPagesCount > 0 ? materialPagesCount : summary.material_count;
-  const reviewCount = effectiveMaterials + summary.question_count;
+  useVisibilityPoll(
+    () => {
+      refresh();
+      return Promise.resolve(true);
+    },
+    {
+      enabled: Boolean(courseId) && activeJobsCount > 0,
+      intervalMs: 4000,
+      immediate: false,
+      scopeKey: courseId ?? "none",
+    },
+  );
+
+  const reviewSummary =
+    courseId && summaryState.courseId === courseId ? summaryState.data : null;
+  const materialCount = reviewSummary?.material_count ?? 0;
+  const questionCount = reviewSummary?.question_count ?? 0;
+  const effectiveMaterials =
+    materialPagesCount > 0
+      ? materialPagesCount
+      : (reviewSummary?.narration_count ?? materialCount);
+  const reviewCount = effectiveMaterials + questionCount;
   const totalBadge = reviewCount + activeJobsCount + failedJobsCount;
 
   return {
-    materialCount: summary.material_count,
+    materialCount,
     materialPagesCount,
-    questionCount: summary.question_count,
+    questionCount,
     reviewCount,
     activeJobsCount,
     failedJobsCount,
     totalBadge,
+    reviewSummary,
     refresh,
   };
 }
@@ -358,10 +457,51 @@ export function useAdminInboxBadge(enabled: boolean, revision = 0) {
   const [activeJobsCount, setActiveJobsCount] = useState(0);
   const [failedJobsCount, setFailedJobsCount] = useState(0);
   const [tick, setTick] = useState(0);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const postCompleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevActiveJobsRef = useRef(0);
 
-  const refresh = useCallback(() => setTick((n) => n + 1), []);
+  const clearDebounceTimer = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
+
+  const clearPostCompleteTimer = useCallback(() => {
+    if (postCompleteTimerRef.current !== null) {
+      clearTimeout(postCompleteTimerRef.current);
+      postCompleteTimerRef.current = null;
+    }
+  }, []);
+
+  const refresh = useCallback(() => {
+    clearDebounceTimer();
+    setTick((n) => n + 1);
+  }, [clearDebounceTimer]);
+
+  const scheduleDebouncedRefresh = useCallback(() => {
+    clearDebounceTimer();
+    debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null;
+      setTick((n) => n + 1);
+    }, 200);
+  }, [clearDebounceTimer]);
 
   useEffect(() => {
+    if (!enabled) {
+      prevActiveJobsRef.current = 0;
+      clearDebounceTimer();
+      clearPostCompleteTimer();
+    }
+    return () => {
+      clearDebounceTimer();
+      clearPostCompleteTimer();
+    };
+  }, [enabled, clearDebounceTimer, clearPostCompleteTimer]);
+
+  useEffect(() => {
+    clearDebounceTimer();
     if (!enabled) {
       setActiveJobsCount(0);
       setFailedJobsCount(0);
@@ -375,7 +515,17 @@ export function useAdminInboxBadge(enabled: boolean, revision = 0) {
     ]).then(([runRes, histRes]) => {
       if (controller.signal.aborted) return;
       if (runRes.status === "fulfilled" && Array.isArray(runRes.value?.items)) {
-        setActiveJobsCount(runRes.value.items.filter(isRowRunning).length);
+        const nextActive = runRes.value.items.filter(isRowRunning).length;
+        const prevActive = prevActiveJobsRef.current;
+        prevActiveJobsRef.current = nextActive;
+        setActiveJobsCount(nextActive);
+        if (prevActive > 0 && nextActive === 0) {
+          clearPostCompleteTimer();
+          postCompleteTimerRef.current = setTimeout(() => {
+            postCompleteTimerRef.current = null;
+            setTick((n) => n + 1);
+          }, 600);
+        }
       }
       if (histRes.status === "fulfilled" && Array.isArray(histRes.value?.items)) {
         setFailedJobsCount(
@@ -385,7 +535,40 @@ export function useAdminInboxBadge(enabled: boolean, revision = 0) {
       }
     });
     return () => controller.abort();
-  }, [enabled, revision, tick]);
+  }, [enabled, revision, tick, clearDebounceTimer, clearPostCompleteTimer]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const onFocus = () => refresh();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        refresh();
+      }
+    };
+    const unsubscribe = subscribeInboxRefresh(() => {
+      scheduleDebouncedRefresh();
+    });
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [enabled, refresh, scheduleDebouncedRefresh]);
+
+  useVisibilityPoll(
+    () => {
+      refresh();
+      return Promise.resolve(true);
+    },
+    {
+      enabled: enabled && activeJobsCount > 0,
+      intervalMs: 4000,
+      immediate: false,
+      scopeKey: enabled ? "admin" : "disabled",
+    },
+  );
 
   return {
     activeJobsCount,
@@ -513,7 +696,8 @@ export function GlobalInboxSheet({
   const triggerRefresh = useCallback(() => {
     setRefreshTick((n) => n + 1);
     onUpdated?.();
-  }, [onUpdated]);
+    notifyInboxRefresh(isAdminMode ? null : courseId);
+  }, [courseId, isAdminMode, onUpdated]);
 
   const taskCommands = useTaskCommands(
     isAdminMode ? undefined : (courseId ?? undefined),
@@ -537,11 +721,14 @@ export function GlobalInboxSheet({
 
   // Fetch KP titles once for readable metadata chips inside review cards
   useEffect(() => {
-    if (!open || isAdminMode || !courseId) return;
+    if (!open || isAdminMode || !courseId) {
+      setKpNames(new Map());
+      return;
+    }
     const controller = new AbortController();
     api
       .get<{ knowledge_points?: { id: number; title: string }[] }>(
-        `/teacher/catalog?course_id=${courseId}`,
+        `/teacher/courses/${courseId}/catalog`,
         controller.signal,
       )
       .then((res) => {
@@ -606,44 +793,76 @@ export function GlobalInboxSheet({
     return () => controller.abort();
   }, [open, isAdminMode, courseId, qPageNum, qPageSize, debouncedQSearch.committed, refreshTick]);
 
-  // ALWAYS load jobs when sheet is open (fixes badge timing bug when default tab is "review"!)
-  useEffect(() => {
-    if (!open) return;
-    if (!isAdminMode && !courseId) return;
-    let active = true;
-    const controller = new AbortController();
-    const base = isAdminMode ? "/admin/synthesis" : `/teacher/courses/${courseId}/synthesis`;
+  // Load jobs when sheet opens, and only keep polling while there are active running tasks
+  const jobsPollEnabled = open && (isAdminMode || Boolean(courseId));
+  const jobsScopeKey = `${scopeKey}:${refreshTick}`;
+  const jobsLoadedScopeRef = useRef<string | null>(null);
+  const jobsHadRunningRef = useRef(false);
 
-    async function loadJobs(silent = false) {
-      if (!silent) setJobsLoading(true);
+  useEffect(() => {
+    if (!open) {
+      jobsLoadedScopeRef.current = null;
+      jobsHadRunningRef.current = false;
+    }
+  }, [open]);
+
+  useVisibilityPoll(
+    async (signal) => {
+      const base = isAdminMode
+        ? "/admin/synthesis"
+        : `/teacher/courses/${courseId}/synthesis`;
+      const isFirstLoad = jobsLoadedScopeRef.current !== jobsScopeKey;
+      if (isFirstLoad) {
+        setJobsLoading(true);
+      }
       setJobsError("");
       try {
         const [runRes, histRes] = await Promise.all([
-          api.get<SynthesisOverview>(`${base}?view=running&page=1&size=20`, controller.signal),
-          api.get<SynthesisOverview>(`${base}?view=history&page=1&size=30`, controller.signal),
+          api.get<SynthesisOverview>(`${base}?view=running&page=1&size=20`, signal),
+          api.get<SynthesisOverview>(`${base}?view=history&page=1&size=30`, signal),
         ]);
-        if (!active || controller.signal.aborted) return;
-        setRunningJobs(runRes.items ?? []);
-        setHistoryJobs(histRes.items ?? []);
-      } catch (err) {
-        if (active && !controller.signal.aborted) {
-          setJobsError(errorMessage(err));
+        if (signal.aborted) return false;
+        const nextRunning = runRes.items ?? [];
+        const nextHistory = histRes.items ?? [];
+        setRunningJobs(nextRunning);
+        setHistoryJobs(nextHistory);
+        jobsLoadedScopeRef.current = jobsScopeKey;
+        const wasRunning = jobsHadRunningRef.current;
+        const hasRunning = nextRunning.some(isRowRunning);
+        jobsHadRunningRef.current = hasRunning;
+        if (wasRunning && !hasRunning) {
+          notifyInboxRefresh(isAdminMode ? null : courseId);
         }
+        return hasRunning;
+      } catch (err) {
+        if (
+          signal.aborted ||
+          (typeof err === "object" &&
+            err !== null &&
+            "name" in err &&
+            (err as { name?: unknown }).name === "AbortError")
+        ) {
+          return false;
+        }
+        setJobsError(errorMessage(err));
+        jobsLoadedScopeRef.current = jobsScopeKey;
+        if (jobsHadRunningRef.current) {
+          throw err;
+        }
+        return false;
       } finally {
-        if (active && !controller.signal.aborted && !silent) {
+        if (!signal.aborted && isFirstLoad) {
           setJobsLoading(false);
         }
       }
-    }
-
-    void loadJobs(false);
-    const timer = window.setInterval(() => void loadJobs(true), 4000);
-    return () => {
-      active = false;
-      controller.abort();
-      window.clearInterval(timer);
-    };
-  }, [open, isAdminMode, courseId, refreshTick]);
+    },
+    {
+      enabled: jobsPollEnabled,
+      intervalMs: 4000,
+      immediate: true,
+      scopeKey: jobsScopeKey,
+    },
+  );
 
   const loadQuestionDetail = useCallback(
     async (questionId: string) => {
@@ -787,6 +1006,7 @@ export function GlobalInboxSheet({
     writeDismissedSet(scopeKey, next);
     toast.add({ title: "已忽略该异常告警，任务记录保留在历史中", type: "info" });
     onUpdated?.();
+    notifyInboxRefresh(isAdminMode ? null : courseId);
   }
 
   const totalDraftPages = useMemo(
@@ -794,6 +1014,7 @@ export function GlobalInboxSheet({
     [matPage],
   );
   const totalDraftQuestions = qData?.total ?? matPage?.question_count ?? 0;
+  const reviewCountsLoaded = qData !== null || matPage !== null;
   const reviewBadgeCount = totalDraftPages + totalDraftQuestions;
   const qTotal = qData?.total ?? 0;
   const qTotalPages = Math.max(1, Math.ceil(qTotal / qPageSize));
@@ -828,14 +1049,19 @@ export function GlobalInboxSheet({
       <section className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <h3 className="flex items-center gap-1.5 text-sm font-semibold">
-            <LoaderCircle
-              className={
-                activeRunningCount > 0
-                  ? "size-4 animate-spin text-blue-600 motion-reduce:animate-none"
-                  : "size-4 text-muted-foreground"
-              }
-              aria-hidden
-            />
+            {activeRunningCount > 0 ? (
+              <LoaderCircle
+                className="size-4 animate-spin text-blue-600 motion-reduce:animate-none"
+                data-icon="running-tasks"
+                aria-hidden
+              />
+            ) : (
+              <CheckCircle2
+                className="size-4 text-muted-foreground"
+                data-icon="idle-tasks"
+                aria-hidden
+              />
+            )}
             进行中任务
             <Badge variant={activeRunningCount > 0 ? "info" : "secondary"} className="tabular-nums">
               {activeRunningCount}
@@ -981,6 +1207,29 @@ export function GlobalInboxSheet({
                   j.kind === "coding_exercises_generate" ||
                   j.kind === "exam_fill_gaps";
                 const isVideoJob = j.kind === "video_export";
+                const isPartialFallback =
+                  j.status !== "done" || failed || failItems.length > 0;
+                const allQuestionsReviewed =
+                  !isAdminMode && reviewCountsLoaded && totalDraftQuestions === 0;
+                const createdBadgeText =
+                  createdCnt > 0
+                    ? isPartialFallback
+                      ? `已保留 ${createdCnt} 项成功`
+                      : isQuestionJob
+                        ? allQuestionsReviewed
+                          ? `已生成 ${createdCnt} 题（均已审结）`
+                          : `已生成 ${createdCnt} 题`
+                        : j.kind === "knowledge_extract"
+                          ? `新增 ${createdCnt} 个知识点`
+                          : `已生成 ${createdCnt} 项`
+                    : null;
+                const questionActionLabel = isPartialFallback
+                  ? allQuestionsReviewed
+                    ? "查看生成结果"
+                    : "审校已保留草稿"
+                  : allQuestionsReviewed
+                    ? "查看生成结果"
+                    : "审校新生成题目";
 
                 const showReviewDraftBtn = !isAdminMode && isQuestionJob && createdCnt > 0;
                 const showVideoBtn = !isAdminMode && isVideoJob && Boolean(onOpenVideos);
@@ -1027,9 +1276,9 @@ export function GlobalInboxSheet({
                               {retried ? "已重试" : STATUS_LABELS[j.status] ?? j.status}
                             </Badge>
                             {dismissed && failed && <Badge variant="outline">已忽略</Badge>}
-                            {createdCnt > 0 && (
+                            {createdBadgeText && (
                               <Badge variant="success" className="tabular-nums">
-                                已保留 {createdCnt} 项成功
+                                {createdBadgeText}
                               </Badge>
                             )}
                           </div>
@@ -1061,10 +1310,17 @@ export function GlobalInboxSheet({
                             <Button
                               size="xs"
                               variant="outline"
-                              onClick={() => setTab("review")}
+                              onClick={() => {
+                                if (allQuestionsReviewed) {
+                                  onOpenChange(false);
+                                  onOpenQuestionBank();
+                                } else {
+                                  setTab("review");
+                                }
+                              }}
                             >
                               <FileQuestionMark aria-hidden />
-                              审校已保留草稿
+                              {questionActionLabel}
                             </Button>
                           )}
                           {showVideoBtn && onOpenVideos && (

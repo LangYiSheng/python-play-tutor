@@ -3,7 +3,7 @@ import {
   ErrorNotice,
   Pager,
 } from "@/components/common";
-import { QuestionUsageBadges } from "@/components/question-usage-badges";
+import { QuestionUsageBadges, type QuestionUsageEntry } from "@/components/question-usage-badges";
 import { TableSkeleton } from "@/components/skeletons";
 import { SelectField } from "@/components/select-field";
 import {
@@ -34,10 +34,15 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
+import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
+import { cn } from "cn";
+import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
+import { formatChapterLabel } from "@/features/chapter-studio/chapter-title";
 import { KIND_LABELS } from "@/features/content-workspace/studio-job-list";
 import { api, errorMessage, scoped } from "@/lib/api";
+import { TIME_ZONE } from "@/lib/time";
 import type { CourseStudioJob } from "@/lib/course-studio-api";
-import type { Course, Material, Point, Question, QuestionUsageRef } from "@/lib/types";
+import type { Course, Material, Point, Question } from "@/lib/types";
 import { useCatalogPage } from "@/lib/use-catalog-page";
 import { useResource } from "@/lib/use-resource";
 import {
@@ -73,6 +78,7 @@ import {
 } from "react";
 import { QuestionDialog, type QuestionReviewQueue } from "./editor-dialog";
 import { ImportCodingDialog } from "./import-coding-dialog";
+import { QuestionInlineMarkdown, stripInlineMarkdown, toPlainPromptText } from "./question-markdown";
 import "./questions.css";
 import { codingTypeLabels, kinds, questionUsageLabels, statuses, type CodingType, type QuestionUsage } from "./types";
 import { useQuestionEditor } from "./use-editor";
@@ -85,18 +91,22 @@ type QuestionRow = Pick<
   | "status"
   | "source_type"
   | "chapter_ids"
-  | "usages"
   | "used_in_assessment"
   | "used_in_practice"
   | "used_in_inserted_page"
   | "activities"
 > & {
+  usages?: QuestionUsageEntry[] | null;
+  used_in_dynamic_practice?: boolean | null;
+  dynamic_practice_count?: number | null;
   difficulty?: string | null;
   coding_type?: string | null;
   usage?: string | null;
   created_at?: string | null;
   prompt?: string | null;
   prompt_preview?: string | null;
+  prompt_plain?: string | null;
+  stem_preview?: string | null;
   knowledge_point_titles?: string[] | null;
   source?: Record<string, unknown> | null;
   material_id?: number | null;
@@ -131,6 +141,63 @@ function parseCreatedAtMs(value?: string | null): number | null {
   if (!value) return null;
   const ms = Date.parse(value);
   return Number.isNaN(ms) ? null : ms;
+}
+
+export function formatCreatedAtTitle(
+  value?: string | null,
+  timeZone = TIME_ZONE,
+): string | undefined {
+  const ms = parseCreatedAtMs(value);
+  if (ms === null) return undefined;
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+    hourCycle: "h23",
+  }).formatToParts(ms);
+  const byType = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  const hour = byType.hour === "24" ? "00" : byType.hour;
+  return `${byType.year}-${byType.month}-${byType.day} ${hour}:${byType.minute}:${byType.second}`;
+}
+
+function PromptTooltipContent({
+  className,
+  side = "bottom",
+  align = "start",
+  sideOffset = 6,
+  children,
+}: {
+  className?: string;
+  side?: TooltipPrimitive.Positioner.Props["side"];
+  align?: TooltipPrimitive.Positioner.Props["align"];
+  sideOffset?: number;
+  children: ReactNode;
+}) {
+  return (
+    <TooltipPrimitive.Portal>
+      <TooltipPrimitive.Positioner
+        side={side}
+        align={align}
+        sideOffset={sideOffset}
+        className="z-50"
+      >
+        <TooltipPrimitive.Popup
+          data-slot="tooltip-content"
+          className={cn(
+            "z-50 max-w-xs origin-(--transform-origin) rounded-lg bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-140 ease-[cubic-bezier(0.22,1,0.36,1)] data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:duration-90 data-closed:ease-out data-closed:fill-mode-forwards motion-reduce:animate-none",
+            className,
+          )}
+        >
+          {children}
+        </TooltipPrimitive.Popup>
+      </TooltipPrimitive.Positioner>
+    </TooltipPrimitive.Portal>
+  );
 }
 
 function isFreshQuestion(row: QuestionRow, recentIds?: ReadonlySet<string>): boolean {
@@ -241,7 +308,7 @@ export function Questions({
   onStatsChange?: (stats: { total: number; filtered: boolean }) => void;
   onMutated?: () => void;
   onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
-  onUsageClick?: (ref: QuestionUsageRef) => void;
+  onUsageClick?: (ref: QuestionUsageEntry) => void;
 }) {
   const [query, setQuery] = useState(""),
     [localChapterFilter, setLocalChapterFilter] = useState(() => chapterId ?? "all"),
@@ -1021,7 +1088,7 @@ export function Questions({
             <option value="all">全部章节</option>
             {(chapters.data?.chapters ?? []).map((ch) => (
               <option key={ch.id} value={String(ch.id)}>
-                第 {ch.order_index} 章 · {ch.title}
+                {formatChapterLabel(ch.title, ch.order_index, " · ")}
               </option>
             ))}
           </SelectField>
@@ -1073,7 +1140,7 @@ export function Questions({
               clearSelectionAndFirstPage();
             }}
           >
-            <option value="all">全部状态</option>
+            <option value="all">全部审核状态</option>
             <option value="reviewable">待我审核</option>
             {Object.entries(statuses).map(([key, value]) => (
               <option key={key} value={key}>
@@ -1331,10 +1398,10 @@ export function Questions({
                   <SelectTablePage actions={deletion} rows={visible} />
                 </TableHead>
                 <TableHead>题目与知识点</TableHead>
-                <TableHead className="w-40">题型 / 难度</TableHead>
-                <TableHead className="w-52">用途与占用</TableHead>
-                <TableHead className="w-24">状态</TableHead>
-                <TableHead className="w-56 text-right">操作</TableHead>
+                <TableHead className="w-[132px] 2xl:w-40">题型 / 难度</TableHead>
+                <TableHead className="w-[136px] 2xl:w-[176px]">用途与占用</TableHead>
+                <TableHead className="w-20 2xl:w-24">状态</TableHead>
+                <TableHead className="w-[132px] text-right 2xl:w-[168px]">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -1342,7 +1409,23 @@ export function Questions({
                 const fresh = isFreshQuestion(q, combinedRecentIds);
                 const focused = highlightedQuestionId === q.id;
                 const createdLabel = formatCreatedAtLabel(q.created_at);
-                const promptSnippet = (q.prompt_preview ?? q.prompt ?? "").trim();
+                const hasServerPlainPrompt =
+                  typeof q.prompt_plain === "string" && q.prompt_plain.trim().length > 0;
+                const rawPromptSnippet = (q.prompt_preview ?? q.stem_preview ?? q.prompt ?? "").trim();
+                const promptSnippet =
+                  hasServerPlainPrompt && typeof q.prompt_preview === "string"
+                    ? q.prompt_preview.trim()
+                    : rawPromptSnippet;
+                const promptHoverText = hasServerPlainPrompt
+                  ? q.prompt_plain!.trim()
+                  : toPlainPromptText(q.prompt ?? rawPromptSnippet);
+                const normalizedTitle = stripInlineMarkdown(q.title);
+                const showPromptSnippet =
+                  Boolean(promptSnippet)
+                  && (
+                    (promptSnippet !== q.title && stripInlineMarkdown(promptSnippet) !== normalizedTitle)
+                    || (Boolean(promptHoverText) && promptHoverText !== normalizedTitle)
+                  );
                 const { materialId, pageNo } = readRowSourcePage(q);
                 const kpTitles = Array.isArray(q.knowledge_point_titles)
                   ? q.knowledge_point_titles.filter(Boolean)
@@ -1380,9 +1463,10 @@ export function Questions({
                         <button
                           type="button"
                           className="min-w-0 truncate text-left font-medium hover:underline"
+                          title={stripInlineMarkdown(q.title)}
                           onClick={() => void edit(q)}
                         >
-                          {q.title}
+                          <QuestionInlineMarkdown text={q.title} />
                         </button>
                         {focused && (
                           <Badge variant="secondary" className="h-4.5 shrink-0 px-1.5 text-[11px] font-medium">
@@ -1403,10 +1487,44 @@ export function Questions({
                           </Badge>
                         )}
                       </div>
-                      {promptSnippet && promptSnippet !== q.title && (
-                        <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                          {promptSnippet}
-                        </p>
+                      {showPromptSnippet && (
+                        promptHoverText ? (
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <p
+                                  tabIndex={0}
+                                  data-slot="question-prompt-preview"
+                                  className="mt-0.5 truncate text-xs leading-5 text-muted-foreground focus-visible:rounded-xs focus-visible:outline-2 focus-visible:outline-ring"
+                                />
+                              }
+                            >
+                              {hasServerPlainPrompt && typeof q.prompt_preview === "string" ? (
+                                promptSnippet
+                              ) : (
+                                <QuestionInlineMarkdown text={promptSnippet} />
+                              )}
+                            </TooltipTrigger>
+                            <PromptTooltipContent
+                              side="bottom"
+                              align="start"
+                              className="max-w-md max-h-72 overflow-y-auto whitespace-pre-line break-words text-left leading-relaxed"
+                            >
+                              {promptHoverText}
+                            </PromptTooltipContent>
+                          </Tooltip>
+                        ) : (
+                          <p
+                            data-slot="question-prompt-preview"
+                            className="mt-0.5 truncate text-xs leading-5 text-muted-foreground"
+                          >
+                            {hasServerPlainPrompt && typeof q.prompt_preview === "string" ? (
+                              promptSnippet
+                            ) : (
+                              <QuestionInlineMarkdown text={promptSnippet} />
+                            )}
+                          </p>
+                        )
                       )}
                       <div className="mt-1 flex flex-wrap items-center gap-1">
                         {q.source_type === "ai_generated" && (
@@ -1416,10 +1534,24 @@ export function Questions({
                           </Badge>
                         )}
                         {kpTitles.slice(0, 3).map((kp, idx) => (
-                          <Badge key={`${q.id}-kp-${idx}`} variant="secondary" className="h-4.5 px-1.5 text-[10px]">
+                          <Badge
+                            key={`${q.id}-kp-${idx}`}
+                            variant="secondary"
+                            title={kp}
+                            className="h-4.5 max-w-44 truncate px-1.5 text-[10px] font-normal"
+                          >
                             {kp}
                           </Badge>
                         ))}
+                        {kpTitles.length > 3 && (
+                          <Badge
+                            variant="outline"
+                            title={kpTitles.join("、")}
+                            className="h-4.5 px-1.5 text-[10px] font-normal tabular-nums text-muted-foreground"
+                          >
+                            +{kpTitles.length - 3}
+                          </Badge>
+                        )}
                         {materialId && pageNo && (
                           <Button
                             type="button"
@@ -1434,7 +1566,7 @@ export function Questions({
                         )}
                         <span
                           className="truncate text-[11px] text-muted-foreground"
-                          title={q.created_at ? new Date(q.created_at).toLocaleString() : undefined}
+                          title={formatCreatedAtTitle(q.created_at)}
                         >
                           {chapterText}
                           {createdLabel
@@ -1445,7 +1577,7 @@ export function Questions({
                     </TableCell>
 
                     {/* Column 3: 题型 / 难度 */}
-                    <TableCell>
+                    <TableCell className="whitespace-normal">
                       <div className="flex flex-wrap items-center gap-1">
                         <Badge variant="secondary" className="h-5 px-1.5 text-[11px]">
                           {kinds[q.kind]}
@@ -1469,7 +1601,7 @@ export function Questions({
                     </TableCell>
 
                     {/* Column 4: 用途与占用 */}
-                    <TableCell>
+                    <TableCell className="whitespace-normal">
                       <div className="flex flex-wrap items-center gap-1">
                         {q.usage === "assessment" ? (
                           <Badge

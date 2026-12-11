@@ -126,6 +126,8 @@ def read_calibration(course_id: int, material_id: int,
     require_narratable(material)
     entry = calibrate.latest_any(db, material.id) if partial else calibrate.latest_complete(db, material.id)
     if entry is None:
+        if partial:
+            return {"report": None}
         raise HTTPException(404, "还没有校准报告")
     return {"id": entry.id, "applied_at": entry.applied_at.isoformat() if entry.applied_at else None,
             "applied_pages": entry.applied_pages, **(entry.report or {})}

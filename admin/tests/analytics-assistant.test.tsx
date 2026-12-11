@@ -1,8 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AssistantStatsPage } from "@/features/analytics/assistant-stats-page";
+import { ReplyMarkdown } from "@/features/analytics/assistant/reply-markdown";
 import type { AssistantStatsReport } from "@/features/analytics/assistant/types";
+import { StackedDayBars } from "@/features/analytics/charts/stacked-day-bars";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -212,6 +214,8 @@ function makeBase(url: string): AssistantStatsReport {
           question_title: "循环边界题",
           is_inline_exercise: true,
           content: "请问第 4 页的切片为什么不含右端点？",
+          reply: "Python 切片采用左闭右开区间，这样 s[a:b] 的长度恰好是 b - a，拼接 s[:k] + s[k:] 也不会重复边界元素。",
+          reply_status: "complete",
         },
       ],
     },
@@ -597,5 +601,483 @@ describe("AssistantStatsPage 5-tab redesign (F-A01..F-A09)", () => {
     // P1-2 edge: room 15 roster=0 with 2 withdrawn asking students -> shows withdrawn count
     rerender(<AssistantStatsPage courseId={9} scope={{ kind: "room", id: 15 }} />);
     expect(await screen.findByText("当前范围暂无在籍学生（含 2 名已退班）")).toBeVisible();
+  });
+
+  it("opens a Sheet drawer displaying the full AI assistant reply when clicking a message row and closes on scope switch", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const base = makeBase(url);
+        const p = new URL(url, location.origin).searchParams;
+        if (p.get("view") === "messages") {
+          base.messages = {
+            total: 2,
+            page: 1,
+            size: 10,
+            items: [
+              ...base.messages!.items,
+              {
+                id: "m-2",
+                session_id: "s-2",
+                created_at: "2026-12-03T01:00:00Z",
+                user_id: 102,
+                student_id: "2026002",
+                student_name: "李四",
+                classroom_id: 1,
+                classroom_name: "软件一班",
+                scene: "practice",
+                material_id: null,
+                material_title: null,
+                page_no: null,
+                activity_id: "act-1",
+                activity_title: "第一章练习",
+                question_id: "q-shared",
+                question_title: "循环边界题",
+                is_inline_exercise: false,
+                content: "为什么这题超时了？",
+                reply: null,
+                reply_status: "failed",
+              },
+            ],
+          };
+        }
+        return Response.json(base);
+      }),
+    );
+
+    const user = userEvent.setup();
+    history.replaceState({}, "", "/teacher/assistant-stats?course=9&tab=messages");
+    const { rerender } = render(<AssistantStatsPage courseId={9} scope={{ kind: "active" }} />);
+
+    // Enlarged 24px KPI CardTitle
+    const totalQuestionsTitle = (await screen.findByText("24 条")).closest('[data-slot="card-title"]');
+    expect(totalQuestionsTitle?.className).toContain("group-data-[size=sm]/card:text-2xl");
+
+    // Click 查看回复 on first message -> Sheet opens with student question and AI reply
+    const viewButtons = await screen.findAllByRole("button", { name: "查看回复" });
+    await user.click(viewButtons[0]);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("师生问答详情");
+    expect(dialog).toHaveTextContent("请问第 4 页的切片为什么不含右端点？");
+    expect(dialog).toHaveTextContent("Python 切片采用左闭右开区间");
+
+    // Close and inspect failed/missing reply row
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await user.click(viewButtons[1]);
+    const failedDialog = await screen.findByRole("dialog");
+    expect(failedDialog).toHaveTextContent("回复失败");
+    expect(failedDialog).toHaveTextContent("本次助教回复未正常完成");
+
+    // Switching classroom scope automatically closes open Sheet
+    rerender(<AssistantStatsPage courseId={9} scope={{ kind: "room", id: 2 }} />);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("enforces compact column widths, clamps long location/question cells, and renders Markdown Python replies in Sheet", async () => {
+    const longMaterial =
+      "第 02 章 Python 程序设计与变量命名规范进阶综合讲义（2026秋季修订版）";
+    const longQuestionTitle = "变量命名与切片右端点边界条件综合练习题";
+    const longStudentQuestion =
+      "老师，为什么我在循环里用切片截取列表元素的时候，最后一位总是取不到，而且改成负步长之后顺序全反过来了，这里边界到底是怎么算的？";
+    const markdownReply = [
+      "### 切片边界规则",
+      "",
+      "在 Python 中，**切片**遵循左闭右开规则，比如 `s[a:b]` 包含 `a` 但不含 `b`。",
+      "",
+      "```python",
+      'name = "Python"',
+      "print(name[0:2])  # 输出 Py",
+      "print(name[::-1]) # 倒序输出",
+      "```",
+      "",
+      "- 省略起点默认从 `0` 开始",
+      "- 负步长会从右向左遍历",
+    ].join("\n");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const base = makeBase(url);
+        const p = new URL(url, location.origin).searchParams;
+        if (p.get("view") === "messages") {
+          base.messages = {
+            total: 1,
+            page: 1,
+            size: 10,
+            items: [
+              {
+                ...base.messages!.items[0]!,
+                material_title: longMaterial,
+                question_title: longQuestionTitle,
+                content: longStudentQuestion,
+                reply: markdownReply,
+                reply_status: "complete",
+              },
+            ],
+          };
+        }
+        return Response.json(base);
+      }),
+    );
+
+    const onOpenCoursewarePage = vi.fn();
+    const user = userEvent.setup();
+    history.replaceState({}, "", "/teacher/assistant-stats?course=9&tab=messages");
+    render(
+      <AssistantStatsPage
+        courseId={9}
+        scope={{ kind: "active" }}
+        onOpenCoursewarePage={onOpenCoursewarePage}
+      />,
+    );
+
+    const table = await screen.findByRole("table");
+    expect(table.className).toContain("table-fixed");
+    expect(table.className).toContain("min-w-[830px]");
+
+    const cols = Array.from(table.querySelectorAll("colgroup col"));
+    expect(cols.map((c) => c.className)).toEqual([
+      "w-[124px]",
+      "w-[144px]",
+      "w-[220px]",
+      "min-w-[260px]",
+      "w-[78px]",
+    ]);
+
+    const sceneHead = screen.getByRole("columnheader", { name: "场景与位置" });
+    expect(sceneHead.className).toContain("w-[220px]");
+    expect(sceneHead.className).toContain("max-w-[240px]");
+
+    const questionHead = screen.getByRole("columnheader", { name: "提问原文" });
+    expect(questionHead.className).toContain("min-w-[260px]");
+
+    const actionHead = screen.getByRole("columnheader", { name: "操作" });
+    expect(actionHead.className).toContain("w-[78px]");
+
+    const fullLocation = `${longMaterial} · ${longQuestionTitle}`;
+    const locationNode = screen.getByText(fullLocation);
+    expect(locationNode).toHaveAttribute("title", fullLocation);
+    expect(locationNode.className).toContain("line-clamp-2");
+    expect(locationNode.className).toContain("break-words");
+    expect(locationNode.closest("td")?.className).toContain("whitespace-normal");
+    expect(locationNode.closest("td")?.className).toContain("max-w-[240px]");
+
+    const previewSpan = screen.getByText(longStudentQuestion);
+    expect(previewSpan.className).toContain("line-clamp-3");
+    expect(previewSpan.className).toContain("break-words");
+
+    const viewBtn = screen.getByRole("button", { name: "查看回复" });
+    expect(viewBtn).toHaveTextContent("查看");
+
+    // Clicking nested courseware page button triggers page navigation without opening Sheet
+    await user.click(screen.getByRole("button", { name: /第 4 页/ }));
+    expect(onOpenCoursewarePage).toHaveBeenCalledWith(5, 4);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    // Clicking the table row itself opens the Sheet drawer with formatted Markdown reply
+    const bodyRow = table.querySelector("tbody tr")!;
+    await user.click(bodyRow.querySelector("td")!);
+    const dialog = await screen.findByRole("dialog");
+
+    // Sticky drawer layout + initial focus stabilized on close button (never bottom courseware action)
+    expect(dialog.className).toContain("overflow-hidden");
+    expect(dialog.className).toContain("p-0");
+    const header = dialog.querySelector('[data-slot="sheet-header"]') as HTMLElement;
+    expect(header.className).toContain("shrink-0");
+    const closeBtn = within(dialog).getByRole("button", { name: "关闭抽屉" });
+    const coursewareBtn = within(dialog).getByRole("button", { name: /打开对应课件页/ });
+    await waitFor(() => expect(document.activeElement).toBe(closeBtn));
+    expect(document.activeElement).not.toBe(coursewareBtn);
+
+    const mdRoot = dialog.querySelector('[data-slot="reply-markdown"]') as HTMLElement;
+    expect(mdRoot).not.toBeNull();
+    expect(within(mdRoot).getByRole("heading", { name: "切片边界规则" })).toBeVisible();
+    expect(mdRoot.querySelector("strong")?.textContent).toBe("切片");
+    expect(Array.from(mdRoot.querySelectorAll("p code")).map((el) => el.textContent)).toEqual([
+      "s[a:b]",
+      "a",
+      "b",
+    ]);
+    expect(mdRoot.querySelector('[data-slot="code-language"]')?.textContent).toBe("python");
+    const pre = mdRoot.querySelector("pre")!;
+    expect(pre.className).toContain("overflow-x-auto");
+    expect(pre.textContent).toContain('name = "Python"');
+    expect(pre.textContent).toContain("print(name[0:2])");
+    expect(mdRoot.querySelectorAll("ul li")).toHaveLength(2);
+    expect(mdRoot.textContent).not.toContain("**切片**");
+    expect(mdRoot.textContent).not.toContain("```python");
+  });
+
+  it("places global filters above KPI cards, deduplicates scene breakdown numbers with color dots, aligns trend & sparse page strip with Y-axis/labels/legend, and uses 打开课件页", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const base = makeBase(url);
+        const p = new URL(url, location.origin).searchParams;
+        if (p.get("view") === "pages") {
+          const mid = p.get("material_id") ? Number(p.get("material_id")) : null;
+          base.materials = [
+            {
+              material_id: 5,
+              material_title: "精简四页讲义.pdf",
+              chapter_id: 1,
+              chapter_title: "第一章 变量",
+              question_count: 5,
+              student_count: 3,
+              page_count: 2,
+              total_pages: 4,
+            },
+          ];
+          base.page_histogram = mid
+            ? [
+                { page_no: 2, question_count: 4, student_count: 2 },
+                { page_no: 4, question_count: 1, student_count: 1 },
+              ]
+            : null;
+          base.page_items = {
+            total: 1,
+            page: 1,
+            size: 10,
+            items: [
+              {
+                material_id: 5,
+                material_title: "精简四页讲义.pdf",
+                page_no: 2,
+                chapter_id: 1,
+                chapter_title: "第一章 变量",
+                question_count: 4,
+                student_count: 2,
+                session_count: 2,
+                last_asked_at: "2026-12-03T02:00:00Z",
+              },
+            ],
+          };
+        }
+        return Response.json(base);
+      }),
+    );
+
+    const onOpenCoursewarePage = vi.fn();
+    const user = userEvent.setup();
+    const { container } = render(
+      <AssistantStatsPage
+        courseId={9}
+        scope={{ kind: "active" }}
+        onOpenCoursewarePage={onOpenCoursewarePage}
+      />,
+    );
+
+    // 1. Global filters sit ABOVE KPI cards (consistent with MistakesPage)
+    expect(await screen.findByText("累计提问")).toBeVisible();
+    const filters = container.querySelector('[data-slot="assistant-global-filters"]') as HTMLElement;
+    const kpis = container.querySelector('[data-slot="assistant-kpis"]') as HTMLElement;
+    expect(filters).not.toBeNull();
+    expect(kpis).not.toBeNull();
+    expect(filters.compareDocumentPosition(kpis) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // 2. Scene breakdown KPI card replaces repeated bottom numbers with compact color-dot legend
+    const sceneLegend = container.querySelector('[data-slot="scene-breakdown-legend"]') as HTMLElement;
+    expect(sceneLegend).not.toBeNull();
+    expect(sceneLegend.textContent).toContain("课件阅读");
+    expect(sceneLegend.textContent).toContain("随堂练习");
+    expect(sceneLegend.textContent).toContain("练习辅导");
+    expect(sceneLegend.textContent).not.toMatch(/\d/);
+    expect(sceneLegend.querySelectorAll(".rounded-full")).toHaveLength(3);
+
+    // 3. Trend chart aligns left (never centered into middle of wide card) with capped bar width
+    const trendSvg = screen.getByRole("group", { name: /提问趋势柱状图/ });
+    expect(trendSvg).toHaveAttribute("preserveAspectRatio", "xMinYMid meet");
+    const trendBars = Array.from(trendSvg.querySelectorAll('rect[fill^="var(--chart-"]'));
+    expect(trendBars.length).toBeGreaterThan(0);
+    for (const bar of trendBars) {
+      expect(Number(bar.getAttribute("width"))).toBeLessThanOrEqual(32);
+    }
+
+    // 4. Switch to Pages tab -> select sparse 4-page deck -> verify Y-axis, value labels, hotspot legend & 打开课件页
+    await user.click(screen.getByRole("tab", { name: /课件页码/ }));
+    await user.click(await screen.findByRole("button", { name: /精简四页讲义\.pdf/ }));
+
+    const stripSvg = await screen.findByRole("group", { name: "课件页码提问热度条带，共 4 页" });
+    expect(stripSvg).toHaveAttribute("preserveAspectRatio", "xMinYMid meet");
+    expect(stripSvg.querySelectorAll("[data-y-tick]").length).toBeGreaterThanOrEqual(2);
+    expect(stripSvg.querySelector('[data-page-value="2"]')?.textContent).toBe("4");
+    expect(stripSvg.querySelector('[data-page-value="4"]')?.textContent).toBe("1");
+    expect(stripSvg.querySelector('[data-hotspot-dot="2"]')).not.toBeNull();
+
+    const stripLegend = container.querySelector('[data-slot="page-strip-legend"]') as HTMLElement;
+    expect(stripLegend).not.toBeNull();
+    expect(stripLegend).toHaveTextContent("单页提问次数");
+    expect(stripLegend).toHaveTextContent("高关注 / 热点提问页");
+
+    // Button copy updated from 打开 PPT 页 -> 打开课件页
+    expect(screen.queryByRole("button", { name: /打开 PPT 页/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /打开课件页/ }));
+    expect(onOpenCoursewarePage).toHaveBeenCalledWith(5, 2);
+  });
+
+  it("removes zero-question trend dates from keyboard Tab order, renders visible SVG focus rings for interactive bars, and uses ArrowRight for same-page hotspot drilldown links", async () => {
+    const onSelectBucket = vi.fn();
+    const user = userEvent.setup();
+    const trendHarness = render(
+      <div>
+        <button type="button">图表前控件</button>
+        <StackedDayBars
+          granularity="day"
+          onSelectBucket={onSelectBucket}
+          items={[
+            { start: "2026-12-01", learning: 0, inline: 0, practice: 0, students: 0 },
+            { start: "2026-12-02", learning: 2, inline: 1, practice: 0, students: 2 },
+            { start: "2026-12-03", learning: 0, inline: 0, practice: 0, students: 0 },
+            { start: "2026-12-04", learning: 0, inline: 0, practice: 2, students: 1 },
+            { start: "2026-12-05", learning: 0, inline: 0, practice: 0, students: 0 },
+          ]}
+        />
+        <button type="button">图表后控件</button>
+      </div>,
+    );
+
+    const zeroDay1 = screen.getByRole("img", { name: /2026-12-01：共 0 条提问/ });
+    const zeroDay3 = screen.getByRole("img", { name: /2026-12-03：共 0 条提问/ });
+    const zeroDay5 = screen.getByRole("img", { name: /2026-12-05：共 0 条提问/ });
+    expect(zeroDay1).not.toHaveAttribute("tabindex");
+    expect(zeroDay3).not.toHaveAttribute("tabindex");
+    expect(zeroDay5).not.toHaveAttribute("tabindex");
+    expect(zeroDay1.querySelector('[data-slot="trend-focus-ring"]')).toBeNull();
+
+    const activeDay2 = screen.getByRole("button", { name: /2026-12-02：共 3 条提问/ });
+    const activeDay4 = screen.getByRole("button", { name: /2026-12-04：共 2 条提问/ });
+    expect(activeDay2).toHaveAttribute("tabindex", "0");
+    expect(activeDay4).toHaveAttribute("tabindex", "0");
+
+    const focusRing2 = activeDay2.querySelector('[data-slot="trend-focus-ring"]');
+    expect(focusRing2).not.toBeNull();
+    expect(focusRing2?.getAttribute("stroke")).toBe("var(--primary)");
+    expect(focusRing2?.getAttribute("class")).toContain("group-focus-visible/slot:opacity-100");
+
+    // Tab traversal visits ONLY non-zero dates, drills on Enter & Space, then exits cleanly to next control
+    const beforeBtn = screen.getByRole("button", { name: "图表前控件" });
+    const afterBtn = screen.getByRole("button", { name: "图表后控件" });
+    beforeBtn.focus();
+    expect(document.activeElement).toBe(beforeBtn);
+
+    await user.tab();
+    expect(document.activeElement).toBe(activeDay2);
+    await user.keyboard("{Enter}");
+    expect(onSelectBucket).toHaveBeenNthCalledWith(1, "2026-12-02", "2026-12-02");
+
+    await user.tab();
+    expect(document.activeElement).toBe(activeDay4);
+    await user.keyboard(" ");
+    expect(onSelectBucket).toHaveBeenNthCalledWith(2, "2026-12-04", "2026-12-04");
+
+    await user.tab();
+    expect(document.activeElement).toBe(afterBtn);
+    trendHarness.unmount();
+
+    // Overview hotspot card's two same-page "查看全部" buttons use ArrowRight (not external ArrowUpRight)
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => Response.json(makeBase(url))),
+    );
+    render(<AssistantStatsPage courseId={9} scope={{ kind: "active" }} />);
+    const viewAllBtns = await screen.findAllByRole("button", { name: "查看全部" });
+    expect(viewAllBtns).toHaveLength(2);
+    for (const btn of viewAllBtns) {
+      expect(btn.querySelector("svg.lucide-arrow-right")).not.toBeNull();
+      expect(btn.querySelector("svg.lucide-arrow-up-right")).toBeNull();
+    }
+
+    // Clicking first "查看全部" switches in-page to 课件页码 tab
+    await user.click(viewAllBtns[0]!);
+    expect(screen.getByRole("tab", { name: /课件页码/ })).toHaveAttribute("aria-selected", "true");
+  });
+});
+
+describe("ReplyMarkdown safe rendering", () => {
+  it("renders paragraphs, headings, lists, inline code/bold, Python code fences, and preserves Python identifiers", () => {
+    const content = [
+      "## 核心思路",
+      "",
+      "第一段第一行",
+      "第一段第二行，包含 **使用 `range()` 函数** 与 `__init__` 以及 2 ** 3 + 4 ** 5。",
+      "",
+      "1. 先写循环骨架：",
+      "```python",
+      "for i in range(3):",
+      "    print(i)",
+      "```",
+      "2. 再核对 `a ** 2` 的结果。",
+      "",
+      "- 检查缩进",
+      "- 检查边界",
+      "",
+      "```python",
+      "# 未闭合代码块也应安全渲染",
+      "x = 42",
+    ].join("\n");
+
+    const { container } = render(<ReplyMarkdown content={content} />);
+    const root = container.querySelector('[data-slot="reply-markdown"]') as HTMLElement;
+    expect(root).not.toBeNull();
+
+    // Compact heading
+    expect(screen.getByRole("heading", { level: 3, name: "核心思路" })).toBeVisible();
+
+    // Paragraph with hard line break, nested bold+code, intact Python dunder & exponent spaces
+    const firstPara = root.querySelector("p")!;
+    expect(firstPara.querySelector("br")).not.toBeNull();
+    const strong = firstPara.querySelector("strong")!;
+    expect(strong.textContent).toBe("使用 range() 函数");
+    expect(strong.querySelector("code")?.textContent).toBe("range()");
+    expect(firstPara.textContent).toContain("__init__");
+    expect(firstPara.textContent).toContain("2 ** 3 + 4 ** 5");
+
+    // Ordered lists preserve numbering across intervening code fence
+    const orderedLists = root.querySelectorAll("ol");
+    expect(orderedLists).toHaveLength(2);
+    expect(orderedLists[0]).not.toHaveAttribute("start");
+    expect(orderedLists[1]).toHaveAttribute("start", "2");
+    expect(orderedLists[1]?.querySelector("code")?.textContent).toBe("a ** 2");
+
+    // Unordered list
+    expect(Array.from(root.querySelectorAll("ul li")).map((el) => el.textContent)).toEqual([
+      "检查缩进",
+      "检查边界",
+    ]);
+
+    // Fenced code blocks (closed & unclosed) preserve indentation and language labels
+    const codeBlocks = root.querySelectorAll('[data-slot="code-block"]');
+    expect(codeBlocks).toHaveLength(2);
+    expect(codeBlocks[0]?.querySelector('[data-slot="code-language"]')?.textContent).toBe(
+      "python",
+    );
+    expect(codeBlocks[0]?.querySelector("pre code")?.textContent).toBe(
+      "for i in range(3):\n    print(i)",
+    );
+    expect(codeBlocks[1]?.querySelector("pre code")?.textContent).toBe(
+      "# 未闭合代码块也应安全渲染\nx = 42",
+    );
+  });
+
+  it("escapes HTML and XSS payloads without creating script, img, or anchor nodes", () => {
+    const xssPayload = [
+      '<script>alert("xss")</script>',
+      '<img src=x onerror="alert(1)" />',
+      "**[点击执行](javascript:alert(1))**",
+      "",
+      "```<script>alert(2)</script>",
+      'print("<iframe src=javascript:alert(3)></iframe>")',
+      "```",
+    ].join("\n");
+
+    const { container } = render(<ReplyMarkdown content={xssPayload} />);
+    expect(container.querySelectorAll("script, img, iframe, a")).toHaveLength(0);
+    expect(container.textContent).toContain('<script>alert("xss")</script>');
+    expect(container.textContent).toContain('<img src=x onerror="alert(1)" />');
+    expect(container.textContent).toContain("[点击执行](javascript:alert(1))");
+    expect(container.textContent).toContain(
+      'print("<iframe src=javascript:alert(3)></iframe>")',
+    );
   });
 });

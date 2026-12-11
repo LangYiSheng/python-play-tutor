@@ -11,7 +11,10 @@ import {
   type ChapterTownMeta,
   type GeneratedTiledMap,
 } from "../../shared/world/chapterMap";
-import { ChapterMapDialog } from "../src/features/courseware/chapter-map-dialog";
+import {
+  ChapterMapDialog,
+  computeLandmarkPinStyle,
+} from "../src/features/courseware/chapter-map-dialog";
 import { setToken } from "../src/lib/api";
 import type { Chapter, ChapterMapDetail, Classroom } from "../src/lib/types";
 import { render } from "./render-with-toasts";
@@ -287,5 +290,50 @@ describe("ChapterMapDialog", () => {
     await user.click(screen.getByRole("button", { name: "应用为本章地图" }));
     await waitFor(() => expect(putRevisions).toEqual([2, 5]));
     expect(await screen.findByText("当前已应用 · v6")).toBeInTheDocument();
+  });
+
+  it("deduplicates chapter prefix in dialog title and clamps edge landmark pins inside preview bounds", async () => {
+    const prefixedChapter: Chapter = {
+      ...ch2,
+      title: "第二章：分支与循环",
+    };
+    vi.stubGlobal("fetch", async (path: string) => {
+      const url = new URL(path, location.origin);
+      if (url.pathname === "/api/teacher/courses/10/chapters/2/map") {
+        return json(makeCh2Detail({ title: "第二章：分支与循环" }));
+      }
+      return json({ detail: `Unexpected ${url.pathname}` }, 404);
+    });
+
+    // Verify edge-clamping math for west/east/north/south edge gates
+    const westStyle = computeLandmarkPinStyle({ x: 0, y: 20 }, 56, 44);
+    const eastStyle = computeLandmarkPinStyle({ x: 55, y: 20 }, 56, 44);
+    const southStyle = computeLandmarkPinStyle({ x: 28, y: 43 }, 56, 44);
+    expect(String(westStyle.transform)).toMatch(/translate\(-?[0-9.]+%, -50\.00%\)/);
+    const westTx = Number(String(westStyle.transform).match(/translate\((-?[0-9.]+)%/)?.[1]);
+    const eastTx = Number(String(eastStyle.transform).match(/translate\((-?[0-9.]+)%/)?.[1]);
+    const southTy = Number(String(southStyle.transform).match(/,\s*(-?[0-9.]+)%\)/)?.[1]);
+    expect(westTx).toBeGreaterThan(-10); // anchored near left edge (0%) so never clipped left
+    expect(eastTx).toBeLessThan(-90); // anchored near right edge (-100%) so never clipped right
+    expect(southTy).toBeLessThan(-90); // anchored near bottom edge (-100%) so never clipped bottom
+
+    render(
+      <ChapterMapDialog
+        open
+        courseId={10}
+        chapter={prefixedChapter}
+        classrooms={classrooms}
+        defaultClassroomId={7}
+        onOpenChange={() => undefined}
+      />,
+    );
+
+    const title = await screen.findByRole("heading", { name: /章节地图设置/ });
+    expect(title.textContent).toContain("第二章：分支与循环");
+    expect(title.textContent).not.toContain("第 2 章 第二章");
+
+    const exitPin = await screen.findByText(/出口$/);
+    expect(exitPin.className).not.toContain("-translate-x-1/2");
+    expect(exitPin.style.transform).toContain("translate(");
   });
 });

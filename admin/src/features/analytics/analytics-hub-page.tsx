@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   Bot,
@@ -41,10 +41,9 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { AnalyticsScope } from "@/lib/analytics-scope";
-import { api, token } from "@/lib/api";
-import { judgeDateQuery, recentJudgeDates } from "@/lib/judge-dates";
 import type { Classroom } from "@/lib/types";
 import { exportActivityReport } from "./export-report";
+import type { AttentionDrillTarget } from "./insights/insights-attention-card";
 import type { AnalyticsTarget } from "./insights-page";
 import { ArchivedScopeNotice } from "./shared/archived-scope-notice";
 
@@ -98,6 +97,7 @@ export interface AnalyticsHubPageProps {
     pointId?: number | null;
   }) => void;
   onOpenMistakeQuestion: (questionId: string) => void;
+  judgeStatus?: { paused: boolean; attentionCount: number } | null;
   onJudgeStatusChange?: (status: { paused: boolean; attentionCount: number }) => void;
 }
 
@@ -135,6 +135,7 @@ export function AnalyticsHubPage({
   onOpenCoursewarePage,
   onOpenQuestionBank,
   onOpenMistakeQuestion,
+  judgeStatus,
   onJudgeStatusChange,
 }: AnalyticsHubPageProps) {
   const isScopeTab = SCOPE_TABS.has(activeTab);
@@ -144,11 +145,17 @@ export function AnalyticsHubPage({
   const [detailsCanExport, setDetailsCanExport] = useState(true);
   const [gradesCanExport, setGradesCanExport] = useState(true);
   const [pendingExamId, setPendingExamId] = useState<string | null>(null);
+  const [pendingDetailsDrill, setPendingDetailsDrill] = useState<{
+    view: "matrix";
+    studentScope?: "all" | "lagging" | "below_threshold";
+    query?: string;
+  } | null>(null);
   const [pendingAssistantDrill, setPendingAssistantDrill] = useState<{
     questionId?: string | null;
     chapterId?: number | null;
   } | null>(null);
-  const [judgeAlert, setJudgeAlert] = useState<{
+  const [localJudgeAlert, setLocalJudgeAlert] = useState<{
+    roomId: number | null;
     paused: boolean;
     attentionCount: number;
   } | null>(null);
@@ -164,45 +171,26 @@ export function AnalyticsHubPage({
     archivedClasses[0] ??
     null;
 
+  const resolvedRoomId = resolvedRoom?.id ?? null;
+
   const handleJudgeStatus = useCallback(
     (next: { paused: boolean; attentionCount: number }) => {
-      setJudgeAlert(next);
+      setLocalJudgeAlert({
+        roomId: resolvedRoomId,
+        paused: next.paused,
+        attentionCount: next.attentionCount,
+      });
       onJudgeStatusChange?.(next);
     },
-    [onJudgeStatusChange],
+    [onJudgeStatusChange, resolvedRoomId],
   );
 
-  const probeRoomId = resolvedRoom?.id ?? null;
-  useEffect(() => {
-    if (!probeRoomId || activeTab === "judge") return;
-    const controller = new AbortController();
-    const captured = token();
-    const dateQuery = judgeDateQuery(recentJudgeDates(7)).slice(1);
-    void api
-      .get<{ paused?: boolean; counts?: Record<string, number> }>(
-        `/teacher/judge/service?classroom_id=${probeRoomId}&${dateQuery}`,
-        controller.signal,
-      )
-      .then((res) => {
-        if (controller.signal.aborted || captured !== token()) return;
-        if (
-          !res ||
-          typeof res !== "object" ||
-          Array.isArray(res) ||
-          typeof res.paused !== "boolean"
-        ) {
-          return;
-        }
-        const counts = res.counts ?? {};
-        const attentionCount =
-          (counts.submission_unknown ?? 0) + (counts.infrastructure_error ?? 0);
-        handleJudgeStatus({ paused: res.paused, attentionCount });
-      })
-      .catch(() => {
-        // Non-blocking background probe: ignore errors or unmocked test endpoints.
-      });
-    return () => controller.abort();
-  }, [probeRoomId, activeTab, handleJudgeStatus]);
+  const judgeAlert =
+    judgeStatus !== undefined
+      ? judgeStatus
+      : localJudgeAlert && localJudgeAlert.roomId === resolvedRoomId
+        ? localJudgeAlert
+        : null;
 
   function handleNavigateFromInsights(target: AnalyticsTarget, roomId?: number | null) {
     if (target === "details" || target === "grades") {
@@ -511,6 +499,14 @@ export function AnalyticsHubPage({
                     handleNavigateFromInsights(target, roomId)
                   }
                   onNavigateAnalytics={handleNavigateFromInsights}
+                  onOpenAttentionStudents={(target: AttentionDrillTarget) => {
+                    setPendingDetailsDrill({
+                      view: "matrix",
+                      studentScope: target.studentScope ?? "lagging",
+                      query: target.query,
+                    });
+                    handleNavigateFromInsights("details", target.classroomId);
+                  }}
                   onOpenAssessment={(activityId, roomId) => {
                     setPendingExamId(activityId);
                     handleNavigateFromInsights("grades", roomId);
@@ -531,6 +527,8 @@ export function AnalyticsHubPage({
                   classroomId={room.id}
                   classroomName={room.name}
                   archived={room.status === "archived"}
+                  initialDrill={pendingDetailsDrill}
+                  onConsumeInitialDrill={() => setPendingDetailsDrill(null)}
                   onExportReady={setDetailsCanExport}
                   embedded
                 />

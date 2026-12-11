@@ -6,12 +6,14 @@ from types import SimpleNamespace
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Chapter, KnowledgePoint, Question, QuestionChapter, QuestionKnowledgePoint
+from app.models import Chapter, KnowledgePoint, Question, QuestionChapter, QuestionKnowledgePoint, QuestionSecret
+from app.question_types import answer_value
 
 from .analytics_contracts import (
     MistakeInclude,
     MistakesReport,
     MistakeSort,
+    ObjectiveAnswer,
     Page,
     PointQuestionRef,
     RoomScopeName,
@@ -31,6 +33,28 @@ from .mistake_pairs import (
     merge_pair,
     positive_page,
 )
+
+
+def _teacher_objective_answer(kind: str, raw: object) -> ObjectiveAnswer:
+    """Return the standard answer for objective questions on teacher-only mistake details."""
+    if kind not in {"single_choice", "multiple_choice", "boolean", "fill"} or raw is None:
+        return None
+    val = answer_value(raw)
+    if kind == "boolean":
+        return val if isinstance(val, bool) else None
+    if kind == "single_choice":
+        return val if isinstance(val, str) and val.strip() else None
+    if kind == "multiple_choice":
+        if isinstance(val, list):
+            items = [item for item in val if isinstance(item, str) and item.strip()]
+            return items or None
+        return None
+    if isinstance(val, str) and val.strip():
+        return val
+    if isinstance(val, list):
+        items = [item for item in val if isinstance(item, str) and item.strip()]
+        return items or None
+    return None
 
 
 @dataclass
@@ -294,6 +318,7 @@ def mistake_details(
             "retired": q.retired,
             "prompt": "",
             "options": [],
+            "answer": None,
             "difficulty": str(q.source.get("difficulty") or ""),
             "explanation": str(q.source.get("explanation") or ""),
             "chapter_id": question_cid,
@@ -350,18 +375,20 @@ def mistake_details(
         page_items = paged_questions["items"]
         if page_items:
             page_qids = [item["question_id"] for item in page_items]
-            detail_map = {
-                qid: (prompt, opts)
-                for qid, prompt, opts in db.execute(
-                    select(Question.id, Question.prompt, Question.options)
+            detail_map: dict[str, tuple[str, list[object], object]] = {
+                qid: (prompt, opts, secret_answer)
+                for qid, prompt, opts, secret_answer in db.execute(
+                    select(Question.id, Question.prompt, Question.options, QuestionSecret.answer)
+                    .outerjoin(QuestionSecret, QuestionSecret.question_id == Question.id)
                     .where(Question.course_instance_id == course_id, Question.id.in_(page_qids))
                     .execution_options(include_deleted=True)
                 )
             }
             for item in page_items:
-                prompt_val, opts_val = detail_map.get(item["question_id"], ("", []))
+                prompt_val, opts_val, secret_answer = detail_map.get(item["question_id"], ("", [], None))
                 item["prompt"] = prompt_val
                 item["options"] = opts_val
+                item["answer"] = _teacher_objective_answer(item["kind"], secret_answer)
 
     all_points: list[WeakPoint] = []
     weak_kp_count = 0

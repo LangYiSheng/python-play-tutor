@@ -71,6 +71,7 @@ def test_calibration_reports_fixes_and_tags_without_touching_narration(
 
     entry = report(client, classroom, material, teacher).json()
     assert entry["complete"] is True and entry["reused"] is False
+    assert report(client, classroom, material, teacher, partial=True).json()["id"] == entry["id"]
     assert entry["fixes"] == [{"page_no": 2, "before": body(2), "after": body(2) + "（已修正错字）",
                                "reason": "错字", "status": "pending"}]
     assert entry["tag_stats"]["before"] == 1
@@ -175,6 +176,19 @@ def test_calibration_needs_digest_rows(client, db, classroom, teacher):
     response = queue(client, classroom, material, teacher)
     assert response.status_code == 404
     assert "整理稿" in response.json()["detail"]
+
+
+def test_read_calibration_partial_returns_empty_200_when_missing(client, db, classroom, teacher):
+    """未梳理课件查 partial=1 校准进度时优雅返回 200 空结果，避免控制台 404；非 partial 保持 404 契约。"""
+    material = doc_material(db, classroom, "一" * 300)
+    db.commit()
+
+    partial_resp = report(client, classroom, material, teacher, partial=True)
+    assert partial_resp.status_code == 200
+    assert partial_resp.json() == {"report": None}
+
+    strict_resp = report(client, classroom, material, teacher, partial=False)
+    assert strict_resp.status_code == 404
 
 
 def test_window_sends_digest_raw_neighbors_and_images(client, db, classroom, teacher, authoring, run_jobs, monkeypatch):

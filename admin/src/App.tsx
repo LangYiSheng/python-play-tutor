@@ -1,13 +1,12 @@
 import { TablePreferences } from "@/components/management-table";
 import { RouteErrorBoundary, lazyRoute } from "@/components/route-error-boundary";
 import brandIconUrl from "@/assets/favicon.svg";
-import { useState, useEffect, useCallback, useMemo, Suspense } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, Suspense } from "react";
 import {
   Bell,
   BookOpen,
   ChartNoAxesCombined,
   ChevronDown,
-  Download,
   ExternalLink,
   FileQuestionMark,
   FolderKanban,
@@ -25,9 +24,11 @@ import {
   School,
   Settings,
   ShieldCheck,
+  TriangleAlert,
   Users,
   X,
 } from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -93,7 +94,12 @@ import type {
   AdminOpsTab,
 } from "@/features/management/admin-hubs";
 import { DraftProvider, useCanLeave } from "@/lib/drafts";
-import { openTownPreview } from "@/lib/town-preview";
+import {
+  isTownPopupBlockedError,
+  openTownPreview,
+  openTownPreviewInCurrentTab,
+  townWorldUrl,
+} from "@/lib/town-preview";
 import type { User, Classroom, CourseInstance, Course } from "@/lib/types";
 import { CoursePicker } from "@/pages/course-workspace";
 import type { GuideTarget } from "@/pages/course-guide";
@@ -229,6 +235,53 @@ const allRouteKeys = [
   ...courseSubRoutes.map((n) => n.key),
 ] as const;
 type Page = (typeof allRouteKeys)[number];
+
+const ADMIN_PAGE_TITLES: Record<(typeof adminAllKeys)[number], string> = {
+  overview: "全站运行概览",
+  "global-courses": "全站课程",
+  "global-classes": "教学班级",
+  "global-packages": "全站课程包",
+  teachers: "教师账号",
+  accounts: "学生账号",
+  "global-synthesis": "后台任务队列",
+  "global-judge": "判题服务与提交",
+  system: "服务与角色设置",
+};
+
+const HUB_PAGE_TITLES: Record<(typeof hubNav)[number]["key"], string> = {
+  courses: "我的课程",
+  packages: "课程包中心",
+  voices: "我的音色",
+};
+
+const COURSE_PAGE_TITLES: Record<string, string> = {
+  ...Object.fromEntries(coursePrimaryNav.map((item) => [item.key, item.title])),
+  ...Object.fromEntries(courseSubRoutes.map((item) => [item.key, item.title])),
+};
+
+function resolveDocumentTitle(opts: {
+  loading: boolean;
+  user: User | null;
+  page: Page;
+  courseName?: string;
+}): string {
+  if (opts.loading) return "教学工作台";
+  if (!opts.user) return "登录 · 教学工作台";
+  if (opts.user.must_change_password) return "修改初始密码 · 教学工作台";
+  if (opts.page === "courses" || opts.page === "packages" || opts.page === "voices") {
+    return `${HUB_PAGE_TITLES[opts.page]} · 教学工作台`;
+  }
+  if (adminKeySet.has(opts.page)) {
+    const subTitle =
+      ADMIN_PAGE_TITLES[opts.page as (typeof adminAllKeys)[number]] ??
+      "全站运行概览";
+    return `平台管理台 · ${subTitle}`;
+  }
+  const routeTitle = COURSE_PAGE_TITLES[opts.page] ?? "课程工作台";
+  return opts.courseName
+    ? `${routeTitle} · ${opts.courseName}`
+    : `${routeTitle} · 教学工作台`;
+}
 
 const SIDEBAR_STORAGE_KEY = "pythontopia_sidebar_collapsed";
 
@@ -379,6 +432,28 @@ const ANALYTICS_DRILLDOWN_PARAMS = [
   "from",
 ] as const;
 
+const CHAPTER_PREFIX_RE =
+  /^第\s*(?:\d+|[零一二三四五六七八九十百千万两]+)\s*章/;
+
+const COMPACT_STUDIO_MAX_WIDTH = 1280;
+
+function readIsCompactViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  if (typeof window.innerWidth === "number" && window.innerWidth > 0) {
+    return window.innerWidth <= COMPACT_STUDIO_MAX_WIDTH;
+  }
+  return Boolean(
+    window.matchMedia?.(`(max-width: ${COMPACT_STUDIO_MAX_WIDTH}px)`).matches,
+  );
+}
+
+function hasFocusMaterialParam(search: string): boolean {
+  const raw = Number(new URLSearchParams(search).get("material"));
+  return Number.isSafeInteger(raw) && raw > 0;
+}
+
+type CompactSidebarMode = "none" | "studio-compact" | "focus" | "graph";
+
 function isStudioRoute(page: Page): boolean {
   return (
     page === "courseware" ||
@@ -386,6 +461,17 @@ function isStudioRoute(page: Page): boolean {
     page === "content-graph" ||
     page === "videos"
   );
+}
+
+function resolveCompactSidebarMode(
+  page: Page,
+  search: string,
+  isCompactViewport: boolean,
+): CompactSidebarMode {
+  if (page === "content-graph") return "graph";
+  if (isStudioRoute(page) && hasFocusMaterialParam(search)) return "focus";
+  if (isCompactViewport && isStudioRoute(page)) return "studio-compact";
+  return "none";
 }
 
 function isClassesRoute(page: Page): boolean {
@@ -455,7 +541,23 @@ function Workbench() {
     ),
     [busy, setBusy] = useState(false),
     [openingTown, setOpeningTown] = useState(false),
-    [sidebar, setSidebar] = useState<boolean>(readInitialSidebarOpen);
+    [userSidebarPref, setUserSidebarPref] = useState<boolean>(
+      readInitialSidebarOpen,
+    ),
+    [isCompactViewport, setIsCompactViewport] = useState<boolean>(
+      readIsCompactViewport,
+    ),
+    [compactSidebar, setCompactSidebar] = useState<{
+      mode: CompactSidebarMode;
+      override: boolean | null;
+    }>(() => ({
+      mode: resolveCompactSidebarMode(
+        currentPage(),
+        location.search,
+        readIsCompactViewport(),
+      ),
+      override: null,
+    }));
 
   const [classError, setClassError] = useState("");
   const [classListRevision, setClassListRevision] = useState(0);
@@ -479,14 +581,64 @@ function Workbench() {
     paused: boolean;
     attentionCount: number;
   }>({ paused: false, attentionCount: 0 });
+  const lastJudgeProbeRef = useRef<{
+    userId: number;
+    url: string;
+    revision: number;
+  } | null>(null);
+  const handleJudgeStatusChange = useCallback(
+    (next: { paused: boolean; attentionCount: number }) => {
+      setJudgeStatus((prev) =>
+        prev.paused === next.paused && prev.attentionCount === next.attentionCount
+          ? prev
+          : next,
+      );
+    },
+    [],
+  );
 
   // Town Preview configuration dialog state (Demo A3)
   const [townDialogOpen, setTownDialogOpen] = useState(false);
   const [townRoomId, setTownRoomId] = useState<number | null>(null);
   const [townChapterId, setTownChapterId] = useState<string>("hub");
+  const [townPopupBlocked, setTownPopupBlocked] = useState(false);
+
+  useEffect(() => {
+    const syncViewport = () => {
+      setIsCompactViewport(readIsCompactViewport());
+    };
+    window.addEventListener("resize", syncViewport);
+    const media = window.matchMedia?.(
+      `(max-width: ${COMPACT_STUDIO_MAX_WIDTH}px)`,
+    );
+    media?.addEventListener?.("change", syncViewport);
+    return () => {
+      window.removeEventListener("resize", syncViewport);
+      media?.removeEventListener?.("change", syncViewport);
+    };
+  }, []);
+
+  const compactMode = resolveCompactSidebarMode(
+    page,
+    routeSearch,
+    isCompactViewport,
+  );
+  const isCompactRoute = compactMode !== "none";
+  if (compactSidebar.mode !== compactMode) {
+    setCompactSidebar({ mode: compactMode, override: null });
+  }
+  const sidebar = isCompactRoute
+    ? compactSidebar.mode === compactMode
+      ? (compactSidebar.override ?? false)
+      : false
+    : userSidebarPref;
 
   function toggleSidebar() {
-    setSidebar((prev) => {
+    if (isCompactRoute) {
+      setCompactSidebar({ mode: compactMode, override: !sidebar });
+      return;
+    }
+    setUserSidebarPref((prev) => {
       const next = !prev;
       try {
         localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? "0" : "1");
@@ -495,6 +647,14 @@ function Workbench() {
       }
       return next;
     });
+  }
+
+  function closeSidebar() {
+    if (isCompactRoute) {
+      setCompactSidebar({ mode: compactMode, override: false });
+      return;
+    }
+    setUserSidebarPref(false);
   }
 
   async function exportCourse(targetCourse: Pick<CourseInstance, "id" | "name">) {
@@ -665,32 +825,59 @@ function Workbench() {
     }
   }, [classroomId, usesClassPicker, classPage, storageKey, requestedClass, page]);
 
+  const userIdForJudge = user?.id ?? null;
+  const userRoleForJudge = user?.role ?? null;
+  const userMustChangePassword = Boolean(user?.must_change_password);
+  const courseIdForJudge = course?.id ?? null;
+  const judgeProbeUrl =
+    !userIdForJudge || userMustChangePassword || hub
+      ? null
+      : globalPage
+        ? userRoleForJudge === "admin"
+          ? "/teacher/judge/service"
+          : null
+        : courseIdForJudge && classroomId
+          ? `/teacher/judge/service?classroom_id=${classroomId}`
+          : null;
+
   // Lightweight non-blocking judge status probe for sidebar & admin badges
   useEffect(() => {
-    if (!user || user.must_change_password || hub) return;
-    if (!globalPage && !course) return;
-    const controller = new AbortController();
-    const url = globalPage
-      ? "/admin/judge/overview"
-      : classroomId
-        ? `/teacher/judge/overview?classroom_id=${classroomId}`
-        : null;
-    if (!url) {
-      setJudgeStatus({ paused: false, attentionCount: 0 });
+    if (!userIdForJudge || !judgeProbeUrl) {
+      lastJudgeProbeRef.current = null;
+      setJudgeStatus((prev) =>
+        prev.paused || prev.attentionCount !== 0
+          ? { paused: false, attentionCount: 0 }
+          : prev,
+      );
       return;
     }
+    if (
+      lastJudgeProbeRef.current?.userId === userIdForJudge &&
+      lastJudgeProbeRef.current.url === judgeProbeUrl &&
+      lastJudgeProbeRef.current.revision === inboxRevision
+    ) {
+      return;
+    }
+    const controller = new AbortController();
     api
       .get<{
-        dispatch_paused?: boolean;
+        paused?: boolean;
         counts?: Record<string, number>;
-      }>(url, controller.signal)
+        global_counts?: Record<string, number> | null;
+      }>(judgeProbeUrl, controller.signal)
       .then((res) => {
         if (controller.signal.aborted || !res) return;
-        const counts = res.counts ?? {};
+        lastJudgeProbeRef.current = {
+          userId: userIdForJudge,
+          url: judgeProbeUrl,
+          revision: inboxRevision,
+        };
+        const counts =
+          (globalPage ? (res.global_counts ?? res.counts) : res.counts) ?? {};
         const attention =
           (counts.submission_unknown ?? 0) + (counts.infrastructure_error ?? 0);
-        setJudgeStatus({
-          paused: Boolean(res.dispatch_paused),
+        handleJudgeStatusChange({
+          paused: Boolean(res.paused),
           attentionCount: attention,
         });
       })
@@ -698,7 +885,13 @@ function Workbench() {
         // optional badge probe
       });
     return () => controller.abort();
-  }, [user, hub, globalPage, course, classroomId, inboxRevision]);
+  }, [
+    userIdForJudge,
+    judgeProbeUrl,
+    globalPage,
+    inboxRevision,
+    handleJudgeStatusChange,
+  ]);
 
   const pageUrl = useCallback(
     (
@@ -826,6 +1019,9 @@ function Workbench() {
       setVoicesMounted(false);
       setInboxOpen(false);
       setTownDialogOpen(false);
+      setTownPopupBlocked(false);
+      setHubPackageCount(null);
+      setHubVoiceCount(null);
       setNewClass(false);
       setClassName("");
       setRouteSearch("");
@@ -882,7 +1078,7 @@ function Workbench() {
 
   function navigate(next: Page) {
     if (next !== page && !canLeave()) return;
-    if (window.matchMedia?.("(max-width: 700px)").matches) setSidebar(false);
+    if (window.matchMedia?.("(max-width: 700px)").matches) closeSidebar();
     if (next === "courseware" && isStudioRoute(page)) {
       // Re-clicking 「备课与章节」 exits Deck Focus Mode back to chapter planning
       setStudioResetFocusSeq((n) => n + 1);
@@ -1078,6 +1274,9 @@ function Workbench() {
       setVoicesMounted(false);
       setInboxOpen(false);
       setTownDialogOpen(false);
+      setTownPopupBlocked(false);
+      setHubPackageCount(null);
+      setHubVoiceCount(null);
       setNewClass(false);
       setClassName("");
       setError("");
@@ -1094,14 +1293,34 @@ function Workbench() {
   async function enterTown(id: number, chapterId?: number | null) {
     const capturedToken = token();
     setOpeningTown(true);
+    setTownPopupBlocked(false);
     try {
       await openTownPreview(id, chapterId ? { chapterId } : undefined);
       setTownDialogOpen(false);
     } catch (e) {
       if (capturedToken === token()) {
+        if (isTownPopupBlockedError(e)) {
+          setTownPopupBlocked(true);
+        }
         toast.add({ title: errorMessage(e), type: "warning" });
       }
     } finally {
+      setOpeningTown(false);
+    }
+  }
+
+  async function enterTownInCurrentTab(id: number, chapterId?: number | null) {
+    const capturedToken = token();
+    setOpeningTown(true);
+    try {
+      await openTownPreviewInCurrentTab(
+        id,
+        chapterId ? { chapterId } : undefined,
+      );
+    } catch (e) {
+      if (capturedToken === token()) {
+        toast.add({ title: errorMessage(e), type: "warning" });
+      }
       setOpeningTown(false);
     }
   }
@@ -1114,8 +1333,20 @@ function Workbench() {
     if (!targetRoom) return;
     setTownRoomId(targetRoom);
     setTownChapterId(initialChapterId ? String(initialChapterId) : "hub");
+    setTownPopupBlocked(false);
     setTownDialogOpen(true);
   }
+
+  const documentTitle = resolveDocumentTitle({
+    loading,
+    user,
+    page,
+    courseName: course?.name,
+  });
+
+  useEffect(() => {
+    document.title = documentTitle;
+  }, [documentTitle]);
 
   if (loading) return <AppShellSkeleton />;
   if (!user)
@@ -1304,7 +1535,13 @@ function Workbench() {
     if (!allowed) return <ErrorNotice message="此页面仅管理员可访问。" />;
     switch (page) {
       case "overview":
-        return <GlobalOverview onOpen={(id) => void openClass(id)} />;
+        return (
+          <GlobalOverview
+            courses={courses.data ?? []}
+            classes={activeClasses}
+            onOpen={(id) => void openClass(id)}
+          />
+        );
       case "global-courses":
       case "global-classes":
       case "global-packages":
@@ -1371,7 +1608,8 @@ function Workbench() {
           classroomId={guideClassroomId}
           activeClasses={inCourseActive}
           archivedClasses={inCourseArchived}
-          revision={classListRevision + inCourseActive.length + inboxRevision}
+          revision={classListRevision + inboxRevision}
+          reviewSummary={inboxBadge.reviewSummary}
           openingTown={openingTown}
           onEnterTown={(id) => void enterTown(id)}
           onCreateClass={openNewClassDialog}
@@ -1474,7 +1712,8 @@ function Workbench() {
           onOpenCoursewarePage={openCoursewarePage}
           onOpenQuestionBank={openQuestionBank}
           onOpenMistakeQuestion={openMistakeQuestion}
-          onJudgeStatusChange={setJudgeStatus}
+          judgeStatus={judgeStatus}
+          onJudgeStatusChange={handleJudgeStatusChange}
         />
       );
     }
@@ -1680,7 +1919,8 @@ function Workbench() {
             </span>
             <SelectField
               aria-label="切换课程"
-              className="h-8 max-w-[260px] text-sm font-medium"
+              title={course.name}
+              className="h-8 max-w-[min(24rem,36vw)] text-sm font-medium"
               value={String(course.id)}
               onValueChange={(v) => switchCourseInWorkbench(Number(v))}
             >
@@ -1706,10 +1946,22 @@ function Workbench() {
         )}
 
         <div className="ml-auto flex shrink-0 items-center gap-2">
+          {hub && isAdmin && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5 text-xs font-medium"
+              onClick={() => navigate("overview")}
+            >
+              <LayoutDashboard className="size-3.5" aria-hidden />
+              平台管理台
+            </Button>
+          )}
           {showTownButton && (
             <Button
               variant="ghost"
               size="sm"
+              className="h-8 gap-1.5 text-xs font-medium"
               disabled={openingTown || user.must_change_password}
               aria-busy={openingTown}
               title="以教师体验身份进入学生学习世界，独立沙盒不污染真实成绩"
@@ -1773,13 +2025,17 @@ function Workbench() {
                   欢迎，{user.name} 老师
                 </h1>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  在此管理您负责的课程、课程包导入导出与个人配音音色。
+                  在此管理负责的课程、课程包导入导出与个人配音音色。
                 </p>
               </div>
-              <Button size="sm" onClick={() => {
-                if (page !== "courses") navigate("courses");
-                setHubCreateOpen(true);
-              }}>
+              <Button
+                size="sm"
+                variant={page === "courses" ? "default" : "outline"}
+                onClick={() => {
+                  if (page !== "courses") navigate("courses");
+                  setHubCreateOpen(true);
+                }}
+              >
                 <Plus aria-hidden />
                 创建新课程
               </Button>
@@ -1806,7 +2062,7 @@ function Workbench() {
                     <TabsTrigger key={item.key} value={item.key} className="gap-1.5">
                       <Icon className="size-4" aria-hidden />
                       {item.title}
-                      {count !== null && (
+                      {count !== null && count > 0 && (
                         <Badge
                           variant="secondary"
                           className="h-4.5 px-1.5 text-[11px] tabular-nums"
@@ -1846,6 +2102,9 @@ function Workbench() {
                       courses={myCourses}
                       onCreated={openCreatedCourse}
                       onCountChange={setHubPackageCount}
+                      onOpenGlobalPackages={
+                        isAdmin ? () => navigate("global-packages") : undefined
+                      }
                     />
                   </Suspense>
                 </TabsContent>
@@ -1864,7 +2123,7 @@ function Workbench() {
             <button
               className="sidebar-backdrop"
               aria-label="关闭导航菜单"
-              onClick={() => setSidebar(false)}
+              onClick={closeSidebar}
             />
           )}
           <aside id="workbench-sidebar" className="sidebar">
@@ -1898,14 +2157,21 @@ function Workbench() {
                         </span>
                         {sidebar &&
                           item.key === "global-synthesis" &&
-                          judgeStatus.paused && (
+                          (judgeStatus.paused ? (
                             <Badge
                               variant="destructive"
                               className="nav-badge ml-auto h-4 px-1.5 text-[10px]"
                             >
                               已暂停
                             </Badge>
-                          )}
+                          ) : judgeStatus.attentionCount > 0 ? (
+                            <Badge
+                              variant="warning"
+                              className="nav-badge ml-auto h-4 px-1.5 text-[10px] tabular-nums"
+                            >
+                              {judgeStatus.attentionCount} 待核查
+                            </Badge>
+                          ) : null)}
                       </a>
                     );
                   })}
@@ -2012,61 +2278,29 @@ function Workbench() {
             {/* Pinned sidebar footer (Demo A4 / H3) */}
             <div className="sidebar-footer">
               {globalPage && isAdmin ? (
-                <>
-                  <a
-                    href="/teacher/courses"
-                    title={sidebar ? undefined : "返回教师工作台"}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigate("courses");
-                    }}
-                  >
-                    <School size={16} aria-hidden />
-                    <span className="nav-text truncate">返回教师工作台</span>
-                  </a>
-                  <a
-                    href="/teacher/packages"
-                    title={sidebar ? undefined : "我的课程中心"}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigate("packages");
-                    }}
-                  >
-                    <BookOpen size={16} aria-hidden />
-                    <span className="nav-text truncate">课程包中心</span>
-                  </a>
-                </>
+                <a
+                  href="/teacher/courses"
+                  title={sidebar ? undefined : "返回教师工作台"}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate("courses");
+                  }}
+                >
+                  <School size={16} aria-hidden />
+                  <span className="nav-text truncate">返回教师工作台</span>
+                </a>
               ) : course ? (
-                <>
-                  <button
-                    type="button"
-                    disabled={exporting !== null}
-                    title={sidebar ? undefined : "导出当前课程包"}
-                    onClick={() => void exportCourse(course)}
-                  >
-                    {exporting === course.id ? (
-                      <LoaderCircle
-                        size={16}
-                        className="animate-spin motion-reduce:animate-none"
-                        aria-hidden
-                      />
-                    ) : (
-                      <Download size={16} aria-hidden />
-                    )}
-                    <span className="nav-text truncate">导出当前课程包</span>
-                  </button>
-                  <a
-                    href="/teacher/courses"
-                    title={sidebar ? undefined : "全部课程与资源"}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigate("courses");
-                    }}
-                  >
-                    <FolderKanban size={16} aria-hidden />
-                    <span className="nav-text truncate">全部课程与资源</span>
-                  </a>
-                </>
+                <a
+                  href="/teacher/courses"
+                  title={sidebar ? undefined : "全部课程与资源"}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate("courses");
+                  }}
+                >
+                  <FolderKanban size={16} aria-hidden />
+                  <span className="nav-text truncate">全部课程与资源</span>
+                </a>
               ) : null}
             </div>
           </aside>
@@ -2117,8 +2351,6 @@ function Workbench() {
         onOpenCourse={(cid) => selectCourse(cid)}
         onUpdated={() => {
           setInboxRevision((n) => n + 1);
-          inboxBadge.refresh();
-          adminBadge.refresh();
         }}
       />
 
@@ -2126,7 +2358,10 @@ function Workbench() {
       <Dialog
         open={townDialogOpen}
         onOpenChange={(next) => {
-          if (!openingTown) setTownDialogOpen(next);
+          if (!openingTown) {
+            setTownDialogOpen(next);
+            if (!next) setTownPopupBlocked(false);
+          }
         }}
       >
         <DialogContent className="sm:max-w-md" showCloseButton={!openingTown}>
@@ -2144,10 +2379,16 @@ function Workbench() {
               <Label htmlFor="town-preview-room">体验教学班</Label>
               <SelectField
                 id="town-preview-room"
+                title={
+                  inCourseActive.find((room) => room.id === townRoomId)?.name
+                }
                 className="w-full"
                 disabled={openingTown || inCourseActive.length === 0}
                 value={townRoomId ? String(townRoomId) : ""}
-                onValueChange={(v) => setTownRoomId(Number(v))}
+                onValueChange={(v) => {
+                  setTownRoomId(Number(v));
+                  setTownPopupBlocked(false);
+                }}
               >
                 {inCourseActive.map((room) => (
                   <option key={room.id} value={room.id}>
@@ -2160,26 +2401,88 @@ function Workbench() {
               <Label htmlFor="town-preview-chapter">入口位置</Label>
               <SelectField
                 id="town-preview-chapter"
+                title={(() => {
+                  if (townChapterId === "hub") {
+                    return "小镇主广场（按班级开放进度进入）";
+                  }
+                  const chapters = townCatalog.data?.chapters ?? [];
+                  const idx = chapters.findIndex(
+                    (ch) => String(ch.id) === townChapterId,
+                  );
+                  const ch = idx >= 0 ? chapters[idx] : undefined;
+                  if (!ch) return undefined;
+                  return CHAPTER_PREFIX_RE.test(ch.title.trim())
+                    ? `直达 ${ch.title}`
+                    : `直达第 ${ch.order_index ?? idx + 1} 章 · ${ch.title}`;
+                })()}
                 className="w-full"
                 disabled={openingTown}
                 value={townChapterId}
-                onValueChange={setTownChapterId}
+                onValueChange={(v) => {
+                  setTownChapterId(v);
+                  setTownPopupBlocked(false);
+                }}
               >
                 <option value="hub">小镇主广场（按班级开放进度进入）</option>
                 {(townCatalog.data?.chapters ?? []).map((ch, idx) => (
                   <option key={ch.id} value={String(ch.id)}>
-                    直达第 {ch.order_index ?? idx + 1} 章 · {ch.title}
+                    {CHAPTER_PREFIX_RE.test(ch.title.trim())
+                      ? `直达 ${ch.title}`
+                      : `直达第 ${ch.order_index ?? idx + 1} 章 · ${ch.title}`}
                   </option>
                 ))}
               </SelectField>
             </div>
+            {townPopupBlocked && (
+              <Alert variant="warning" role="status">
+                <TriangleAlert aria-hidden />
+                <AlertTitle>新标签页已被浏览器拦截</AlertTitle>
+                <AlertDescription className="w-full space-y-2 pt-0.5 text-amber-950/90 dark:text-amber-100/90">
+                  <p>
+                    请允许本站打开弹出窗口后重试，或直接使用下方备用方式进入体验小镇：
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      className="bg-background text-foreground"
+                      disabled={openingTown || !townRoomId}
+                      onClick={() => {
+                        if (!townRoomId) return;
+                        const chNum =
+                          townChapterId !== "hub" &&
+                          Number.isFinite(Number(townChapterId))
+                            ? Number(townChapterId)
+                            : null;
+                        void enterTownInCurrentTab(townRoomId, chNum);
+                      }}
+                    >
+                      在当前标签页打开
+                    </Button>
+                    <a
+                      href={townWorldUrl()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-xs font-medium text-amber-950 underline underline-offset-4 transition-colors hover:bg-amber-100/80 dark:text-amber-100 dark:hover:bg-amber-900/40"
+                    >
+                      <ExternalLink className="size-3" aria-hidden />
+                      新标签页备用链接
+                    </a>
+                  </div>
+                </AlertDescription>
+              </Alert>
+            )}
           </div>
           <DialogFooter>
             <Button
               type="button"
               variant="outline"
               disabled={openingTown}
-              onClick={() => setTownDialogOpen(false)}
+              onClick={() => {
+                setTownDialogOpen(false);
+                setTownPopupBlocked(false);
+              }}
             >
               <X aria-hidden />
               取消

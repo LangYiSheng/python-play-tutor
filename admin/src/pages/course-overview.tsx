@@ -52,14 +52,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import { computeChapterPrepSummary } from "@/features/chapter-studio/chapter-prep-summary";
 import {
@@ -92,6 +84,7 @@ export interface CourseOverviewProps {
   activeClasses?: Classroom[];
   archivedClasses?: Classroom[];
   revision?: number;
+  reviewSummary?: ReviewSummary | null;
   openingTown: boolean;
   forceGuideOpen?: boolean;
   onEnterTown: (classroomId: number) => void;
@@ -150,6 +143,12 @@ const EMPTY_VIDEOS: CourseVideoItem[] = [];
 const EMPTY_JOBS: CourseStudioJob[] = [];
 const EMPTY_RELEASES_MAP = new Map<number, ChapterRelease[]>();
 const EMPTY_ROOM_ID_SET = new Set<number>();
+const CHAPTER_PREFIX_RE =
+  /^第\s*(?:\d+|[零一二三四五六七八九十百千万两]+)\s*章/;
+
+function chapterTitleHasPrefix(title: string): boolean {
+  return CHAPTER_PREFIX_RE.test(title.trim());
+}
 
 function onboardingCollapsedKey(courseId: number) {
   return `pythontopia_onboard_collapsed_${courseId}`;
@@ -207,6 +206,7 @@ export function CourseOverview({
   activeClasses,
   archivedClasses,
   revision = 0,
+  reviewSummary: externalReviewSummary,
   forceGuideOpen = false,
   onCreateClass,
   onCourseRenamed,
@@ -219,6 +219,7 @@ export function CourseOverview({
   onOpenChapter,
   onNavigate,
 }: CourseOverviewProps) {
+  const hasExternalReviewSummary = externalReviewSummary !== undefined;
   // Core course resources (only these errors show the page ErrorNotice)
   const summary = useResource<OnboardingSummary>(
     `/teacher/courses/${courseId}/onboarding`,
@@ -251,10 +252,12 @@ export function CourseOverview({
       courseStudioApi.listVideos(courseId, controller.signal),
       courseStudioApi.listKnowledge(courseId, controller.signal),
       courseStudioApi.listJobs(courseId, 20, controller.signal),
-      api.get<ReviewSummary>(
-        `/teacher/courses/${courseId}/content-review/summary`,
-        controller.signal,
-      ),
+      hasExternalReviewSummary
+        ? Promise.resolve<ReviewSummary | null>(null)
+        : api.get<ReviewSummary>(
+            `/teacher/courses/${courseId}/content-review/summary`,
+            controller.signal,
+          ),
     ]).then(([matRes, videosRes, knowledgeRes, jobsRes, reviewRes]) => {
       if (controller.signal.aborted) return;
       setExtrasState({
@@ -286,7 +289,7 @@ export function CourseOverview({
       });
     });
     return () => controller.abort();
-  }, [courseId, revision]);
+  }, [courseId, revision, hasExternalReviewSummary]);
 
   const currentExtras = extrasState.courseId === courseId ? extrasState : null;
   const materials = currentExtras?.materials ?? EMPTY_MATERIALS;
@@ -299,7 +302,9 @@ export function CourseOverview({
   }, [currentExtras?.videos]);
   const knowledge = currentExtras?.knowledge ?? null;
   const studioJobs = currentExtras?.jobs ?? EMPTY_JOBS;
-  const reviewSummary = currentExtras?.reviewSummary ?? null;
+  const reviewSummary = hasExternalReviewSummary
+    ? externalReviewSummary
+    : (currentExtras?.reviewSummary ?? null);
 
   // Per-classroom releases (fault-tolerant via Promise.allSettled)
   const activeRoomIdsKey = useMemo(() => {
@@ -488,6 +493,29 @@ export function CourseOverview({
     }
   }
 
+  // Learning activities count shared between Step 6 and KPI Card 1 (published vs draft)
+  const activityStats = useMemo(() => {
+    if (!d) return { published: 0, draft: 0 };
+    const catalogActivities = (catalog.data?.activities ?? []).filter(
+      (activity) =>
+        activity.kind === "practice" || activity.kind === "assessment",
+    );
+    const onboardingPublished =
+      d.published_practice_count + d.published_assessment_count;
+    if (catalog.data) {
+      const published = Math.max(
+        catalogActivities.filter((activity) => activity.published !== false)
+          .length,
+        onboardingPublished,
+      );
+      const draft = catalogActivities.filter(
+        (activity) => activity.published === false,
+      ).length;
+      return { published, draft };
+    }
+    return { published: onboardingPublished, draft: 0 };
+  }, [d, catalog.data]);
+
   // Collapsible 7-step onboarding state persisted per courseId (C1)
   const [collapsedPrefState, setCollapsedPrefState] = useState<{
     courseId: number;
@@ -496,16 +524,19 @@ export function CourseOverview({
     courseId,
     value: readCollapsedPreference(courseId),
   }));
+  const [completeExpandedState, setCompleteExpandedState] = useState<{
+    courseId: number;
+    expanded: boolean;
+  }>(() => ({ courseId, expanded: false }));
 
   const savedCollapsedPref =
     collapsedPrefState.courseId === courseId
       ? collapsedPrefState.value
       : readCollapsedPreference(courseId);
-
-  function setOnboardingCollapsed(next: boolean) {
-    writeCollapsedPreference(courseId, next);
-    setCollapsedPrefState({ courseId, value: next });
-  }
+  const completeExpanded =
+    completeExpandedState.courseId === courseId
+      ? completeExpandedState.expanded
+      : false;
 
   const onboardingSteps = useMemo<OnboardingStepItem[]>(() => {
     if (!d) return [];
@@ -583,7 +614,10 @@ export function CourseOverview({
         title: "配置练习与测验",
         done:
           d.published_practice_count > 0 && d.published_assessment_count > 0,
-        summary: `练习 ${d.published_practice_count} · 测验 ${d.published_assessment_count}`,
+        summary:
+          activityStats.draft > 0
+            ? `已发布 练习 ${d.published_practice_count} · 测验 ${d.published_assessment_count}（${activityStats.draft} 草稿）`
+            : `已发布 练习 ${d.published_practice_count} · 测验 ${d.published_assessment_count}`,
         onClick: () => onNavigate("courseware"),
       },
       {
@@ -607,6 +641,7 @@ export function CourseOverview({
     ];
   }, [
     d,
+    activityStats.draft,
     classroomId,
     activeClasses,
     onCreateClass,
@@ -625,12 +660,22 @@ export function CourseOverview({
   );
   const onboardingComplete = Boolean(d && doneCount >= 7);
   const onboardingProgressPct = Math.round((doneCount / 7) * 100);
-  const isOnboardingCollapsed =
-    savedCollapsedPref !== null
+  const isOnboardingCollapsed = onboardingComplete
+    ? forceGuideOpen
+      ? false
+      : !completeExpanded
+    : savedCollapsedPref !== null
       ? savedCollapsedPref
-      : forceGuideOpen
-        ? false
-        : onboardingComplete;
+      : false;
+
+  function setOnboardingCollapsed(next: boolean) {
+    if (onboardingComplete) {
+      setCompleteExpandedState({ courseId, expanded: !next });
+      return;
+    }
+    writeCollapsedPreference(courseId, next);
+    setCollapsedPrefState({ courseId, value: next });
+  }
 
   // Derived chapters & per-chapter prep summaries (C3)
   const chapters = useMemo(
@@ -748,18 +793,6 @@ export function CourseOverview({
       : d.draft_question_count
     : 0;
   const pendingReviewTotal = pendingNarrationPages + pendingDraftQuestions;
-
-  // Learning activities count for KPI Card 1
-  const learningActivityCount = useMemo(() => {
-    if (!d) return 0;
-    const fromCatalog = (catalog.data?.activities ?? []).filter(
-      (activity) =>
-        activity.kind === "practice" || activity.kind === "assessment",
-    ).length;
-    const fromOnboarding =
-      d.published_practice_count + d.published_assessment_count;
-    return Math.max(fromCatalog, fromOnboarding);
-  }, [d, catalog.data?.activities]);
 
   // New-class launch reminders (C4)
   const roomHints = useMemo(() => {
@@ -894,11 +927,20 @@ export function CourseOverview({
         <>
           {/* C1: Collapsible 7-Step Horizontal Onboarding Strip */}
           {isOnboardingCollapsed ? (
-            <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-2.5 text-sm shadow-2xs">
+            <div
+              data-slot="onboarding-summary-bar"
+              data-complete={onboardingComplete ? "true" : undefined}
+              className={cn(
+                "flex flex-wrap items-center gap-3 rounded-xl border px-4 py-2.5 text-sm shadow-2xs",
+                onboardingComplete
+                  ? "border-emerald-200/80 bg-emerald-50/75 text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-100"
+                  : "bg-card",
+              )}
+            >
               <div className="flex items-center gap-2">
                 {onboardingComplete ? (
                   <CheckCircle2
-                    className="size-4 shrink-0 text-emerald-600"
+                    className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
                     aria-hidden
                   />
                 ) : (
@@ -908,27 +950,30 @@ export function CourseOverview({
                   />
                 )}
                 <span className="font-semibold tabular-nums">
-                  开课准备 {doneCount}/7
+                  {onboardingComplete
+                    ? `已满足开课条件（${doneCount}/7）`
+                    : `开课准备 ${doneCount}/7`}
                 </span>
               </div>
-              <Progress
-                value={onboardingProgressPct}
-                className="w-32 shrink-0"
-                indicatorClassName="bg-emerald-600"
-                aria-label="开课准备进度"
-              />
-              <span
-                className={cn(
-                  "text-xs",
-                  firstPendingStep
-                    ? "text-muted-foreground"
-                    : "font-medium text-emerald-700 dark:text-emerald-400",
-                )}
-              >
-                {firstPendingStep
-                  ? `下一步：${firstPendingStep.title}`
-                  : "开课准备已全部完成"}
-              </span>
+              {onboardingComplete ? (
+                <span className="text-xs text-emerald-800/85 dark:text-emerald-300/85">
+                  基础开课流程已就绪，可按授课进度继续完善各章备课
+                </span>
+              ) : (
+                <>
+                  <Progress
+                    value={onboardingProgressPct}
+                    className="w-32 shrink-0"
+                    indicatorClassName="bg-emerald-600"
+                    aria-label="开课准备进度"
+                  />
+                  <span className="text-xs text-muted-foreground">
+                    {firstPendingStep
+                      ? `下一步：${firstPendingStep.title}`
+                      : "已满足开课条件"}
+                  </span>
+                </>
+              )}
               <div className="ml-auto flex items-center gap-1.5">
                 {firstPendingStep && (
                   <Button size="xs" onClick={firstPendingStep.onClick}>
@@ -939,10 +984,14 @@ export function CourseOverview({
                 <Button
                   size="xs"
                   variant="ghost"
+                  className={cn(
+                    onboardingComplete &&
+                      "text-emerald-800 hover:bg-emerald-100/80 hover:text-emerald-950 dark:text-emerald-200 dark:hover:bg-emerald-900/50",
+                  )}
                   onClick={() => setOnboardingCollapsed(false)}
                 >
                   <ChevronDown aria-hidden />
-                  展开
+                  {onboardingComplete ? "展开查看" : "展开"}
                 </Button>
               </div>
             </div>
@@ -976,7 +1025,7 @@ export function CourseOverview({
                 >
                   {firstPendingStep
                     ? `建议下一步：第 ${firstPendingStep.id} 步「${firstPendingStep.title}」`
-                    : "开课准备已全部完成"}
+                    : "已满足开课条件，可按授课进度继续完善各章备课"}
                 </CardDescription>
                 <CardAction className="flex flex-wrap items-center gap-1.5">
                   {firstPendingStep && (
@@ -1046,7 +1095,10 @@ export function CourseOverview({
                         <div className="text-xs leading-snug font-semibold text-foreground">
                           {step.title}
                         </div>
-                        <div className="line-clamp-1 text-[11px] leading-tight text-muted-foreground">
+                        <div
+                          className="line-clamp-1 text-[11px] leading-tight text-muted-foreground"
+                          title={step.summary}
+                        >
                           {step.summary}
                         </div>
                       </button>
@@ -1135,8 +1187,9 @@ export function CourseOverview({
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="text-xs text-muted-foreground">
-                  {d.knowledge_point_count} 知识点 · {learningActivityCount}{" "}
-                  练习与测验
+                  {d.knowledge_point_count} 知识点 · 练习测验 {activityStats.published}{" "}
+                  已发布
+                  {activityStats.draft > 0 ? ` · ${activityStats.draft} 草稿` : ""}
                 </CardContent>
               </Card>
             </button>
@@ -1253,9 +1306,9 @@ export function CourseOverview({
             </button>
           </div>
 
-          {/* C3: Middle 2-Column Section (Chapter Prep Progress + Today's Action Items) */}
-          <div className="grid gap-4 lg:grid-cols-2">
-            <Card className="gap-0 pb-0">
+          {/* C3 + C5: Balanced 2-Column Section (Left: Chapter Prep Progress; Right: Today's Action Items + Active Classrooms) */}
+          <div className="grid items-start gap-4 lg:grid-cols-2">
+            <Card className="min-w-0 gap-0 pb-0">
               <CardHeader className="border-b">
                 <CardTitle>
                   <h2 className="text-base font-bold">章节备课进度</h2>
@@ -1297,12 +1350,14 @@ export function CourseOverview({
                       onClick={() => onOpenChapter(chapter.id)}
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-2">
-                        <Badge
-                          variant="secondary"
-                          className="shrink-0 font-mono tabular-nums"
-                        >
-                          第 {chapter.order_index || index + 1} 章
-                        </Badge>
+                        {!chapterTitleHasPrefix(chapter.title) && (
+                          <Badge
+                            variant="secondary"
+                            className="shrink-0 font-mono tabular-nums"
+                          >
+                            第 {chapter.order_index || index + 1} 章
+                          </Badge>
+                        )}
                         <span className="truncate font-medium">
                           {chapter.title}
                         </span>
@@ -1336,193 +1391,182 @@ export function CourseOverview({
               </CardContent>
             </Card>
 
-            <Card>
-              <CardHeader className="border-b">
-                <CardTitle>
-                  <h2 className="text-base font-bold">今天要处理</h2>
-                </CardTitle>
-                <CardDescription>
-                  异常后台任务、待审讲稿与待审题目草稿
-                </CardDescription>
-                <CardAction>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() =>
-                      onOpenReview(failedJobs.length > 0 ? "jobs" : "review")
-                    }
-                  >
-                    <Inbox aria-hidden />
-                    待处理中心
-                  </Button>
-                </CardAction>
-              </CardHeader>
-              <CardContent className="space-y-2.5">
-                {failedJobs.slice(0, 2).map((job) => (
-                  <div
-                    key={job.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-destructive/8 px-3 py-2.5 text-sm"
-                  >
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                      <AlertTriangle
-                        className="mt-0.5 size-4 shrink-0 text-destructive"
-                        aria-hidden
-                      />
-                      <div className="min-w-0">
-                        <p className="truncate font-medium text-destructive">
-                          {job.status === "interrupted"
-                            ? "任务中断"
-                            : "任务失败"}
-                          ：{KIND_LABELS[job.kind] ?? "后台任务"}
-                        </p>
-                        <p className="mt-0.5 line-clamp-2 text-xs text-destructive/85">
-                          {displayMessage(job) ||
-                            job.error ||
-                            "请前往后台任务查看详情并重试"}
-                        </p>
-                      </div>
-                    </div>
+            <div className="min-w-0 space-y-4">
+              <Card>
+                <CardHeader className="border-b">
+                  <CardTitle>
+                    <h2 className="text-base font-bold">今天要处理</h2>
+                  </CardTitle>
+                  <CardDescription>
+                    异常后台任务、待审讲稿与待审题目草稿
+                  </CardDescription>
+                  <CardAction>
                     <Button
                       size="xs"
                       variant="outline"
-                      className="shrink-0 bg-background"
-                      onClick={() => onOpenReview("jobs")}
+                      onClick={() =>
+                        onOpenReview(failedJobs.length > 0 ? "jobs" : "review")
+                      }
                     >
-                      <RotateCcw aria-hidden />
-                      处理重试
+                      <Inbox aria-hidden />
+                      待处理中心
                     </Button>
-                  </div>
-                ))}
+                  </CardAction>
+                </CardHeader>
+                <CardContent className="space-y-2.5">
+                  {failedJobs.slice(0, 2).map((job) => (
+                    <div
+                      key={job.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-destructive/8 px-3 py-2.5 text-sm"
+                    >
+                      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                        <AlertTriangle
+                          className="mt-0.5 size-4 shrink-0 text-destructive"
+                          aria-hidden
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-destructive">
+                            {job.status === "interrupted"
+                              ? "任务中断"
+                              : "任务失败"}
+                            ：{KIND_LABELS[job.kind] ?? "后台任务"}
+                          </p>
+                          <p className="mt-0.5 line-clamp-2 text-xs text-destructive/85">
+                            {displayMessage(job) ||
+                              job.error ||
+                              "请前往后台任务查看详情并重试"}
+                          </p>
+                        </div>
+                      </div>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        className="shrink-0 bg-background"
+                        onClick={() => onOpenReview("jobs")}
+                      >
+                        <RotateCcw aria-hidden />
+                        处理重试
+                      </Button>
+                    </div>
+                  ))}
 
-                {failedJobs.length > 2 && (
-                  <p className="text-right text-xs text-muted-foreground">
-                    另有 {failedJobs.length - 2} 条异常任务，可在「待处理」中心查看
-                  </p>
-                )}
+                  {failedJobs.length > 2 && (
+                    <p className="text-right text-xs text-muted-foreground">
+                      另有 {failedJobs.length - 2} 条异常任务，可在「待处理」中心查看
+                    </p>
+                  )}
 
-                {pendingNarrationPages > 0 && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50/80 px-3 py-2.5 text-sm dark:bg-amber-950/30">
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                      <FileText
-                        className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400"
+                  {pendingNarrationPages > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50/80 px-3 py-2.5 text-sm dark:bg-amber-950/30">
+                      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                        <FileText
+                          className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400"
+                          aria-hidden
+                        />
+                        <div className="min-w-0">
+                          <p className="font-medium text-amber-950 dark:text-amber-100">
+                            {pendingNarrationPages} 页讲稿待审
+                          </p>
+                          <p className="mt-0.5 text-xs text-amber-900/80 dark:text-amber-200/80">
+                            {reviewSummary && reviewSummary.material_count > 0
+                              ? `涉及 ${reviewSummary.material_count} 份课件，审校通过后学生才可收听`
+                              : "审校通过后可合成语音并对学生开放"}
+                          </p>
+                        </div>
+                      </div>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        className="shrink-0 bg-background"
+                        onClick={() => onOpenReview("review")}
+                      >
+                        <NotebookPen aria-hidden />
+                        去审校
+                      </Button>
+                    </div>
+                  )}
+
+                  {pendingDraftQuestions > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50/80 px-3 py-2.5 text-sm dark:bg-amber-950/30">
+                      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                        <FileQuestionMark
+                          className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400"
+                          aria-hidden
+                        />
+                        <div className="min-w-0">
+                          <p className="font-medium text-amber-950 dark:text-amber-100">
+                            {pendingDraftQuestions} 道待审题目草稿
+                          </p>
+                          <p className="mt-0.5 text-xs text-amber-900/80 dark:text-amber-200/80">
+                            审核通过后即可用于课堂练习、单元测验与随堂小测
+                          </p>
+                        </div>
+                      </div>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        className="shrink-0 bg-background"
+                        onClick={() => onOpenReview("review")}
+                      >
+                        <CheckSquare aria-hidden />
+                        审题
+                      </Button>
+                    </div>
+                  )}
+
+                  {!hasTodayUrgentItems && (
+                    <div
+                      role="status"
+                      className="flex items-start gap-2.5 rounded-lg bg-emerald-50/70 px-3.5 py-3 text-sm text-emerald-950 dark:bg-emerald-950/30 dark:text-emerald-100"
+                    >
+                      <CheckCircle2
+                        className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
                         aria-hidden
                       />
-                      <div className="min-w-0">
-                        <p className="font-medium text-amber-950 dark:text-amber-100">
-                          {pendingNarrationPages} 页讲稿待审
+                      <div className="space-y-0.5">
+                        <p className="font-medium">
+                          当前没有紧急待办，可继续备课或查看学情
                         </p>
-                        <p className="mt-0.5 text-xs text-amber-900/80 dark:text-amber-200/80">
-                          {reviewSummary && reviewSummary.material_count > 0
-                            ? `涉及 ${reviewSummary.material_count} 份课件，审校通过后学生才可收听`
-                            : "审校通过后可合成语音并对学生开放"}
+                        <p className="text-xs text-emerald-900/80 dark:text-emerald-200/80">
+                          待审讲稿、题目草稿与后台任务均已清零。
                         </p>
                       </div>
                     </div>
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      className="shrink-0 bg-background"
-                      onClick={() => onOpenReview("review")}
-                    >
-                      <NotebookPen aria-hidden />
-                      去审校
-                    </Button>
-                  </div>
-                )}
+                  )}
+                </CardContent>
+              </Card>
 
-                {pendingDraftQuestions > 0 && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50/80 px-3 py-2.5 text-sm dark:bg-amber-950/30">
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                      <FileQuestionMark
-                        className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400"
-                        aria-hidden
-                      />
-                      <div className="min-w-0">
-                        <p className="font-medium text-amber-950 dark:text-amber-100">
-                          {pendingDraftQuestions} 道待审题目草稿
-                        </p>
-                        <p className="mt-0.5 text-xs text-amber-900/80 dark:text-amber-200/80">
-                          审核通过后即可用于课堂练习、单元测验与随堂小测
-                        </p>
-                      </div>
-                    </div>
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      className="shrink-0 bg-background"
-                      onClick={() => onOpenReview("review")}
-                    >
-                      <CheckSquare aria-hidden />
-                      审题
+              <Card className="gap-0 pb-0">
+                <CardHeader className="border-b">
+                  <CardTitle>
+                    <h2 className="text-base font-bold">在教班级</h2>
+                  </CardTitle>
+                  <CardDescription>
+                    点击快捷操作直达该班学生名单、章节安排或学期统计
+                  </CardDescription>
+                  <CardAction>
+                    <Button size="xs" variant="outline" onClick={onCreateClass}>
+                      <Plus aria-hidden />
+                      新建教学班
                     </Button>
-                  </div>
-                )}
-
-                {!hasTodayUrgentItems && (
-                  <div
-                    role="status"
-                    className="flex items-start gap-2.5 rounded-lg bg-emerald-50/70 px-3.5 py-3 text-sm text-emerald-950 dark:bg-emerald-950/30 dark:text-emerald-100"
-                  >
-                    <CheckCircle2
-                      className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
-                      aria-hidden
-                    />
-                    <div className="space-y-0.5">
-                      <p className="font-medium">
-                        当前没有紧急待办，可继续备课或查看学情
+                  </CardAction>
+                </CardHeader>
+                <CardContent className="divide-y px-0">
+                  {d.classrooms.length === 0 ? (
+                    <div className="space-y-3 px-6 py-8 text-center">
+                      <p className="text-sm font-medium text-foreground">
+                        本课程还没有教学班
                       </p>
-                      <p className="text-xs text-emerald-900/80 dark:text-emerald-200/80">
-                        待审讲稿、题目草稿与后台任务均已清零。
+                      <p className="text-xs text-muted-foreground">
+                        创建教学班后可生成加入码、导入学生名单并按节奏开放章节。
                       </p>
+                      <Button size="sm" onClick={onCreateClass}>
+                        <Plus aria-hidden />
+                        创建第一个教学班
+                      </Button>
                     </div>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* C5: Bottom Full-Width Active Classrooms 4-Column Table */}
-          <Card className="gap-0 pb-0">
-            <CardHeader className="border-b">
-              <CardTitle>
-                <h2 className="text-base font-bold">在教班级</h2>
-              </CardTitle>
-              <CardDescription>
-                点击快捷操作直达该班学生名单、章节安排或学期统计
-              </CardDescription>
-              <CardAction>
-                <Button size="sm" variant="outline" onClick={onCreateClass}>
-                  <Plus aria-hidden />
-                  新建教学班
-                </Button>
-              </CardAction>
-            </CardHeader>
-            <CardContent className="p-0">
-              {d.classrooms.length === 0 ? (
-                <div className="space-y-3 px-6 py-10 text-center">
-                  <p className="text-sm font-medium text-foreground">
-                    本课程还没有教学班
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    创建教学班后可生成加入码、导入学生名单并按节奏开放章节。
-                  </p>
-                  <Button size="sm" onClick={onCreateClass}>
-                    <Plus aria-hidden />
-                    创建第一个教学班
-                  </Button>
-                </div>
-              ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>班级 / 加入码</TableHead>
-                      <TableHead>人数</TableHead>
-                      <TableHead>开放进度</TableHead>
-                      <TableHead className="text-right">快捷操作</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {d.classrooms.map((room) => {
+                  ) : (
+                    d.classrooms.map((room) => {
                       const openInfo = roomOpenProgress.get(room.id);
                       const openPct =
                         totalChaptersCount > 0 && openInfo?.loaded
@@ -1531,75 +1575,37 @@ export function CourseOverview({
                             )
                           : 0;
                       return (
-                        <TableRow key={room.id}>
-                          <TableCell>
-                            <div className="font-medium text-foreground">
-                              {room.name}
-                            </div>
-                            {room.join_code && (
-                              <div className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
-                                <span>加入码</span>
-                                <button
-                                  type="button"
-                                  className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-mono text-foreground transition-colors hover:bg-muted"
-                                  title="点击复制加入码"
-                                  aria-label={`复制${room.name}的加入码`}
-                                  onClick={() => void copyCode(room.join_code)}
-                                >
-                                  {room.join_code}
-                                  <Copy
-                                    className="size-3 text-muted-foreground"
-                                    aria-hidden
-                                  />
-                                </button>
-                              </div>
-                            )}
-                          </TableCell>
-                          <TableCell className="font-mono tabular-nums">
-                            {room.student_count} 人
-                          </TableCell>
-                          <TableCell>
-                            {totalChaptersCount === 0 ? (
-                              <span className="text-xs text-muted-foreground">
-                                暂无章节
-                              </span>
-                            ) : openInfo?.loaded ? (
+                        <div key={room.id} className="space-y-2.5 px-4 py-3 text-sm">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0 space-y-0.5">
                               <div className="flex flex-wrap items-center gap-2">
-                                <Progress
-                                  value={openPct}
-                                  className="w-20 shrink-0"
-                                  indicatorClassName={
-                                    openInfo.published >= totalChaptersCount
-                                      ? "bg-emerald-600"
-                                      : undefined
-                                  }
-                                  aria-label={`${room.name}开放进度`}
-                                />
-                                <span className="font-mono text-xs tabular-nums">
-                                  {openInfo.published} / {totalChaptersCount}{" "}
-                                  章已开放
+                                <span className="font-medium text-foreground">
+                                  {room.name}
                                 </span>
-                                {openInfo.scheduled > 0 && (
-                                  <Badge
-                                    variant="info"
-                                    className="tabular-nums"
-                                  >
-                                    {openInfo.scheduled} 章定时
-                                  </Badge>
-                                )}
+                                <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                                  {room.student_count} 人
+                                </span>
                               </div>
-                            ) : !releasesLoaded ? (
-                              <span className="text-xs text-muted-foreground">
-                                加载中…
-                              </span>
-                            ) : (
-                              <span className="text-xs text-muted-foreground">
-                                —
-                              </span>
-                            )}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <div className="flex flex-wrap justify-end gap-1.5">
+                              {room.join_code && (
+                                <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                                  <span>加入码</span>
+                                  <button
+                                    type="button"
+                                    className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-mono text-foreground transition-colors hover:bg-muted"
+                                    title="点击复制加入码"
+                                    aria-label={`复制${room.name}的加入码`}
+                                    onClick={() => void copyCode(room.join_code)}
+                                  >
+                                    {room.join_code}
+                                    <Copy
+                                      className="size-3 text-muted-foreground"
+                                      aria-hidden
+                                    />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <Button
                                 size="xs"
                                 variant="outline"
@@ -1627,15 +1633,55 @@ export function CourseOverview({
                                 学期统计
                               </Button>
                             </div>
-                          </TableCell>
-                        </TableRow>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {totalChaptersCount === 0 ? (
+                              <span className="text-xs text-muted-foreground">
+                                暂无章节
+                              </span>
+                            ) : openInfo?.loaded ? (
+                              <>
+                                <Progress
+                                  value={openPct}
+                                  className="w-24 shrink-0"
+                                  indicatorClassName={
+                                    openInfo.published >= totalChaptersCount
+                                      ? "bg-emerald-600"
+                                      : undefined
+                                  }
+                                  aria-label={`${room.name}开放进度`}
+                                />
+                                <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                                  {openInfo.published} / {totalChaptersCount}{" "}
+                                  章已开放
+                                </span>
+                                {openInfo.scheduled > 0 && (
+                                  <Badge
+                                    variant="info"
+                                    className="tabular-nums"
+                                  >
+                                    {openInfo.scheduled} 章定时
+                                  </Badge>
+                                )}
+                              </>
+                            ) : !releasesLoaded ? (
+                              <span className="text-xs text-muted-foreground">
+                                加载中…
+                              </span>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">
+                                —
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       );
-                    })}
-                  </TableBody>
-                </Table>
-              )}
-            </CardContent>
-          </Card>
+                    })
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+          </div>
         </>
       )}
 

@@ -329,16 +329,24 @@ export const narrationApi = {
       `${base(courseId, materialId)}/calibrate`,
       {},
     ),
-  calibration: (
+  calibration: async (
     courseId: number,
     materialId: number,
     partial = false,
     signal?: AbortSignal,
-  ) =>
-    api.get<CalibrationReport>(
+  ): Promise<CalibrationReport | null> => {
+    const res = await api.get<
+      CalibrationReport | { report: CalibrationReport | null } | null
+    >(
       `${base(courseId, materialId)}/calibrate${partial ? "?partial=1" : ""}`,
       signal,
-    ),
+    );
+    if (!res || typeof res !== "object") return null;
+    if ("report" in res) {
+      return res.report ?? null;
+    }
+    return typeof res.id === "number" ? res : null;
+  },
   applyCalibration: (courseId: number, materialId: number) =>
     api.post<CalibrationReport["applied_pages"]>(
       `${base(courseId, materialId)}/calibrate/apply`,

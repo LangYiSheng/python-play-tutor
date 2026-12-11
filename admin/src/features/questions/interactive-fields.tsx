@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { MonitorPlay, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -129,39 +130,97 @@ export function InteractiveFields({ interactive, setInteractive, answer, setAnsw
       <p className="hint my-2">{example.prompt}</p>
       {showExample && <Preview example key={example.id} source={example.source} target={example.target} />}
     </details>
-    <div className="editor-columns editor-halves"><div className="min-w-0 space-y-3"><strong>题面编辑</strong>
-    <Tabs defaultValue="html">
-      <TabsList aria-label="题面源码">{sourceFields.map(({ key, label }) =>
-        <TabsTrigger type="button" value={key} key={key}>{label}</TabsTrigger>)}<TabsTrigger type="button" value="target">私有判定</TabsTrigger></TabsList>
-      {sourceFields.map(({ key, label, max }) => <TabsContent key={key} value={key}>
-        <Textarea aria-label={`${label} 源码`} rows={8} maxLength={max} spellCheck={false}
-          className="font-mono text-sm" value={interactive[key]} onChange={event => {
-            setInteractive({ ...interactive, [key]: event.target.value }); setFailure("");
-          }} />
-      </TabsContent>)}
-      <TabsContent value="target">
-    <div className="field">
-      <Label htmlFor="interactive-target">私有正确提交值（JSON）</Label>
-      <Textarea id="interactive-target" rows={2} className="font-mono" value={targetText} spellCheck={false}
-        onChange={event => { setAnswer(event.target.value); setFailure(""); }} />
-      <p className="hint">服务端用此值核验提交。例如数字写 1，文本写 "完成"，有序列表写 [0, 2]。设为可用前须填写。</p>
-    </div>
-      </TabsContent>
-    </Tabs>
-    <details className="text-sm">
-      <summary className="cursor-pointer">题目脚本接口</summary>
-      <div className="space-y-1 mt-2">
-        <p><code>practice.saveDraft(value)</code> 保存当前操作，重新打开时用 <code>practice.initialDraft</code> 恢复。</p>
-        <p><code>practice.onGetState(fn)</code> 注册状态读取函数，每次调用都应同步返回描述当前公开题面的 JSON。例如返回已点亮的路灯编号，私有正确提交值留在服务端。</p>
-        <p><code>practice.onCheck(fn)</code> 注册提交检查。函数内调用 <code>practice.correct(message, value)</code> 或 <code>practice.incorrect(message, value)</code>，省略 value 时使用最近保存的草稿。</p>
-        <p>有多种正确操作时，检查函数应将它们转换为相同的正确提交值。</p>
+    <div className="interactive-workspace-container">
+      <div className="interactive-workspace">
+        <div className="min-w-0 space-y-3">
+          <strong className="block text-sm font-medium">题面编辑</strong>
+          <Tabs defaultValue="html">
+            <TabsList aria-label="题面源码" className="gap-1.5 overflow-x-visible">
+              {sourceFields.map(({ key, label }) => (
+                <TabsTrigger type="button" value={key} key={key} className="px-2.5">
+                  {label}
+                </TabsTrigger>
+              ))}
+              <TabsTrigger type="button" value="target" className="px-2.5">
+                私有判定
+              </TabsTrigger>
+            </TabsList>
+            {sourceFields.map(({ key, label, max }) => (
+              <TabsContent key={key} value={key}>
+                <Textarea
+                  aria-label={`${label} 源码`}
+                  rows={8}
+                  maxLength={max}
+                  spellCheck={false}
+                  className="font-mono text-sm"
+                  value={interactive[key]}
+                  onChange={(event) => {
+                    setInteractive({ ...interactive, [key]: event.target.value });
+                    setFailure("");
+                  }}
+                />
+              </TabsContent>
+            ))}
+            <TabsContent value="target">
+              <div className="field">
+                <Label htmlFor="interactive-target">私有正确提交值（JSON）</Label>
+                <Textarea
+                  id="interactive-target"
+                  rows={2}
+                  className="font-mono"
+                  value={targetText}
+                  spellCheck={false}
+                  onChange={(event) => {
+                    setAnswer(event.target.value);
+                    setFailure("");
+                  }}
+                />
+                <p className="hint">服务端用此值核验提交。例如数字写 1，文本写 "完成"，有序列表写 [0, 2]。设为可用前须填写。</p>
+              </div>
+            </TabsContent>
+          </Tabs>
+          <details className="text-sm">
+            <summary className="cursor-pointer">题目脚本接口</summary>
+            <div className="space-y-1 mt-2">
+              <p><code>practice.saveDraft(value)</code> 保存当前操作，重新打开时用 <code>practice.initialDraft</code> 恢复。</p>
+              <p><code>practice.onGetState(fn)</code> 注册状态读取函数，每次调用都应同步返回描述当前公开题面的 JSON。例如返回已点亮的路灯编号，私有正确提交值留在服务端。</p>
+              <p><code>practice.onCheck(fn)</code> 注册提交检查。函数内调用 <code>practice.correct(message, value)</code> 或 <code>practice.incorrect(message, value)</code>，省略 value 时使用最近保存的草稿。</p>
+              <p>有多种正确操作时，检查函数应将它们转换为相同的正确提交值。</p>
+            </div>
+          </details>
+        </div>
+        <div className="min-w-0 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <strong className="text-sm font-medium">学生视角</strong>
+            <Button type="button" variant="outline" size="sm" onClick={runPreview}>
+              <Play className="size-3.5" aria-hidden="true" />
+              {preview ? "重新运行预览" : "运行预览"}
+            </Button>
+          </div>
+          <ErrorNotice message={failure} />
+          {preview && preview.source === interactive && preview.targetText === targetText ? (
+            <Preview key={preview.key} source={preview.source} target={preview.target} />
+          ) : (
+            <div
+              role="status"
+              data-slot="interactive-preview-placeholder"
+              className="flex min-h-36 flex-col items-center justify-center gap-2 rounded-md border border-dashed border-border/80 bg-muted/25 px-4 py-6 text-center"
+            >
+              <span
+                aria-hidden="true"
+                className="inline-flex size-9 items-center justify-center rounded-full border bg-background text-muted-foreground"
+              >
+                <MonitorPlay className="size-4" />
+              </span>
+              <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
+                {preview
+                  ? "题面代码或私有判定已修改，点击上方『重新运行预览』重新加载交互沙箱，查看学生视角与判定结果"
+                  : "点击上方『运行预览』加载交互沙箱，查看学生视角与判定结果"}
+              </p>
+            </div>
+          )}
+        </div>
       </div>
-    </details>
-    </div><div className="min-w-0 space-y-3"><strong className="mr-3">学生视角</strong>
-    <Button type="button" variant="outline" size="sm" onClick={runPreview}>{preview ? "重新运行预览" : "运行预览"}</Button>
-    <ErrorNotice message={failure} />
-    {preview && preview.source === interactive && preview.targetText === targetText &&
-      <Preview key={preview.key} source={preview.source} target={preview.target} />}
-    </div></div>
+    </div>
   </fieldset>;
 }

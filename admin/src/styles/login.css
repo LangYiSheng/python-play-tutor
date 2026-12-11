@@ -4,12 +4,59 @@
   grid-template-columns: 1fr 1fr;
 }
 .login-intro {
+  position: relative;
+  overflow: hidden;
   padding: 64px;
-  background: #243c2b;
-  color: #f8f8ef;
+  background-color: oklch(0.205 0 0);
+  background-image:
+    radial-gradient(circle at 18% 16%, oklch(0.42 0 0 / 0.24), transparent 52%),
+    radial-gradient(circle at 86% 84%, oklch(0.12 0 0 / 0.55), transparent 56%),
+    linear-gradient(
+      155deg,
+      oklch(0.25 0 0) 0%,
+      oklch(0.205 0 0) 54%,
+      oklch(0.16 0 0) 100%
+    );
+  color: #fafafa;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+}
+.login-intro::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgb(248 248 239 / 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(248 248 239 / 0.045) 1px, transparent 1px),
+    repeating-linear-gradient(
+      -45deg,
+      transparent 0 22px,
+      rgb(248 248 239 / 0.018) 22px 23px
+    );
+  background-size: 48px 48px, 48px 48px, auto;
+  mask-image: radial-gradient(ellipse 92% 88% at 38% 48%, #000 45%, transparent 100%);
+}
+.login-intro::after {
+  content: "";
+  position: absolute;
+  right: -120px;
+  bottom: -120px;
+  width: 440px;
+  height: 440px;
+  border-radius: 9999px;
+  pointer-events: none;
+  border: 1px solid rgb(248 248 239 / 0.06);
+  box-shadow:
+    inset 0 0 0 46px rgb(248 248 239 / 0.015),
+    inset 0 0 0 47px rgb(248 248 239 / 0.045),
+    inset 0 0 0 108px transparent,
+    inset 0 0 0 109px rgb(248 248 239 / 0.035);
+}
+.login-intro > * {
+  position: relative;
+  z-index: 1;
 }
 .login-intro .brand {
   font-size: 21px;
@@ -36,12 +83,12 @@
 .login-intro p {
   font-size: 16px;
   line-height: 1.9;
-  color: #d0dbce;
+  color: #d4d4d8;
 }
 .login-intro small {
   margin-top: auto;
   padding-top: 80px;
-  color: #a9b8a7;
+  color: #a1a1aa;
   letter-spacing: 2px;
 }
 .login-form {
@@ -58,10 +105,23 @@
   font-weight: 650;
   margin: 10px 0;
 }
+.login-submit {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
+.login-submit:hover:not(:disabled) {
+  background-color: color-mix(in oklch, var(--primary) 88%, var(--foreground));
+}
+.login-submit:active:not(:disabled) {
+  background-color: color-mix(in oklch, var(--primary) 80%, var(--foreground));
+}
+.login-submit:focus-visible {
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 45%, transparent);
+}
 .eyebrow {
   font-size: 10px;
   letter-spacing: 2px;
-  color: #73816f;
+  color: color-mix(in oklch, var(--primary) 55%, var(--muted-foreground));
   font-weight: 600;
 }
 @media (max-width: 900px) {

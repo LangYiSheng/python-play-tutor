@@ -168,3 +168,66 @@ it('lets dashscope speech settings apply an instruction preset and saves it', as
     instruction: fluentText,
   });
 });
+
+it('unifies ready status badges to 已就绪 and API Key placeholders to 已保存，留空保持不变 across GlobalSettings tabs', async () => {
+  vi.mocked(api.get).mockImplementation(async (path) => {
+    if (path === '/teacher/assistant/model') {
+      return {
+        enabled: true,
+        revision: 1,
+        base_url: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        reasoning_effort: '',
+        context_window: 32768,
+        compression_threshold: 24576,
+        output_tokens: 2048,
+        model_calls: 6,
+        tool_calls: 12,
+        timeout_seconds: 120,
+        request_tokens: 262144,
+        user_daily_requests: 20,
+        key_configured: true,
+        key_mask: 'sk-••••1234',
+        source: 'database',
+        token_counting: '保守估算',
+      };
+    }
+    if (path === '/teacher/services/speech') {
+      return {
+        revision: 1,
+        protocol: 'openai',
+        base_url: 'https://api.openai.com',
+        model: 'tts-1',
+        voice: 'alloy',
+        format: 'mp3',
+        speed: 1,
+        timeout: 60,
+        key_configured: true,
+        source: 'database',
+      };
+    }
+    if (path === '/teacher/services/speech/catalog') {
+      return { models: [], voices: [], model_source: 'builtin', voice_source: 'builtin' };
+    }
+    return config;
+  });
+
+  render(<GlobalSettings />);
+  const studentPanel = screen.getByRole('tabpanel', { name: '学生助教' });
+  const studentKey = await within(studentPanel).findByLabelText('API Key');
+  await waitFor(() => expect(studentKey).toHaveAttribute('placeholder', '已保存，留空保持不变'));
+
+  await waitFor(() => {
+    expect(screen.getByRole('tab', { name: '学生助教' })).toHaveAccessibleDescription('已就绪');
+    expect(screen.getByRole('tab', { name: '讲稿生成' })).toHaveAccessibleDescription('已就绪');
+    expect(screen.getByRole('tab', { name: '语音合成' })).toHaveAccessibleDescription('已就绪');
+  });
+
+  fireEvent.click(screen.getByRole('tab', { name: '讲稿生成' }));
+  const authoringPanel = screen.getByRole('tabpanel', { name: '讲稿生成' });
+  expect(within(authoringPanel).getByLabelText('API Key')).toHaveAttribute('placeholder', '已保存，留空保持不变');
+
+  fireEvent.click(screen.getByRole('tab', { name: '语音合成' }));
+  const speechPanel = screen.getByRole('tabpanel', { name: '语音合成' });
+  expect(within(speechPanel).getByLabelText('API Key')).toHaveAttribute('placeholder', '已保存，留空保持不变');
+});

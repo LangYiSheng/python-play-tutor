@@ -594,11 +594,18 @@ def test_insights_narrow_projection_mistakes_page_enrichment_and_question_bank_b
     mis_body = mis.json()
     assert mis_body["questions"]["total"] == 22
     assert len(mis_body["questions"]["items"]) == 2
-    assert all(item["prompt"].startswith("长题干内容-") and item["options"] == ["A", "B"] for item in mis_body["questions"]["items"])
+    assert all(
+        item["prompt"].startswith("长题干内容-") and item["options"] == ["A", "B"] and item["answer"] == "A"
+        for item in mis_body["questions"]["items"]
+    )
     q_selects = [s.lower() for s in mistake_sqls if "from questions" in s.lower()]
     assert len(q_selects) == 2
-    assert "questions.options" not in q_selects[0] and "questions.prompt" not in q_selects[0]
-    assert "questions.options" in q_selects[1] and "questions.prompt" in q_selects[1]
+    assert (
+        "questions.options" not in q_selects[0]
+        and "questions.prompt" not in q_selects[0]
+        and "question_secrets" not in q_selects[0]
+    )
+    assert "questions.options" in q_selects[1] and "questions.prompt" in q_selects[1] and "question_secrets.answer" in q_selects[1]
 
     # 3) Full-array list_questions batches QuestionSecret, chapters, KPs and activities in bounded O(1) SQLs
     db.expire_all()

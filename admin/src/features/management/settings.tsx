@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Bot, FileAudio, UsersRound, Volume2, type LucideIcon } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Bot, FileText, UsersRound, Volume2, type LucideIcon } from "lucide-react";
 import { PlatformRoles } from "./platform-roles";
 import { AssistantModelSettings } from "@/components/assistant-model-settings";
 import { PageHeader } from "@/components/common";
@@ -11,18 +11,74 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 type SectionKey = "student" | "authoring" | "speech" | "roles";
 const sections: { key: SectionKey; label: string; icon: LucideIcon }[] = [
   { key: "student", label: "学生助教", icon: Bot },
-  { key: "authoring", label: "讲稿生成", icon: FileAudio },
+  { key: "authoring", label: "讲稿生成", icon: FileText },
   { key: "speech", label: "语音合成", icon: Volume2 },
   { key: "roles", label: "教学角色", icon: UsersRound },
 ];
 
+const UNIFIED_SAVED_KEY_PLACEHOLDER = "已保存，留空保持不变";
+const NON_MASK_KEY_PLACEHOLDERS = new Set([
+  "",
+  UNIFIED_SAVED_KEY_PLACEHOLDER,
+  "填写 API Key",
+  "保存后将清除密钥",
+]);
+
+function normalizeApiKeyPlaceholders(root: HTMLElement | null) {
+  if (!root) return;
+  const inputs = root.querySelectorAll<HTMLInputElement>(
+    "#model-key, #authoring-key, #speech-key",
+  );
+  for (const input of inputs) {
+    if (input.disabled) continue;
+    if (!NON_MASK_KEY_PLACEHOLDERS.has(input.placeholder)) {
+      input.placeholder = UNIFIED_SAVED_KEY_PLACEHOLDER;
+    }
+  }
+}
+
 export function GlobalSettings() {
   const [service, setService] = useState<SectionKey>("student");
   const [statuses, setStatuses] = useState<Partial<Record<SectionKey, SettingsStatus>>>({});
-  const reporters = useMemo(() => Object.fromEntries(sections.map(({ key }) => [key, (next: SettingsStatus) => setStatuses(current => {
-    const previous = current[key];
-    return previous && previous.text === next.text && previous.tone === next.tone && previous.dirty === next.dirty ? current : { ...current, [key]: next };
-  })])) as Record<SectionKey, SettingsStatusReporter>, []);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const node = containerRef.current;
+    if (!node) return;
+    normalizeApiKeyPlaceholders(node);
+    const observer = new MutationObserver(() => {
+      normalizeApiKeyPlaceholders(node);
+    });
+    observer.observe(node, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["placeholder", "disabled"],
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  const reporters = useMemo(
+    () =>
+      Object.fromEntries(
+        sections.map(({ key }) => [
+          key,
+          (next: SettingsStatus) =>
+            setStatuses((current) => {
+              const normalized: SettingsStatus =
+                next.tone === "ok" ? { ...next, text: "已就绪" } : next;
+              const previous = current[key];
+              return previous &&
+                previous.text === normalized.text &&
+                previous.tone === normalized.tone &&
+                previous.dirty === normalized.dirty
+                ? current
+                : { ...current, [key]: normalized };
+            }),
+        ]),
+      ) as Record<SectionKey, SettingsStatusReporter>,
+    [],
+  );
   const props = (key: SectionKey) => ({ active: service === key, onStatus: reporters[key] });
   const panel = (key: SectionKey) => {
     switch (key) {
@@ -32,7 +88,7 @@ export function GlobalSettings() {
       case "roles": return <PlatformRoles />;
     }
   };
-  return <div className="space-y-4">
+  return <div ref={containerRef} className="space-y-4">
     <PageHeader
       title="服务与角色设置"
       description="配置全站学生助教、讲稿生成、语音合成模型与平台教学角色。"
