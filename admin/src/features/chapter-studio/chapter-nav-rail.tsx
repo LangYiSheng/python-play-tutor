@@ -38,7 +38,7 @@ const RELEASE_META = {
   published: {
     icon: LockOpen,
     label: "已开放",
-    className: "text-emerald-600 dark:text-emerald-400",
+    className: "text-emerald-700 dark:text-emerald-400",
   },
   scheduled: {
     icon: Clock3,
@@ -153,7 +153,7 @@ export function ChapterNavRail({
   return (
     <aside
       aria-label="章节目录"
-      className="flex h-full min-h-0 flex-col overflow-hidden rounded-none border-0 border-b bg-muted/15 lg:border-r lg:border-b-0"
+      className="flex h-full min-h-0 flex-col overflow-hidden rounded-none border-0 border-b bg-muted/15 md:border-r md:border-b-0"
     >
       {/* Top header */}
       <div className="flex shrink-0 items-center justify-between gap-1.5 border-b py-2.5 pl-3 pr-3.5">
@@ -163,7 +163,7 @@ export function ChapterNavRail({
           <span className="text-xs text-muted-foreground tabular-nums">{chapters.length}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          <Button type="button" size="xs" variant="outline" onClick={onAddChapter}>
+          <Button type="button" size="sm" variant="outline" onClick={onAddChapter}>
             <Plus /> 新章
           </Button>
           <Tooltip>
@@ -171,7 +171,7 @@ export function ChapterNavRail({
               render={
                 <Button
                   type="button"
-                  size="icon-xs"
+                  size="icon-sm"
                   variant="ghost"
                   className="mr-0.5"
                   aria-label="收起章节目录"
@@ -342,9 +342,9 @@ export function ChapterNavRail({
                             render={
                               <Button
                                 type="button"
-                                size="icon-xs"
+                                size="icon-sm"
                                 variant="ghost"
-                                className={cn("size-6 shrink-0", releaseMeta.className)}
+                                className={cn("shrink-0", releaseMeta.className)}
                                 aria-label={`${releaseClassroomName ?? "当前班"}「${chapter.title}」：${releaseMeta.label}，点击调整`}
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -371,7 +371,7 @@ export function ChapterNavRail({
                           className={cn(
                             "h-full rounded-full transition-all duration-200",
                             percent === 100
-                              ? "bg-emerald-600 dark:bg-emerald-500"
+                              ? "bg-emerald-700/80 dark:bg-emerald-500/80"
                               : "bg-primary/80",
                           )}
                           style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
@@ -392,7 +392,7 @@ export function ChapterNavRail({
                           {todoCount} 待办
                         </span>
                       ) : (
-                        <span className="shrink-0 font-medium text-emerald-600 dark:text-emerald-400">
+                        <span className="shrink-0 font-medium text-emerald-700/90 dark:text-emerald-300/90">
                           已就绪
                         </span>
                       )}
@@ -447,7 +447,7 @@ export function ChapterNavRail({
                                         "size-1.5 shrink-0 rounded-full",
                                         warn
                                           ? "bg-amber-500"
-                                          : "bg-emerald-500",
+                                          : "bg-emerald-600/85 dark:bg-emerald-400/85",
                                       )}
                                       aria-label={warn ? "待处理" : "已就绪"}
                                     />
@@ -463,9 +463,9 @@ export function ChapterNavRail({
                           {decks.length === 1 && (
                             <Button
                               type="button"
-                              size="xs"
+                              size="sm"
                               variant="ghost"
-                              className="h-6 px-1.5 text-[11px]"
+                              className="h-7 px-1.5 text-[11px]"
                               title={`打开本章课件工作台：${decks[0].title}`}
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -477,9 +477,9 @@ export function ChapterNavRail({
                           )}
                           <Button
                             type="button"
-                            size="xs"
+                            size="sm"
                             variant="ghost"
-                            className="h-6 px-1.5 text-[11px]"
+                            className="h-7 px-1.5 text-[11px]"
                             title="上传资料到本章"
                             onClick={(e) => {
                               e.stopPropagation();
@@ -491,9 +491,8 @@ export function ChapterNavRail({
                           <span className="flex-1" />
                           <Button
                             type="button"
-                            size="icon-xs"
+                            size="icon-sm"
                             variant="ghost"
-                            className="size-6"
                             disabled={idx === 0 || reorderingChapter}
                             aria-label={`上移章节：${chapter.title}`}
                             title="上移一章"
@@ -502,13 +501,12 @@ export function ChapterNavRail({
                               onMoveChapter(chapter, -1);
                             }}
                           >
-                            <ArrowUp className="size-3" />
+                            <ArrowUp className="size-3.5" />
                           </Button>
                           <Button
                             type="button"
-                            size="icon-xs"
+                            size="icon-sm"
                             variant="ghost"
-                            className="size-6"
                             disabled={idx === chapters.length - 1 || reorderingChapter}
                             aria-label={`下移章节：${chapter.title}`}
                             title="下移一章"
@@ -517,7 +515,7 @@ export function ChapterNavRail({
                               onMoveChapter(chapter, 1);
                             }}
                           >
-                            <ArrowDown className="size-3" />
+                            <ArrowDown className="size-3.5" />
                           </Button>
                         </div>
                       </div>

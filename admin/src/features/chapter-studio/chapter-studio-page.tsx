@@ -49,7 +49,6 @@ import {
   FolderOpen,
   FolderUp,
   GripVertical,
-  Link2,
   ListTodo,
   LoaderCircle,
   Lock,
@@ -129,6 +128,7 @@ import {
   formatActivityConciseMeta,
   SortableActivities,
 } from "@/features/activities/sortable-activities";
+import { ReplyMarkdown } from "@/features/analytics/assistant/reply-markdown";
 import { cleanGraphLabel } from "@/features/content-workspace/studio-graph-layout";
 import type { TaskSnapshot } from "@/features/content-workspace/task-presentation";
 import { useTaskCommands } from "@/features/content-workspace/task-queue";
@@ -174,6 +174,7 @@ import type {
 } from "@/lib/types";
 import { useResource } from "@/lib/use-resource";
 import { useVisibilityPoll } from "@/lib/use-visibility-poll";
+import { readReferenceSolution } from "../../../../shared/codingQuestions";
 import {
   defaultThemeForChapterOrder,
   SCALE_MODES,
@@ -183,7 +184,6 @@ import type { ChapterMapThemeId } from "../../../../shared/world/chapterMap/type
 import { ChapterNavRail } from "./chapter-nav-rail";
 import {
   computeChapterPrepSummary,
-  formatPrepProgressSummary,
   getDeckVideoStatus,
   groupChapterPrepTodos,
   type ChapterPrepSummary,
@@ -447,100 +447,8 @@ function resolveChapterMapVisual(chapter: Chapter) {
 }
 
 // =========================================================================
-// Inline Modals: Attach Existing Material, Threshold Editor, Star Rules,
-// and Activity Questions Preview
+// Inline Modals: Threshold Editor, Star Rules, and Activity Questions Preview
 // =========================================================================
-
-function AttachExistingMaterialDialog({
-  chapter,
-  materials,
-  existingCount,
-  onClose,
-  onAttached,
-}: {
-  chapter: Chapter;
-  materials: Material[];
-  existingCount: number;
-  onClose: () => void;
-  onAttached: () => void;
-}) {
-  const [choice, setChoice] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const choices = useMemo(
-    () => materials.filter((material) => !material.chapter_ids.includes(chapter.id)),
-    [materials, chapter.id],
-  );
-
-  async function handleSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (!choice || busy) return;
-    const target = choices.find((m) => String(m.id) === choice);
-    const taskRole: MaterialTaskRole =
-      target && isStarCoursewareKind(target.kind) ? "optional" : "reference";
-    setBusy(true);
-    setError("");
-    try {
-      await api.put(`/teacher/chapters/${chapter.id}/material-tasks/${choice}`, {
-        task_role: taskRole,
-        rule: {},
-        order_index: existingCount + 1,
-      });
-      toast.add({
-        title: target ? `已将「${target.title}」关联到本章` : "已关联资料到本章",
-        type: "success",
-      });
-      onAttached();
-    } catch (cause) {
-      setError(errorMessage(cause));
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !busy) onClose();
-      }}
-    >
-      <DialogContent showCloseButton={!busy}>
-        <DialogHeader>
-          <DialogTitle>关联已有资料</DialogTitle>
-          <DialogDescription>{chapter.title}</DialogDescription>
-        </DialogHeader>
-        <form className="space-y-4" onSubmit={(e) => void handleSubmit(e)}>
-          <ErrorNotice message={error} />
-          {choices.length > 0 ? (
-            <SelectField
-              aria-label="选择已有课程资料"
-              value={choice}
-              onValueChange={setChoice}
-              disabled={busy}
-            >
-              <option value="">选择已有资料</option>
-              {choices.map((material) => (
-                <option key={material.id} value={material.id}>
-                  {material.title}（{materialKindLabel(material.kind)}）
-                </option>
-              ))}
-            </SelectField>
-          ) : (
-            <p className="text-sm text-muted-foreground">当前没有尚未关联到本章的课程资料。</p>
-          )}
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
-              <X /> 取消
-            </Button>
-            <Button type="submit" disabled={!choice || busy}>
-              <Link2 /> {busy ? "关联中…" : "确认关联"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
 
 type ThresholdPreset = "none" | "relaxed" | "standard" | "strict" | "custom";
 
@@ -776,7 +684,7 @@ function ChapterThresholdDialog({
             </CollapsibleTrigger>
             <CollapsibleContent>
               <div className="border-t px-3 py-2.5">
-                <StarRulesContent />
+                <StarRulesContent compact />
               </div>
             </CollapsibleContent>
           </Collapsible>
@@ -804,7 +712,363 @@ interface PreviewQuestionItem {
   kind: string;
   prompt: string;
   difficulty?: string | null;
-  kpTitles: string[];
+  knowledgePointIds: number[];
+}
+
+function formatPreviewOption(opt: unknown, index: number): { label: string; text: string } {
+  const fallback = String.fromCharCode(65 + index);
+  if (typeof opt === "string") return { label: fallback, text: opt };
+  if (opt && typeof opt === "object") {
+    const record = opt as Record<string, unknown>;
+    const label =
+      typeof record.key === "string"
+        ? record.key
+        : typeof record.label === "string"
+          ? record.label
+          : fallback;
+    const text =
+      typeof record.text === "string"
+        ? record.text
+        : typeof record.content === "string"
+          ? record.content
+          : typeof record.value === "string"
+            ? record.value
+            : JSON.stringify(opt);
+    return { label, text };
+  }
+  return { label: fallback, text: String(opt ?? "") };
+}
+
+function unwrapPreviewAnswer(
+  raw: unknown,
+  kind: string,
+): string | boolean | string[] | null {
+  if (raw == null) return null;
+  const value =
+    typeof raw === "object" && !Array.isArray(raw) && "value" in raw
+      ? (raw as { value: unknown }).value
+      : raw;
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return String(value);
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    if (kind === "boolean") {
+      const lower = trimmed.toLowerCase();
+      if (lower === "true" || lower === "正确" || lower === "对" || lower === "是") {
+        return true;
+      }
+      if (lower === "false" || lower === "错误" || lower === "错" || lower === "否") {
+        return false;
+      }
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const items = value
+      .filter(
+        (item): item is string | number =>
+          (typeof item === "string" && item.trim().length > 0) || typeof item === "number",
+      )
+      .map((item) => String(item));
+    return items.length > 0 ? items : null;
+  }
+  return null;
+}
+
+function resolvePreviewCorrectOptionIndexes(
+  options: unknown[],
+  formatted: { label: string; text: string }[],
+  unwrappedAnswer: string | boolean | string[] | null,
+  kind: string,
+): Set<number> {
+  const matched = new Set<number>();
+  if (unwrappedAnswer === null || formatted.length === 0) return matched;
+
+  if (typeof unwrappedAnswer === "boolean") {
+    const expectedTokens = unwrappedAnswer
+      ? new Set(["正确", "对", "true", "是"])
+      : new Set(["错误", "错", "false", "否"]);
+    formatted.forEach((item, idx) => {
+      if (expectedTokens.has(item.text.trim().toLowerCase())) {
+        matched.add(idx);
+      }
+    });
+    return matched;
+  }
+
+  const targets = (Array.isArray(unwrappedAnswer) ? unwrappedAnswer : [unwrappedAnswer])
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (targets.length === 0) return matched;
+  const targetSet = new Set(targets);
+
+  formatted.forEach((item, idx) => {
+    const rawOpt = options[idx];
+    if (
+      targetSet.has(item.text.trim()) ||
+      (typeof rawOpt === "string" && targetSet.has(rawOpt.trim()))
+    ) {
+      matched.add(idx);
+    }
+  });
+
+  if (matched.size === 0 && kind !== "boolean") {
+    const upperTargets = new Set(targets.map((entry) => entry.toUpperCase()));
+    formatted.forEach((item, idx) => {
+      if (upperTargets.has(item.label.trim().toUpperCase())) {
+        matched.add(idx);
+      }
+    });
+  }
+
+  return matched;
+}
+
+function extractQuestionExplanation(question: Question): string {
+  const record = question as Question & { explanation?: unknown; analysis?: unknown };
+  const source = question.source && typeof question.source === "object" ? question.source : null;
+  const candidates = [
+    record.explanation,
+    record.analysis,
+    source?.explanation,
+    source?.analysis,
+  ];
+  for (const item of candidates) {
+    if (typeof item === "string" && item.trim()) {
+      return item.trim();
+    }
+  }
+  return "";
+}
+
+function PreviewQuestionExpandedBody({
+  question,
+  fallbackPrompt,
+  loading,
+  error,
+  onRetry,
+}: {
+  question?: Question;
+  fallbackPrompt: string;
+  loading: boolean;
+  error?: string;
+  onRetry: () => void;
+}) {
+  if (loading && !question) {
+    return (
+      <div
+        role="status"
+        className="mt-2.5 flex items-center gap-2 border-t pt-2.5 text-xs text-muted-foreground"
+      >
+        <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+        <span>正在加载题目详情…</span>
+      </div>
+    );
+  }
+
+  if (error && !question) {
+    return (
+      <div className="mt-2.5 space-y-2 border-t pt-2.5">
+        <ErrorNotice message={error} />
+        <Button type="button" size="sm" variant="outline" onClick={onRetry}>
+          <RefreshCw /> 重试加载
+        </Button>
+      </div>
+    );
+  }
+
+  if (!question) return null;
+
+  const isPython = question.kind === "python";
+  const rawOptions = isPython
+    ? []
+    : Array.isArray(question.options) && question.options.length > 0
+      ? question.options
+      : question.kind === "boolean"
+        ? ["正确", "错误"]
+        : [];
+  const formattedOptions = rawOptions.map((opt, idx) => formatPreviewOption(opt, idx));
+  const unwrappedAnswer = isPython ? null : unwrapPreviewAnswer(question.answer, question.kind);
+  const correctOptionIndexes = resolvePreviewCorrectOptionIndexes(
+    rawOptions,
+    formattedOptions,
+    unwrappedAnswer,
+    question.kind,
+  );
+  const showStandaloneAnswer =
+    !isPython &&
+    unwrappedAnswer !== null &&
+    (formattedOptions.length === 0 || correctOptionIndexes.size === 0);
+  const publicSamples = isPython && Array.isArray(question.samples) ? question.samples : [];
+  const referenceSolution = isPython ? readReferenceSolution(question.answer).trim() : "";
+  const explanation = extractQuestionExplanation(question);
+  const promptText = question.prompt?.trim() ? question.prompt : fallbackPrompt;
+
+  return (
+    <div className="mt-2.5 space-y-3 border-t pt-2.5 text-xs">
+      <div className="space-y-1">
+        <h4 className="text-[11px] font-medium text-muted-foreground">完整题干</h4>
+        <div className="min-w-0 rounded-md border bg-muted/20 p-2.5">
+          {promptText.trim() ? (
+            <ReplyMarkdown content={promptText} className="space-y-1.5 text-xs leading-relaxed" />
+          ) : (
+            <span className="text-muted-foreground">（无题干内容）</span>
+          )}
+        </div>
+      </div>
+
+      {formattedOptions.length > 0 && (
+        <div className="space-y-1">
+          <h4 className="text-[11px] font-medium text-muted-foreground">选项与标准答案</h4>
+          <ul className="space-y-1.5">
+            {formattedOptions.map((item, idx) => {
+              const isCorrect = correctOptionIndexes.has(idx);
+              return (
+                <li
+                  key={`${item.label}-${idx}`}
+                  data-correct={isCorrect ? "true" : undefined}
+                  className={cn(
+                    "flex items-start gap-2 rounded-md border px-2.5 py-2 text-xs",
+                    isCorrect
+                      ? "border-emerald-300/75 bg-emerald-50/60 dark:border-emerald-700/60 dark:bg-emerald-950/25"
+                      : "bg-background",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "mt-0.5 shrink-0 font-mono font-semibold",
+                      isCorrect
+                        ? "text-emerald-800 dark:text-emerald-300"
+                        : "text-muted-foreground",
+                    )}
+                  >
+                    {item.label}.
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    {item.text.trim() ? (
+                      <ReplyMarkdown
+                        content={item.text}
+                        className="space-y-1 text-xs leading-relaxed"
+                      />
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </div>
+                  {isCorrect && (
+                    <Badge
+                      variant="outline"
+                      className="mt-0.5 shrink-0 gap-1 border-emerald-400/65 bg-emerald-100/70 text-[11px] font-medium text-emerald-800 dark:border-emerald-700 dark:bg-emerald-900/45 dark:text-emerald-200"
+                    >
+                      <CheckCircle2 className="size-3" aria-hidden="true" />
+                      正确答案
+                    </Badge>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
+      {showStandaloneAnswer && (
+        <div className="space-y-1">
+          <h4 className="text-[11px] font-medium text-muted-foreground">参考答案</h4>
+          <div
+            data-correct="true"
+            className="flex flex-wrap items-center gap-2 rounded-md border border-emerald-300/75 bg-emerald-50/60 px-2.5 py-2 text-xs dark:border-emerald-700/60 dark:bg-emerald-950/25"
+          >
+            <Badge
+              variant="outline"
+              className="shrink-0 gap-1 border-emerald-400/65 bg-emerald-100/70 text-[11px] font-medium text-emerald-800 dark:border-emerald-700 dark:bg-emerald-900/45 dark:text-emerald-200"
+            >
+              <CheckCircle2 className="size-3" aria-hidden="true" />
+              正确答案
+            </Badge>
+            <div className="min-w-0 flex-1">
+              {typeof unwrappedAnswer === "boolean" ? (
+                <span className="font-medium text-emerald-900 dark:text-emerald-200">
+                  {unwrappedAnswer ? "正确" : "错误"}
+                </span>
+              ) : Array.isArray(unwrappedAnswer) ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {unwrappedAnswer.map((ans, idx) => (
+                    <code
+                      key={`${ans}-${idx}`}
+                      className="rounded border border-emerald-300/75 bg-background/85 px-1.5 py-0.5 font-mono text-xs text-foreground"
+                    >
+                      {ans}
+                    </code>
+                  ))}
+                </div>
+              ) : (
+                <ReplyMarkdown
+                  content={unwrappedAnswer}
+                  className="space-y-1 text-xs leading-relaxed"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isPython && (
+        <div className="space-y-1.5">
+          <h4 className="text-[11px] font-medium text-muted-foreground">公开样例</h4>
+          {publicSamples.length > 0 ? (
+            <div className="space-y-1.5">
+              {publicSamples.map((sample, idx) => (
+                <div
+                  key={idx}
+                  className="space-y-1 rounded-md border bg-muted/20 p-2.5 text-xs"
+                >
+                  <div className="font-medium text-foreground">公开样例 {idx + 1}</div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <span className="text-[11px] text-muted-foreground">输入</span>
+                      <pre className="m-0 overflow-x-auto rounded border bg-background px-2 py-1.5 font-mono text-[11px] whitespace-pre-wrap break-all text-foreground">
+                        {sample.input || "（无输入）"}
+                      </pre>
+                    </div>
+                    <div className="min-w-0 space-y-0.5">
+                      <span className="text-[11px] text-muted-foreground">期望输出</span>
+                      <pre className="m-0 overflow-x-auto rounded border bg-background px-2 py-1.5 font-mono text-[11px] whitespace-pre-wrap break-all text-foreground">
+                        {sample.expected_output ?? sample.output ?? ""}
+                      </pre>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">暂无公开样例</p>
+          )}
+          {referenceSolution && (
+            <div className="space-y-1 pt-1">
+              <h4 className="text-[11px] font-medium text-muted-foreground">参考答案代码</h4>
+              <pre className="m-0 overflow-x-auto rounded-md border border-emerald-300/70 bg-emerald-50/50 p-2.5 font-mono text-[11px] leading-relaxed whitespace-pre text-foreground dark:border-emerald-700/60 dark:bg-emerald-950/25">
+                {referenceSolution}
+              </pre>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="space-y-1">
+        <h4 className="text-[11px] font-medium text-muted-foreground">题目解析</h4>
+        {explanation ? (
+          <div className="min-w-0 rounded-md border bg-muted/15 p-2.5">
+            <ReplyMarkdown
+              content={explanation}
+              className="space-y-1.5 text-xs leading-relaxed"
+            />
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">暂未填写题目解析</p>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function ActivityQuestionsPreviewDialog({
@@ -825,6 +1089,14 @@ function ActivityQuestionsPreviewDialog({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [questions, setQuestions] = useState<PreviewQuestionItem[]>([]);
+  const [selectedKpId, setSelectedKpId] = useState<number | null>(null);
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+  const [detailCache, setDetailCache] = useState<Record<string, Question>>({});
+  const [detailLoading, setDetailLoading] = useState<Record<string, boolean>>({});
+  const [detailErrors, setDetailErrors] = useState<Record<string, string>>({});
+
+  const detailCacheRef = useRef<Record<string, Question>>({});
+  const inFlightRef = useRef<Map<string, AbortController>>(new Map());
 
   const isGoalPractice =
     activity.kind === "practice" &&
@@ -837,7 +1109,23 @@ function ActivityQuestionsPreviewDialog({
   );
 
   useEffect(() => {
+    const inFlight = inFlightRef.current;
+    return () => {
+      for (const ctrl of inFlight.values()) ctrl.abort();
+      inFlight.clear();
+    };
+  }, [activity.id, courseId]);
+
+  useEffect(() => {
     const controller = new AbortController();
+    for (const ctrl of inFlightRef.current.values()) ctrl.abort();
+    inFlightRef.current.clear();
+    detailCacheRef.current = {};
+    setSelectedKpId(null);
+    setExpandedIds(new Set());
+    setDetailCache({});
+    setDetailLoading({});
+    setDetailErrors({});
     setLoading(true);
     setError("");
     api
@@ -870,9 +1158,7 @@ function ActivityQuestionsPreviewDialog({
               kind: q.kind,
               prompt: q.prompt_preview ?? "",
               difficulty: q.difficulty,
-              kpTitles: q.knowledge_point_ids
-                .map((kid) => kpTitleMap.get(kid))
-                .filter((v): v is string => Boolean(v)),
+              knowledgePointIds: q.knowledge_point_ids,
             }));
           setQuestions(matched);
           return;
@@ -889,9 +1175,7 @@ function ActivityQuestionsPreviewDialog({
               kind: hit.kind,
               prompt: hit.prompt_preview ?? "",
               difficulty: hit.difficulty,
-              kpTitles: hit.knowledge_point_ids
-                .map((kid) => kpTitleMap.get(kid))
-                .filter((v): v is string => Boolean(v)),
+              knowledgePointIds: hit.knowledge_point_ids,
             });
           } else {
             missingIds.push(qid);
@@ -907,19 +1191,25 @@ function ActivityQuestionsPreviewDialog({
             ),
           );
           if (controller.signal.aborted) return;
+          const seeded: Record<string, Question> = {};
           for (const res of fetched) {
             if (res.status === "fulfilled" && res.value) {
               const q = res.value;
+              seeded[q.id] = q;
               out.push({
                 id: q.id,
                 title: q.title,
                 kind: q.kind,
                 prompt: q.prompt,
-                kpTitles: q.knowledge_point_ids
-                  .map((kid) => kpTitleMap.get(kid))
-                  .filter((v): v is string => Boolean(v)),
+                difficulty:
+                  typeof q.source?.difficulty === "string" ? q.source.difficulty : null,
+                knowledgePointIds: q.knowledge_point_ids,
               });
             }
+          }
+          if (Object.keys(seeded).length > 0) {
+            detailCacheRef.current = { ...detailCacheRef.current, ...seeded };
+            setDetailCache((prev) => ({ ...prev, ...seeded }));
           }
         }
         // Preserve original activity.question_ids order
@@ -939,7 +1229,121 @@ function ActivityQuestionsPreviewDialog({
       });
 
     return () => controller.abort();
-  }, [activity, chapterId, courseId, isGoalPractice, kpTitleMap]);
+  }, [activity, chapterId, courseId, isGoalPractice]);
+
+  const ensureQuestionDetail = useCallback(
+    (qid: string) => {
+      if (detailCacheRef.current[qid] || inFlightRef.current.has(qid)) return;
+      const ctrl = new AbortController();
+      inFlightRef.current.set(qid, ctrl);
+      setDetailLoading((prev) => ({ ...prev, [qid]: true }));
+      setDetailErrors((prev) => {
+        if (!prev[qid]) return prev;
+        const next = { ...prev };
+        delete next[qid];
+        return next;
+      });
+      api
+        .get<Question>(
+          scoped(`/teacher/questions/${encodeURIComponent(qid)}`, courseId),
+          ctrl.signal,
+        )
+        .then((full) => {
+          if (ctrl.signal.aborted || !full) return;
+          detailCacheRef.current = { ...detailCacheRef.current, [qid]: full };
+          setDetailCache((prev) => ({ ...prev, [qid]: full }));
+        })
+        .catch((cause) => {
+          if (ctrl.signal.aborted) return;
+          setDetailErrors((prev) => ({ ...prev, [qid]: errorMessage(cause) }));
+        })
+        .finally(() => {
+          inFlightRef.current.delete(qid);
+          if (!ctrl.signal.aborted) {
+            setDetailLoading((prev) => {
+              if (!prev[qid]) return prev;
+              const next = { ...prev };
+              delete next[qid];
+              return next;
+            });
+          }
+        });
+    },
+    [courseId],
+  );
+
+  const goalMatchCounts = useMemo(() => {
+    const counts = new Map<number, number>();
+    if (!isGoalPractice) return counts;
+    for (const q of questions) {
+      for (const kid of new Set(q.knowledgePointIds)) {
+        counts.set(kid, (counts.get(kid) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [isGoalPractice, questions]);
+
+  const fixedKpFilters = useMemo(() => {
+    if (isGoalPractice) return [];
+    const counts = new Map<number, number>();
+    for (const q of questions) {
+      for (const kid of new Set(q.knowledgePointIds)) {
+        counts.set(kid, (counts.get(kid) ?? 0) + 1);
+      }
+    }
+    const ids = Array.from(counts.keys());
+    if (ids.length < 2) return [];
+    const chapterOrder = new Map(chapterPoints.map((kp, i) => [kp.id, i]));
+    ids.sort((a, b) => (chapterOrder.get(a) ?? 9999) - (chapterOrder.get(b) ?? 9999));
+    return ids.map((id) => ({
+      id,
+      title: kpTitleMap.get(id) ?? `知识点 #${id}`,
+      count: counts.get(id) ?? 0,
+    }));
+  }, [isGoalPractice, questions, chapterPoints, kpTitleMap]);
+
+  const filteredQuestions = useMemo(
+    () =>
+      selectedKpId === null
+        ? questions
+        : questions.filter((q) => q.knowledgePointIds.includes(selectedKpId)),
+    [questions, selectedKpId],
+  );
+
+  const allVisibleExpanded =
+    filteredQuestions.length > 0 && filteredQuestions.every((q) => expandedIds.has(q.id));
+
+  function toggleExpand(qid: string) {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(qid)) {
+        next.delete(qid);
+      } else {
+        next.add(qid);
+        ensureQuestionDetail(qid);
+      }
+      return next;
+    });
+  }
+
+  function toggleExpandAllVisible() {
+    if (allVisibleExpanded) {
+      setExpandedIds((prev) => {
+        const next = new Set(prev);
+        for (const q of filteredQuestions) next.delete(q.id);
+        return next;
+      });
+      return;
+    }
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      for (const q of filteredQuestions) {
+        next.add(q.id);
+        ensureQuestionDetail(q.id);
+      }
+      return next;
+    });
+  }
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -948,7 +1352,7 @@ function ActivityQuestionsPreviewDialog({
           <DialogTitle>预览题目 · {activity.title}</DialogTitle>
           <DialogDescription>
             {isGoalPractice
-              ? `按知识点自动抽题：共 ${(activity.practice_rules?.goals ?? []).length} 个知识点目标（下方展示当前可用题池）`
+              ? `按知识点自动抽题：共 ${(activity.practice_rules?.goals ?? []).length} 个知识点目标（点击知识点可筛选对应题池）`
               : `固定题单：共 ${activity.question_ids.length} 道题目`}
           </DialogDescription>
         </DialogHeader>
@@ -957,13 +1361,97 @@ function ActivityQuestionsPreviewDialog({
           <ErrorNotice message={error} />
 
           {isGoalPractice && activity.practice_rules?.goals && (
-            <div className="flex flex-wrap gap-1.5 rounded-lg border bg-muted/20 p-2.5 text-xs">
-              {activity.practice_rules.goals.map((g) => (
-                <Badge key={g.knowledge_point_id} variant="secondary" className="tabular-nums">
-                  {kpTitleMap.get(g.knowledge_point_id) ?? `知识点 #${g.knowledge_point_id}`} · 每轮{" "}
-                  {g.total} 题
-                </Badge>
-              ))}
+            <div
+              role="group"
+              aria-label="按知识点筛选题目"
+              className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-muted/20 p-2.5 text-xs"
+            >
+              <button
+                type="button"
+                aria-pressed={selectedKpId === null}
+                title="查看全部题目"
+                onClick={() => setSelectedKpId(null)}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-xs font-medium tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  selectedKpId === null
+                    ? "border-primary bg-primary text-primary-foreground shadow-2xs"
+                    : "border-border bg-background text-foreground/85 hover:border-primary/40 hover:bg-muted/50",
+                )}
+              >
+                全部（{questions.length}）
+              </button>
+              {activity.practice_rules.goals.map((g) => {
+                const kpId = g.knowledge_point_id;
+                const active = selectedKpId === kpId;
+                const kpName = kpTitleMap.get(kpId) ?? `知识点 #${kpId}`;
+                const matchCount = goalMatchCounts.get(kpId) ?? 0;
+                return (
+                  <button
+                    key={kpId}
+                    type="button"
+                    aria-pressed={active}
+                    title="点击按该知识点筛选"
+                    onClick={() => setSelectedKpId((prev) => (prev === kpId ? null : kpId))}
+                    className={cn(
+                      "inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-xs font-medium tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      active
+                        ? "border-primary bg-primary text-primary-foreground shadow-2xs"
+                        : "border-border bg-background text-foreground/85 hover:border-primary/40 hover:bg-muted/50",
+                    )}
+                  >
+                    <span>{kpName}</span>
+                    <span className={active ? "text-primary-foreground/85" : "text-muted-foreground"}>
+                      · 每轮 {g.total} 题{!loading ? `（${matchCount}）` : ""}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {!isGoalPractice && !loading && fixedKpFilters.length >= 2 && (
+            <div
+              role="group"
+              aria-label="按知识点筛选题目"
+              className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-muted/20 p-2.5 text-xs"
+            >
+              <button
+                type="button"
+                aria-pressed={selectedKpId === null}
+                title="查看全部题目"
+                onClick={() => setSelectedKpId(null)}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-xs font-medium tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  selectedKpId === null
+                    ? "border-primary bg-primary text-primary-foreground shadow-2xs"
+                    : "border-border bg-background text-foreground/85 hover:border-primary/40 hover:bg-muted/50",
+                )}
+              >
+                全部（{questions.length}）
+              </button>
+              {fixedKpFilters.map((kp) => {
+                const active = selectedKpId === kp.id;
+                return (
+                  <button
+                    key={kp.id}
+                    type="button"
+                    aria-pressed={active}
+                    title="点击按该知识点筛选"
+                    onClick={() => setSelectedKpId((prev) => (prev === kp.id ? null : kp.id))}
+                    className={cn(
+                      "inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-xs font-medium tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      active
+                        ? "border-primary bg-primary text-primary-foreground shadow-2xs"
+                        : "border-border bg-background text-foreground/85 hover:border-primary/40 hover:bg-muted/50",
+                    )}
+                  >
+                    <span>{kp.title}</span>
+                    <span className={active ? "text-primary-foreground/85" : "text-muted-foreground"}>
+                      （{kp.count}）
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           )}
 
@@ -974,47 +1462,122 @@ function ActivityQuestionsPreviewDialog({
               title={isGoalPractice ? "题池暂无匹配的可用题目" : "当前活动尚未配置题目"}
               description="可点击下方「编辑 / 组题」进入向导选题或使用 AI 补题。"
             />
+          ) : filteredQuestions.length === 0 ? (
+            <Empty
+              title="该知识点下暂无匹配题目"
+              description="可切换其他知识点筛选，或查看全部题目。"
+            >
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setSelectedKpId(null)}
+              >
+                查看全部题目
+              </Button>
+            </Empty>
           ) : (
-            <ol className="space-y-2">
-              {questions.map((q, idx) => (
-                <li
-                  key={q.id}
-                  className="rounded-lg border bg-card p-3 text-xs"
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2 px-0.5 text-xs text-muted-foreground tabular-nums">
+                <span>
+                  {selectedKpId === null
+                    ? `共 ${filteredQuestions.length} 道题目`
+                    : `筛选结果：${filteredQuestions.length} / ${questions.length} 道题目`}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  onClick={toggleExpandAllVisible}
                 >
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="inline-flex size-5 shrink-0 items-center justify-center rounded bg-muted font-semibold text-muted-foreground tabular-nums">
-                      {idx + 1}
-                    </span>
-                    <Badge variant="outline" className="h-4.5 px-1.5 text-[10px]">
-                      {kinds[q.kind as keyof typeof kinds] ?? q.kind}
-                    </Badge>
-                    {q.difficulty && (
-                      <Badge variant="secondary" className="h-4.5 px-1.5 text-[10px]">
-                        难度：{q.difficulty}
-                      </Badge>
-                    )}
-                    <span className="font-semibold text-foreground">{q.title}</span>
-                  </div>
-                  {q.prompt && (
-                    <p className="mt-1.5 line-clamp-3 leading-relaxed text-muted-foreground whitespace-pre-wrap">
-                      {q.prompt}
-                    </p>
-                  )}
-                  {q.kpTitles.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap gap-1">
-                      {q.kpTitles.map((kpName) => (
-                        <span
-                          key={kpName}
-                          className="rounded bg-muted/70 px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                  {allVisibleExpanded ? <ChevronUp /> : <ChevronDown />}
+                  {allVisibleExpanded ? "收起全部" : "展开全部"}
+                </Button>
+              </div>
+              <ol className="space-y-2">
+                {filteredQuestions.map((q, idx) => {
+                  const isExpanded = expandedIds.has(q.id);
+                  const kpBadges = q.knowledgePointIds
+                    .map((kid) => {
+                      const title = kpTitleMap.get(kid);
+                      return title ? { id: kid, title } : null;
+                    })
+                    .filter((entry): entry is { id: number; title: string } => Boolean(entry));
+                  return (
+                    <li
+                      key={q.id}
+                      className="rounded-lg border bg-card p-3 text-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 pt-0.5">
+                          <span className="inline-flex size-5 shrink-0 items-center justify-center rounded bg-muted font-semibold text-muted-foreground tabular-nums">
+                            {idx + 1}
+                          </span>
+                          <Badge variant="outline" className="h-4.5 px-1.5 text-[10px]">
+                            {kinds[q.kind as keyof typeof kinds] ?? q.kind}
+                          </Badge>
+                          {q.difficulty && (
+                            <Badge variant="secondary" className="h-4.5 px-1.5 text-[10px]">
+                              难度：{q.difficulty}
+                            </Badge>
+                          )}
+                          <span className="min-w-0 break-words font-semibold text-foreground">
+                            {q.title}
+                          </span>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          aria-expanded={isExpanded}
+                          aria-label={`${isExpanded ? "收起详情" : "展开详情"}：${q.title}`}
+                          className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
+                          onClick={() => toggleExpand(q.id)}
                         >
-                          {kpName}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ol>
+                          {isExpanded ? <ChevronUp /> : <ChevronDown />}
+                          {isExpanded ? "收起详情" : "展开详情"}
+                        </Button>
+                      </div>
+
+                      {!isExpanded && q.prompt && (
+                        <p className="mt-1.5 line-clamp-3 leading-relaxed text-muted-foreground whitespace-pre-wrap">
+                          {q.prompt}
+                        </p>
+                      )}
+
+                      {kpBadges.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {kpBadges.map((kp) => (
+                            <span
+                              key={kp.id}
+                              className={cn(
+                                "rounded px-1.5 py-0.5 text-[10px]",
+                                selectedKpId === kp.id
+                                  ? "bg-primary/12 font-medium text-primary"
+                                  : "bg-muted/70 text-muted-foreground",
+                              )}
+                            >
+                              {kp.title}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {isExpanded && (
+                        <PreviewQuestionExpandedBody
+                          question={detailCache[q.id]}
+                          fallbackPrompt={q.prompt}
+                          loading={Boolean(detailLoading[q.id])}
+                          error={detailErrors[q.id]}
+                          onRetry={() => ensureQuestionDetail(q.id)}
+                        />
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
           )}
         </div>
 
@@ -1090,7 +1653,11 @@ function DeckRowItem({
       (status === "failed" || material.kind === "presentation"),
   );
 
-  const hasScriptStats = Boolean(videoInfo && videoInfo.total_pages > 0);
+  const hasScriptStats = Boolean(
+    videoInfo &&
+      (!videoInfo.status || videoInfo.status === "ready") &&
+      videoInfo.total_pages > 0,
+  );
   const acceptedPages = videoInfo?.accepted_pages ?? 0;
   const totalPages = videoInfo?.total_pages ?? 0;
   const unacceptedPages = Math.max(0, totalPages - acceptedPages);
@@ -1109,7 +1676,7 @@ function DeckRowItem({
             : "未合成视频";
   const videoChipClass =
     videoStatus.state === "ready"
-      ? "border-emerald-300/70 bg-emerald-50/70 text-emerald-700 dark:border-emerald-700/60 dark:bg-emerald-950/30 dark:text-emerald-300"
+      ? "border-emerald-200/70 bg-emerald-50/45 text-emerald-800/90 hover:bg-emerald-50/85 dark:border-emerald-800/50 dark:bg-emerald-950/25 dark:text-emerald-300/90"
       : videoStatus.state === "failed"
         ? "border-destructive/40 bg-destructive/10 text-destructive"
         : videoStatus.state === "stale"
@@ -1204,7 +1771,7 @@ function DeckRowItem({
                 className={cn(
                   "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 tabular-nums transition-colors",
                   isScriptDone
-                    ? "border-emerald-200 bg-emerald-50 font-medium text-emerald-700 hover:bg-emerald-100/70 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300"
+                    ? "border-emerald-200/70 bg-emerald-50/45 font-medium text-emerald-800/90 hover:bg-emerald-50/85 dark:border-emerald-800/50 dark:bg-emerald-950/25 dark:text-emerald-300/90"
                     : "border-amber-300/70 bg-amber-50/70 text-amber-800 hover:bg-amber-100/60 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-300",
                 )}
               >
@@ -1218,7 +1785,7 @@ function DeckRowItem({
                 className={cn(
                   "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 tabular-nums",
                   isScriptDone
-                    ? "border-emerald-200 bg-emerald-50 font-medium text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300"
+                    ? "border-emerald-200/70 bg-emerald-50/45 font-medium text-emerald-800/90 dark:border-emerald-800/50 dark:bg-emerald-950/25 dark:text-emerald-300/90"
                     : "bg-muted/30 text-muted-foreground",
                 )}
               >
@@ -1235,7 +1802,7 @@ function DeckRowItem({
               className={cn(
                 "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 tabular-nums transition-colors",
                 inlineCount > 0
-                  ? "border-emerald-300/70 bg-emerald-50/70 font-medium text-emerald-700 dark:border-emerald-700/60 dark:bg-emerald-950/30 dark:text-emerald-300"
+                  ? "border-emerald-200/70 bg-emerald-50/45 font-medium text-emerald-800/90 hover:bg-emerald-50/85 dark:border-emerald-800/50 dark:bg-emerald-950/25 dark:text-emerald-300/90"
                   : "border-border bg-muted/30 text-muted-foreground hover:text-foreground",
               )}
             >
@@ -1277,7 +1844,7 @@ function DeckRowItem({
             aria-pressed={isRequired}
             onClick={() => onChangeRole(task, "required")}
             className={cn(
-              "rounded px-2 py-0.5 font-medium transition-colors",
+              "rounded px-2 py-1 font-medium transition-colors",
               isRequired
                 ? "bg-background text-foreground shadow-2xs"
                 : "text-muted-foreground hover:text-foreground",
@@ -1291,7 +1858,7 @@ function DeckRowItem({
             aria-pressed={!isRequired}
             onClick={() => onChangeRole(task, "optional")}
             className={cn(
-              "rounded px-2 py-0.5 font-medium transition-colors",
+              "rounded px-2 py-1 font-medium transition-colors",
               !isRequired
                 ? "bg-background text-foreground shadow-2xs"
                 : "text-muted-foreground hover:text-foreground",
@@ -1304,8 +1871,9 @@ function DeckRowItem({
         {material && (
           <Button
             type="button"
-            size="xs"
-            variant="secondary"
+            size="sm"
+            variant="default"
+            className="h-7.5 px-2.5 text-xs font-medium shadow-xs"
             onClick={() => onOpenDeck(material)}
           >
             <Pencil /> 精编课件
@@ -1318,7 +1886,7 @@ function DeckRowItem({
             render={
               <Button
                 type="button"
-                size="icon-xs"
+                size="icon-sm"
                 variant="ghost"
                 aria-label={`更多操作：${task.title}`}
               />
@@ -1729,7 +2297,7 @@ function UnassignedMaterialsView({
                     {isDeck && (
                       <Button
                         type="button"
-                        size="xs"
+                        size="sm"
                         variant="outline"
                         onClick={() => onOpenDeck(mat)}
                       >
@@ -1738,7 +2306,7 @@ function UnassignedMaterialsView({
                     )}
                     <Button
                       type="button"
-                      size="xs"
+                      size="sm"
                       variant="outline"
                       disabled={mat.status !== "ready"}
                       onClick={() => onPreview(mat)}
@@ -1747,7 +2315,7 @@ function UnassignedMaterialsView({
                     </Button>
                     <Button
                       type="button"
-                      size="icon-xs"
+                      size="icon-sm"
                       variant="ghost"
                       aria-label={`编辑${mat.title}`}
                       onClick={() => onEdit(mat)}
@@ -1756,7 +2324,7 @@ function UnassignedMaterialsView({
                     </Button>
                     <Button
                       type="button"
-                      size="icon-xs"
+                      size="icon-sm"
                       variant="ghost"
                       aria-label={`删除${mat.title}`}
                       onClick={() => onDelete(mat)}
@@ -1799,10 +2367,11 @@ function ChapterStudioInner({
   const initialSearch = routeSearch ?? location.search;
   const initialParsed = useMemo(() => parseStudioRouteParams(initialSearch), [initialSearch]);
 
-  const initialResolvedView: ChapterStudioView = initialView ?? initialParsed.view ?? "chapter";
   const [urlSearch, setUrlSearch] = useState(initialSearch);
-  const [view, setView] = useState<ChapterStudioView>(initialResolvedView);
-  const [railOpen, setRailOpen] = useState(() => initialResolvedView !== "graph");
+  const [view, setView] = useState<ChapterStudioView>(
+    () => initialView ?? initialParsed.view ?? "chapter",
+  );
+  const [railOpen, setRailOpen] = useState(true);
   const [selectedChapterId, setSelectedChapterId] = useState<number | null>(
     () => initialParsed.chapterId,
   );
@@ -1837,7 +2406,6 @@ function ChapterStudioInner({
     editing: Chapter | null;
   }>({ open: false, editing: null });
   const [deletingChapter, setDeletingChapter] = useState<Chapter | null>(null);
-  const [attachChapter, setAttachChapter] = useState<Chapter | null>(null);
   const [mapChapter, setMapChapter] = useState<Chapter | null>(null);
   const [thresholdDialogOpen, setThresholdDialogOpen] = useState(false);
   const [starRulesOpen, setStarRulesOpen] = useState(false);
@@ -1894,7 +2462,6 @@ function ChapterStudioInner({
 
   useEffect(() => {
     if (initialView === prevInitialViewRef.current) return;
-    const prevView = prevInitialViewRef.current;
     prevInitialViewRef.current = initialView;
     if (!initialView) return;
     const parsed = parseStudioRouteParams(routeSearch ?? location.search);
@@ -1904,11 +2471,6 @@ function ChapterStudioInner({
         ? parsed.view
         : initialView;
     setView(resolvedView);
-    if (resolvedView === "graph") {
-      setRailOpen(false);
-    } else if (prevView === "graph") {
-      setRailOpen(true);
-    }
     if (resolvedView !== "chapter") {
       setSelectedMaterialId(null);
     }
@@ -1936,10 +2498,8 @@ function ChapterStudioInner({
       }
       if (parsed.view) {
         setView(parsed.view);
-        if (parsed.view === "graph") setRailOpen(false);
       } else if (initialView) {
         setView(initialView);
-        if (initialView === "graph") setRailOpen(false);
       }
     };
     window.addEventListener("popstate", onPopState);
@@ -2256,6 +2816,54 @@ function ChapterStudioInner({
   );
   const reloadMaterialTasks = materialTasks.reload;
 
+  // Sync videos & chapter material-tasks as soon as a converting deck finishes parsing
+  // (or a newly uploaded ready deck first appears after initial load), without polling loops.
+  const prevMaterialStatusesRef = useRef<{
+    courseId: number;
+    initialized: boolean;
+    statuses: Map<number, Material["status"]>;
+  }>({ courseId, initialized: false, statuses: new Map() });
+
+  useEffect(() => {
+    const prev = prevMaterialStatusesRef.current;
+    const isSameCourse = prev.courseId === courseId;
+    const wasInitialized = isSameCourse && prev.initialized;
+    const hasLoadedMaterials = effectiveMaterialsPayload !== null;
+    const nextStatuses = new Map<number, Material["status"]>();
+    let shouldRefreshDeckDetails = false;
+
+    for (const mat of materials) {
+      nextStatuses.set(mat.id, mat.status);
+      if (!wasInitialized) continue;
+      const prevStatus = prev.statuses.get(mat.id);
+      if (
+        mat.status === "ready" &&
+        (prevStatus === "queued" ||
+          prevStatus === "processing" ||
+          (prevStatus === undefined && isStarCoursewareKind(mat.kind)))
+      ) {
+        shouldRefreshDeckDetails = true;
+      }
+    }
+
+    prevMaterialStatusesRef.current = {
+      courseId,
+      initialized: wasInitialized || hasLoadedMaterials,
+      statuses: nextStatuses,
+    };
+
+    if (shouldRefreshDeckDetails) {
+      reloadVideos();
+      reloadMaterialTasks();
+    }
+  }, [
+    courseId,
+    effectiveMaterialsPayload,
+    materials,
+    reloadVideos,
+    reloadMaterialTasks,
+  ]);
+
   const reloadAll = useCallback(() => {
     reloadCourse();
     reloadMaterials();
@@ -2546,9 +3154,6 @@ function ChapterStudioInner({
     setMissingMaterialNotice(null);
     setSelectedMaterialId(null);
     setView(nextView);
-    if (nextView === "graph") {
-      setRailOpen(false);
-    }
     if (nextView === "unassigned") {
       syncLocalNavigation("unassigned", { view: "unassigned" });
     } else {
@@ -2693,7 +3298,6 @@ function ChapterStudioInner({
             focusRuleTask ||
             chapterDialog.open ||
             deletingChapter ||
-            attachChapter ||
             mapChapter,
         );
 
@@ -2731,7 +3335,6 @@ function ChapterStudioInner({
     focusRuleTask,
     chapterDialog.open,
     deletingChapter,
-    attachChapter,
     mapChapter,
     exitDeckFocus,
   ]);
@@ -3355,7 +3958,7 @@ function ChapterStudioInner({
                   }
                 }}
                 className={cn(
-                  "rounded px-2 py-0.5 font-medium transition-colors",
+                  "rounded px-2 py-1 font-medium transition-colors",
                   isRequired
                     ? "bg-background text-foreground shadow-2xs"
                     : "text-muted-foreground hover:text-foreground",
@@ -3377,7 +3980,7 @@ function ChapterStudioInner({
                   }
                 }}
                 className={cn(
-                  "rounded px-2 py-0.5 font-medium transition-colors",
+                  "rounded px-2 py-1 font-medium transition-colors",
                   !isRequired
                     ? "bg-background text-foreground shadow-2xs"
                     : "text-muted-foreground hover:text-foreground",
@@ -3389,7 +3992,7 @@ function ChapterStudioInner({
           )}
 
           {/* Publish switch */}
-          <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-[11px] text-muted-foreground select-none">
+          <label className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border bg-background px-2 text-xs text-muted-foreground select-none">
             <Switch
               size="sm"
               checked={isPublished}
@@ -3410,7 +4013,7 @@ function ChapterStudioInner({
             <span
               className={
                 isPublished
-                  ? "font-medium text-emerald-700 dark:text-emerald-400"
+                  ? "font-medium text-emerald-700/90 dark:text-emerald-300/90"
                   : undefined
               }
             >
@@ -3421,7 +4024,7 @@ function ChapterStudioInner({
           {/* Preview questions */}
           <Button
             type="button"
-            size="icon-xs"
+            size="icon-sm"
             variant="ghost"
             aria-label={`预览题目：${activity.title}`}
             title="预览题目"
@@ -3433,7 +4036,7 @@ function ChapterStudioInner({
           {/* Primary Edit / Assemble button opening ActivityWizardModal */}
           <Button
             type="button"
-            size="xs"
+            size="sm"
             variant="outline"
             onClick={() =>
               setWizardState({
@@ -3455,7 +4058,7 @@ function ChapterStudioInner({
               render={
                 <Button
                   type="button"
-                  size="icon-xs"
+                  size="icon-sm"
                   variant="ghost"
                   aria-label={`更多操作：${activity.title}`}
                 />
@@ -3544,7 +4147,7 @@ function ChapterStudioInner({
                 </span>
                 <Button
                   type="button"
-                  size="xs"
+                  size="sm"
                   variant="outline"
                   onClick={() => setMissingMaterialNotice(null)}
                 >
@@ -3569,7 +4172,7 @@ function ChapterStudioInner({
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <Button
                 type="button"
-                size="xs"
+                size="sm"
                 variant="outline"
                 onClick={exitDeckFocus}
                 title="返回（快捷键 Esc）"
@@ -3642,7 +4245,7 @@ function ChapterStudioInner({
               <div className="flex shrink-0 items-center gap-1.5">
                 <Button
                   type="button"
-                  size="xs"
+                  size="sm"
                   variant="outline"
                   disabled={!prevFocusDeck}
                   onClick={() =>
@@ -3660,7 +4263,7 @@ function ChapterStudioInner({
                 </span>
                 <Button
                   type="button"
-                  size="xs"
+                  size="sm"
                   variant="outline"
                   disabled={!nextFocusDeck}
                   onClick={() =>
@@ -3765,15 +4368,15 @@ function ChapterStudioInner({
         /* =============================================================== */
         /* 3. Split Studio Layout (D1 Rail + D2–D5 Blueprint / Full Views)  */
         /* =============================================================== */
-        <div className="flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden">
+        <div className="flex min-h-0 flex-1 flex-col md:flex-row md:overflow-hidden">
           <div
             aria-hidden={!railOpen || undefined}
             inert={!railOpen || undefined}
             className={cn(
-              "flex shrink-0 flex-col transition-[width,opacity,max-height] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none lg:h-full lg:min-h-0 lg:overflow-hidden",
+              "flex shrink-0 flex-col transition-[width,opacity,max-height] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none md:h-full md:min-h-0 md:overflow-hidden",
               railOpen
-                ? "max-h-[56vh] opacity-100 lg:max-h-none lg:w-68"
-                : "pointer-events-none max-h-0 overflow-hidden opacity-0 lg:w-0",
+                ? "max-h-[56vh] opacity-100 md:max-h-none md:w-60 xl:w-68"
+                : "pointer-events-none max-h-0 overflow-hidden opacity-0 md:w-0",
             )}
           >
             <ChapterNavRail
@@ -3810,16 +4413,16 @@ function ChapterStudioInner({
           </div>
 
           {!railOpen && (
-            <div className="flex shrink-0 items-center border-b bg-muted/15 px-3 py-1.5 lg:w-10 lg:flex-col lg:border-r lg:border-b-0 lg:px-0 lg:pt-3">
+            <div className="flex shrink-0 items-center border-b bg-muted/15 px-3 py-1.5 md:w-10 md:flex-col md:border-r md:border-b-0 md:px-0 md:pt-3">
               <Tooltip>
                 <TooltipTrigger
                   render={
                     <Button
                       type="button"
-                      size="icon-xs"
+                      size="icon-sm"
                       variant="ghost"
                       aria-label="展开章节目录"
-                      className="size-7 text-muted-foreground hover:text-foreground"
+                      className="text-muted-foreground hover:text-foreground"
                       onClick={() => setRailOpen(true)}
                     />
                   }
@@ -3925,16 +4528,13 @@ function ChapterStudioInner({
                           </Button>
                         )}
                       </div>
-                      <p className="text-xs text-muted-foreground">
-                        按学生的学习路径编排：先读课件与知识点，再做练习，达星级门槛后解锁章末测验。
-                      </p>
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                       {taskJobs.length > 0 && (
                         <Button
                           type="button"
-                          size="xs"
+                          size="sm"
                           variant="secondary"
                           onClick={() => {
                             refreshTasks();
@@ -3946,7 +4546,7 @@ function ChapterStudioInner({
                       )}
                       <Button
                         type="button"
-                        size="xs"
+                        size="sm"
                         variant="outline"
                         disabled={(!refClassroom && !onOpenTownPreview) || enteringTown}
                         title={
@@ -3963,7 +4563,7 @@ function ChapterStudioInner({
                           render={
                             <Button
                               type="button"
-                              size="icon-xs"
+                              size="icon-sm"
                               variant="outline"
                               aria-label="更多章节操作"
                             />
@@ -4012,19 +4612,19 @@ function ChapterStudioInner({
                                 onClick={() => scrollToStage(st.key)}
                                 title={`定位到第 ${st.key} 部分`}
                                 className={cn(
-                                  "flex items-center gap-2 rounded-full px-3 py-1.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                  "flex items-center gap-2 rounded-full border px-3 py-1.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                                   st.done
-                                    ? "bg-emerald-50/90 hover:bg-emerald-100/70 dark:bg-emerald-950/35 dark:hover:bg-emerald-950/55"
+                                    ? "border-emerald-200/60 bg-emerald-50/55 hover:bg-emerald-50/90 dark:border-emerald-800/45 dark:bg-emerald-950/20 dark:hover:bg-emerald-950/35"
                                     : st.todoCount > 0
-                                      ? "bg-amber-50/90 hover:bg-amber-100/60 dark:bg-amber-950/30 dark:hover:bg-amber-950/50"
-                                      : "bg-muted/50 hover:bg-muted/80",
+                                      ? "border-transparent bg-amber-50/90 hover:bg-amber-100/60 dark:bg-amber-950/30 dark:hover:bg-amber-950/50"
+                                      : "border-transparent bg-muted/50 hover:bg-muted/80",
                                 )}
                               >
                                 <span
                                   className={cn(
                                     "grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold tabular-nums",
                                     st.done
-                                      ? "bg-emerald-600 text-white"
+                                      ? "bg-emerald-700/15 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300"
                                       : st.todoCount > 0
                                         ? "bg-amber-500/20 text-amber-800 dark:text-amber-200"
                                         : "bg-background text-muted-foreground",
@@ -4052,38 +4652,33 @@ function ChapterStudioInner({
                         </div>
 
                         <div
-                          className="flex flex-col items-end gap-0.5"
+                          className="flex items-baseline gap-1.5"
                           title="按 6 类核心备课准备实时计算（课件导入、讲稿梳理、配音、随堂测试、练习、测验），不含班级开放状态"
                         >
-                          <div className="flex items-baseline gap-1.5">
-                            <strong
-                              className={cn(
-                                "text-3xl leading-none font-bold tracking-tight tabular-nums",
-                                prepSummary.percent === 100
-                                  ? "text-emerald-600 dark:text-emerald-400"
-                                  : "text-foreground",
-                              )}
-                            >
-                              {prepSummary.percent}%
-                            </strong>
-                            <span className="text-xs font-medium text-muted-foreground">
-                              本章备课度
-                            </span>
-                          </div>
-                          <span className="text-[11px] text-muted-foreground tabular-nums">
-                            {formatPrepProgressSummary(prepSummary)}
+                          <strong
+                            className={cn(
+                              "text-3xl leading-none font-bold tracking-tight tabular-nums",
+                              prepSummary.percent === 100
+                                ? "text-emerald-700 dark:text-emerald-300"
+                                : "text-foreground",
+                            )}
+                          >
+                            {prepSummary.percent}%
+                          </strong>
+                          <span className="text-xs font-medium text-muted-foreground">
+                            本章备课度
                           </span>
                         </div>
                       </div>
 
                       {prepSummary.todos.length === 0 ? (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-50/60 px-3 py-2 text-xs font-medium text-emerald-700 dark:bg-emerald-950/25 dark:text-emerald-400">
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200/70 bg-emerald-50/40 px-3 py-2 text-xs font-medium text-emerald-800/90 dark:border-emerald-800/50 dark:bg-emerald-950/20 dark:text-emerald-300/90">
                           <span className="inline-flex items-center gap-2">
                             <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
                             <span>
                               {prepSummary.releaseReady
-                                ? `本章备课已就绪（已完成 ${prepSummary.doneCount}/${prepSummary.totalCount} 类准备），且参考班已配置开放安排。`
-                                : `本章备课已就绪（已完成 ${prepSummary.doneCount}/${prepSummary.totalCount} 类准备）。`}
+                                ? "本章备课内容已全部就绪，当前参考班已配置开放安排。"
+                                : "本章备课内容已就绪"}
                             </span>
                           </span>
                           {!prepSummary.releaseReady && prepSummary.releaseTodo && (
@@ -4093,7 +4688,7 @@ function ChapterStudioInner({
                                 prepSummary.releaseTodo.actionLabel && (
                                   <Button
                                     type="button"
-                                    size="xs"
+                                    size="sm"
                                     variant="outline"
                                     onClick={() =>
                                       prepSummary.releaseTodo &&
@@ -4192,7 +4787,7 @@ function ChapterStudioInner({
                                             {todo.actionKind && todo.actionLabel && (
                                               <Button
                                                 type="button"
-                                                size="xs"
+                                                size="sm"
                                                 variant={
                                                   todo.level === "danger"
                                                     ? "destructive"
@@ -4298,7 +4893,7 @@ function ChapterStudioInner({
                                   {todo.actionKind && todo.actionLabel && (
                                     <Button
                                       type="button"
-                                      size="xs"
+                                      size="sm"
                                       variant={todo.level === "danger" ? "destructive" : "outline"}
                                       onClick={() => handlePrepTodoAction(todo)}
                                     >
@@ -4312,7 +4907,7 @@ function ChapterStudioInner({
                           {groupedPrepTodos.length > 5 && (
                             <Button
                               type="button"
-                              size="xs"
+                              size="sm"
                               variant="ghost"
                               className="w-full text-muted-foreground"
                               onClick={() => setPrepShowAll((prev) => !prev)}
@@ -4341,14 +4936,14 @@ function ChapterStudioInner({
                           教学资料
                         </h3>
                         <span className="text-xs text-muted-foreground">
-                          PPT / PDF 课件计 0–3★
+                          PPT / PDF 课件
                         </span>
                       </div>
-                      {/* EXACT action order: 管理知识点 -> 关联已有资料 -> 上传课件 / 资料 */}
+                      {/* EXACT action order: 管理知识点 -> 上传课件 / 资料 */}
                       <div className="flex flex-wrap items-center justify-end gap-1.5">
                         <Button
                           type="button"
-                          size="xs"
+                          size="sm"
                           variant="outline"
                           onClick={() => openKpsView(false)}
                         >
@@ -4357,15 +4952,7 @@ function ChapterStudioInner({
                         </Button>
                         <Button
                           type="button"
-                          size="xs"
-                          variant="outline"
-                          onClick={() => setAttachChapter(activeChapter)}
-                        >
-                          <Link2 /> 关联已有资料
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
+                          size="sm"
                           onClick={() => openUploadDialog(activeChapter.id)}
                         >
                           <Upload /> 上传课件 / 资料
@@ -4389,14 +4976,6 @@ function ChapterStudioInner({
                                 onClick={() => openUploadDialog(activeChapter.id)}
                               >
                                 <Upload /> 上传课件 / 资料
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                onClick={() => setAttachChapter(activeChapter)}
-                              >
-                                <Link2 /> 关联已有资料
                               </Button>
                             </div>
                           </Empty>
@@ -4489,7 +5068,7 @@ function ChapterStudioInner({
                                       {isVideo ? (
                                         <Button
                                           type="button"
-                                          size="xs"
+                                          size="sm"
                                           variant="outline"
                                           onClick={() => {
                                             setView("videos");
@@ -4503,7 +5082,7 @@ function ChapterStudioInner({
                                       ) : (
                                         <Button
                                           type="button"
-                                          size="xs"
+                                          size="sm"
                                           variant="outline"
                                           disabled={mat.status !== "ready"}
                                           onClick={() => void previewMaterial(mat)}
@@ -4513,7 +5092,7 @@ function ChapterStudioInner({
                                       )}
                                       <Button
                                         type="button"
-                                        size="xs"
+                                        size="sm"
                                         variant="ghost"
                                         onClick={() =>
                                           void handleDetachMaterial(mat, activeChapter.id)
@@ -4543,13 +5122,13 @@ function ChapterStudioInner({
                           练习与测验
                         </h3>
                         <span className="text-xs text-muted-foreground">
-                          练习计 0–3★；章末测验全部判完后解锁下一章
+                          客观题、编程 与 章末测验
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center justify-end gap-1.5">
                         <Button
                           type="button"
-                          size="xs"
+                          size="sm"
                           variant="outline"
                           onClick={() =>
                             setWizardState({
@@ -4563,7 +5142,7 @@ function ChapterStudioInner({
                         </Button>
                         <Button
                           type="button"
-                          size="xs"
+                          size="sm"
                           variant="outline"
                           onClick={() =>
                             setWizardState({
@@ -4577,7 +5156,7 @@ function ChapterStudioInner({
                         </Button>
                         <Button
                           type="button"
-                          size="xs"
+                          size="sm"
                           variant="outline"
                           onClick={() =>
                             setWizardState({
@@ -4616,16 +5195,14 @@ function ChapterStudioInner({
                         )}
                       </div>
 
-                      {/* Group 2: 章末测验（Boss） */}
+                      {/* Group 2: 章末测验 */}
                       <div className="space-y-2">
                         <div className="flex items-center justify-between text-xs font-semibold text-muted-foreground">
-                          <span>
-                            章末测验（Boss）· 达到 {prepSummary?.effectiveThreshold ?? 0}★ 解锁
-                          </span>
+                          <span>章末测验 · {chapterAssessments.length}</span>
                         </div>
                         {chapterAssessments.length === 0 ? (
                           <div className="rounded-lg border border-dashed px-4 py-4 text-center text-xs text-muted-foreground">
-                            没有章末测验。学生达到门槛后直接通关本章。
+                            还没有章末测验。学生完成一定量的练习和阅读后即可直接通关本章。
                           </div>
                         ) : (
                           <SortableActivities
@@ -4657,13 +5234,13 @@ function ChapterStudioInner({
                         门槛、地图与章节安排
                       </h3>
                       <span className="text-xs text-muted-foreground">
-                        攒多少星进考场、在哪张地图上学、哪个班什么时候能进
+                        章节完成要求、学生游玩的环境、章节发布的安排
                       </span>
                     </div>
 
                     <div className="grid gap-4 lg:grid-cols-3">
                       {/* Card 1: 星级门槛 */}
-                      <Card size="sm" className="flex flex-col justify-between">
+                      <Card size="sm" className="flex min-w-0 flex-col justify-between">
                         <CardHeader className="pb-2">
                           <div className="flex items-center gap-1.5">
                             <Star className="size-4 text-amber-500" aria-hidden="true" />
@@ -4722,7 +5299,7 @@ function ChapterStudioInner({
                           <div className="flex flex-wrap items-center gap-2 pt-1">
                             <Button
                               type="button"
-                              size="xs"
+                              size="sm"
                               variant="secondary"
                               onClick={() => setThresholdDialogOpen(true)}
                             >
@@ -4730,7 +5307,7 @@ function ChapterStudioInner({
                             </Button>
                             <Button
                               type="button"
-                              size="xs"
+                              size="sm"
                               variant="outline"
                               onClick={() => setStarRulesOpen(true)}
                             >
@@ -4741,7 +5318,7 @@ function ChapterStudioInner({
                       </Card>
 
                       {/* Card 2: 章节地图 */}
-                      <Card size="sm" className="flex flex-col justify-between">
+                      <Card size="sm" className="flex min-w-0 flex-col justify-between">
                         <CardHeader className="pb-2">
                           <div className="flex items-center gap-1.5">
                             <MapIcon className="size-4 text-muted-foreground" aria-hidden="true" />
@@ -4780,7 +5357,7 @@ function ChapterStudioInner({
                           <div className="flex flex-wrap items-center gap-2 pt-1">
                             <Button
                               type="button"
-                              size="xs"
+                              size="sm"
                               variant="secondary"
                               onClick={() => setMapChapter(activeChapter)}
                             >
@@ -4789,7 +5366,7 @@ function ChapterStudioInner({
                             </Button>
                             <Button
                               type="button"
-                              size="xs"
+                              size="sm"
                               variant="outline"
                               disabled={(!refClassroom && !onOpenTownPreview) || enteringTown}
                               onClick={() => void handleEnterTown(activeChapter)}
@@ -4801,7 +5378,7 @@ function ChapterStudioInner({
                       </Card>
 
                       {/* Card 3: 各班章节安排 */}
-                      <Card size="sm" className="flex flex-col justify-between">
+                      <Card size="sm" className="flex min-w-0 flex-col justify-between">
                         <CardHeader className="pb-2">
                           <div className="flex items-center gap-1.5">
                             <CalendarDays
@@ -4814,13 +5391,13 @@ function ChapterStudioInner({
                             <span className="text-[11px] text-muted-foreground">每个班单独安排</span>
                           </CardAction>
                         </CardHeader>
-                        <CardContent className="flex flex-1 flex-col justify-between gap-4">
+                        <CardContent className="flex min-w-0 flex-1 flex-col justify-between gap-4">
                           {activeClassrooms.length === 0 ? (
                             <p className="text-xs text-muted-foreground">还没有在教班级。</p>
                           ) : !releasesLoaded ? (
                             <p className="text-xs text-muted-foreground">正在加载各班开放状态…</p>
                           ) : (
-                            <ul className="max-h-36 space-y-1.5 overflow-y-auto pr-1 [scrollbar-width:thin]">
+                            <ul className="max-h-36 space-y-1.5 overflow-x-hidden overflow-y-auto pr-1 [scrollbar-width:thin]">
                               {activeClassrooms.map((room) => {
                                 const release = (releasesByClassroom.get(room.id) ?? []).find(
                                   (r) => r.chapter_id === activeChapter.id,
@@ -4830,19 +5407,27 @@ function ChapterStudioInner({
                                 return (
                                   <li
                                     key={room.id}
-                                    className="flex items-center justify-between gap-2 text-xs"
+                                    className="flex min-w-0 items-center justify-between gap-2 text-xs"
                                   >
-                                    <div className="min-w-0 flex-1">
-                                      <span className="truncate font-medium text-foreground">
+                                    <div className="min-w-0 flex-1 overflow-hidden">
+                                      <span
+                                        className="block truncate font-medium text-foreground"
+                                        title={room.name}
+                                      >
                                         {room.name}
                                       </span>
                                       {state === "scheduled" && release?.opens_at && (
-                                        <span className="ml-1.5 text-[11px] text-muted-foreground tabular-nums">
+                                        <span className="block truncate text-[11px] text-muted-foreground tabular-nums">
                                           {formatTimestamp(release.opens_at)}
                                         </span>
                                       )}
                                     </div>
-                                    <Badge variant={meta.variant}>{meta.label}</Badge>
+                                    <Badge
+                                      variant={meta.variant}
+                                      className="shrink-0 whitespace-nowrap"
+                                    >
+                                      {meta.label}
+                                    </Badge>
                                   </li>
                                 );
                               })}
@@ -4852,7 +5437,7 @@ function ChapterStudioInner({
                             {onOpenRelease ? (
                               <Button
                                 type="button"
-                                size="xs"
+                                size="sm"
                                 variant="outline"
                                 onClick={() => onOpenRelease(activeChapter.id)}
                               >
@@ -4860,7 +5445,7 @@ function ChapterStudioInner({
                               </Button>
                             ) : (
                               <ButtonLink
-                                size="xs"
+                                size="sm"
                                 variant="outline"
                                 href={`/teacher/teaching?course=${courseId}&chapter=${activeChapter.id}`}
                               >
@@ -4987,19 +5572,6 @@ function ChapterStudioInner({
         )}
       </Suspense>
 
-      {attachChapter && (
-        <AttachExistingMaterialDialog
-          chapter={attachChapter}
-          materials={materials}
-          existingCount={(materialTasks.data?.items ?? []).length}
-          onClose={() => setAttachChapter(null)}
-          onAttached={() => {
-            setAttachChapter(null);
-            reloadAll();
-          }}
-        />
-      )}
-
       {thresholdDialogOpen && activeChapter && prepSummary && (
         <ChapterThresholdDialog
           chapter={activeChapter}
@@ -5013,9 +5585,12 @@ function ChapterStudioInner({
 
       {starRulesOpen && (
         <Dialog open onOpenChange={(next) => !next && setStarRulesOpen(false)}>
-          <DialogContent className="sm:max-w-md">
+          <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
             <DialogHeader>
-              <DialogTitle>章节计星规则</DialogTitle>
+              <DialogTitle className="flex items-center gap-2">
+                <Star className="size-4 fill-amber-400 text-amber-500" aria-hidden="true" />
+                章节计星规则
+              </DialogTitle>
               <DialogDescription>
                 学生完成课件阅读、随堂小测与闯关练习获得星级，达到门槛后解锁章末测验。
               </DialogDescription>

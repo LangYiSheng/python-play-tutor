@@ -323,7 +323,7 @@ describe("computeChapterPrepSummary (unified 6-step content readiness + independ
     expect(formatPrepProgressSummary(res)).toBe("已完成 3/6 类准备 · 5 项待办");
 
     const grouped = groupChapterPrepTodos(res.todos);
-    expect(grouped).toHaveLength(3);
+    expect(grouped).toHaveLength(2);
     expect(grouped[0]).toMatchObject({
       kind: "deck_group",
       materialId: 601,
@@ -331,7 +331,11 @@ describe("computeChapterPrepSummary (unified 6-step content readiness + independ
       materialKind: "presentation",
     });
     if (grouped[0].kind === "deck_group") {
-      expect(grouped[0].items.map((t) => t.shortText)).toEqual(["尚未一键梳理", "尚未生成配音"]);
+      expect(grouped[0].items.map((t) => t.shortText)).toEqual([
+        "尚未一键梳理",
+        "尚未生成配音",
+        "尚未配置随堂测试",
+      ]);
     }
     expect(grouped[1]).toMatchObject({
       kind: "deck_group",
@@ -342,10 +346,6 @@ describe("computeChapterPrepSummary (unified 6-step content readiness + independ
     if (grouped[1].kind === "deck_group") {
       expect(grouped[1].items.map((t) => t.shortText)).toEqual(["有 6 页讲稿待审校", "尚未生成配音"]);
     }
-    expect(grouped[2]).toMatchObject({
-      kind: "item",
-      key: `inserted-empty-${BASE_CHAPTER.id}`,
-    });
 
     // Total concrete todo items are strictly preserved after grouping
     const totalGroupedItems = grouped.reduce(
@@ -353,6 +353,102 @@ describe("computeChapterPrepSummary (unified 6-step content readiness + independ
       0,
     );
     expect(totalGroupedItems).toBe(res.todos.length);
+  });
+
+  it("groups 尚未配置随堂测试 into the single ready deck group alongside script and audio todos", () => {
+    const res = computeChapterPrepSummary({
+      chapter: BASE_CHAPTER,
+      chapterMaterials: [READY_DECK],
+      activities: [],
+      videosByMaterialId: new Map([
+        [501, makeVideo({ accepted_pages: 0, playable_pages: 0, inserted_exercise_count: 0 })],
+      ]),
+      activeClassrooms: [BASE_CLASSROOM],
+      refClassroom: BASE_CLASSROOM,
+      releasesByClassroom: new Map([[100, []]]),
+      releasesLoaded: true,
+    });
+
+    const grouped = groupChapterPrepTodos(res.todos);
+    expect(grouped.map((g) => g.kind)).toEqual(["deck_group", "item", "item"]);
+    expect(grouped[0]).toMatchObject({
+      kind: "deck_group",
+      materialId: READY_DECK.id,
+      materialTitle: READY_DECK.title,
+      materialKind: READY_DECK.kind,
+    });
+    if (grouped[0].kind === "deck_group") {
+      expect(grouped[0].items.map((t) => t.shortText)).toEqual([
+        "尚未一键梳理",
+        "尚未生成配音",
+        "尚未配置随堂测试",
+      ]);
+    }
+  });
+
+  it("never jumps to 50% when a newly ready deck lacks fresh /videos stats (missing entry, stale processing record, or undefined map)", () => {
+    const deckWithPageCount = {
+      ...READY_DECK,
+      id: 701,
+      title: "第一章计算工具与计算思维.pptx",
+      page_count: 14,
+    } as Material;
+
+    const scenarios: Array<{
+      label: string;
+      videosByMaterialId?: Map<number, CourseVideoItem>;
+    }> = [
+      { label: "missing entry in videos map", videosByMaterialId: new Map() },
+      {
+        label: "stale processing entry with total_pages=0",
+        videosByMaterialId: new Map([
+          [
+            701,
+            makeVideo({
+              material_id: 701,
+              title: deckWithPageCount.title,
+              status: "processing",
+              total_pages: 0,
+              accepted_pages: 0,
+              playable_pages: 0,
+              inserted_exercise_count: 0,
+            }),
+          ],
+        ]),
+      },
+      { label: "undefined videos map", videosByMaterialId: undefined },
+    ];
+
+    for (const scenario of scenarios) {
+      const res = computeChapterPrepSummary({
+        chapter: BASE_CHAPTER,
+        chapterMaterials: [deckWithPageCount],
+        activities: [],
+        videosByMaterialId: scenario.videosByMaterialId,
+        activeClassrooms: [BASE_CLASSROOM],
+        refClassroom: BASE_CLASSROOM,
+        releasesByClassroom: new Map([[100, []]]),
+        releasesLoaded: true,
+      });
+
+      expect(res.doneCount, scenario.label).toBe(1);
+      expect(res.totalCount, scenario.label).toBe(6);
+      expect(res.percent, scenario.label).toBe(17);
+      const grouped = groupChapterPrepTodos(res.todos);
+      expect(grouped[0], scenario.label).toMatchObject({
+        kind: "deck_group",
+        materialId: 701,
+        materialTitle: "第一章计算工具与计算思维.pptx",
+      });
+      if (grouped[0].kind === "deck_group") {
+        expect(grouped[0].items.map((t) => t.shortText), scenario.label).toEqual([
+          "尚未一键梳理",
+          "尚未生成配音",
+          "尚未配置随堂测试",
+        ]);
+        expect(grouped[0].items[0].sub, scenario.label).toContain("共 14 页");
+      }
+    }
   });
 
   it("separates the 3 deck-dependent items under 上传课件后可处理 on no-deck chapters", () => {

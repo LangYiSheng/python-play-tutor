@@ -436,9 +436,24 @@ const ANALYTICS_DRILLDOWN_PARAMS = [
 const CHAPTER_PREFIX_RE =
   /^第\s*(?:\d+|[零一二三四五六七八九十百千万两]+)\s*章/;
 
-function isCompactSidebarRoute(page: Page): boolean {
-  return page === "courseware" || page === "content-graph";
+const COMPACT_STUDIO_MAX_WIDTH = 1280;
+
+function readIsCompactViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  if (typeof window.innerWidth === "number" && window.innerWidth > 0) {
+    return window.innerWidth <= COMPACT_STUDIO_MAX_WIDTH;
+  }
+  return Boolean(
+    window.matchMedia?.(`(max-width: ${COMPACT_STUDIO_MAX_WIDTH}px)`).matches,
+  );
 }
+
+function hasFocusMaterialParam(search: string): boolean {
+  const raw = Number(new URLSearchParams(search).get("material"));
+  return Number.isSafeInteger(raw) && raw > 0;
+}
+
+type CompactSidebarMode = "none" | "studio-compact" | "focus" | "graph";
 
 function isStudioRoute(page: Page): boolean {
   return (
@@ -447,6 +462,17 @@ function isStudioRoute(page: Page): boolean {
     page === "content-graph" ||
     page === "videos"
   );
+}
+
+function resolveCompactSidebarMode(
+  page: Page,
+  search: string,
+  isCompactViewport: boolean,
+): CompactSidebarMode {
+  if (page === "content-graph") return "graph";
+  if (isStudioRoute(page) && hasFocusMaterialParam(search)) return "focus";
+  if (isCompactViewport && isStudioRoute(page)) return "studio-compact";
+  return "none";
 }
 
 function isClassesRoute(page: Page): boolean {
@@ -519,11 +545,18 @@ function Workbench() {
     [userSidebarPref, setUserSidebarPref] = useState<boolean>(
       readInitialSidebarOpen,
     ),
+    [isCompactViewport, setIsCompactViewport] = useState<boolean>(
+      readIsCompactViewport,
+    ),
     [compactSidebar, setCompactSidebar] = useState<{
-      isCompact: boolean;
+      mode: CompactSidebarMode;
       override: boolean | null;
     }>(() => ({
-      isCompact: isCompactSidebarRoute(currentPage()),
+      mode: resolveCompactSidebarMode(
+        currentPage(),
+        location.search,
+        readIsCompactViewport(),
+      ),
       override: null,
     }));
 
@@ -571,19 +604,39 @@ function Workbench() {
   const [townChapterId, setTownChapterId] = useState<string>("hub");
   const [townPopupBlocked, setTownPopupBlocked] = useState(false);
 
-  const isCompactRoute = isCompactSidebarRoute(page);
-  if (compactSidebar.isCompact !== isCompactRoute) {
-    setCompactSidebar({ isCompact: isCompactRoute, override: null });
+  useEffect(() => {
+    const syncViewport = () => {
+      setIsCompactViewport(readIsCompactViewport());
+    };
+    window.addEventListener("resize", syncViewport);
+    const media = window.matchMedia?.(
+      `(max-width: ${COMPACT_STUDIO_MAX_WIDTH}px)`,
+    );
+    media?.addEventListener?.("change", syncViewport);
+    return () => {
+      window.removeEventListener("resize", syncViewport);
+      media?.removeEventListener?.("change", syncViewport);
+    };
+  }, []);
+
+  const compactMode = resolveCompactSidebarMode(
+    page,
+    routeSearch,
+    isCompactViewport,
+  );
+  const isCompactRoute = compactMode !== "none";
+  if (compactSidebar.mode !== compactMode) {
+    setCompactSidebar({ mode: compactMode, override: null });
   }
   const sidebar = isCompactRoute
-    ? compactSidebar.isCompact === isCompactRoute
+    ? compactSidebar.mode === compactMode
       ? (compactSidebar.override ?? false)
       : false
     : userSidebarPref;
 
   function toggleSidebar() {
     if (isCompactRoute) {
-      setCompactSidebar({ isCompact: true, override: !sidebar });
+      setCompactSidebar({ mode: compactMode, override: !sidebar });
       return;
     }
     setUserSidebarPref((prev) => {
@@ -599,7 +652,7 @@ function Workbench() {
 
   function closeSidebar() {
     if (isCompactRoute) {
-      setCompactSidebar({ isCompact: true, override: false });
+      setCompactSidebar({ mode: compactMode, override: false });
       return;
     }
     setUserSidebarPref(false);
@@ -1877,7 +1930,8 @@ function Workbench() {
             </span>
             <SelectField
               aria-label="切换课程"
-              className="h-8 max-w-[260px] text-sm font-medium"
+              title={course.name}
+              className="h-8 max-w-[min(24rem,36vw)] text-sm font-medium"
               value={String(course.id)}
               onValueChange={(v) => switchCourseInWorkbench(Number(v))}
             >
@@ -2336,6 +2390,9 @@ function Workbench() {
               <Label htmlFor="town-preview-room">体验教学班</Label>
               <SelectField
                 id="town-preview-room"
+                title={
+                  inCourseActive.find((room) => room.id === townRoomId)?.name
+                }
                 className="w-full"
                 disabled={openingTown || inCourseActive.length === 0}
                 value={townRoomId ? String(townRoomId) : ""}
@@ -2355,6 +2412,20 @@ function Workbench() {
               <Label htmlFor="town-preview-chapter">入口位置</Label>
               <SelectField
                 id="town-preview-chapter"
+                title={(() => {
+                  if (townChapterId === "hub") {
+                    return "小镇主广场（按班级开放进度进入）";
+                  }
+                  const chapters = townCatalog.data?.chapters ?? [];
+                  const idx = chapters.findIndex(
+                    (ch) => String(ch.id) === townChapterId,
+                  );
+                  const ch = idx >= 0 ? chapters[idx] : undefined;
+                  if (!ch) return undefined;
+                  return CHAPTER_PREFIX_RE.test(ch.title.trim())
+                    ? `直达 ${ch.title}`
+                    : `直达第 ${ch.order_index ?? idx + 1} 章 · ${ch.title}`;
+                })()}
                 className="w-full"
                 disabled={openingTown}
                 value={townChapterId}

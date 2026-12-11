@@ -594,7 +594,7 @@ export function BatchAiFillPanel({
                 本章暂无知识点，请先在「备课与章节」中抽取或新增知识点。
               </p>
             ) : (
-              <div className="grid max-h-44 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {orderedPoints.map((pt) => {
                   const val = Math.max(0, kpCounts[pt.id] ?? 0);
                   return (
@@ -955,48 +955,99 @@ function slotForQuestion(q: Pick<QuestionCandidate, "kind" | "coding_type">, spl
   return "unspecified";
 }
 
+type ExcludedReasonKind = "conflict" | "usage" | "type" | "disabled";
+
+interface ExcludedCandidate {
+  q: QuestionCandidate;
+  reason: string;
+  kind: ExcludedReasonKind;
+}
+
 function checkCandidateEligibility(
   q: QuestionCandidate,
   category: ActivityAssemblyCategory,
   editingQuestionIdSet: ReadonlySet<string>,
-): { ok: boolean; reason: string } {
-  if (q.status === "disabled") return { ok: false, reason: "题目已停用" };
-  if (q.status === "draft") return { ok: false, reason: "待审核草稿" };
+): { ok: true } | { ok: false; reason: string; kind: ExcludedReasonKind } {
+  if (q.status === "disabled") return { ok: false, reason: "题目已停用", kind: "disabled" };
+  if (q.status === "draft") return { ok: false, reason: "待审核草稿", kind: "disabled" };
 
   if (category === "assessment") {
-    if (q.kind === "interactive") return { ok: false, reason: "交互题仅支持练习活动" };
+    if (q.kind === "interactive") {
+      return { ok: false, reason: "交互练习题仅用于练习活动，不适用于测验", kind: "type" };
+    }
     if (
       !editingQuestionIdSet.has(q.id)
       && (q.conflicts_with_assessment ?? (q.used_in_practice || q.used_in_inserted_page))
     ) {
-      return { ok: false, reason: "已用于练习或随堂练习（互斥排除）" };
+      return { ok: false, reason: "已用于本章练习或随堂练习，自动避开重复", kind: "conflict" };
     }
-    return { ok: true, reason: "" };
+    return { ok: true };
   }
 
   if (category === "programming_practice") {
-    if (q.kind !== "python") return { ok: false, reason: "非 Python 编程题" };
-    if (!q.has_samples) return { ok: false, reason: "缺少公开样例（编程练习必选）" };
-    if (q.usage === "assessment") return { ok: false, reason: "已标记为测验专用" };
+    if (q.kind !== "python") {
+      return { ok: false, reason: "非 Python 编程题，不适用于编程题练习", kind: "type" };
+    }
+    if (!q.has_samples) {
+      return { ok: false, reason: "缺少公开样例，暂不可用于编程题练习", kind: "type" };
+    }
+    if (q.usage === "assessment") {
+      return { ok: false, reason: "已设为测验专用，不用于日常练习", kind: "usage" };
+    }
     if (
       !editingQuestionIdSet.has(q.id)
       && (q.conflicts_with_practice ?? (q.used_in_assessment || q.used_in_inserted_page))
     ) {
-      return { ok: false, reason: "已用于测验或随堂练习（互斥排除）" };
+      return { ok: false, reason: "已用于本章测验或随堂练习，自动避开重复", kind: "conflict" };
     }
-    return { ok: true, reason: "" };
+    return { ok: true };
   }
 
   // objective_practice
-  if (q.kind === "python") return { ok: false, reason: "编程题请配置到编程题练习" };
-  if (q.usage === "assessment") return { ok: false, reason: "已标记为测验专用" };
+  if (q.kind === "python") {
+    return { ok: false, reason: "属于编程题，仅用于编程题练习或测验", kind: "type" };
+  }
+  if (q.usage === "assessment") {
+    return { ok: false, reason: "已设为测验专用，不用于日常练习", kind: "usage" };
+  }
   if (
     !editingQuestionIdSet.has(q.id)
     && (q.conflicts_with_practice ?? (q.used_in_assessment || q.used_in_inserted_page))
   ) {
-    return { ok: false, reason: "已用于测验或随堂练习（互斥排除）" };
+    return { ok: false, reason: "已用于本章测验或随堂练习，自动避开重复", kind: "conflict" };
   }
-  return { ok: true, reason: "" };
+  return { ok: true };
+}
+
+function summarizeAvoidedReasons(
+  items: readonly ExcludedCandidate[],
+  category: ActivityAssemblyCategory,
+): string {
+  const peer = category === "assessment" ? "练习/随堂" : "测验/随堂";
+  if (items.length === 0) {
+    return `已用于本章${peer}，自动避开重复`;
+  }
+  const hasConflict = items.some((item) => item.kind === "conflict");
+  const hasUsage = items.some((item) => item.kind === "usage");
+  const hasType = items.some((item) => item.kind === "type");
+  const hasDisabled = items.some((item) => item.kind === "disabled");
+  const hasOther = hasUsage || hasType || hasDisabled;
+
+  if (hasConflict && hasOther) {
+    return category === "assessment"
+      ? "已用于本章练习/随堂或题型不适用"
+      : "已用于本章测验/随堂或用途不适用";
+  }
+  if (hasConflict) {
+    return `已用于本章${peer}，自动避开重复`;
+  }
+  if (hasUsage && !hasType && !hasDisabled) {
+    return "已设为测验专用，不用于练习";
+  }
+  if (hasDisabled && !hasUsage && !hasType) {
+    return "题目已停用";
+  }
+  return category === "assessment" ? "题型不适用于测验或已停用" : "用途或题型不适用";
 }
 
 function buildClearImpactItems(prompt: ClearRecordsPrompt): { key: string; text: string }[] {
@@ -1201,7 +1252,7 @@ function ActivityWizardBody({
   const handleAiJobDone = useCallback((job: CourseStudioJob) => {
     if (job.kind === "exercises_generate" || job.kind === "coding_exercises_generate") {
       setRefreshTick((n) => n + 1);
-      toast.add({ title: "AI 补题已完成，已刷新本章草稿与库存", type: "success" });
+      toast.add({ title: "AI 补题已完成，已刷新本章待审草稿与可用题数", type: "success" });
     }
   }, []);
   const studioJobs = useCourseStudioJobs(courseId, handleAiJobDone);
@@ -1307,15 +1358,34 @@ function ActivityWizardBody({
 
   const { eligibleAll, excludedList } = useMemo(() => {
     const ok: QuestionCandidate[] = [];
-    const excluded: { q: QuestionCandidate; reason: string }[] = [];
+    const excluded: ExcludedCandidate[] = [];
     for (const q of candidates) {
       if (q.status === "draft") continue;
       const chk = checkCandidateEligibility(q, category, editingQuestionIdSet);
       if (chk.ok) ok.push(q);
-      else excluded.push({ q, reason: chk.reason });
+      else excluded.push({ q, reason: chk.reason, kind: chk.kind });
     }
     return { eligibleAll: ok, excludedList: excluded };
   }, [candidates, category, editingQuestionIdSet]);
+
+  const avoidedByKpId = useMemo(() => {
+    const map = new Map<number, ExcludedCandidate[]>();
+    for (const item of excludedList) {
+      for (const kid of item.q.knowledge_point_ids) {
+        const list = map.get(kid);
+        if (list) list.push(item);
+        else map.set(kid, [item]);
+      }
+    }
+    return map;
+  }, [excludedList]);
+
+  const avoidedCount =
+    excludedList.length > 0 ? excludedList.length : (inventory?.excluded_conflict_count ?? 0);
+  const avoidedReasonSummary = useMemo(
+    () => summarizeAvoidedReasons(excludedList, category),
+    [excludedList, category],
+  );
 
   const activeSlots = useMemo(
     () => visibleSlotsForCategory(category, splitCoding),
@@ -1422,10 +1492,10 @@ function ActivityWizardBody({
 
   const publishGate = useMemo<PublishGateState>(() => {
     if (loading && !inventory) {
-      return { status: "blocked", reason: "正在加载本章题库库存，请稍候后再发布。" };
+      return { status: "blocked", reason: "正在加载本章可用题库，请稍候后再发布。" };
     }
     if (loadError || !inventory) {
-      return { status: "blocked", reason: "本章题库库存加载失败，暂不可发布，可先保存草稿或重试。" };
+      return { status: "blocked", reason: "本章题库加载失败，暂不可发布，可先保存草稿或重试。" };
     }
     if (mode === "goals") {
       const selectedRows = allGoalRows.filter((r) => r.enabled);
@@ -1473,7 +1543,7 @@ function ActivityWizardBody({
           first.base <= 0
             ? `${first.title} 基础题数需大于 0`
             : first.hasByKindShortage && first.avail >= first.base
-              ? `${first.title} 未满足指定题型保底`
+              ? `${first.title} 未满足指定题型数量要求`
               : `${first.title} 仅 ${first.avail} 题 / 需基础 ${first.base} 题`;
         const suffix = baseShort.length > 1 ? `等 ${baseShort.length} 个知识点` : "";
         return {
@@ -1495,7 +1565,7 @@ function ActivityWizardBody({
         if (!baseFeasible) {
           return {
             status: "blocked",
-            reason: "所选知识点存在共用题目冲突，无法同时满足基础题数要求，仅可保存草稿或先 AI 补题。",
+            reason: "多个知识点共用了同一批题目，不重复抽题时无法同时满足基础题数要求，可先保存草稿或 AI 补题。",
           };
         }
       }
@@ -1704,7 +1774,7 @@ function ActivityWizardBody({
       setSubView("paper");
       if (!res.ok && res.total_shortage > 0) {
         toast.add({
-          title: `已按现有库存抽入 ${res.questions.length} 题（仍有 ${res.total_shortage} 道缺口，可补题或手动增补）`,
+          title: `已按现有可用题抽入 ${res.questions.length} 题（还缺 ${res.total_shortage} 道，可补题或手动增补）`,
           type: "info",
         });
       }
@@ -1976,10 +2046,15 @@ function ActivityWizardBody({
         <Info aria-hidden="true" />
       )}
       <div className="col-start-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="space-y-0.5 text-xs leading-relaxed">
+        <div className="min-w-0 flex-1 space-y-1 text-xs leading-relaxed">
           <div>
-            本章可用题 <strong>{eligibleAll.length}</strong> 道 · 已排除互斥/不符题{" "}
-            <strong>{excludedList.length}</strong> 道
+            本章可用题 <strong>{eligibleAll.length}</strong> 道
+            {avoidedCount > 0 ? (
+              <>
+                {" "}
+                · 已自动避开 <strong>{avoidedCount}</strong> 道（{avoidedReasonSummary}）
+              </>
+            ) : null}
             {draftCount > 0 ? (
               <>
                 {" "}
@@ -2002,6 +2077,20 @@ function ActivityWizardBody({
               当前章节还没有可用题，可直接点右侧「AI 批量补题」成批生成并在此审校。
             </div>
           ) : null}
+          {excludedList.length > 0 && (
+            <details className="pt-0.5 text-[11px] text-muted-foreground">
+              <summary className="cursor-pointer select-none hover:text-foreground">
+                查看已自动避开的 {excludedList.length} 道题及原因
+              </summary>
+              <ul className="mt-1 space-y-0.5 pl-1">
+                {excludedList.map(({ q, reason }) => (
+                  <li key={q.id} className="break-words">
+                    · <span className="text-foreground">{q.title}</span> — {reason}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           {draftCount > 0 && (
@@ -2085,7 +2174,7 @@ function ActivityWizardBody({
               </Button>
             </div>
           </div>
-          <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto py-0.5">
+          <div className="flex flex-wrap gap-1.5 py-0.5">
             {filteredGoalRows.map(({ pt }) => {
               const checked = selectedKpSet.has(pt.id);
               return (
@@ -2184,7 +2273,7 @@ function ActivityWizardBody({
         <span className="text-xs text-muted-foreground">
           {totalGap > 0
             ? "题库不足时可先点上方「AI 批量补题」，或先按现有可用题抽卷。"
-            : "库存满足配额，点击即可按题型与知识点均衡抽卷。"}
+            : "现有题库满足目标题数，点击即可按题型与知识点均衡抽卷。"}
         </span>
         <div className="flex flex-wrap items-center gap-1.5">
           <Button type="button" size="xs" variant="outline" onClick={() => setSubView("paper")}>
@@ -2211,7 +2300,7 @@ function ActivityWizardBody({
 
   return (
     <>
-      <DialogHeader className="shrink-0">
+      <DialogHeader className="shrink-0 pr-8">
         <DialogTitle className="flex flex-wrap items-center gap-2">
           <span>
             {editing ? "编辑学习活动" : "新建学习活动"} · {chapterTitle || `第 ${chapterId} 章`}
@@ -2233,7 +2322,52 @@ function ActivityWizardBody({
         </DialogDescription>
       </DialogHeader>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
+      {/* 3-step capsule switcher */}
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b pb-2.5">
+        <Button
+          type="button"
+          size="sm"
+          variant={subView === "config" ? "default" : "ghost"}
+          className="h-8 rounded-md"
+          onClick={() => setSubView("config")}
+        >
+          <SlidersHorizontal aria-hidden="true" />
+          {isExistingFixedPaper ? "1. 基础设置与现有题单" : "1. 规则与配额"}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant={subView === "paper" ? "default" : "ghost"}
+          className="h-8 rounded-md"
+          onClick={() => setSubView("paper")}
+        >
+          <ListChecks aria-hidden="true" />
+          {mode === "goals"
+            ? `2. 抽题核验 (${goalsList.length} 知识点)`
+            : `2. 题单预览与换题 (${selectedQuestionIds.length} 题)`}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant={subView === "review" ? "default" : "ghost"}
+          className="h-8 rounded-md"
+          onClick={() => setSubView("review")}
+        >
+          <ClipboardCheck aria-hidden="true" />
+          3. 审校本章草稿
+          <Badge
+            variant={draftCount > 0 ? "warning" : "secondary"}
+            className="h-4.5 px-1.5 text-[10px] tabular-nums"
+          >
+            {draftCount}
+          </Badge>
+        </Button>
+      </div>
+
+      <div
+        data-slot="wizard-scroll-body"
+        className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1"
+      >
         <ErrorNotice message={error || loadError} />
 
         {category === "assessment" && editing && (
@@ -2253,48 +2387,6 @@ function ActivityWizardBody({
             </AlertDescription>
           </Alert>
         )}
-
-        {/* 3-step capsule switcher */}
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b pb-2.5">
-          <Button
-            type="button"
-            size="sm"
-            variant={subView === "config" ? "default" : "ghost"}
-            className="h-8 rounded-md"
-            onClick={() => setSubView("config")}
-          >
-            <SlidersHorizontal aria-hidden="true" />
-            {isExistingFixedPaper ? "1. 基础设置与现有题单" : "1. 规则与配额"}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant={subView === "paper" ? "default" : "ghost"}
-            className="h-8 rounded-md"
-            onClick={() => setSubView("paper")}
-          >
-            <ListChecks aria-hidden="true" />
-            {mode === "goals"
-              ? `2. 抽题核验 (${goalsList.length} 知识点)`
-              : `2. 题单预览与换题 (${selectedQuestionIds.length} 题)`}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant={subView === "review" ? "default" : "ghost"}
-            className="h-8 rounded-md"
-            onClick={() => setSubView("review")}
-          >
-            <ClipboardCheck aria-hidden="true" />
-            3. 审校本章草稿
-            <Badge
-              variant={draftCount > 0 ? "warning" : "secondary"}
-              className="h-4.5 px-1.5 text-[10px] tabular-nums"
-            >
-              {draftCount}
-            </Badge>
-          </Button>
-        </div>
 
         {loading && !inventory ? (
           <DialogSkeleton rows={4} />
@@ -2388,7 +2480,7 @@ function ActivityWizardBody({
                       知识点智能练习（推荐）
                     </div>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      按知识点自动去重抽题 + 答错同页巩固 + 未见新题补星
+                      按知识点随机抽题不重复 + 答错同页巩固 + 未见新题补星
                     </p>
                   </button>
                   <button
@@ -2630,14 +2722,14 @@ function ActivityWizardBody({
                   )}
                 </div>
 
-                <div className="max-h-72 overflow-y-auto rounded-lg border">
+                <div className="rounded-lg border">
                   <Table>
                     <TableHeader>
                       <TableRow>
                         <TableHead>启用知识点</TableHead>
                         <TableHead className="w-28">每轮基础题数</TableHead>
                         <TableHead className="w-32">巩固/补星补充池</TableHead>
-                        <TableHead className="w-40">当前题池 / 缺口</TableHead>
+                        <TableHead className="min-w-44">当前题池 / 缺口</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -2650,9 +2742,11 @@ function ActivityWizardBody({
                           </TableCell>
                         </TableRow>
                       ) : (
-                        filteredGoalRows.map((r) => (
+                        filteredGoalRows.map((r) => {
+                          const avoidedForKp = avoidedByKpId.get(r.pt.id) ?? [];
+                          return (
                           <TableRow key={r.pt.id}>
-                            <TableCell>
+                            <TableCell className="whitespace-normal">
                               <label className="flex cursor-pointer items-start gap-2">
                                 <Checkbox
                                   className="mt-0.5"
@@ -2707,29 +2801,40 @@ function ActivityWizardBody({
                                 }
                               />
                             </TableCell>
-                            <TableCell className="text-xs tabular-nums">
-                              <span>可用 {r.pt.ready_total} 题</span>
-                              {r.pt.draft_total > 0 && (
-                                <span className="ml-1 text-muted-foreground">(+{r.pt.draft_total}草稿)</span>
+                            <TableCell className="whitespace-normal text-xs tabular-nums">
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span>可用 {r.pt.ready_total} 题</span>
+                                {r.pt.draft_total > 0 && (
+                                  <span className="text-muted-foreground">(+{r.pt.draft_total}草稿)</span>
+                                )}
+                                {r.enabled && (r.pt.ready_total < r.base || r.localByKindShortage) ? (
+                                  <Badge variant="destructive" className="h-4.5 px-1.5 text-[10px]">
+                                    {r.pt.ready_total < r.base
+                                      ? `基础缺 ${r.base - r.pt.ready_total} 题`
+                                      : "题型不足"}
+                                  </Badge>
+                                ) : r.enabled && r.gap > 0 ? (
+                                  <Badge variant="warning" className="h-4.5 px-1.5 text-[10px]">
+                                    补充池缺 {r.gap} 题
+                                  </Badge>
+                                ) : r.enabled ? (
+                                  <Badge variant="success" className="h-4.5 px-1.5 text-[10px]">
+                                    充足
+                                  </Badge>
+                                ) : null}
+                              </div>
+                              {avoidedForKp.length > 0 && (
+                                <div
+                                  className="mt-0.5 text-[11px] font-normal text-muted-foreground"
+                                  title={avoidedForKp.map((item) => `${item.q.title}：${item.reason}`).join("\n")}
+                                >
+                                  另避开 {avoidedForKp.length} 题（{summarizeAvoidedReasons(avoidedForKp, category)}）
+                                </div>
                               )}
-                              {r.enabled && (r.pt.ready_total < r.base || r.localByKindShortage) ? (
-                                <Badge variant="destructive" className="ml-1.5 h-4.5 px-1.5 text-[10px]">
-                                  {r.pt.ready_total < r.base
-                                    ? `基础缺 ${r.base - r.pt.ready_total} 题`
-                                    : "题型不足"}
-                                </Badge>
-                              ) : r.enabled && r.gap > 0 ? (
-                                <Badge variant="warning" className="ml-1.5 h-4.5 px-1.5 text-[10px]">
-                                  补充池缺 {r.gap} 题
-                                </Badge>
-                              ) : r.enabled ? (
-                                <Badge variant="success" className="ml-1.5 h-4.5 px-1.5 text-[10px]">
-                                  充足
-                                </Badge>
-                              ) : null}
                             </TableCell>
                           </TableRow>
-                        ))
+                          );
+                        })
                       )}
                     </TableBody>
                   </Table>
@@ -2814,12 +2919,23 @@ function ActivityWizardBody({
                           ? Object.values(srv.by_kind_shortages).some((v) => v > 0)
                           : r.localByKindShortage;
                         const belowBase = avail < base || hasByKindShortage;
+                        const avoidedForKp = avoidedByKpId.get(r.pt.id) ?? [];
                         return (
                           <TableRow key={r.pt.id}>
-                            <TableCell className="font-medium">{r.pt.title}</TableCell>
+                            <TableCell className="whitespace-normal font-medium">{r.pt.title}</TableCell>
                             <TableCell className="tabular-nums">{base}</TableCell>
                             <TableCell className="tabular-nums">{buffer}</TableCell>
-                            <TableCell className="tabular-nums">{avail} 题</TableCell>
+                            <TableCell className="whitespace-normal tabular-nums">
+                              <div>{avail} 题</div>
+                              {avoidedForKp.length > 0 && (
+                                <div
+                                  className="mt-0.5 text-[11px] font-normal text-muted-foreground"
+                                  title={avoidedForKp.map((item) => `${item.q.title}：${item.reason}`).join("\n")}
+                                >
+                                  另避开 {avoidedForKp.length} 题
+                                </div>
+                              )}
+                            </TableCell>
                             <TableCell>
                               {belowBase ? (
                                 <Badge variant="destructive" className="tabular-nums">
@@ -3153,12 +3269,12 @@ function ActivityWizardBody({
               {excludedList.length > 0 && (
                 <details className="border-t py-2 text-xs">
                   <summary className="cursor-pointer select-none text-muted-foreground">
-                    查看已自动排除的 {excludedList.length} 道互斥/不符题
+                    查看已自动避开的 {excludedList.length} 道题（{avoidedReasonSummary}）
                   </summary>
-                  <ul className="mt-1.5 max-h-36 space-y-1 overflow-y-auto pl-1">
+                  <ul className="mt-1.5 space-y-1 pl-1">
                     {excludedList.map(({ q, reason }) => (
                       <li key={q.id} className="break-words">
-                        · {q.title} — <span className="text-destructive">{reason}</span>
+                        · {q.title} — <span className="text-muted-foreground">{reason}</span>
                       </li>
                     ))}
                   </ul>
@@ -3367,7 +3483,7 @@ export function ActivityWizardModal(props: ActivityWizardModalProps) {
         if (!busy) onOpenChange(next);
       }}
     >
-      <DialogContent className="flex max-h-[90vh] w-[95vw] max-w-5xl flex-col overflow-hidden sm:max-w-5xl">
+      <DialogContent className="flex max-h-[90vh] w-[95vw] max-w-5xl flex-col gap-3 overflow-hidden sm:max-w-5xl">
         {open && (
           <ActivityWizardBody
             key={`${props.courseId}:${props.chapterId}:${props.editing?.id ?? props.initialKind ?? "new"}`}

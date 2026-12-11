@@ -250,6 +250,23 @@ function shortName(text: string, max = 22): string {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 
+function resolveDeckPageCount(
+  deck: Material,
+  task?: ChapterMaterialTask,
+): number {
+  const raw = deck as Material & { page_count?: number; pages?: number };
+  if (typeof raw.page_count === "number" && Number.isFinite(raw.page_count) && raw.page_count > 0) {
+    return raw.page_count;
+  }
+  if (typeof raw.pages === "number" && Number.isFinite(raw.pages) && raw.pages > 0) {
+    return raw.pages;
+  }
+  if (typeof task?.page_count === "number" && Number.isFinite(task.page_count) && task.page_count > 0) {
+    return task.page_count;
+  }
+  return 0;
+}
+
 function detectThresholdTierLabel(
   saved: number | null,
   requiredCount: number,
@@ -365,21 +382,34 @@ export function computeChapterPrepSummary({
   let check3AudioReady = false;
   let check4InsertedReady = false;
 
-  if (readyDecks.length > 0 && videosByMaterialId) {
+  const materialTaskById = new Map<number, ChapterMaterialTask>();
+  if (Array.isArray(materialTasks)) {
+    for (const task of materialTasks) {
+      materialTaskById.set(task.material_id, task);
+    }
+  }
+
+  if (readyDecks.length > 0) {
     check2ScriptsReady = true;
     check3AudioReady = true;
 
     let chapterInsertedCount = 0;
 
     for (const deck of readyDecks) {
-      const info = videosByMaterialId.get(deck.id);
+      const rawInfo = videosByMaterialId?.get(deck.id);
+      const hasValidVideoStats =
+        Boolean(rawInfo) &&
+        (!rawInfo?.status || rawInfo.status === "ready") &&
+        (rawInfo?.total_pages ?? 0) > 0;
       const name = shortName(deck.title, 22);
-      const totalPages = info?.total_pages ?? 0;
-      const acceptedPages = info?.accepted_pages ?? 0;
-      const playablePages = info?.playable_pages ?? 0;
-      chapterInsertedCount += info?.inserted_exercise_count ?? 0;
+      const totalPages = hasValidVideoStats
+        ? rawInfo!.total_pages
+        : resolveDeckPageCount(deck, materialTaskById.get(deck.id));
+      const acceptedPages = hasValidVideoStats ? (rawInfo!.accepted_pages ?? 0) : 0;
+      const playablePages = hasValidVideoStats ? (rawInfo!.playable_pages ?? 0) : 0;
+      chapterInsertedCount += hasValidVideoStats ? (rawInfo!.inserted_exercise_count ?? 0) : 0;
 
-      if (!info || (totalPages > 0 && acceptedPages < totalPages)) {
+      if (!hasValidVideoStats || acceptedPages < totalPages) {
         check2ScriptsReady = false;
         const unaccepted = Math.max(0, totalPages - acceptedPages);
         if (acceptedPages === 0) {
@@ -416,7 +446,7 @@ export function computeChapterPrepSummary({
         }
       }
 
-      if (!info || (totalPages > 0 && playablePages < totalPages)) {
+      if (!hasValidVideoStats || playablePages < totalPages) {
         check3AudioReady = false;
         todos.push({
           key: `audio-pending-${deck.id}`,
@@ -451,10 +481,16 @@ export function computeChapterPrepSummary({
         stage: 1,
         level: "warn",
         text: "本章尚未配置随堂测试",
-        sub: `在课件「${shortName(targetDeck.title, 20)}」中按知识点推荐并插入随堂小测`,
+        shortText: "尚未配置随堂测试",
+        sub:
+          readyDecks.length > 1
+            ? `在「${shortName(targetDeck.title, 20)}」或本章任一课件中按知识点推荐并插入随堂小测`
+            : "按知识点推荐并插入随堂小测",
         actionKind: "open_deck_inserted",
         actionLabel: "去配置随堂",
         materialId: targetDeck.id,
+        materialTitle: targetDeck.title,
+        materialKind: targetDeck.kind,
       });
     }
   } else {
@@ -465,7 +501,7 @@ export function computeChapterPrepSummary({
         ? "待课件转换就绪"
         : problemDecks.length > 0
           ? "待课件修复就绪"
-          : "待加载课件明细";
+          : "待课件就绪";
     todos.push(
       {
         key: "script-waiting-deck",

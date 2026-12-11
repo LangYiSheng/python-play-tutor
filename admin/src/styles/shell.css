@@ -76,7 +76,7 @@
 }
 
 .workbench.sidebar-collapsed {
-  grid-template-columns: 58px minmax(0, 1fr);
+  grid-template-columns: 52px minmax(0, 1fr);
 }
 
 .sidebar {
@@ -137,7 +137,7 @@
   padding: 8px 10px;
   border: 0;
   background: transparent;
-  color: #52525b;
+  color: color-mix(in oklch, var(--sidebar-foreground) 72%, var(--sidebar));
   border-radius: 7px;
   margin: 2px 0;
   font-size: 13px;
@@ -156,7 +156,7 @@
 .sidebar-footer button:hover:not(:disabled),
 .sidebar-footer a:hover {
   background: var(--muted);
-  color: var(--foreground);
+  color: var(--sidebar-foreground);
 }
 
 .sidebar nav a:focus-visible,
@@ -174,9 +174,15 @@
 
 .sidebar nav a[aria-current="page"],
 .sidebar nav a[aria-current="location"] {
-  background: #e8ece7;
-  color: #253b2a;
+  background: var(--sidebar-accent);
+  color: var(--sidebar-accent-foreground);
   font-weight: 600;
+}
+
+.sidebar nav a[aria-current="page"]:hover,
+.sidebar nav a[aria-current="location"]:hover {
+  background: color-mix(in oklch, var(--sidebar-accent) 92%, var(--sidebar-primary));
+  color: var(--sidebar-accent-foreground);
 }
 
 .sidebar-footer button:disabled {
@@ -189,7 +195,7 @@
 }
 
 .sidebar-collapsed .sidebar {
-  padding-inline: 8px;
+  padding-inline: 7px;
 }
 
 .sidebar-collapsed .sidebar .nav-text,
@@ -329,8 +335,10 @@
   justify-content: space-between;
   gap: 6px;
   height: 2rem;
+  width: fit-content;
+  flex: 0 1 auto;
   min-width: 0;
-  max-width: min(28rem, 100%);
+  max-width: min(32rem, calc(100vw - 2rem), 100%);
   padding: 0 8px 0 10px;
   border: 1px solid var(--input);
   border-radius: var(--radius-lg);
@@ -362,6 +370,7 @@
 }
 
 .class-picker-trigger-name {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

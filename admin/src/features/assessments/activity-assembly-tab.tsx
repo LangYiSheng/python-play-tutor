@@ -783,7 +783,7 @@ function ActivityAssemblyInner({
           const invalidSet = new Set(res.invalid_keep_question_ids);
           setDraftQuestions((prev) => prev.filter((q) => !invalidSet.has(q.id)));
           toast.add({
-            title: `题库已变更，已自动移除 ${res.invalid_keep_question_ids.length} 道失效或互斥题目，请核对题单或重新抽题`,
+            title: `题库已变更，已自动移出 ${res.invalid_keep_question_ids.length} 道不再适用或已被同章其他活动选用的题目，请核对题单或重新抽题`,
             type: "info",
           });
         }
@@ -1074,7 +1074,7 @@ function ActivityAssemblyInner({
           first.base <= 0
             ? `${first.title} 基础题数需大于 0`
             : first.hasByKindShortage && first.avail >= first.base
-              ? `${first.title} 未满足指定题型保底`
+              ? `${first.title} 未满足指定题型数量要求`
               : `${first.title} 仅 ${first.avail} 题 / 需基础 ${first.base} 题`;
         const suffix = baseShort.length > 1 ? `等 ${baseShort.length} 个知识点` : "";
         return {
@@ -1096,7 +1096,7 @@ function ActivityAssemblyInner({
         if (!baseFeasible) {
           return {
             status: "blocked",
-            reason: "所选知识点存在共用题目冲突，无法同时满足基础题数要求，仅可保存草稿或先 AI 补题。",
+            reason: "多个知识点共用了同一批题目，不重复抽题时无法同时满足基础题数要求，可先保存草稿或 AI 补题。",
           };
         }
       }
@@ -1531,7 +1531,7 @@ function ActivityAssemblyInner({
                 <AlertDescription className="mt-1 space-y-2">
                   <p>
                     {currentInventory.total_draft > 0
-                      ? `当前有 ${currentInventory.total_draft} 道待审草稿可审核入池，也可直接使用 AI 生成新题。`
+                      ? `当前有 ${currentInventory.total_draft} 道待审草稿审核通过后即可选用，也可直接使用 AI 生成新题。`
                       : "可直接打开高级 AI 出题，按题型比例或知识点配额为本章批量出题。"}
                   </p>
                   <div className="flex flex-wrap items-center gap-2 pt-0.5">
@@ -1674,7 +1674,7 @@ function ActivityAssemblyInner({
                       )}
                     {(currentInventory.excluded_conflict_count ?? 0) > 0 && (
                       <p className="text-xs text-muted-foreground">
-                        本章另有 {currentInventory.excluded_conflict_count} 道就绪题已用于{category === "assessment" ? "练习或随堂练习" : "测验或随堂练习"}，已自动互斥排除。
+                        本章另有 {currentInventory.excluded_conflict_count} 道可用题已用于本章{category === "assessment" ? "练习或随堂练习" : "测验或随堂练习"}，已自动避开重复。
                       </p>
                     )}
                   </>
@@ -1814,7 +1814,7 @@ function ActivityAssemblyInner({
                       )}
                     </span>
                     {isMultiKpSubset && (
-                      <span>多知识点共用题目将在下一步精确去重核算。</span>
+                      <span>同一题归属多个知识点时，将在下一步自动去重统计。</span>
                     )}
                   </div>
                 </CardContent>
@@ -1939,7 +1939,7 @@ function ActivityAssemblyInner({
                             <TableHead>题库可用 / 待审</TableHead>
                             <TableHead>每轮出题数</TableHead>
                             <TableHead title="额外预留给随机抽题与答错同页巩固的题池数量">补充配额</TableHead>
-                            <TableHead>题型保底（可选）</TableHead>
+                            <TableHead>各题型至少（可选）</TableHead>
                           </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -2290,7 +2290,7 @@ function ActivityAssemblyInner({
                     <Alert variant="info" role="note">
                       <Info aria-hidden="true" />
                       <AlertDescription>
-                        学生作答时系统将按上述知识点目标从题库动态抽题，并在答错时从补充题池自动补题；已核验跨知识点题库不重复分配可行。
+                        学生作答时将按上述知识点目标动态抽题，答错时自动从补充题池追加同知识点新题；各知识点可不重复出题，已核验通过。
                       </AlertDescription>
                     </Alert>
                   )

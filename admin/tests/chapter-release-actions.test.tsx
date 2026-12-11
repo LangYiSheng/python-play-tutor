@@ -211,13 +211,13 @@ it("displays identical prep percentages and missing items across 备课与章节
     return jsonResp({});
   });
 
-  // 1) 备课与章节: Chapter 1 -> 83% (5/6 类准备 · 1 项待办); Chapter 2 -> 17% (1/6 类准备 · 5 项待办)
+  // 1) 备课与章节: Chapter 1 -> 83% (without redundant summary subtext); Chapter 2 -> 17%
   const studioView = render(
     <ChapterStudioPage courseId={10} classrooms={classrooms} defaultClassroomId={11} />,
   );
   const prepStrip = await screen.findByRole("region", { name: "本章备课度" });
   expect(within(prepStrip).getByText("83%")).toBeVisible();
-  expect(within(prepStrip).getByText("已完成 5/6 类准备 · 1 项待办")).toBeVisible();
+  expect(within(prepStrip).queryByText(/已完成 5\/6 类准备/)).not.toBeInTheDocument();
   expect(within(prepStrip).getByText("本章尚未创建测验")).toBeVisible();
   const navRail = screen.getByRole("complementary", { name: "章节目录" });
   expect(within(navRail).getByText("83%")).toBeVisible();
@@ -240,10 +240,10 @@ it("displays identical prep percentages and missing items across 备课与章节
   const deckGroup = confirmDialog.querySelector('[data-prep-group="deck"]') as HTMLElement;
   expect(deckGroup).not.toBeNull();
   expect(within(deckGroup).getByText("第2讲.pptx")).toBeVisible();
-  expect(within(deckGroup).getByText("2 项待办")).toBeVisible();
+  expect(within(deckGroup).getByText("3 项待办")).toBeVisible();
   expect(within(deckGroup).getByText(/尚未一键梳理/)).toBeVisible();
   expect(within(deckGroup).getByText(/尚未生成配音/)).toBeVisible();
-  expect(within(confirmDialog).getByText(/本章尚未配置随堂测试/)).toBeVisible();
+  expect(within(deckGroup).getByText(/尚未配置随堂测试/)).toBeVisible();
   expect(within(confirmDialog).getByText(/本章尚未创建练习/)).toBeVisible();
   expect(within(confirmDialog).getByText(/本章尚未创建测验/)).toBeVisible();
 });
@@ -301,29 +301,32 @@ it("clarifies units on multi-deck (50% = 3/6 类准备 · 5 项待办) & no-deck
     return jsonResp({});
   });
 
-  // 1) ChapterStudioPage (备课与章节): multi-deck 50% (3/6 类准备 · 5 项待办) grouped by courseware name, then switch to no-deck ch4
+  // 1) ChapterStudioPage (备课与章节): multi-deck 50% grouped by courseware name, then switch to no-deck ch4
   const studioView = render(
     <ChapterStudioPage courseId={9} classrooms={classrooms} defaultClassroomId={11} />,
   );
   const studioPrep = await screen.findByRole("region", { name: "本章备课度" });
   expect(within(studioPrep).getByText("50%")).toBeVisible();
-  expect(within(studioPrep).getByText("已完成 3/6 类准备 · 5 项待办")).toBeVisible();
+  expect(within(studioPrep).queryByText(/已完成 3\/6 类准备/)).not.toBeInTheDocument();
   expect(within(studioPrep).getByText("1/4 类 · 5 项待办")).toBeVisible();
   const studioDeckGroups = studioPrep.querySelectorAll('[data-prep-group="deck"]');
   expect(studioDeckGroups).toHaveLength(2);
   expect(within(studioDeckGroups[0] as HTMLElement).getByText("2-1列表.pptx")).toBeVisible();
+  expect(within(studioDeckGroups[0] as HTMLElement).getByText("3 项待办")).toBeVisible();
   expect(within(studioDeckGroups[0] as HTMLElement).getByText("尚未一键梳理")).toBeVisible();
   expect(within(studioDeckGroups[0] as HTMLElement).getByText("尚未生成配音")).toBeVisible();
+  expect(within(studioDeckGroups[0] as HTMLElement).getByText("尚未配置随堂测试")).toBeVisible();
   expect(within(studioDeckGroups[1] as HTMLElement).getByText("2-2字典.pptx")).toBeVisible();
   expect(within(studioDeckGroups[1] as HTMLElement).getByText("有 4 页讲稿待审校")).toBeVisible();
   expect(within(studioDeckGroups[1] as HTMLElement).getByText("尚未生成配音")).toBeVisible();
 
-  // Switch to Chapter 4 (no deck): 17% (1/6 类准备 · 5 项待办) separates 上传课件后可处理 group
+  // Switch to Chapter 4 (no deck): 17% separates 上传课件后可处理 group
   const navRail = screen.getByRole("complementary", { name: "章节目录" });
   await user.click(within(navRail).getByRole("button", { name: "第四章：无课件章节" }));
   await screen.findByRole("heading", { level: 2, name: "第四章：无课件章节" });
   const ch4StudioPrep = screen.getByRole("region", { name: "本章备课度" });
-  expect(within(ch4StudioPrep).getByText("已完成 1/6 类准备 · 5 项待办")).toBeVisible();
+  expect(within(ch4StudioPrep).getByText("17%")).toBeVisible();
+  expect(within(ch4StudioPrep).queryByText(/已完成 1\/6 类准备/)).not.toBeInTheDocument();
   expect(within(ch4StudioPrep).getByText("尚未导入本章 PPT / PDF 课件")).toBeVisible();
   const waitingGroup = ch4StudioPrep.querySelector('[data-prep-group="waiting-deck"]') as HTMLElement;
   expect(waitingGroup).not.toBeNull();

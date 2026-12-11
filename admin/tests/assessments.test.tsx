@@ -711,6 +711,9 @@ it("assembles a fixed assessment in 活动组卷 with default-unselected KPs, sw
   // Swap the first question via ActivitySwapDialog
   await user.click(screen.getByRole("button", { name: "替换 原始单选题一" }));
   expect(await screen.findByText("替换候选单选三")).toBeVisible();
+  const swapDialog = screen.getByRole("dialog");
+  expect(swapDialog.querySelector('[data-slot="swap-scroll-body"]')).not.toBeNull();
+  expect(swapDialog.querySelectorAll('[class*="overflow-y-auto"]')).toHaveLength(1);
   expect(candidateCalls[0]).toMatchObject({
     chapter_id: 17,
     category: "assessment",
@@ -1513,7 +1516,7 @@ it("shows conflict exclusion notice and sends usage=both for objective practice 
     />,
   );
 
-  expect(await screen.findByText("本章另有 3 道就绪题已用于测验或随堂练习，已自动互斥排除。")).toBeVisible();
+  expect(await screen.findByText("本章另有 3 道可用题已用于本章测验或随堂练习，已自动避开重复。")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "全选" }));
   await user.click(screen.getByRole("button", { name: /下一步：检测知识点配额/ }));
   await user.click(await screen.findByRole("button", { name: /一键 AI 补齐客观题缺口/ }));

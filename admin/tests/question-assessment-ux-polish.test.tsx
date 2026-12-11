@@ -966,4 +966,224 @@ describe("Round 5 UX polish — Question bank 1280px widths/tooltip/time, New Qu
     expect(within(dialog).getByRole("button", { name: /2\. 题单预览与换题/ })).toBeVisible();
     expect(within(dialog).getByText(/按「1\. 规则与配额」「2\. 题单预览与换题」「3\. 审校本章草稿」/)).toBeVisible();
   });
+
+  it("enforces single-layer scroll and replaces engineering jargon with natural teaching copy in ActivityWizardModal", async () => {
+    const manyPoints = Array.from({ length: 10 }, (_, idx) => ({
+      id: 101 + idx,
+      title: `核心知识点 ${idx + 1}`,
+      section: `1.${idx + 1}`,
+      ready_total: idx === 0 ? 1 : 2,
+      draft_total: idx === 0 ? 1 : 0,
+      ready_by_slot: { single_choice: idx === 0 ? 1 : 2 },
+      draft_by_slot: idx === 0 ? { single_choice: 1 } : {},
+    }));
+
+    vi.stubGlobal("fetch", async (path: string) => {
+      const url = new URL(path, location.origin);
+      if (url.pathname.endsWith("/activity-assembly/inventory")) {
+        return json({
+          chapter_id: 1,
+          chapter_title: "第一章",
+          category: "objective_practice",
+          difficulty: "all",
+          total_ready: 19,
+          total_draft: 1,
+          untagged_ready: 0,
+          untagged_draft: 0,
+          excluded_conflict_count: 2,
+          ready_by_slot: { single_choice: 19 },
+          draft_by_slot: { single_choice: 1 },
+          untagged_ready_by_slot: {},
+          untagged_draft_by_slot: {},
+          points: manyPoints,
+          existing_activities: [],
+        });
+      }
+      if (url.pathname.endsWith("/question-candidates")) {
+        return json([
+          {
+            id: "q-ok-1",
+            title: "可用单选题一",
+            kind: "single_choice",
+            status: "ready",
+            owner_id: 1,
+            knowledge_point_ids: [101],
+            has_samples: false,
+            prompt_preview: "题干一",
+            difficulty: "易",
+            usage: "both",
+            usages: [],
+            used_in_assessment: false,
+            used_in_practice: false,
+            used_in_inserted_page: false,
+          },
+          {
+            id: "q-conflict-1",
+            title: "章测已用单选",
+            kind: "single_choice",
+            status: "ready",
+            owner_id: 1,
+            knowledge_point_ids: [101],
+            has_samples: false,
+            prompt_preview: "已在测验中",
+            difficulty: "中",
+            usage: "both",
+            usages: [],
+            used_in_assessment: true,
+            used_in_practice: false,
+            used_in_inserted_page: false,
+          },
+          {
+            id: "q-assess-only",
+            title: "测验专用判断",
+            kind: "boolean",
+            status: "ready",
+            owner_id: 1,
+            knowledge_point_ids: [102],
+            has_samples: false,
+            prompt_preview: "仅测验",
+            difficulty: "易",
+            usage: "assessment",
+            usages: [],
+            used_in_assessment: false,
+            used_in_practice: false,
+            used_in_inserted_page: false,
+          },
+          {
+            id: "q-python-1",
+            title: "编程题示例",
+            kind: "python",
+            status: "ready",
+            owner_id: 1,
+            knowledge_point_ids: [102],
+            has_samples: true,
+            prompt_preview: "写一段代码",
+            difficulty: "中",
+            usage: "both",
+            usages: [],
+            used_in_assessment: false,
+            used_in_practice: false,
+            used_in_inserted_page: false,
+          },
+        ]);
+      }
+      if (url.pathname.endsWith("/activity-assembly/preview")) {
+        return json({
+          ok: false,
+          mode: "goals",
+          total_shortage: 31,
+          questions: [],
+          goal_rows: manyPoints.map((pt) => ({
+            knowledge_point_id: pt.id,
+            title: pt.title,
+            available_ready: pt.ready_total,
+            required_total: 1,
+            reserve: 4,
+            shortage: Math.max(0, 5 - pt.ready_total),
+            by_kind_shortages: {},
+          })),
+        });
+      }
+      if (url.pathname.endsWith("/activity-assembly/drafts")) {
+        return json({
+          chapter_id: 1,
+          category: "objective_practice",
+          total: 1,
+          items: [
+            {
+              id: "d-1",
+              title: "待审客观草稿",
+              kind: "single_choice",
+              slot: "single_choice",
+              coding_type: "",
+              difficulty: "易",
+              usage: "both",
+              has_samples: false,
+              prompt_preview: "草稿题干",
+              knowledge_point_ids: [101],
+              knowledge_point_titles: ["核心知识点 1"],
+              can_approve: true,
+            },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+      return json({});
+    });
+
+    const user = userEvent.setup();
+    render(
+      <ActivityWizardModal
+        open
+        courseId={9}
+        chapterId={1}
+        initialKind="objective"
+        onOpenChange={() => {}}
+        onSaved={() => {}}
+      />,
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    await screen.findByRole("button", { name: "按现有题池发布" });
+
+    // Header & Footer stay fixed (shrink-0), while a single middle scroll container owns overflow-y-auto
+    const header = dialog.querySelector('[data-slot="dialog-header"]') as HTMLElement;
+    const footer = dialog.querySelector('[data-slot="dialog-footer"]') as HTMLElement;
+    const scrollBody = dialog.querySelector('[data-slot="wizard-scroll-body"]') as HTMLElement;
+    expect(header.className).toContain("shrink-0");
+    expect(footer.className).toContain("shrink-0");
+    expect(scrollBody.className).toContain("flex-1");
+    expect(scrollBody.className).toContain("min-h-0");
+    expect(scrollBody.className).toContain("overflow-y-auto");
+    expect(dialog.querySelectorAll('[class*="overflow-y-auto"]')).toHaveLength(1);
+
+    const assertNoJargon = () => {
+      const text = dialog.textContent ?? "";
+      for (const term of ["互斥", "不符题", "降级", "兜底", "扣减", "槽位", "通过入池"]) {
+        expect(text).not.toContain(term);
+      }
+    };
+
+    // Step 1 goals mode: natural avoided summary, per-KP explanation, and expandable avoided details with zero nested scroll
+    const alert = within(dialog).getByRole("alert");
+    expect(alert).toHaveTextContent(/已自动避开 3 道（已用于本章测验\/随堂或用途不适用）/);
+    expect(within(dialog).getByText(/另避开 1 题（已用于本章测验\/随堂，自动避开重复）/)).toBeVisible();
+    expect(within(dialog).getByText(/另避开 2 题（用途或题型不适用）/)).toBeVisible();
+    assertNoJargon();
+
+    // Opening BatchAiFillPanel inside Step 1 keeps strictly ONE overflow-y-auto container
+    await user.click(within(dialog).getByRole("button", { name: "AI 批量补题" }));
+    expect(dialog.querySelectorAll('[class*="overflow-y-auto"]')).toHaveLength(1);
+    await user.click(within(dialog).getByRole("button", { name: "收起" }));
+
+    // Expanding avoided question details reveals natural per-question reasons without nested scroll
+    await user.click(within(dialog).getByText(/查看已自动避开的 3 道题及原因/));
+    expect(within(dialog).getByText(/已用于本章测验或随堂练习，自动避开重复/)).toBeVisible();
+    expect(within(dialog).getByText(/已设为测验专用，不用于日常练习/)).toBeVisible();
+    expect(within(dialog).getByText(/属于编程题，仅用于编程题练习或测验/)).toBeVisible();
+    expect(dialog.querySelectorAll('[class*="overflow-y-auto"]')).toHaveLength(1);
+
+    // Step 2 goals verification: keeps single scroll container & per-KP avoided count
+    await user.click(within(dialog).getByRole("button", { name: /2\. 抽题核验/ }));
+    await waitFor(() => expect(within(dialog).getByText(/动态抽题核验：/)).toBeVisible());
+    expect(within(dialog).getByText("另避开 1 题")).toBeVisible();
+    expect(dialog.querySelectorAll('[class*="overflow-y-auto"]')).toHaveLength(1);
+    assertNoJargon();
+
+    // Step 1 & Step 2 fixed mode: KP chips and excluded list have zero nested scroll
+    await user.click(within(dialog).getByRole("button", { name: /1\. 规则与配额/ }));
+    await user.click(within(dialog).getByRole("button", { name: /固定题单练习/ }));
+    expect(dialog.querySelectorAll('[class*="overflow-y-auto"]')).toHaveLength(1);
+    await user.click(within(dialog).getByRole("button", { name: /手动选题/ }));
+    expect(within(dialog).getByText(/查看已自动避开的 3 道题（已用于本章测验\/随堂或用途不适用）/)).toBeVisible();
+    expect(dialog.querySelectorAll('[class*="overflow-y-auto"]')).toHaveLength(1);
+    assertNoJargon();
+
+    // Step 3 embedded draft review: zero nested scroll & natural "通过审核" button wording
+    await user.click(within(dialog).getByRole("button", { name: /3\. 审校本章草稿/ }));
+    expect(await within(dialog).findByText("待审客观草稿")).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "通过 待审客观草稿" })).toHaveTextContent("通过审核");
+    expect(dialog.querySelectorAll('[class*="overflow-y-auto"]')).toHaveLength(1);
+    assertNoJargon();
+  });
 });

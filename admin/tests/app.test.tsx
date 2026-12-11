@@ -1585,3 +1585,110 @@ it("guides empty package import in CreateCourseDialog, clears prefilled name unt
   expect(location.pathname).toBe("/teacher/packages");
   await waitFor(() => expect(document.title).toBe("课程包中心 · 教学工作台"));
 });
+
+it("auto-collapses main sidebar on <= 1280px studio routes, restores user preference on wide screens, and always collapses on deck focus & knowledge graph", async () => {
+  const originalWidth = window.innerWidth;
+  const setViewportWidth = (width: number) => {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: width,
+    });
+    window.dispatchEvent(new Event("resize"));
+  };
+
+  try {
+    setViewportWidth(1280);
+    setToken("teacher-session");
+    history.replaceState({}, "", "/teacher/courseware?course=3");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "teacher" });
+        if (url.endsWith("/teacher/courses")) {
+          return json([{ id: 3, name: "2026秋 Python 程序设计与人工智能导论", teacher_id: 1 }]);
+        }
+        if (isClassroomsUrl(url)) {
+          return json([{ id: 14, name: "2026秋 周四晚Python", course_id: 3, status: "active" }]);
+        }
+        if (url.includes("/catalog")) {
+          return json({
+            chapters: [{ id: 10, title: "第一章", order_index: 1 }],
+            knowledge_points: [],
+            activities: [],
+          });
+        }
+        if (url.includes("/insights")) {
+          return json({
+            name: "2026秋 Python 程序设计与人工智能导论",
+            teacher: "王老师",
+            totals: { classrooms: 1, students: 10 },
+            usage: {},
+            assistant: { learning: { sessions: 0, messages: 0 }, practice: { sessions: 0, messages: 0 } },
+          });
+        }
+        return json({ items: [], jobs: [], chapters: [], material_count: 0, question_count: 0 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    // 1. At 1280px on default 备课与章节 (/teacher/courseware?course=3), sidebar auto-collapses
+    const expandBtn = await screen.findByRole("button", { name: "展开导航" });
+    expect(expandBtn).toHaveAttribute("aria-expanded", "false");
+    expect(document.querySelector(".workbench")).toHaveClass("sidebar-collapsed");
+
+    // Topbar course switcher exposes full title tooltip and widened responsive max-width
+    const courseSwitcher = await screen.findByRole("combobox", { name: "切换课程" });
+    expect(courseSwitcher).toHaveAttribute("title", "2026秋 Python 程序设计与人工智能导论");
+    expect(courseSwitcher.className).toContain("max-w-[min(24rem,36vw)]");
+
+    // 2. Manual expand works without mutating stored user preference
+    await user.click(expandBtn);
+    expect(screen.getByRole("button", { name: "收起导航" })).toHaveAttribute("aria-expanded", "true");
+    expect(localStorage.getItem("pythontopia_sidebar_collapsed")).toBeNull();
+
+    // 3. Resizing to wide desktop (1440px) restores expanded sidebar preference on default chapter view
+    await act(async () => {
+      setViewportWidth(1440);
+    });
+    expect(screen.getByRole("button", { name: "收起导航" })).toHaveAttribute("aria-expanded", "true");
+    expect(document.querySelector(".workbench")).not.toHaveClass("sidebar-collapsed");
+
+    // 4. Entering Deck Focus Mode (?material=50) on wide desktop (1440px) still auto-collapses
+    await act(async () => {
+      history.pushState({}, "", "/teacher/courseware?course=3&material=50");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(screen.getByRole("button", { name: "展开导航" })).toHaveAttribute("aria-expanded", "false");
+
+    // 5. Exiting Deck Focus Mode back to default chapter view at 1440px restores expanded sidebar
+    await act(async () => {
+      history.pushState({}, "", "/teacher/courseware?course=3");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(screen.getByRole("button", { name: "收起导航" })).toHaveAttribute("aria-expanded", "true");
+
+    // 6. Knowledge graph (/teacher/content-graph) still auto-collapses even at 1440px
+    await act(async () => {
+      history.pushState({}, "", "/teacher/content-graph?course=3");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(screen.getByRole("button", { name: "展开导航" })).toHaveAttribute("aria-expanded", "false");
+
+    // 7. Back to default chapter view at 1280px auto-collapses again; leaving to 学期统计 restores expanded
+    await act(async () => {
+      setViewportWidth(1280);
+      history.pushState({}, "", "/teacher/courseware?course=3");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(screen.getByRole("button", { name: "展开导航" })).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(screen.getByRole("link", { name: /学期统计/ }));
+    expect(location.pathname).toBe("/teacher/insights");
+    expect(screen.getByRole("button", { name: "收起导航" })).toHaveAttribute("aria-expanded", "true");
+  } finally {
+    setViewportWidth(originalWidth);
+  }
+});

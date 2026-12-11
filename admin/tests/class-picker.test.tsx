@@ -90,4 +90,53 @@ describe("ClassPicker scope mode (F-G01)", () => {
     expect(activeOpt).toHaveAttribute("aria-disabled", "true");
     expect(activeOpt).toHaveTextContent("当前没有在教班级");
   });
+
+  it("exposes full class name tooltip on trigger and keeps archived badge non-shrinking for medium/long class names", async () => {
+    const rooms: Classroom[] = [
+      { id: 11, name: "班级1", course_id: 9, teacher_id: 1, status: "active", join_code: "B1" },
+      { id: 12, name: "2026秋 周四晚Python", course_id: 9, teacher_id: 1, status: "active", join_code: "B2" },
+    ];
+    const longArchived: Classroom[] = [
+      {
+        id: 13,
+        name: "2025秋季学期计算机科学与技术学院人工智能导论实验强化班",
+        course_id: 9,
+        teacher_id: 1,
+        status: "archived",
+        join_code: "B3",
+      },
+    ];
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <ClassPicker
+        ariaLabel="当前班级"
+        activeClasses={rooms}
+        archivedClasses={longArchived}
+        value={12}
+        onChange={onChange}
+      />,
+    );
+
+    const trigger = screen.getByRole("button", { name: "当前班级" });
+    expect(trigger).toHaveAttribute("title", "2026秋 周四晚Python");
+    expect(trigger).toHaveTextContent("2026秋 周四晚Python");
+
+    rerender(
+      <ClassPicker
+        ariaLabel="当前班级"
+        activeClasses={rooms}
+        archivedClasses={longArchived}
+        value={13}
+        onChange={onChange}
+      />,
+    );
+    const archivedTrigger = screen.getByRole("button", { name: "当前班级" });
+    expect(archivedTrigger).toHaveAttribute(
+      "title",
+      "2025秋季学期计算机科学与技术学院人工智能导论实验强化班",
+    );
+    const archivedBadge = archivedTrigger.querySelector('[data-slot="badge"]');
+    expect(archivedBadge).not.toBeNull();
+    expect(archivedBadge?.className).toContain("shrink-0");
+  });
 });

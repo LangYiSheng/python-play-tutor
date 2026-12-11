@@ -54,7 +54,6 @@ export function StudioGraphInspector({
   onOpenMaterial: (materialId: number, pageNo?: number) => void;
 }) {
   const [questions, setQuestions] = useState<QuestionNode[]>([]);
-  const [qTotal, setQTotal] = useState<number | null>(null);
   const [qLoading, setQLoading] = useState(false);
 
   const selectedPointId = selected?.kind === "point" ? selected.pointId : null;
@@ -64,11 +63,8 @@ export function StudioGraphInspector({
     const controller = new AbortController();
     Promise.resolve()
       .then(() => {
-        if (!controller.signal.aborted) {
-          setQLoading(true);
-          setQTotal(null);
-        }
-        return api.get<{ items: QuestionNode[]; total?: number }>(
+        if (!controller.signal.aborted) setQLoading(true);
+        return api.get<{ items: QuestionNode[] }>(
           scoped(`/teacher/questions?knowledge_point_id=${selectedPointId}&page=1&size=10`, courseId),
           controller.signal,
         );
@@ -76,14 +72,12 @@ export function StudioGraphInspector({
       .then((res) => {
         if (!controller.signal.aborted) {
           setQuestions(res.items ?? []);
-          setQTotal(typeof res.total === "number" ? res.total : null);
           setQLoading(false);
         }
       })
       .catch(() => {
         if (!controller.signal.aborted) {
           setQuestions([]);
-          setQTotal(null);
           setQLoading(false);
         }
       });
@@ -101,8 +95,6 @@ export function StudioGraphInspector({
     const pt = selected.point;
     const crumb = breadcrumbOf(selected);
     const pointTitle = cleanGraphLabel(pt.title);
-    const bankHref = `/teacher/assessments?course=${courseId}&tab=bank&point=${pt.id}&pointName=${encodeURIComponent(pt.title)}`;
-    const totalQuestionCount = Math.max(pt.question_count, qTotal ?? 0, questions.length);
     return (
       <div className="space-y-3">
         <div className="rounded-lg border p-3.5 space-y-2">
@@ -124,7 +116,7 @@ export function StudioGraphInspector({
             <ButtonLink
               size="xs"
               variant="outline"
-              href={bankHref}
+              href={`/teacher/assessments?course=${courseId}&tab=bank&point=${pt.id}&pointName=${encodeURIComponent(pt.title)}`}
             >
               查看关联题目（{pt.question_count}）<ChevronRight />
             </ButtonLink>
@@ -162,39 +154,23 @@ export function StudioGraphInspector({
         <div className="rounded-lg border p-3.5 space-y-2">
           <div className="flex items-center justify-between">
             <h4 className="text-sm font-semibold">相关题目</h4>
-            <Badge variant="secondary">{totalQuestionCount}</Badge>
+            <Badge variant="secondary">{pt.question_count}</Badge>
           </div>
           {qLoading ? (
             <Loading />
           ) : questions.length === 0 ? (
             <p className="text-xs text-muted-foreground">暂无关联题目，可在「题库与试卷」中 AI 出题或手动关联。</p>
           ) : (
-            <div className="space-y-2">
-              <ul className="space-y-1.5 text-xs">
-                {questions.map((q) => (
-                  <li key={q.id} className="rounded border px-2.5 py-2 space-y-1">
-                    <div className="flex items-center gap-1.5">
-                      <Badge variant="outline">{kinds[q.kind as keyof typeof kinds] ?? q.kind}</Badge>
-                      <span className="font-medium truncate">{q.title}</span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-              {totalQuestionCount > questions.length && (
-                <ButtonLink
-                  size="xs"
-                  variant="outline"
-                  className="h-auto w-full justify-between px-2.5 py-2 text-xs font-normal text-muted-foreground hover:text-foreground"
-                  href={bankHref}
-                >
-                  <span className="tabular-nums">
-                    已显示前 {questions.length} 题，共 {totalQuestionCount} 题 ·{" "}
-                    <span className="font-medium text-primary">去题库查看全部</span>
-                  </span>
-                  <ChevronRight className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-                </ButtonLink>
-              )}
-            </div>
+            <ul className="space-y-1.5 text-xs">
+              {questions.map((q) => (
+                <li key={q.id} className="rounded border px-2.5 py-2 space-y-1">
+                  <div className="flex items-center gap-1.5">
+                    <Badge variant="outline">{kinds[q.kind as keyof typeof kinds] ?? q.kind}</Badge>
+                    <span className="font-medium truncate">{q.title}</span>
+                  </div>
+                </li>
+              ))}
+            </ul>
           )}
         </div>
       </div>

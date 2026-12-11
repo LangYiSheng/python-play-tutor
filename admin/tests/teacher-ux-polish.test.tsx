@@ -3,9 +3,6 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ChapterStudioPage } from "@/features/chapter-studio/chapter-studio-page";
 import { formatChapterLabel, hasChapterPrefix } from "@/features/chapter-studio/chapter-title";
-import { StudioGraphCanvas } from "@/features/content-workspace/studio-graph-canvas";
-import { StudioGraphInspector } from "@/features/content-workspace/studio-graph-inspector";
-import { buildKnowledgeTree } from "@/features/content-workspace/studio-graph-layout";
 import {
   DeckVideoPanel,
   DeckVideoStage,
@@ -21,7 +18,6 @@ import {
   NarrationWorkbench,
   type FocusInspectorPanel,
 } from "@/features/materials/narration/workbench";
-import type { KnowledgeOverview } from "@/lib/course-studio-api";
 import type { InsertedPageItem } from "@/lib/material-blocks-api";
 import { useState } from "react";
 import { render } from "./render-with-toasts";
@@ -169,22 +165,29 @@ describe("Teacher UX polish — ChapterStudioPage hierarchy, dedup, completed pi
     expect(scriptPill.className).toContain("emerald");
     expect(scriptPill.className).not.toContain("amber");
 
-    // Strictly 1 pure-black solid (bg-primary) button on the chapter planning canvas
+    // Only primary CTA actions (上传课件 / 资料 & 精编课件) use standard bg-primary theme styling
     const canvas = screen.getByRole("region", { name: "第一章：Python 简介" });
     const primaryButtons = within(canvas)
       .getAllByRole("button")
       .filter((btn) => btn.className.includes("bg-primary "));
-    expect(primaryButtons).toHaveLength(1);
-    expect(primaryButtons[0]).toHaveTextContent("上传课件 / 资料");
+    expect(primaryButtons.map((btn) => btn.textContent?.trim())).toEqual([
+      "上传课件 / 资料",
+      "精编课件",
+    ]);
+
+    const polishDeckBtn = screen.getByRole("button", { name: /精编课件/ });
+    expect(polishDeckBtn.className).toContain("bg-primary ");
+    expect(polishDeckBtn.className).toContain("text-primary-foreground");
+    expect(polishDeckBtn.className).not.toContain("bg-[#1f4d3a]");
+    expect(polishDeckBtn.className).not.toContain("bg-secondary");
 
     // Demoted secondary/outline buttons must not use solid bg-primary
-    expect(screen.getByRole("button", { name: /精编课件/ }).className).not.toContain("bg-primary ");
     expect(screen.getByRole("button", { name: /章末测验/ }).className).not.toContain("bg-primary ");
     expect(screen.getByRole("button", { name: /调整门槛/ }).className).not.toContain("bg-primary ");
     expect(screen.getByRole("button", { name: /查看地图/ }).className).not.toContain("bg-primary ");
   });
 
-  it("defaults left chapter nav rail to collapsed on Knowledge Graph view while keeping expand toggle", async () => {
+  it("keeps left chapter nav rail expanded by default on Knowledge Graph view while preserving collapse/expand toggle", async () => {
     stubStudioFetch();
     const user = userEvent.setup();
     render(
@@ -196,11 +199,15 @@ describe("Teacher UX polish — ChapterStudioPage hierarchy, dedup, completed pi
       />,
     );
 
+    expect(await screen.findByRole("complementary", { name: "章节目录" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "展开章节目录" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "收起章节目录" }));
+    expect(screen.queryByRole("complementary", { name: "章节目录" })).not.toBeInTheDocument();
+
     const expandBtn = await screen.findByRole("button", { name: "展开章节目录" });
     expect(expandBtn).toBeVisible();
-
     await user.click(expandBtn);
-    expect(screen.queryByRole("button", { name: "展开章节目录" })).not.toBeInTheDocument();
     expect(screen.getByRole("complementary", { name: "章节目录" })).toBeVisible();
   });
 });
@@ -622,7 +629,7 @@ describe("Teacher UX polish — Focus NarrationWorkbench, DeckVideoStage, Narrat
   });
 });
 
-describe("Teacher UX polish Round 3 — uncurated deck, upload validation, video empty state, knowledge graph", () => {
+describe("Teacher UX polish Round 3 — uncurated deck, upload validation, video empty state", () => {
   it("handles 200 { report: null } on calibrate?partial=1, shows 0 字 · —, omits redundant 第1页 title, joins jump control, and disables 试听连播 when unvoiced", async () => {
     expect(isRedundantPageTitle("第1页", 1)).toBe(true);
     expect(isRedundantPageTitle("第 1 页", 1)).toBe(true);
@@ -798,104 +805,6 @@ describe("Teacher UX polish Round 3 — uncurated deck, upload validation, video
     });
     fireEvent.change(batchInput, { target: { files: [badPpt, ppt2] } });
     await waitFor(() => expect(batchBtn).toBeDisabled());
-  });
-
-  it("renders rotated inner focus rings above edges in radial graph and shows 去题库查看全部 when total questions exceed preview count", async () => {
-    const overview: KnowledgeOverview = {
-      chapters: [
-        {
-          id: 10,
-          stable_id: "ch-10",
-          order_index: 1,
-          title: "第一章 基础语法",
-          materials: [],
-          points: [
-            {
-              id: 201,
-              stable_id: "kp-201",
-              chapter_id: 10,
-              title: "变量与赋值",
-              section: "1.1 变量",
-              brief: "变量绑定对象",
-              question_count: 11,
-              sources: [{ material_id: 9, material_title: "导论课件", pages: [1, 2] }],
-            },
-          ],
-        },
-      ],
-    };
-
-    const root = buildKnowledgeTree(overview, "Python 基础课", "all");
-    function findFirstPoint(node: ReturnType<typeof buildKnowledgeTree>): ReturnType<typeof buildKnowledgeTree> {
-      if (!node) return null;
-      if (node.kind === "point") return node;
-      for (const child of node.children) {
-        const hit = findFirstPoint(child);
-        if (hit) return hit;
-      }
-      return null;
-    }
-    const leafNode = findFirstPoint(root)!;
-    expect(leafNode).not.toBeNull();
-
-    vi.stubGlobal("fetch", async (path: string) => {
-      const url = new URL(path, location.origin);
-      if (url.pathname.endsWith("/questions")) {
-        return json({
-          total: 11,
-          page: 1,
-          items: Array.from({ length: 10 }, (_, idx) => ({
-            id: `q-${idx + 1}`,
-            title: `变量练习题 ${idx + 1}`,
-            kind: "single_choice",
-          })),
-        });
-      }
-      return json({});
-    });
-
-    const { container } = render(
-      <div>
-        <StudioGraphCanvas
-          root={root}
-          mode="radial"
-          selectedId={leafNode.id}
-          onSelect={vi.fn()}
-        />
-        <StudioGraphInspector
-          courseId={12}
-          courseTitle="Python 基础课"
-          overview={overview}
-          selected={leafNode}
-          extractingChapterId={null}
-          onSelectNode={vi.fn()}
-          onSelectChapterScope={vi.fn()}
-          onAddPoint={vi.fn()}
-          onEditPoint={vi.fn()}
-          onExtractChapter={vi.fn()}
-          onOpenMaterial={vi.fn()}
-        />
-      </div>,
-    );
-
-    // Radial view layers .lg-nodes strictly after .lg-edges and puts .lg-leaf-focus-ring inside rotated inner <g>
-    const edgesLayer = container.querySelector("g.lg-edges")!;
-    const nodesLayer = container.querySelector("g.lg-nodes")!;
-    expect(edgesLayer.compareDocumentPosition(nodesLayer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-
-    const leafFocusRing = container.querySelector("rect.lg-leaf-focus-ring");
-    expect(leafFocusRing).not.toBeNull();
-    expect(leafFocusRing!.parentElement?.getAttribute("transform")).toContain("rotate(");
-
-    // Inspector shows truncation link 已显示前 10 题，共 11 题 · 去题库查看全部 pointing to filtered question bank
-    const viewAllLink = await screen.findByRole("link", {
-      name: /已显示前 10 题，共 11 题 · 去题库查看全部/,
-    });
-    expect(viewAllLink).toBeVisible();
-    expect(viewAllLink).toHaveAttribute(
-      "href",
-      `/teacher/assessments?course=12&tab=bank&point=201&pointName=${encodeURIComponent("变量与赋值")}`,
-    );
   });
 });
 
@@ -1109,5 +1018,770 @@ describe("Teacher UX polish Round 5 — chapter studio badges/icons/threshold & 
     const collapseGroupsBtn = screen.getByRole("button", { name: "折叠其他分组" });
     expect(collapseGroupsBtn.parentElement?.className).toContain("pr-1.5");
     expect(collapseGroupsBtn.className).toContain("mr-0.5");
+  });
+});
+
+describe("Teacher UX polish Round 6 — chapter studio annotations, visual star rules & newly parsed deck readiness", () => {
+  it("applies streamlined copy, removes 关联已有资料, groups 随堂 into deck card, highlights 精编课件, and renders visual 章节计星规则", async () => {
+    vi.stubGlobal("fetch", async (path: string) => {
+      const url = new URL(path, location.origin);
+      if (url.pathname.endsWith("/catalog")) {
+        return json({
+          id: 1,
+          name: "Python 程序设计",
+          chapters: [
+            { id: 10, title: "第一章计算工具与计算思维", order_index: 1, owner_id: 1, boss_star_threshold: null },
+            { id: 11, title: "第二章空白章节", order_index: 2, owner_id: 1, boss_star_threshold: null },
+          ],
+          activities: [],
+          npcs: [],
+          knowledge_points: [],
+        });
+      }
+      if (url.pathname.endsWith("/materials")) {
+        return json([
+          {
+            id: 801,
+            title: "第一章计算工具与计算思维.pptx",
+            kind: "presentation",
+            status: "ready",
+            owner_id: 1,
+            chapter_ids: [10],
+            pages: 12,
+          },
+        ]);
+      }
+      if (url.pathname.endsWith("/chapters/10/material-tasks")) {
+        return json({
+          items: [
+            {
+              material_id: 801,
+              title: "第一章计算工具与计算思维.pptx",
+              kind: "presentation",
+              task_role: "required",
+              rule: { scope: "all" },
+            },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/chapters/11/material-tasks")) {
+        return json({ items: [] });
+      }
+      if (url.pathname.endsWith("/course-studio/videos")) {
+        return json({
+          ffmpeg_available: true,
+          chapters: [],
+          items: [
+            {
+              material_id: 801,
+              title: "第一章计算工具与计算思维.pptx",
+              kind: "presentation",
+              source_type: "narrated_deck",
+              status: "ready",
+              chapter_ids: [10],
+              total_pages: 12,
+              accepted_pages: 0,
+              playable_pages: 0,
+              inserted_exercise_count: 0,
+              estimated_seconds: 0,
+              size_bytes: 0,
+              export: null,
+              active_job: null,
+              media_url: null,
+            },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [] });
+      if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+      if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+      if (url.pathname.endsWith("/content-review/summary")) return json({ material_count: 0, question_count: 0 });
+      return json({});
+    });
+
+    const user = userEvent.setup();
+    render(
+      <ChapterStudioPage
+        courseId={1}
+        classrooms={[]}
+        defaultClassroomId={null}
+      />,
+    );
+
+    const prepStrip = await screen.findByRole("region", { name: "本章备课度" });
+    // #4: Percentage stays visible; redundant 已完成 X/6 类准备 · Y 项待办 subtext removed
+    expect(within(prepStrip).getByText("17%")).toBeVisible();
+    expect(within(prepStrip).queryByText(/已完成 1\/6 类准备/)).not.toBeInTheDocument();
+
+    // #2: 尚未配置随堂测试 is grouped inside the deck card alongside script & audio todos (3 项待办)
+    const deckGroups = prepStrip.querySelectorAll('[data-prep-group="deck"]');
+    expect(deckGroups).toHaveLength(1);
+    const deckGroup = deckGroups[0] as HTMLElement;
+    expect(within(deckGroup).getByText("第一章计算工具与计算思维.pptx")).toBeVisible();
+    expect(within(deckGroup).getByText("3 项待办")).toBeVisible();
+    expect(within(deckGroup).getByText("尚未一键梳理")).toBeVisible();
+    expect(within(deckGroup).getByText("尚未生成配音")).toBeVisible();
+    expect(within(deckGroup).getByText("尚未配置随堂测试")).toBeVisible();
+    expect(within(prepStrip).queryByText("本章尚未配置随堂测试")).not.toBeInTheDocument();
+
+    // #5 - #10: Updated concise copy
+    expect(screen.queryByText(/按学生的学习路径编排/)).not.toBeInTheDocument();
+    expect(screen.getByText("PPT / PDF 课件")).toBeVisible();
+    expect(screen.queryByText("PPT / PDF 课件计 0–3★")).not.toBeInTheDocument();
+    expect(screen.getByText("客观题、编程 与 章末测验")).toBeVisible();
+    expect(screen.queryByText(/练习计 0–3★/)).not.toBeInTheDocument();
+    expect(screen.getByText("章末测验 · 0")).toBeVisible();
+    expect(screen.queryByText(/章末测验（Boss）/)).not.toBeInTheDocument();
+    expect(
+      screen.getByText("还没有章末测验。学生完成一定量的练习和阅读后即可直接通关本章。"),
+    ).toBeVisible();
+    expect(screen.getByText("章节完成要求、学生游玩的环境、章节发布的安排")).toBeVisible();
+    expect(screen.queryByText(/攒多少星进考场/)).not.toBeInTheDocument();
+
+    // #11: No 关联已有资料 button in header or empty chapter state
+    expect(screen.queryByRole("button", { name: /关联已有资料/ })).not.toBeInTheDocument();
+
+    // #12: 精编课件 aligns to standard primary CTA theme styling with comfortable hit area
+    const polishBtn = screen.getByRole("button", { name: /精编课件/ });
+    expect(polishBtn.className).toContain("bg-primary ");
+    expect(polishBtn.className).toContain("text-primary-foreground");
+    expect(polishBtn.className).toContain("h-7.5");
+    expect(polishBtn.className).not.toContain("bg-[#1f4d3a]");
+    expect(polishBtn.className).not.toContain("bg-secondary");
+
+    // #1: Visual 章节计星规则 dialog with 3-step flow, 4 grouped rule cards, amber star tiers & note
+    await user.click(screen.getByRole("button", { name: /计星规则/ }));
+    const rulesDialog = await screen.findByRole("dialog", { name: /章节计星规则/ });
+    expect(rulesDialog.className).toContain("sm:max-w-xl");
+    expect(rulesDialog.querySelector('[data-star-rules-flow="true"]')).not.toBeNull();
+    expect(within(rulesDialog).getByText("完成课件阅读 / 练习攒星")).toBeVisible();
+    expect(within(rulesDialog).getByText("达到星级门槛")).toBeVisible();
+    expect(within(rulesDialog).getByText("解锁章末测验")).toBeVisible();
+    expect(within(rulesDialog).getByText("选做星级可补位")).toBeVisible();
+    expect(rulesDialog.querySelectorAll("[data-star-rule-card]")).toHaveLength(4);
+    expect(within(rulesDialog).getByText("课件（无随堂小测）")).toBeVisible();
+    expect(within(rulesDialog).getByText("课件（含随堂小测）")).toBeVisible();
+    expect(within(rulesDialog).getByText("客观题练习")).toBeVisible();
+    expect(within(rulesDialog).getByText("编程题练习")).toBeVisible();
+    expect(within(rulesDialog).getByText(/仅 PDF \/ PPT 课件计 0–3★（取历史最高星）/)).toBeVisible();
+    await user.click(within(rulesDialog).getByRole("button", { name: /知道了/ }));
+
+    // Empty chapter also has no 关联已有资料 button
+    const navRail = screen.getByRole("complementary", { name: "章节目录" });
+    await user.click(within(navRail).getByRole("button", { name: "第二章空白章节" }));
+    await screen.findByRole("heading", { level: 2, name: "第二章空白章节" });
+    expect(screen.queryByRole("button", { name: /关联已有资料/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps readiness at 17% (never 50%) and auto-refreshes /videos & /material-tasks as soon as a processing deck polls ready", async () => {
+    let deckReady = false;
+    let videosFetchCount = 0;
+    let materialTasksFetchCount = 0;
+    let resolveSecondVideos: ((resp: Response) => void) | null = null;
+
+    vi.stubGlobal("fetch", async (path: string) => {
+      const url = new URL(path, location.origin);
+      if (url.pathname.endsWith("/catalog")) {
+        return json({
+          id: 1,
+          name: "Python 程序设计",
+          chapters: [
+            { id: 10, title: "第一章计算工具与计算思维", order_index: 1, owner_id: 1, boss_star_threshold: null },
+          ],
+          activities: [],
+          npcs: [],
+          knowledge_points: [],
+        });
+      }
+      if (url.pathname.endsWith("/materials")) {
+        return json([
+          {
+            id: 901,
+            title: "第一章计算工具与计算思维.pptx",
+            kind: "presentation",
+            status: deckReady ? "ready" : "processing",
+            owner_id: 1,
+            chapter_ids: [10],
+            pages: deckReady ? 12 : 0,
+          },
+        ]);
+      }
+      if (url.pathname.endsWith("/material-tasks")) {
+        materialTasksFetchCount += 1;
+        return json({
+          items: [
+            {
+              material_id: 901,
+              title: "第一章计算工具与计算思维.pptx",
+              kind: "presentation",
+              task_role: "required",
+              rule: { scope: "all" },
+            },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/course-studio/videos")) {
+        videosFetchCount += 1;
+        if (videosFetchCount === 1) {
+          // Stale snapshot returned while deck was still processing (total_pages: 0)
+          return json({
+            ffmpeg_available: true,
+            chapters: [],
+            items: [
+              {
+                material_id: 901,
+                title: "第一章计算工具与计算思维.pptx",
+                kind: "presentation",
+                source_type: "narrated_deck",
+                status: "processing",
+                chapter_ids: [10],
+                total_pages: 0,
+                accepted_pages: 0,
+                playable_pages: 0,
+                inserted_exercise_count: 0,
+                estimated_seconds: 0,
+                size_bytes: 0,
+                export: null,
+                active_job: null,
+                media_url: null,
+              },
+            ],
+          });
+        }
+        // Defer the refreshed /videos response so we verify UI BEFORE /videos returns
+        return await new Promise<Response>((resolve) => {
+          resolveSecondVideos = resolve;
+        });
+      }
+      if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [] });
+      if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+      if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+      if (url.pathname.endsWith("/content-review/summary")) return json({ material_count: 0, question_count: 0 });
+      return json({});
+    });
+
+    render(
+      <ChapterStudioPage
+        courseId={1}
+        classrooms={[]}
+        defaultClassroomId={null}
+      />,
+    );
+
+    // 1. While converting: 0% and converting notice
+    const prepStrip = await screen.findByRole("region", { name: "本章备课度" });
+    expect(within(prepStrip).getByText("0%")).toBeVisible();
+    expect(within(prepStrip).getByText(/0 \/ 1 份课件已就绪，其余转换中/)).toBeVisible();
+    await waitFor(() => {
+      expect(videosFetchCount).toBe(1);
+      expect(materialTasksFetchCount).toBe(1);
+    });
+
+    // 2. Backend finishes conversion; trigger visibility poll tick
+    deckReady = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+
+    // IMMEDIATELY after /materials returns ready — BEFORE refreshed /videos resolves:
+    // Must show 17% (NEVER 50%), all 3 deck todos grouped, with page count fallback (共 12 页)
+    await waitFor(() => expect(within(prepStrip).getByText("17%")).toBeVisible());
+    expect(within(prepStrip).queryByText("50%")).not.toBeInTheDocument();
+    const deckGroup = prepStrip.querySelector('[data-prep-group="deck"]') as HTMLElement;
+    expect(deckGroup).not.toBeNull();
+    expect(within(deckGroup).getByText("3 项待办")).toBeVisible();
+    expect(within(deckGroup).getByText("尚未一键梳理")).toBeVisible();
+    expect(within(deckGroup).getByText(/共 12 页/)).toBeVisible();
+    expect(within(deckGroup).getByText("尚未生成配音")).toBeVisible();
+    expect(within(deckGroup).getByText("尚未配置随堂测试")).toBeVisible();
+
+    // Auto-triggered refreshes of /course-studio/videos and /material-tasks
+    await waitFor(() => {
+      expect(videosFetchCount).toBe(2);
+      expect(materialTasksFetchCount).toBe(2);
+    });
+    expect(resolveSecondVideos).not.toBeNull();
+
+    // 3. Resolve refreshed /videos response; stays 17%, deck row shows 讲稿 0/12, no extra poll loop
+    resolveSecondVideos!(
+      json({
+        ffmpeg_available: true,
+        chapters: [],
+        items: [
+          {
+            material_id: 901,
+            title: "第一章计算工具与计算思维.pptx",
+            kind: "presentation",
+            source_type: "narrated_deck",
+            status: "ready",
+            chapter_ids: [10],
+            total_pages: 12,
+            accepted_pages: 0,
+            playable_pages: 0,
+            inserted_exercise_count: 0,
+            estimated_seconds: 0,
+            size_bytes: 0,
+            export: null,
+            active_job: null,
+            media_url: null,
+          },
+        ],
+      }),
+    );
+
+    expect(await screen.findByRole("button", { name: /讲稿 0\/12/ })).toBeVisible();
+    expect(within(prepStrip).getByText("17%")).toBeVisible();
+    expect(within(prepStrip).queryByText("50%")).not.toBeInTheDocument();
+    expect(videosFetchCount).toBe(2);
+    expect(materialTasksFetchCount).toBe(2);
+  });
+});
+
+describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog filter/expand, calm ready banner & hit targets", () => {
+  it("guards long classroom names from horizontal overflow, simplifies ready banner without repeating 6/6, and uses md split layout with 28-30px hit targets", async () => {
+    const longRoomName = "2026级人工智能与数据科学拔尖创新实验班（春季学期第一教学班）";
+    const scheduledRoomName = "计算机科学与技术（卓越工程师班）";
+    const unpublishedRoomName = "软件工程 3 班";
+    const classrooms = [
+      { id: 100, course_id: 1, name: longRoomName, teacher_id: 1, join_code: "JOIN01", status: "active" as const },
+      { id: 101, course_id: 1, name: scheduledRoomName, teacher_id: 1, join_code: "JOIN02", status: "active" as const },
+      { id: 102, course_id: 1, name: unpublishedRoomName, teacher_id: 1, join_code: "JOIN03", status: "active" as const },
+    ];
+
+    vi.stubGlobal("fetch", async (path: string) => {
+      const url = new URL(path, location.origin);
+      if (url.pathname.endsWith("/catalog")) {
+        return json({
+          id: 1,
+          name: "Python 程序设计",
+          chapters: [
+            { id: 10, title: "第一章：Python 简介", order_index: 1, owner_id: 1, boss_star_threshold: null },
+          ],
+          activities: [
+            {
+              id: "act-p1",
+              chapter_id: 10,
+              title: "第一章练习",
+              kind: "practice",
+              practice_kind: "objective",
+              npc_key: null,
+              assistant_allowed: true,
+              knowledge_point_ids: [],
+              question_ids: ["q1"],
+              required: true,
+              published: true,
+              owner_id: 1,
+            },
+            {
+              id: "act-a1",
+              chapter_id: 10,
+              title: "第一章测验",
+              kind: "assessment",
+              npc_key: null,
+              assistant_allowed: false,
+              knowledge_point_ids: [],
+              question_ids: ["q2"],
+              required: true,
+              published: true,
+              owner_id: 1,
+            },
+          ],
+          npcs: [],
+          knowledge_points: [],
+        });
+      }
+      if (url.pathname.endsWith("/materials")) {
+        return json([
+          { id: 50, title: "01-导论.pptx", kind: "presentation", status: "ready", owner_id: 1, chapter_ids: [10] },
+        ]);
+      }
+      if (url.pathname.endsWith("/material-tasks")) {
+        return json({
+          items: [
+            {
+              material_id: 50,
+              title: "01-导论.pptx",
+              kind: "presentation",
+              task_role: "required",
+              rule: { scope: "all" },
+              inline_question_count: 2,
+            },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/course-studio/videos")) {
+        return json({
+          ffmpeg_available: true,
+          chapters: [],
+          items: [
+            {
+              material_id: 50,
+              title: "01-导论.pptx",
+              kind: "presentation",
+              source_type: "narrated_deck",
+              status: "ready",
+              chapter_ids: [10],
+              total_pages: 10,
+              accepted_pages: 10,
+              playable_pages: 10,
+              inserted_exercise_count: 2,
+              estimated_seconds: 120,
+              size_bytes: 0,
+              export: null,
+              active_job: null,
+              media_url: null,
+            },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/classrooms/100/releases")) {
+        return json([{ chapter_id: 10, status: "published", opens_at: null }]);
+      }
+      if (url.pathname.endsWith("/classrooms/101/releases")) {
+        return json([{ chapter_id: 10, status: "published", opens_at: "2099-03-01T08:30:00Z" }]);
+      }
+      if (url.pathname.endsWith("/classrooms/102/releases")) {
+        return json([]);
+      }
+      if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [] });
+      if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+      if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+      if (url.pathname.endsWith("/content-review/summary")) return json({ material_count: 0, question_count: 0 });
+      return json({});
+    });
+
+    const user = userEvent.setup();
+    const { container } = render(
+      <ChapterStudioPage
+        courseId={1}
+        classrooms={classrooms}
+        defaultClassroomId={100}
+      />,
+    );
+
+    // 1. Ready banner is concise without repeating 已完成 6/6 类准备 and uses calm emerald styling
+    const prepStrip = await screen.findByRole("region", { name: "本章备课度" });
+    expect(
+      await within(prepStrip).findByText("本章备课内容已全部就绪，当前参考班已配置开放安排。"),
+    ).toBeVisible();
+    expect(within(prepStrip).queryByText(/已完成 6\/6 类准备/)).not.toBeInTheDocument();
+    expect(prepStrip.innerHTML).toContain("bg-emerald-700/15");
+    expect(prepStrip.innerHTML).not.toContain("bg-emerald-600 text-white");
+
+    // 2. 各班章节安排 card prevents horizontal overflow & badge clipping on long names + scheduled timestamps
+    const stage3 = screen.getByRole("region", { name: "门槛、地图与章节安排" });
+    const longRoomEl = await within(stage3).findByText(longRoomName);
+    expect(longRoomEl).toHaveAttribute("title", longRoomName);
+    expect(longRoomEl.className).toContain("block");
+    expect(longRoomEl.className).toContain("truncate");
+    const nameWrap = longRoomEl.parentElement as HTMLElement;
+    expect(nameWrap.className).toContain("min-w-0");
+    expect(nameWrap.className).toContain("flex-1");
+    expect(nameWrap.className).toContain("overflow-hidden");
+    const roomLi = nameWrap.parentElement as HTMLElement;
+    const roomBadge = roomLi.querySelector('[data-slot="badge"]') as HTMLElement;
+    expect(roomBadge).toHaveTextContent("已开放");
+    expect(roomBadge.className).toContain("shrink-0");
+    expect(roomBadge.className).toContain("whitespace-nowrap");
+    const scheduleList = roomLi.parentElement as HTMLElement;
+    expect(scheduleList.tagName).toBe("UL");
+    expect(scheduleList.className).toContain("overflow-x-hidden");
+
+    const scheduledRoomEl = within(stage3).getByText(scheduledRoomName);
+    const scheduledWrap = scheduledRoomEl.parentElement as HTMLElement;
+    const scheduledSubline = scheduledWrap.querySelectorAll("span")[1];
+    expect(scheduledSubline).toBeTruthy();
+    expect(scheduledSubline.className).toContain("block");
+
+    // 3. Split layout activates side-by-side at md breakpoint & key action buttons use 28-30px hit targets
+    const navRail = screen.getByRole("complementary", { name: "章节目录" });
+    expect(navRail.className).toContain("md:border-r");
+    expect(navRail.className).not.toContain("lg:border-r");
+    const splitRoot = navRail.parentElement?.parentElement as HTMLElement;
+    expect(splitRoot.className).toContain("md:flex-row");
+    expect(navRail.parentElement?.className).toContain("md:w-60");
+    expect(container.querySelector('[aria-label="收起章节目录"]')?.className).toContain("size-7");
+    expect(screen.getByRole("button", { name: /上传课件 \/ 资料/ }).className).toContain("h-7");
+    expect(screen.getByRole("button", { name: /新章/ }).className).toContain("h-7");
+
+    // 4. Switching reference classroom to an unpublished class shows concise 本章备课内容已就绪 + release CTA without 6/6 repetition
+    const refSelect = within(navRail).getByRole("combobox", { name: "按班级显示开放状态" });
+    await user.click(refSelect);
+    await user.click(await screen.findByRole("option", { name: unpublishedRoomName }));
+    expect(await within(prepStrip).findByText("本章备课内容已就绪")).toBeVisible();
+    expect(within(prepStrip).getByText("软件工程 3 班尚未开放本章")).toBeVisible();
+    expect(within(prepStrip).queryByText(/已完成 6\/6 类准备/)).not.toBeInTheDocument();
+    expect(within(prepStrip).getByRole("button", { name: /去开放 \/ 定时/ })).toBeVisible();
+  });
+
+  it("supports clickable KP filtering, empty filter recovery, lazy-loaded answer/explanation details, and cache reuse in 预览题目", async () => {
+    const questionFetchCounts: Record<string, number> = {};
+    const fullQuestions: Record<string, Record<string, unknown>> = {
+      q1: {
+        id: "q1",
+        title: "变量绑定机制",
+        kind: "single_choice",
+        prompt: "在 Python 中，执行 `a = 10` 表示什么？",
+        options: ["创建静态类型变量", "将变量名 `a` 绑定到整数对象 `10`", "在栈上分配定长字节"],
+        answer: { value: "将变量名 `a` 绑定到整数对象 `10`" },
+        samples: [],
+        hidden_cases: [],
+        source: {
+          difficulty: "易",
+          explanation: "Python 变量是对象引用，**赋值即绑定**到堆中的对象。",
+        },
+        source_type: "imported",
+        status: "ready",
+        chapter_ids: [10],
+        knowledge_point_ids: [101],
+        owner_id: 1,
+        usages: [],
+        used_in_assessment: false,
+        used_in_practice: true,
+        used_in_inserted_page: false,
+      },
+      q2: {
+        id: "q2",
+        title: "运算符优先级填空",
+        kind: "fill",
+        prompt: "表达式 `2 + 3 * 4` 的计算结果是 ____。",
+        options: [],
+        answer: { value: "14" },
+        samples: [],
+        hidden_cases: [],
+        source: { difficulty: "中" },
+        source_type: "imported",
+        status: "ready",
+        chapter_ids: [10],
+        knowledge_point_ids: [102],
+        owner_id: 1,
+        usages: [],
+        used_in_assessment: false,
+        used_in_practice: true,
+        used_in_inserted_page: false,
+      },
+      "q-py": {
+        id: "q-py",
+        title: "输出两数之和",
+        kind: "python",
+        prompt: "读入两个整数并输出它们的和。",
+        options: [],
+        answer: null,
+        samples: [{ input: "3 5", expected_output: "8" }],
+        hidden_cases: [{ input: "99 1", expected_output: "100" }],
+        source: { explanation: "使用 `input().split()` 读取输入后相加。" },
+        source_type: "imported",
+        status: "ready",
+        chapter_ids: [10],
+        knowledge_point_ids: [102],
+        owner_id: 1,
+        usages: [],
+        used_in_assessment: true,
+        used_in_practice: false,
+        used_in_inserted_page: false,
+      },
+    };
+
+    vi.stubGlobal("fetch", async (path: string) => {
+      const url = new URL(path, location.origin);
+      if (url.pathname.endsWith("/catalog")) {
+        return json({
+          id: 1,
+          name: "Python 程序设计",
+          chapters: [
+            { id: 10, title: "第一章：Python 基础", order_index: 1, owner_id: 1, boss_star_threshold: null },
+          ],
+          activities: [
+            {
+              id: "act-goal",
+              chapter_id: 10,
+              title: "基础概念练习",
+              kind: "practice",
+              practice_kind: "objective",
+              practice_rules: {
+                goals: [
+                  { knowledge_point_id: 101, total: 2, by_kind: {} },
+                  { knowledge_point_id: 102, total: 1, by_kind: {} },
+                  { knowledge_point_id: 103, total: 1, by_kind: {} },
+                ],
+              },
+              npc_key: null,
+              assistant_allowed: true,
+              knowledge_point_ids: [101, 102, 103],
+              question_ids: [],
+              required: true,
+              published: true,
+              owner_id: 1,
+            },
+            {
+              id: "act-fixed",
+              chapter_id: 10,
+              title: "章末综合测验",
+              kind: "assessment",
+              npc_key: null,
+              assistant_allowed: false,
+              knowledge_point_ids: [101, 102],
+              question_ids: ["q1", "q-py"],
+              required: true,
+              published: true,
+              owner_id: 1,
+            },
+          ],
+          npcs: [],
+          knowledge_points: [],
+        });
+      }
+      if (url.pathname.endsWith("/course-studio/knowledge")) {
+        return json({
+          chapters: [
+            {
+              id: 10,
+              stable_id: "ch-10",
+              order_index: 1,
+              title: "第一章：Python 基础",
+              materials: [],
+              points: [
+                { id: 101, stable_id: "kp-101", chapter_id: 10, title: "变量与赋值", section: "1.1", brief: "", question_count: 1, sources: [] },
+                { id: 102, stable_id: "kp-102", chapter_id: 10, title: "运算符优先级", section: "1.2", brief: "", question_count: 2, sources: [] },
+                { id: 103, stable_id: "kp-103", chapter_id: 10, title: "空题池知识点", section: "1.3", brief: "", question_count: 0, sources: [] },
+              ],
+            },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/question-candidates")) {
+        return json([
+          {
+            id: "q1",
+            title: "变量绑定机制",
+            kind: "single_choice",
+            status: "ready",
+            owner_id: 1,
+            knowledge_point_ids: [101],
+            has_samples: false,
+            prompt_preview: "在 Python 中，执行 a = 10 表示什么？",
+            difficulty: "易",
+            usage: "both",
+            usages: [],
+            used_in_assessment: false,
+            used_in_practice: true,
+            used_in_inserted_page: false,
+          },
+          {
+            id: "q2",
+            title: "运算符优先级填空",
+            kind: "fill",
+            status: "ready",
+            owner_id: 1,
+            knowledge_point_ids: [102],
+            has_samples: false,
+            prompt_preview: "表达式 2 + 3 * 4 的计算结果是 ____。",
+            difficulty: "中",
+            usage: "both",
+            usages: [],
+            used_in_assessment: false,
+            used_in_practice: true,
+            used_in_inserted_page: false,
+          },
+        ]);
+      }
+      const qMatch = /\/questions\/([^/?]+)$/.exec(url.pathname);
+      if (qMatch) {
+        const qid = decodeURIComponent(qMatch[1]);
+        questionFetchCounts[qid] = (questionFetchCounts[qid] ?? 0) + 1;
+        return json(fullQuestions[qid] ?? {});
+      }
+      if (url.pathname.endsWith("/materials")) return json([]);
+      if (url.pathname.endsWith("/material-tasks")) return json({ items: [] });
+      if (url.pathname.endsWith("/course-studio/videos")) return json({ ffmpeg_available: true, chapters: [], items: [] });
+      if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+      if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+      if (url.pathname.endsWith("/content-review/summary")) return json({ material_count: 0, question_count: 0 });
+      return json({});
+    });
+
+    const user = userEvent.setup();
+    render(
+      <ChapterStudioPage
+        courseId={1}
+        classrooms={[]}
+        defaultClassroomId={null}
+      />,
+    );
+
+    // 1. Open goal-based practice preview dialog
+    const previewGoalBtn = await screen.findByRole("button", { name: "预览题目：基础概念练习" });
+    await user.click(previewGoalBtn);
+    const dialog = await screen.findByRole("dialog", { name: /预览题目 · 基础概念练习/ });
+    expect(await within(dialog).findByText("变量绑定机制")).toBeVisible();
+    expect(within(dialog).getByText("运算符优先级填空")).toBeVisible();
+
+    // 2. Filter by KP button, toggle off by clicking again, and verify empty filter recovery
+    const filterBar = within(dialog).getByRole("group", { name: "按知识点筛选题目" });
+    const allFilterBtn = within(filterBar).getByRole("button", { name: /全部（2）/ });
+    const kp1Btn = within(filterBar).getByRole("button", { name: /变量与赋值/ });
+    const kp3Btn = within(filterBar).getByRole("button", { name: /空题池知识点/ });
+    expect(allFilterBtn).toHaveAttribute("aria-pressed", "true");
+    expect(kp1Btn).toHaveAttribute("title", "点击按该知识点筛选");
+
+    await user.click(kp1Btn);
+    expect(kp1Btn).toHaveAttribute("aria-pressed", "true");
+    expect(kp1Btn.className).toContain("bg-primary");
+    expect(within(dialog).getByText("变量绑定机制")).toBeVisible();
+    expect(within(dialog).queryByText("运算符优先级填空")).not.toBeInTheDocument();
+
+    // Clicking active KP again restores all
+    await user.click(kp1Btn);
+    expect(allFilterBtn).toHaveAttribute("aria-pressed", "true");
+    expect(within(dialog).getByText("运算符优先级填空")).toBeVisible();
+
+    // Clicking KP with 0 matching items shows empty state + 查看全部题目 button
+    await user.click(kp3Btn);
+    expect(within(dialog).getByText("该知识点下暂无匹配题目")).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "查看全部题目" }));
+    expect(within(dialog).getByText("变量绑定机制")).toBeVisible();
+
+    // 3. Lazy-load full question detail (Markdown stem + highlighted correct option + explanation) & preserve cache on collapse/re-expand
+    expect(questionFetchCounts.q1 ?? 0).toBe(0);
+    await user.click(within(dialog).getByRole("button", { name: "展开详情：变量绑定机制" }));
+    const correctOption = await waitFor(() => {
+      const el = dialog.querySelector('[data-correct="true"]');
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    });
+    expect(correctOption).toHaveTextContent("将变量名 a 绑定到整数对象 10");
+    expect(within(correctOption).getByText("正确答案")).toBeVisible();
+    expect(within(dialog).getByText(/赋值即绑定/)).toBeVisible();
+    expect(questionFetchCounts.q1).toBe(1);
+
+    // Collapse then re-expand does not refetch q1
+    await user.click(within(dialog).getByRole("button", { name: "收起详情：变量绑定机制" }));
+    await user.click(within(dialog).getByRole("button", { name: "展开详情：变量绑定机制" }));
+    expect(within(dialog).getByText(/赋值即绑定/)).toBeVisible();
+    expect(questionFetchCounts.q1).toBe(1);
+
+    // 展开全部 fetches only q2, renders standalone answer + empty explanation notice
+    await user.click(within(dialog).getByRole("button", { name: "展开全部" }));
+    expect(await within(dialog).findByText("14")).toBeVisible();
+    expect(within(dialog).getByText("暂未填写题目解析")).toBeVisible();
+    expect(questionFetchCounts.q1).toBe(1);
+    expect(questionFetchCounts.q2).toBe(1);
+
+    const closeBtns = within(dialog).getAllByRole("button", { name: /关闭/ });
+    await user.click(closeBtns[closeBtns.length - 1]);
+
+    // 4. Fixed question list with >=2 KPs shows KP filter bar, reuses fallback-fetched question cache, and shows python public samples without hidden cases
+    await user.click(screen.getByRole("button", { name: "预览题目：章末综合测验" }));
+    const fixedDialog = await screen.findByRole("dialog", { name: /预览题目 · 章末综合测验/ });
+    expect(await within(fixedDialog).findByText("输出两数之和")).toBeVisible();
+    const fixedFilterBar = within(fixedDialog).getByRole("group", { name: "按知识点筛选题目" });
+    expect(within(fixedFilterBar).getByRole("button", { name: /变量与赋值（1）/ })).toBeVisible();
+    expect(within(fixedFilterBar).getByRole("button", { name: /运算符优先级（1）/ })).toBeVisible();
+
+    // q-py was fetched via initial fallback (missing from candidates); expanding reuses cache with 0 extra request
+    expect(questionFetchCounts["q-py"]).toBe(1);
+    await user.click(within(fixedDialog).getByRole("button", { name: "展开详情：输出两数之和" }));
+    expect(within(fixedDialog).getByText("公开样例 1")).toBeVisible();
+    expect(within(fixedDialog).getByText("3 5")).toBeVisible();
+    expect(within(fixedDialog).queryByText("99 1")).not.toBeInTheDocument();
+    expect(questionFetchCounts["q-py"]).toBe(1);
   });
 });

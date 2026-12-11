@@ -72,30 +72,12 @@
   grid-template-columns: minmax(0, 1fr) clamp(310px, 31%, 390px);
 }
 
-.lg-body.lg-panel-collapsed,
 .lg-body.lg-list-mode {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.lg-body.lg-panel-collapsed .lg-canvas-wrap {
-  border-right: 0;
-}
-
 .lg-body.lg-list-mode.lg-list-with-panel {
   grid-template-columns: minmax(0, 1fr) clamp(310px, 31%, 390px);
-}
-
-.lg-panel-expand-wrap {
-  position: absolute;
-  top: 12px;
-  right: 14px;
-  z-index: 5;
-}
-
-.lg-panel-expand-btn {
-  background: color-mix(in oklch, var(--card) 94%, transparent);
-  backdrop-filter: blur(8px);
-  box-shadow: 0 2px 8px color-mix(in srgb, #0f172a 8%, transparent);
 }
 
 .lg-canvas-wrap {
@@ -143,86 +125,39 @@
 .lg-edges path {
   fill: none;
   stroke: var(--edge-color, #94a3b8);
-  stroke-opacity: 0.28;
-  stroke-width: 1.25;
+  stroke-opacity: 0.45;
+  stroke-width: 1.4;
   stroke-linecap: round;
   transition: stroke 140ms, stroke-width 140ms, stroke-opacity 140ms, opacity 140ms;
 }
 
-.view-radial .lg-edges path {
-  stroke-opacity: 0.24;
-}
-
 .lg-edges.dimmed path:not(.hot) {
-  opacity: 0.14;
+  opacity: 0.18;
 }
 
 .lg-edges path.to-chapter {
-  stroke-width: 2.1;
-  stroke-opacity: 0.4;
-}
-
-.view-radial .lg-edges path.to-chapter {
-  stroke-opacity: 0.34;
+  stroke-width: 2.5;
+  stroke-opacity: 0.72;
 }
 
 .lg-edges path.to-section {
-  stroke-width: 1.55;
-  stroke-opacity: 0.34;
+  stroke-width: 1.9;
+  stroke-opacity: 0.64;
 }
 
-.view-radial .lg-edges path.to-section {
-  stroke-opacity: 0.28;
-}
-
-.lg-edges path.hot,
-.view-radial .lg-edges path.hot {
+.lg-edges path.hot {
   stroke: var(--edge-color, #0c7483);
-  stroke-opacity: 0.92;
-  stroke-width: 2.4;
+  stroke-opacity: 1;
+  stroke-width: 2.5;
 }
 
 .lg-node {
   cursor: pointer;
-  outline: none;
   transition: opacity 140ms;
 }
 
-.lg-node:focus,
-.lg-node:focus-visible {
-  outline: none;
-}
-
-.lg-focus-ring {
-  fill: none;
-  stroke: #0c7483;
-  stroke-width: 2.4;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 120ms;
-}
-
-.lg-node:focus-visible .lg-focus-ring {
-  opacity: 1;
-}
-
-.lg-node.on:focus-visible .lg-focus-ring {
-  stroke: #d97706;
-}
-
-.lg-node:focus-visible .lg-card-pill,
-.lg-node:focus-visible .lg-leaf-pill {
-  stroke: #0c7483;
-  stroke-width: 1.8;
-}
-
-.lg-node.on:focus-visible .lg-card-pill,
-.lg-node.on:focus-visible .lg-leaf-pill {
-  stroke: #d97706;
-}
-
 .lg-node.dim {
-  opacity: 0.26;
+  opacity: 0.32;
 }
 
 .lg-node .lg-dot {
@@ -254,7 +189,7 @@
 .lg-node text.lg-hub-text {
   fill: #ffffff;
   stroke: none;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
 }
 
@@ -273,12 +208,12 @@
 .lg-node text.lg-pill-text {
   fill: var(--foreground);
   stroke: none;
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 
 .lg-k-chapter text.lg-pill-text {
-  font-size: 14.5px;
+  font-size: 13.5px;
   font-weight: 700;
 }
 
@@ -297,15 +232,8 @@
 .lg-node text.lg-leaf-text {
   fill: var(--foreground);
   stroke: none;
-  font-size: 13.5px;
+  font-size: 12px;
   font-weight: 500;
-}
-
-.lg-node.path text.lg-leaf-text,
-.lg-node.on text.lg-leaf-text,
-.lg-node:hover text.lg-leaf-text,
-.lg-node:focus-visible text.lg-leaf-text {
-  font-weight: 600;
 }
 
 .lg-node.empty text.lg-leaf-text {
@@ -380,16 +308,11 @@
   stroke-width: 2.2;
 }
 
-.view-tree .lg-tree-label-bg {
-  fill: color-mix(in oklch, var(--background) 88%, transparent);
-  pointer-events: none;
-}
-
 .view-tree .lg-node text {
   fill: var(--foreground);
   font-size: 13.5px;
   paint-order: stroke;
-  stroke: var(--background);
+  stroke: color-mix(in oklch, var(--muted) 32%, var(--background));
   stroke-width: 4px;
   stroke-linejoin: round;
   stroke-linecap: round;
@@ -468,22 +391,13 @@
   gap: 12px;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .lg-edges path,
-  .lg-node,
-  .lg-focus-ring,
-  .lg-node .lg-dot {
-    transition: none;
-  }
-}
-
 @media (max-width: 960px) {
-  .lg-body:not(.lg-panel-collapsed):not(.lg-list-mode),
+  .lg-body,
   .lg-body.lg-list-mode.lg-list-with-panel {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(360px, 55%) minmax(240px, 1fr);
   }
-  .lg-body:not(.lg-panel-collapsed) .lg-canvas-wrap {
+  .lg-canvas-wrap {
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }

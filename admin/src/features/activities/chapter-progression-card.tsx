@@ -1,5 +1,16 @@
 import { useMemo, useState, type FormEvent } from "react";
-import { ChevronDown, Info, Save, SlidersHorizontal, Star } from "lucide-react";
+import {
+  ArrowRight,
+  BookOpen,
+  ChevronDown,
+  ClipboardCheck,
+  Code2,
+  Info,
+  Presentation,
+  Save,
+  SlidersHorizontal,
+  Star,
+} from "lucide-react";
 import { ErrorNotice } from "@/components/common";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -51,28 +62,183 @@ function detectPreset(saved: number | null | undefined, requiredCount: number): 
   return "custom";
 }
 
-export function StarRulesContent() {
+interface StarRuleTier {
+  stars: "★" | "★★" | "★★★";
+  label: string;
+  hint?: string;
+}
+
+interface StarRuleCardSpec {
+  id: string;
+  title: string;
+  icon: typeof BookOpen;
+  iconClass: string;
+  tiers: StarRuleTier[];
+  note?: string;
+}
+
+const STAR_RULE_CARDS: StarRuleCardSpec[] = [
+  {
+    id: "courseware-plain",
+    title: "课件（无随堂小测）",
+    icon: BookOpen,
+    iconClass:
+      "bg-emerald-500/12 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300",
+    tiers: [
+      { stars: "★", label: "阅读 ≥ 1/3" },
+      { stars: "★★", label: "阅读 ≥ 2/3" },
+      { stars: "★★★", label: "达成全部阅读要求" },
+    ],
+  },
+  {
+    id: "courseware-quiz",
+    title: "课件（含随堂小测）",
+    icon: Presentation,
+    iconClass: "bg-sky-500/12 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300",
+    tiers: [
+      { stars: "★", label: "达成全部阅读要求" },
+      { stars: "★★", label: "读完且答完小测" },
+      { stars: "★★★", label: "读完且小测全对（可订正）" },
+    ],
+  },
+  {
+    id: "objective-practice",
+    title: "客观题练习",
+    icon: ClipboardCheck,
+    iconClass:
+      "bg-violet-500/12 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300",
+    tiers: [
+      { stars: "★", label: "正确率 ≥ 1/3" },
+      { stars: "★★", label: "正确率 ≥ 2/3" },
+      { stars: "★★★", label: "全对" },
+    ],
+    note: "支持整轮重刷与错题补星",
+  },
+  {
+    id: "programming-practice",
+    title: "编程题练习",
+    icon: Code2,
+    iconClass:
+      "bg-amber-500/15 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300",
+    tiers: [
+      {
+        stars: "★",
+        label: "公开样例均值 ≥ 1/3",
+        hint: "多题至少完整过 1 题",
+      },
+      { stars: "★★", label: "公开样例均值 ≥ 2/3" },
+      { stars: "★★★", label: "全通过" },
+    ],
+  },
+];
+
+export function StarRulesContent({ compact = false }: { compact?: boolean }) {
   return (
-    <ul className="space-y-1.5 text-xs leading-relaxed text-muted-foreground">
-      <li>
-        · 每个必做或选做任务计 0–3★（取历史最高星）；仅 PDF / PPT 课件参与计星，视频与文本为参考资料。
-      </li>
-      <li>
-        · 课件（无随堂小测）：★ 阅读 ≥ 1/3 · ★★ 阅读 ≥ 2/3 · ★★★ 达成全部阅读要求。
-      </li>
-      <li>
-        · 课件（含随堂小测）：★ 达成全部阅读要求 · ★★ 读完且答完小测 · ★★★ 读完且小测全对（可订正）。
-      </li>
-      <li>
-        · 客观题练习：整轮结算按答对比例 ≥ 1/3 · ≥ 2/3 · 全对 计 1–3★（支持整轮重刷与错题补星）。
-      </li>
-      <li>
-        · 编程题练习：按各题最高公开样例通过率的均值 ≥ 1/3 · ≥ 2/3 · 全通过 计 1–3★（多题拿 1★ 须至少完整通过 1 题）。
-      </li>
-      <li>
-        · 默认门槛 = 必做项数 × 2★（可配 0 至必做满星）；选做任务的星星可补位。
-      </li>
-    </ul>
+    <div className={compact ? "space-y-2.5" : "space-y-3.5"}>
+      {/* 3-step visual progression flow */}
+      <div
+        data-star-rules-flow="true"
+        className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-lg border border-amber-200/75 bg-amber-50/50 px-3 py-2 text-xs dark:border-amber-900/55 dark:bg-amber-950/20"
+      >
+        <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+          <span className="grid size-4.5 shrink-0 place-items-center rounded-full bg-amber-500/20 text-[10px] font-bold text-amber-900 tabular-nums dark:text-amber-200">
+            1
+          </span>
+          <span>完成课件阅读 / 练习攒星</span>
+        </span>
+        <ArrowRight
+          className="size-3.5 shrink-0 text-amber-600/75 dark:text-amber-400/75"
+          aria-hidden="true"
+        />
+        <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+          <span className="grid size-4.5 shrink-0 place-items-center rounded-full bg-amber-500/20 text-[10px] font-bold text-amber-900 tabular-nums dark:text-amber-200">
+            2
+          </span>
+          <span>达到星级门槛</span>
+        </span>
+        <ArrowRight
+          className="size-3.5 shrink-0 text-amber-600/75 dark:text-amber-400/75"
+          aria-hidden="true"
+        />
+        <span className="inline-flex flex-wrap items-center gap-1.5 font-medium text-foreground">
+          <span className="grid size-4.5 shrink-0 place-items-center rounded-full bg-emerald-600/15 text-[10px] font-bold text-emerald-700 tabular-nums dark:text-emerald-300">
+            3
+          </span>
+          <span>解锁章末测验</span>
+          <span className="rounded-full border border-amber-300/70 bg-background/80 px-1.5 py-0.5 text-[10px] font-normal text-amber-800 dark:border-amber-800/60 dark:text-amber-300">
+            选做星级可补位
+          </span>
+        </span>
+      </div>
+
+      {/* 4 visual rule cards */}
+      <div
+        className={
+          compact
+            ? "grid grid-cols-1 gap-2"
+            : "grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+        }
+      >
+        {STAR_RULE_CARDS.map((card) => {
+          const Icon = card.icon;
+          return (
+            <div
+              key={card.id}
+              data-star-rule-card={card.id}
+              className="flex flex-col rounded-lg border bg-card/85 p-3 shadow-2xs"
+            >
+              <div className="flex items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className={`inline-flex size-6 shrink-0 items-center justify-center rounded-md ${card.iconClass}`}
+                >
+                  <Icon className="size-3.5" />
+                </span>
+                <span className="text-xs font-semibold text-foreground">
+                  {card.title}
+                </span>
+              </div>
+              <ul className="mt-2.5 space-y-1.5">
+                {card.tiers.map((tier) => (
+                  <li
+                    key={tier.stars}
+                    className="flex items-start gap-2 text-xs leading-snug"
+                  >
+                    <span
+                      className="inline-flex w-13 shrink-0 items-center justify-center rounded-md border border-amber-200/90 bg-amber-50 px-1.5 py-0.5 text-[11px] leading-none font-semibold tracking-tight text-amber-700 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-300"
+                    >
+                      {tier.stars}
+                    </span>
+                    <span className="min-w-0 flex-1 text-foreground/90">
+                      <span>{tier.label}</span>
+                      {tier.hint && (
+                        <span className="ml-1 text-[11px] text-muted-foreground">
+                          （{tier.hint}）
+                        </span>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {card.note && (
+                <p className="mt-2 border-t border-border/60 pt-1.5 text-[11px] text-muted-foreground">
+                  {card.note}
+                </p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Bottom lightweight note bar */}
+      <div className="flex items-start gap-2 rounded-lg border bg-muted/35 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
+        <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+        <span>
+          仅 PDF / PPT 课件计 0–3★（取历史最高星），视频与文本作参考资料；默认门槛 = 必做项数 ×
+          2★（可配 0 至必做满星）。
+        </span>
+      </div>
+    </div>
   );
 }
 
@@ -93,9 +259,15 @@ export function StarRulesPopover() {
         <Info className="size-3.5" aria-hidden="true" />
         <span className="hidden sm:inline">计星规则</span>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 p-3">
-        <PopoverTitle className="text-sm font-semibold">计星规则</PopoverTitle>
-        <StarRulesContent />
+      <PopoverContent
+        align="end"
+        className="max-h-[80dvh] w-[26rem] max-w-[calc(100vw-2rem)] overflow-y-auto p-3.5"
+      >
+        <PopoverTitle className="mb-2 flex items-center gap-1.5 text-sm font-semibold">
+          <Star className="size-4 fill-amber-400 text-amber-500" aria-hidden="true" />
+          计星规则
+        </PopoverTitle>
+        <StarRulesContent compact />
       </PopoverContent>
     </Popover>
   );
@@ -412,7 +584,7 @@ export function ChapterThresholdBar({
               </CollapsibleTrigger>
               <CollapsibleContent>
                 <div className="border-t px-3 py-2.5">
-                  <StarRulesContent />
+                  <StarRulesContent compact />
                 </div>
               </CollapsibleContent>
             </Collapsible>
