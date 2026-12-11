@@ -18,6 +18,12 @@
   --color-chart-3: var(--chart-3);
   --color-chart-2: var(--chart-2);
   --color-chart-1: var(--chart-1);
+  --color-qtype-single: var(--qtype-single);
+  --color-qtype-multi: var(--qtype-multi);
+  --color-qtype-tf: var(--qtype-tf);
+  --color-qtype-fill: var(--qtype-fill);
+  --color-qtype-coding: var(--qtype-coding);
+  --color-status-ready: var(--status-ready);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -73,6 +79,12 @@
   --chart-3: oklch(0.72 0.15 76);
   --chart-4: oklch(0.61 0.16 152);
   --chart-5: oklch(0.62 0.19 25);
+  --qtype-single: #1d7cd5;
+  --qtype-multi: #80b7e7;
+  --qtype-tf: #5f6a77;
+  --qtype-fill: #42a3a8;
+  --qtype-coding: var(--primary);
+  --status-ready: #3b7a57;
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: var(--primary);
@@ -112,6 +124,12 @@
   --chart-3: oklch(0.78 0.15 76);
   --chart-4: oklch(0.69 0.16 152);
   --chart-5: oklch(0.69 0.18 25);
+  --qtype-single: #4fa3ef;
+  --qtype-multi: #9cc6ee;
+  --qtype-tf: #94a3b8;
+  --qtype-fill: #5cc3c8;
+  --qtype-coding: var(--primary);
+  --status-ready: #5ea37c;
   --sidebar: oklch(0.205 0 0);
   --sidebar-foreground: oklch(0.985 0 0);
   --sidebar-primary: var(--primary);

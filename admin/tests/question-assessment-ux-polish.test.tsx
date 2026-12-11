@@ -471,10 +471,7 @@ describe("Round 3 UX polish — safe Markdown rendering & bank filter label", ()
 });
 
 describe("Round 3 UX polish — ActivityWizardModal, AiGenerateDialog, XuexitongDialog", () => {
-  it("clears English (reopened) from assessment alert and scrolls smoothly when expanding 重新按配额组卷", async () => {
-    const scrollSpy = vi.fn();
-    Element.prototype.scrollIntoView = scrollSpy;
-
+  it("clears English (reopened) from assessment alert and expands 重新按配额组卷 cleanly in Final V2", async () => {
     vi.stubGlobal("fetch", async (path: string) => {
       const url = new URL(path, location.origin);
       if (url.pathname.endsWith("/activity-assembly/inventory")) {
@@ -578,9 +575,8 @@ describe("Round 3 UX polish — ActivityWizardModal, AiGenerateDialog, Xuexitong
     expect(alert.parentElement?.textContent).toContain("开放补答");
 
     await user.click(screen.getByRole("button", { name: "重新按配额组卷" }));
-    await waitFor(() =>
-      expect(scrollSpy).toHaveBeenCalledWith({ behavior: "smooth", block: "nearest" }),
-    );
+    expect(await screen.findByText("重新按配额组卷中")).toBeVisible();
+    expect(screen.getByRole("button", { name: "收起重新组卷" })).toBeVisible();
   });
 
   it("highlights matching preset buttons in AiGenerateDialog for both objective and coding modes", async () => {
@@ -938,36 +934,28 @@ describe("Round 5 UX polish — Question bank 1280px widths/tooltip/time, New Qu
     const dialog = await screen.findByRole("dialog");
     await screen.findByRole("button", { name: "按现有题池发布" });
 
-    // Strictly ONE alert card in Step 1 (no stacked duplicate footer alert) & calm submit button (no bg-amber-600)
-    const step1Alerts = within(dialog).getAllByRole("alert");
-    expect(step1Alerts).toHaveLength(1);
-    expect(step1Alerts[0]).toHaveTextContent(/按当前配额还缺 7 道题/);
-    expect(step1Alerts[0]).toHaveTextContent(/所有知识点均满足基础题数，部分知识点补充池不足/);
+    // Calm publish button (no bg-amber-600), single draft entry in footer, 待审草稿 tab reflects the 2 mocked drafts
     const publishBtn = within(dialog).getByRole("button", { name: "按现有题池发布" });
     expect(publishBtn.className).not.toContain("bg-amber-600");
-
-    // Step 3 carries number "3. 审校本章草稿" and Step 2 matches DialogDescription in both goals & fixed modes
-    expect(within(dialog).getByRole("button", { name: /3\. 审校本章草稿/ })).toBeVisible();
-    expect(within(dialog).getByRole("button", { name: /2\. 抽题核验/ })).toBeVisible();
-    expect(within(dialog).getByText(/按「1\. 规则与配额」「2\. 抽题核验」「3\. 审校本章草稿」/)).toBeVisible();
+    expect(within(dialog).getAllByRole("button", { name: "保存草稿" })).toHaveLength(1);
+    expect(within(dialog).getByRole("tab", { name: /待审草稿.*2/ })).toBeVisible();
+    expect(within(dialog).queryByText(/3\. 审校本章草稿/)).not.toBeInTheDocument();
 
     // Cancel button has no redundant X icon inside
     const cancelBtn = within(dialog).getByRole("button", { name: "取消" });
     expect(cancelBtn.querySelector("svg")).toBeNull();
 
-    // Step 2 also shows strictly ONE alert card (no duplicate footer alert)
-    await user.click(within(dialog).getByRole("button", { name: /2\. 抽题核验/ }));
-    await waitFor(() => expect(within(dialog).getByText(/动态抽题核验：/)).toBeVisible());
-    expect(within(dialog).getAllByRole("alert")).toHaveLength(1);
+    // Right pane offers live preview & per-KP fine-tuning tabs; fixed mode switches cleanly
+    expect(within(dialog).getByRole("tab", { name: /抽题预览/ })).toBeVisible();
+    await user.click(within(dialog).getByRole("tab", { name: /按知识点细调/ }));
+    expect(within(dialog).getByText("变量定义")).toBeVisible();
 
-    // Switching to fixed mode updates DialogDescription to match "2. 题单预览与换题"
-    await user.click(within(dialog).getByRole("button", { name: /1\. 规则与配额/ }));
-    await user.click(within(dialog).getByRole("button", { name: /固定题单练习/ }));
-    expect(within(dialog).getByRole("button", { name: /2\. 题单预览与换题/ })).toBeVisible();
-    expect(within(dialog).getByText(/按「1\. 规则与配额」「2\. 题单预览与换题」「3\. 审校本章草稿」/)).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: /改用固定题单/ }));
+    expect(within(dialog).getByRole("tab", { name: /已选题单/ })).toBeVisible();
+    expect(within(dialog).getByRole("tab", { name: /从题库挑题/ })).toBeVisible();
   });
 
-  it("enforces single-layer scroll and replaces engineering jargon with natural teaching copy in ActivityWizardModal", async () => {
+  it("uses clean split studio layout and natural teaching copy without avoided details lists in ActivityWizardModal", async () => {
     const manyPoints = Array.from({ length: 10 }, (_, idx) => ({
       id: 101 + idx,
       title: `核心知识点 ${idx + 1}`,
@@ -1126,61 +1114,36 @@ describe("Round 5 UX polish — Question bank 1280px widths/tooltip/time, New Qu
     const dialog = await screen.findByRole("dialog");
     await screen.findByRole("button", { name: "按现有题池发布" });
 
-    // Header & Footer stay fixed (shrink-0), while a single middle scroll container owns overflow-y-auto
+    // Header & Footer stay fixed (shrink-0) in the V2 split studio
     const header = dialog.querySelector('[data-slot="dialog-header"]') as HTMLElement;
     const footer = dialog.querySelector('[data-slot="dialog-footer"]') as HTMLElement;
-    const scrollBody = dialog.querySelector('[data-slot="wizard-scroll-body"]') as HTMLElement;
     expect(header.className).toContain("shrink-0");
     expect(footer.className).toContain("shrink-0");
-    expect(scrollBody.className).toContain("flex-1");
-    expect(scrollBody.className).toContain("min-h-0");
-    expect(scrollBody.className).toContain("overflow-y-auto");
-    expect(dialog.querySelectorAll('[class*="overflow-y-auto"]')).toHaveLength(1);
 
     const assertNoJargon = () => {
       const text = dialog.textContent ?? "";
-      for (const term of ["互斥", "不符题", "降级", "兜底", "扣减", "槽位", "通过入池"]) {
+      for (const term of ["互斥", "不符题", "降级", "兜底", "扣减", "槽位", "通过入池", "乐高", "A 行", "B 行"]) {
         expect(text).not.toContain(term);
       }
     };
 
-    // Step 1 goals mode: natural avoided summary & per-KP explanation with zero expandable details list
-    const alert = within(dialog).getByRole("alert");
-    expect(alert).toHaveTextContent(/已自动避开 3 道（已用于本章测验\/随堂或用途不适用）/);
-    expect(within(dialog).getByText(/另避开 1 题（已用于本章测验\/随堂，自动避开重复）/)).toBeVisible();
-    expect(within(dialog).getByText(/另避开 2 题（用途或题型不适用）/)).toBeVisible();
+    // Zero expandable avoided <details> list across goals, fine-tuning, fixed, and inline draft review
     expect(dialog.querySelector("details")).toBeNull();
     expect(within(dialog).queryByText(/查看已自动避开/)).not.toBeInTheDocument();
     assertNoJargon();
 
-    // Opening BatchAiFillPanel inside Step 1 keeps strictly ONE overflow-y-auto container
-    await user.click(within(dialog).getByRole("button", { name: "AI 批量补题" }));
-    expect(dialog.querySelectorAll('[class*="overflow-y-auto"]')).toHaveLength(1);
-    await user.click(within(dialog).getByRole("button", { name: "收起" }));
-
-    // Step 2 goals verification: keeps single scroll container & per-KP avoided count
-    await user.click(within(dialog).getByRole("button", { name: /2\. 抽题核验/ }));
-    await waitFor(() => expect(within(dialog).getByText(/动态抽题核验：/)).toBeVisible());
-    expect(within(dialog).getByText("另避开 1 题")).toBeVisible();
+    await user.click(within(dialog).getByRole("tab", { name: /按知识点细调/ }));
     expect(dialog.querySelector("details")).toBeNull();
-    expect(dialog.querySelectorAll('[class*="overflow-y-auto"]')).toHaveLength(1);
     assertNoJargon();
 
-    // Step 1 & Step 2 fixed mode: KP chips and candidate pool have zero nested scroll and zero avoided details list
-    await user.click(within(dialog).getByRole("button", { name: /1\. 规则与配额/ }));
-    await user.click(within(dialog).getByRole("button", { name: /固定题单练习/ }));
-    expect(dialog.querySelectorAll('[class*="overflow-y-auto"]')).toHaveLength(1);
-    await user.click(within(dialog).getByRole("button", { name: /手动选题/ }));
+    await user.click(within(dialog).getByRole("button", { name: /改用固定题单/ }));
+    await user.click(within(dialog).getByRole("tab", { name: /从题库挑题/ }));
     expect(dialog.querySelector("details")).toBeNull();
     expect(within(dialog).queryByText(/查看已自动避开/)).not.toBeInTheDocument();
-    expect(dialog.querySelectorAll('[class*="overflow-y-auto"]')).toHaveLength(1);
     assertNoJargon();
 
-    // Step 3 embedded draft review: zero nested scroll & natural "通过审核" button wording
-    await user.click(within(dialog).getByRole("button", { name: /3\. 审校本章草稿/ }));
+    await user.click(within(dialog).getByRole("tab", { name: /待审草稿/ }));
     expect(await within(dialog).findByText("待审客观草稿")).toBeVisible();
-    expect(within(dialog).getByRole("button", { name: "通过 待审客观草稿" })).toHaveTextContent("通过审核");
-    expect(dialog.querySelectorAll('[class*="overflow-y-auto"]')).toHaveLength(1);
     assertNoJargon();
   });
 
@@ -1272,37 +1235,24 @@ describe("Round 5 UX polish — Question bank 1280px widths/tooltip/time, New Qu
       });
 
       const dialog = screen.getByRole("dialog");
-      // Before any running fill job, historical draft review is immediately open
-      expect(within(dialog).getByRole("button", { name: "审校草稿 (1)" })).toBeEnabled();
-      const step3Btn = within(dialog).getByRole("button", { name: /3\. 审校本章草稿/ });
-      expect(step3Btn).toBeEnabled();
+      // Before any running fill job, historical draft review tab is immediately accessible
+      expect(within(dialog).getByRole("tab", { name: /待审草稿.*1/ })).toBeEnabled();
 
-      // Open BatchAiFillPanel and submit AI batch fill
-      fireEvent.click(within(dialog).getByRole("button", { name: "AI 批量补题" }));
-      expect(within(dialog).getByText("知识点练习 · 按缺口知识点 + 题型比例")).toBeVisible();
-      fireEvent.click(within(dialog).getByRole("button", { name: /按知识点与比例生成/ }));
+      // Submit AI batch fill directly from the V2 left recipe rail
+      fireEvent.click(within(dialog).getByRole("button", { name: /开始 AI 补 5 题/ }));
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
 
-      // BatchAiFillPanel auto-collapses; destructive warning switches to calm info loading banner
-      expect(within(dialog).queryByText("知识点练习 · 按缺口知识点 + 题型比例")).not.toBeInTheDocument();
-      const runningAlerts = within(dialog).getAllByRole("alert");
-      expect(runningAlerts).toHaveLength(1);
-      expect(runningAlerts[0].className).not.toContain("destructive");
-      expect(runningAlerts[0]).toHaveTextContent(/AI 正在后台批量补题中（1 个任务进行中/);
-      expect(runningAlerts[0]).toHaveTextContent(/现在可先保存草稿稍后再回来看，或在顶部「待处理」查看进度/);
-      expect(runningAlerts[0].querySelector(".animate-spin")).not.toBeNull();
-
-      // Fill button is disabled; draft review CTA & Step 3 are deferred while running
-      expect(within(runningAlerts[0]).getByRole("button", { name: "补题进行中…" })).toBeDisabled();
-      expect(within(runningAlerts[0]).getByRole("button", { name: "保存草稿" })).toBeEnabled();
-      expect(within(dialog).queryByRole("button", { name: /审校草稿/ })).not.toBeInTheDocument();
-      expect(within(dialog).getByRole("button", { name: /3\. 审校本章草稿/ })).toBeDisabled();
-      expect(within(dialog).getByRole("button", { name: /3\. 审校本章草稿/ })).toHaveAttribute(
-        "title",
-        "补题任务进行中，待全部完成后统一审校",
-      );
+      // Calm loading banner replaces fill button; draft review tab is deferred while running
+      const runningAlert = within(dialog).getByRole("alert");
+      expect(runningAlert.className).not.toContain("destructive");
+      expect(runningAlert).toHaveTextContent(/AI 正在后台补题中（1 个任务进行中/);
+      expect(runningAlert).toHaveTextContent(/全部生成完成后将自动刷新题库并开放审校/);
+      expect(runningAlert.querySelector(".animate-spin")).not.toBeNull();
+      expect(within(dialog).queryByRole("button", { name: /开始 AI 补/ })).not.toBeInTheDocument();
+      expect(within(dialog).queryByRole("tab", { name: /待审草稿/ })).not.toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "保存草稿" })).toBeEnabled();
 
       // Complete the running job -> next poll transitions running -> done, refreshes drafts, shows toast & reopens review
       jobPhase = "done";
@@ -1312,8 +1262,7 @@ describe("Round 5 UX polish — Question bank 1280px widths/tooltip/time, New Qu
       });
 
       expect(screen.getByText("AI 批量补题已全部完成，现可统一审校草稿")).toBeVisible();
-      expect(within(dialog).getByRole("button", { name: "审校草稿 (5)" })).toBeEnabled();
-      expect(within(dialog).getByRole("button", { name: /3\. 审校本章草稿/ })).toBeEnabled();
+      expect(within(dialog).getByRole("tab", { name: /待审草稿.*5/ })).toBeEnabled();
       expect(savedPayloads).toHaveLength(0);
     } finally {
       vi.useRealTimers();
