@@ -1,11 +1,11 @@
 """Class-scoped active tasks and durable execution history."""
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, ValidationError
-from sqlalchemy import ColumnElement, Row, Select, String, case, cast, func, literal, select, union_all
+from sqlalchemy import ColumnElement, Row, Select, String, Subquery, case, cast, func, literal, select, union_all
 from sqlalchemy.orm import Session, load_only
 
 from ..auth import as_utc, require_admin, require_teacher
@@ -144,13 +144,7 @@ def get_task(run_id: int, db: Annotated[Session, Depends(get_db)], user: Annotat
     return history_item(row, db, course_view=course_id is not None)
 
 
-@global_router.get("/admin/synthesis")
-@router.get("")
-def list_tasks(db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)],
-               course_id: int | None = None,
-               query: str = "", status: Literal["all", "running", "done", "failed", "interrupted", "cancelled"] = "all",
-               view: Literal["all", "running", "history"] = "all",
-               page: Annotated[int, Query(ge=1)] = 1, size: Annotated[int, Query(ge=1, le=100)] = 20) -> dict[str, Any]:
+def _task_queries(db: Session, user: User, course_id: int | None, query: str) -> tuple[Select[*RunRow], Select, Subquery]:
     narration = visible_runs(db, user, course_id)
     studio = (select(CourseStudioJob, CourseInstance.name, Chapter.title, User.name)
               .join(CourseInstance, CourseInstance.id == CourseStudioJob.course_instance_id)
@@ -180,6 +174,58 @@ def list_tasks(db: Annotated[Session, Depends(get_db)], user: Annotated[User, De
                                        & func.coalesce(CourseStudioJob.progress["retried"].as_boolean(), False), "superseded"),
                                       else_=CourseStudioJob.status)),
     ).subquery()
+    return narration, studio, index
+
+
+@global_router.get("/admin/synthesis/inbox")
+@router.get("/inbox")
+def task_inbox(db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)],
+               course_id: int | None = None, details: bool = False) -> dict[str, Any]:
+    from app.course_content.review_catalog import draft_summary
+
+    narration, studio, index = _task_queries(db, user, course_id, "")
+    # Count all active jobs, but keep the same detail windows as the drawer.
+    running = index.c.state == "running"
+    position = func.row_number().over(
+        partition_by=running, order_by=[index.c.moment.desc(), index.c.source, index.c.key.desc()]
+    )
+    ranked = select(index.c.source, index.c.key, index.c.state, position.label("position"),
+                    func.count().over(partition_by=running).label("total")).subquery()
+    active = ranked.c.state == "running"
+    refs = (select(ranked).where((active & (ranked.c.position <= (20 if details else 1)))
+                                 | (~active & (ranked.c.position <= 30)))
+            .order_by(ranked.c.position).execution_options(include_deleted=True))
+    active_count = 0
+    failed_keys: list[str] = []
+    running_keys, history_keys = [], []
+    for source, key, state, _, total in db.execute(refs):
+        if state == "running":
+            active_count = total
+            running_keys.append((source, key))
+        else:
+            history_keys.append((source, key))
+            if state in {"failed", "interrupted"}:
+                failed_keys.append(f"{source}:{key}")
+    result: dict[str, Any] = {
+        "active_count": active_count,
+        "failed_keys": failed_keys,
+        "review": draft_summary(db, course_id, user) if course_id is not None else None,
+    }
+    if details:
+        rows = _task_details(db, course_id, narration, studio, running_keys + history_keys)
+        result["running"] = [rows[key] for key in running_keys if key in rows]
+        result["history"] = [rows[key] for key in history_keys if key in rows]
+    return result
+
+
+@global_router.get("/admin/synthesis")
+@router.get("")
+def list_tasks(db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)],
+               course_id: int | None = None,
+               query: str = "", status: Literal["all", "running", "done", "failed", "interrupted", "cancelled"] = "all",
+               view: Literal["all", "running", "history"] = "all",
+               page: Annotated[int, Query(ge=1)] = 1, size: Annotated[int, Query(ge=1, le=100)] = 20) -> dict[str, Any]:
+    narration, studio, index = _task_queries(db, user, course_id, query)
     counts: dict[str, int] = dict(db.execute(select(index.c.state, func.count()).group_by(index.c.state)
                              .execution_options(include_deleted=True)).all())
     refs = select(index.c.source, index.c.key)
@@ -187,9 +233,19 @@ def list_tasks(db: Annotated[Session, Depends(get_db)], user: Annotated[User, De
         refs = refs.where(index.c.state == "running" if view == "running" else index.c.state != "running")
     if status != "all":
         refs = refs.where(index.c.state == status)
-    total = db.scalar(select(func.count()).select_from(refs.subquery()).execution_options(include_deleted=True)) or 0
-    keys = db.execute(refs.order_by(index.c.moment.desc(), index.c.source, index.c.key.desc())
-                      .offset((page - 1) * size).limit(size).execution_options(include_deleted=True)).all()
+    total = sum(n for state, n in counts.items()
+                if (view == "all" or (view == "running") == (state == "running"))
+                and (status == "all" or state == status))
+    window = (refs.order_by(index.c.moment.desc(), index.c.source, index.c.key.desc())
+              .offset((page - 1) * size).limit(size).execution_options(include_deleted=True))
+    keys = [(source, key) for source, key in db.execute(window)]
+    rows = _task_details(db, course_id, narration, studio, keys)
+    return {"items": [rows[key] for key in keys if key in rows], "total": total,
+            "counts": {key: counts.get(key, 0) for key in ("running", "done", "failed", "interrupted", "cancelled")}}
+
+
+def _task_details(db: Session, course_id: int | None, narration: Select[*RunRow], studio: Select,
+                  keys: Sequence[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any]]:
     rows = {}
     narration_ids = [int(key) for source, key in keys if source == "narration"]
     if narration_ids:
@@ -202,8 +258,7 @@ def list_tasks(db: Annotated[Session, Depends(get_db)], user: Annotated[User, De
             mat_title = str((job.payload or {}).get("material_title") or "").strip()
             rows[("studio", job.id)] = {"source": "studio", "job": serialize_job(job), "title": mat_title or chapter_title or course_name,
                                         "course_name": course_name, "requested_by": requester or "—"}
-    return {"items": [rows[key] for key in keys if key in rows], "total": total,
-            "counts": {key: counts.get(key, 0) for key in ("running", "done", "failed", "interrupted", "cancelled")}}
+    return rows
 
 
 def cancel_ended_attempt(db: Session, material_id: int, started_at: datetime | None, *,

@@ -1,3 +1,4 @@
+import { readiness } from "./preparation-fixture";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -88,9 +89,11 @@ describe("Teacher UX polish — ChapterStudioPage hierarchy, dedup, completed pi
           },
         ]);
       }
-      if (url.pathname.endsWith("/material-tasks")) {
+      if (url.pathname.endsWith("/preparation-summary")) {
         return json({
-          items: [
+          chapters: [readiness(10, "111100"), readiness(11, "000000")],
+          releases_by_classroom: {},
+          material_tasks_by_chapter: { 10: [
             {
               material_id: 50,
               title: "01-导论.pptx",
@@ -99,14 +102,8 @@ describe("Teacher UX polish — ChapterStudioPage hierarchy, dedup, completed pi
               rule: { scope: "all" },
               inline_question_count: 5,
             },
-          ],
-        });
-      }
-      if (url.pathname.endsWith("/course-studio/videos")) {
-        return json({
-          ffmpeg_available: true,
-          chapters: [],
-          items: [
+          ] },
+          videos: [
             {
               material_id: 50,
               title: "01-导论.pptx",
@@ -840,19 +837,15 @@ describe("Teacher UX polish Round 5 — chapter studio badges/icons/threshold & 
           { id: 51, title: "01-补充讲义.pdf", kind: "pdf", status: "ready", owner_id: 1, chapter_ids: [10] },
         ]);
       }
-      if (url.pathname.endsWith("/material-tasks")) {
+      if (url.pathname.endsWith("/preparation-summary")) {
         return json({
-          items: [
+          chapters: [readiness(10, "100011", 5)],
+          releases_by_classroom: {100:[{chapter_id:10,status:"published",opens_at:null}]},
+          material_tasks_by_chapter: { 10: [
             { material_id: 50, title: "01-导论.pptx", kind: "presentation", task_role: "required", rule: { scope: "all" } },
             { material_id: 51, title: "01-补充讲义.pdf", kind: "pdf", task_role: "optional", rule: { scope: "all" } },
-          ],
-        });
-      }
-      if (url.pathname.endsWith("/course-studio/videos")) {
-        return json({
-          ffmpeg_available: true,
-          chapters: [],
-          items: [
+          ] },
+          videos: [
             {
               material_id: 50, title: "01-导论.pptx", kind: "presentation", source_type: "narrated_deck", status: "ready",
               chapter_ids: [10], total_pages: 10, accepted_pages: 0, playable_pages: 0, inserted_exercise_count: 0,
@@ -865,9 +858,6 @@ describe("Teacher UX polish Round 5 — chapter studio badges/icons/threshold & 
             },
           ],
         });
-      }
-      if (url.pathname.endsWith("/releases")) {
-        return json([{ chapter_id: 10, status: "published", opens_at: null }]);
       }
       if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [] });
       if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
@@ -1047,9 +1037,11 @@ describe("Teacher UX polish Round 6 — chapter studio annotations, visual star 
           },
         ]);
       }
-      if (url.pathname.endsWith("/chapters/10/material-tasks")) {
+      if (url.pathname.endsWith("/preparation-summary")) {
         return json({
-          items: [
+          chapters: [readiness(10, "100000"), readiness(11, "000000")],
+          releases_by_classroom: {},
+          material_tasks_by_chapter: { 10: [
             {
               material_id: 801,
               title: "第一章计算工具与计算思维.pptx",
@@ -1057,17 +1049,8 @@ describe("Teacher UX polish Round 6 — chapter studio annotations, visual star 
               task_role: "required",
               rule: { scope: "all" },
             },
-          ],
-        });
-      }
-      if (url.pathname.endsWith("/chapters/11/material-tasks")) {
-        return json({ items: [] });
-      }
-      if (url.pathname.endsWith("/course-studio/videos")) {
-        return json({
-          ffmpeg_available: true,
-          chapters: [],
-          items: [
+          ] },
+          videos: [
             {
               material_id: 801,
               title: "第一章计算工具与计算思维.pptx",
@@ -1177,11 +1160,10 @@ describe("Teacher UX polish Round 6 — chapter studio annotations, visual star 
     expect(screen.queryByRole("button", { name: /关联已有资料/ })).not.toBeInTheDocument();
   });
 
-  it("keeps readiness at 17% (never 50%) and auto-refreshes /videos & /material-tasks as soon as a processing deck polls ready", async () => {
+  it("keeps the last complete progress snapshot until the refreshed preparation summary arrives", async () => {
     let deckReady = false;
-    let videosFetchCount = 0;
-    let materialTasksFetchCount = 0;
-    let resolveSecondVideos: ((resp: Response) => void) | null = null;
+    let preparationFetchCount = 0;
+    let resolveSecondSummary: ((resp: Response) => void) | null = null;
 
     vi.stubGlobal("fetch", async (path: string) => {
       const url = new URL(path, location.origin);
@@ -1210,10 +1192,15 @@ describe("Teacher UX polish Round 6 — chapter studio annotations, visual star 
           },
         ]);
       }
-      if (url.pathname.endsWith("/material-tasks")) {
-        materialTasksFetchCount += 1;
+      if (url.pathname.endsWith("/preparation-summary")) {
+        preparationFetchCount += 1;
+        if (preparationFetchCount > 1) return new Promise<Response>((resolve) => {
+          resolveSecondSummary = resolve;
+        });
         return json({
-          items: [
+          chapters: [readiness(10, "000000")],
+          releases_by_classroom: {},
+          material_tasks_by_chapter: { 10: [
             {
               material_id: 901,
               title: "第一章计算工具与计算思维.pptx",
@@ -1221,17 +1208,8 @@ describe("Teacher UX polish Round 6 — chapter studio annotations, visual star 
               task_role: "required",
               rule: { scope: "all" },
             },
-          ],
-        });
-      }
-      if (url.pathname.endsWith("/course-studio/videos")) {
-        videosFetchCount += 1;
-        if (videosFetchCount === 1) {
-          // Stale snapshot returned while deck was still processing (total_pages: 0)
-          return json({
-            ffmpeg_available: true,
-            chapters: [],
-            items: [
+          ] },
+          videos: [
               {
                 material_id: 901,
                 title: "第一章计算工具与计算思维.pptx",
@@ -1249,12 +1227,7 @@ describe("Teacher UX polish Round 6 — chapter studio annotations, visual star 
                 active_job: null,
                 media_url: null,
               },
-            ],
-          });
-        }
-        // Defer the refreshed /videos response so we verify UI BEFORE /videos returns
-        return await new Promise<Response>((resolve) => {
-          resolveSecondVideos = resolve;
+          ],
         });
       }
       if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [] });
@@ -1277,39 +1250,23 @@ describe("Teacher UX polish Round 6 — chapter studio annotations, visual star 
     expect(within(prepStrip).getByText("0%")).toBeVisible();
     expect(within(prepStrip).getByText(/0 \/ 1 份课件已就绪，其余转换中/)).toBeVisible();
     await waitFor(() => {
-      expect(videosFetchCount).toBe(1);
-      expect(materialTasksFetchCount).toBe(1);
+      expect(preparationFetchCount).toBe(1);
     });
 
     // 2. Backend finishes conversion; trigger visibility poll tick
     deckReady = true;
     document.dispatchEvent(new Event("visibilitychange"));
 
-    // IMMEDIATELY after /materials returns ready — BEFORE refreshed /videos resolves:
-    // Must show 17% (NEVER 50%), all 3 deck todos grouped, with page count fallback (共 12 页)
-    await waitFor(() => expect(within(prepStrip).getByText("17%")).toBeVisible());
+    await waitFor(() => expect(preparationFetchCount).toBe(2));
+    expect(within(prepStrip).getByText("0%")).toBeVisible();
     expect(within(prepStrip).queryByText("50%")).not.toBeInTheDocument();
-    const deckGroup = prepStrip.querySelector('[data-prep-group="deck"]') as HTMLElement;
-    expect(deckGroup).not.toBeNull();
-    expect(within(deckGroup).getByText("3 项待办")).toBeVisible();
-    expect(within(deckGroup).getByText("尚未一键梳理")).toBeVisible();
-    expect(within(deckGroup).getByText(/共 12 页/)).toBeVisible();
-    expect(within(deckGroup).getByText("尚未生成配音")).toBeVisible();
-    expect(within(deckGroup).getByText("尚未配置随堂测试")).toBeVisible();
-
-    // Auto-triggered refreshes of /course-studio/videos and /material-tasks
-    await waitFor(() => {
-      expect(videosFetchCount).toBe(2);
-      expect(materialTasksFetchCount).toBe(2);
-    });
-    expect(resolveSecondVideos).not.toBeNull();
-
-    // 3. Resolve refreshed /videos response; stays 17%, deck row shows 讲稿 0/12, no extra poll loop
-    resolveSecondVideos!(
+    expect(resolveSecondSummary).not.toBeNull();
+    resolveSecondSummary!(
       json({
-        ffmpeg_available: true,
-        chapters: [],
-        items: [
+        chapters: [readiness(10, "100000")],
+        releases_by_classroom: {},
+        material_tasks_by_chapter: {10: [{material_id:901,kind:"presentation",task_role:"required",rule:{scope:"all"}}]},
+        videos: [
           {
             material_id: 901,
             title: "第一章计算工具与计算思维.pptx",
@@ -1331,11 +1288,17 @@ describe("Teacher UX polish Round 6 — chapter studio annotations, visual star 
       }),
     );
 
+    await waitFor(() => expect(within(prepStrip).getByText("17%")).toBeVisible());
+    const deckGroup = prepStrip.querySelector('[data-prep-group="deck"]') as HTMLElement;
+    expect(within(deckGroup).getByText("3 项待办")).toBeVisible();
+    expect(within(deckGroup).getByText("尚未一键梳理")).toBeVisible();
+    expect(within(deckGroup).getByText(/共 12 页/)).toBeVisible();
+    expect(within(deckGroup).getByText("尚未生成配音")).toBeVisible();
+    expect(within(deckGroup).getByText("尚未配置随堂测试")).toBeVisible();
     expect(await screen.findByRole("button", { name: /讲稿 0\/12/ })).toBeVisible();
     expect(within(prepStrip).getByText("17%")).toBeVisible();
     expect(within(prepStrip).queryByText("50%")).not.toBeInTheDocument();
-    expect(videosFetchCount).toBe(2);
-    expect(materialTasksFetchCount).toBe(2);
+    expect(preparationFetchCount).toBe(2);
   });
 });
 
@@ -1397,9 +1360,11 @@ describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog 
           { id: 50, title: "01-导论.pptx", kind: "presentation", status: "ready", owner_id: 1, chapter_ids: [10] },
         ]);
       }
-      if (url.pathname.endsWith("/material-tasks")) {
+      if (url.pathname.endsWith("/preparation-summary")) {
         return json({
-          items: [
+          chapters: [readiness(10, "111111")],
+          releases_by_classroom: {100:[{chapter_id:10,status:"published",opens_at:null}],101:[{chapter_id:10,status:"published",opens_at:"2099-03-01T08:30:00Z"}],102:[]},
+          material_tasks_by_chapter: { 10: [
             {
               material_id: 50,
               title: "01-导论.pptx",
@@ -1408,14 +1373,8 @@ describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog 
               rule: { scope: "all" },
               inline_question_count: 2,
             },
-          ],
-        });
-      }
-      if (url.pathname.endsWith("/course-studio/videos")) {
-        return json({
-          ffmpeg_available: true,
-          chapters: [],
-          items: [
+          ] },
+          videos: [
             {
               material_id: 50,
               title: "01-导论.pptx",
@@ -1435,15 +1394,6 @@ describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog 
             },
           ],
         });
-      }
-      if (url.pathname.endsWith("/classrooms/100/releases")) {
-        return json([{ chapter_id: 10, status: "published", opens_at: null }]);
-      }
-      if (url.pathname.endsWith("/classrooms/101/releases")) {
-        return json([{ chapter_id: 10, status: "published", opens_at: "2099-03-01T08:30:00Z" }]);
-      }
-      if (url.pathname.endsWith("/classrooms/102/releases")) {
-        return json([]);
       }
       if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [] });
       if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
@@ -1645,6 +1595,12 @@ describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog 
           ],
         });
       }
+      if (url.pathname.endsWith("/activities/act-fixed/question-previews")) {
+        return json(["q1", "q-py"].map((id) => {
+          const { title, kind, prompt, knowledge_point_ids } = fullQuestions[id];
+          return { id, title, kind, prompt_preview: prompt, knowledge_point_ids, difficulty: null };
+        }));
+      }
       if (url.pathname.endsWith("/question-candidates")) {
         return json([
           {
@@ -1688,8 +1644,14 @@ describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog 
         return json(fullQuestions[qid] ?? {});
       }
       if (url.pathname.endsWith("/materials")) return json([]);
-      if (url.pathname.endsWith("/material-tasks")) return json({ items: [] });
-      if (url.pathname.endsWith("/course-studio/videos")) return json({ ffmpeg_available: true, chapters: [], items: [] });
+      if (url.pathname.endsWith("/preparation-summary")) {
+        return json({
+          chapters: [readiness(10, "000011")],
+          releases_by_classroom: {},
+          material_tasks_by_chapter: { 10: [] },
+          videos: [],
+        });
+      }
       if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
       if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
       if (url.pathname.endsWith("/content-review/summary")) return json({ material_count: 0, question_count: 0 });
@@ -1766,7 +1728,7 @@ describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog 
     const closeBtns = within(dialog).getAllByRole("button", { name: /关闭/ });
     await user.click(closeBtns[closeBtns.length - 1]);
 
-    // 4. Fixed question list with >=2 KPs shows KP filter bar, reuses fallback-fetched question cache, and shows python public samples without hidden cases
+    // 4. Fixed question list with >=2 KPs shows KP filter bar, loads only the fixed list summary, and shows python public samples without hidden cases
     await user.click(screen.getByRole("button", { name: "预览题目：章末综合测验" }));
     const fixedDialog = await screen.findByRole("dialog", { name: /预览题目 · 章末综合测验/ });
     expect(await within(fixedDialog).findByText("输出两数之和")).toBeVisible();
@@ -1774,10 +1736,10 @@ describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog 
     expect(within(fixedFilterBar).getByRole("button", { name: /变量与赋值（1）/ })).toBeVisible();
     expect(within(fixedFilterBar).getByRole("button", { name: /运算符优先级（1）/ })).toBeVisible();
 
-    // q-py was fetched via initial fallback (missing from candidates); expanding reuses cache with 0 extra request
-    expect(questionFetchCounts["q-py"]).toBe(1);
+    // Only an explicit expansion loads private detail for this question.
+    expect(questionFetchCounts["q-py"]).toBeUndefined();
     await user.click(within(fixedDialog).getByRole("button", { name: "展开详情：输出两数之和" }));
-    expect(within(fixedDialog).getByText("公开样例 1")).toBeVisible();
+    expect(await within(fixedDialog).findByText("公开样例 1")).toBeVisible();
     expect(within(fixedDialog).getByText("3 5")).toBeVisible();
     expect(within(fixedDialog).queryByText("99 1")).not.toBeInTheDocument();
     expect(questionFetchCounts["q-py"]).toBe(1);
@@ -1871,13 +1833,19 @@ describe("Teacher UX polish Round 8 — concise activity rows, overflow unpublis
         });
       }
       if (url.pathname.endsWith("/materials")) return json([]);
-      if (url.pathname.endsWith("/material-tasks")) return json({ items: [] });
-      if (url.pathname.endsWith("/course-studio/videos")) return json({ ffmpeg_available: true, chapters: [], items: [] });
+      if (url.pathname.endsWith("/preparation-summary")) {
+        return json({
+          chapters: [readiness(10, "000011")],
+          releases_by_classroom: {},
+          material_tasks_by_chapter: { 10: [] },
+          videos: [],
+        });
+      }
       if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [] });
       if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
       if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
       if (url.pathname.endsWith("/content-review/summary")) return json({ material_count: 0, question_count: 0 });
-      if (url.pathname.endsWith("/question-candidates")) return json([]);
+      if (url.pathname.endsWith("/question-candidates") || url.pathname.endsWith("/question-previews")) return json([]);
       return json({});
     });
 
@@ -2048,9 +2016,11 @@ describe("Teacher UX polish Round 8 — concise activity rows, overflow unpublis
           { id: 50, title: "第一章讲义.pdf", kind: "pdf", status: "ready", owner_id: 1, chapter_ids: [10] },
         ]);
       }
-      if (url.pathname.endsWith("/material-tasks")) {
+      if (url.pathname.endsWith("/preparation-summary")) {
         return json({
-          items: [
+          chapters: [readiness(10, "111011")],
+          releases_by_classroom: {100:[{chapter_id:10,status:"published",opens_at:null}],101:[]},
+          material_tasks_by_chapter: { 10: [
             {
               material_id: 50,
               title: "第一章讲义.pdf",
@@ -2059,14 +2029,8 @@ describe("Teacher UX polish Round 8 — concise activity rows, overflow unpublis
               rule: { scope: "all" },
               inline_question_count: 0,
             },
-          ],
-        });
-      }
-      if (url.pathname.endsWith("/course-studio/videos")) {
-        return json({
-          ffmpeg_available: true,
-          chapters: [],
-          items: [
+          ] },
+          videos: [
             {
               material_id: 50,
               title: "第一章讲义.pdf",
@@ -2086,12 +2050,6 @@ describe("Teacher UX polish Round 8 — concise activity rows, overflow unpublis
             },
           ],
         });
-      }
-      if (url.pathname.endsWith("/classrooms/100/releases")) {
-        return json([{ chapter_id: 10, status: "published", opens_at: null }]);
-      }
-      if (url.pathname.endsWith("/classrooms/101/releases")) {
-        return json([]);
       }
       if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [] });
       if (url.pathname.endsWith("/course-graph/tasks")) return json([]);

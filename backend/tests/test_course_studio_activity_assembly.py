@@ -1948,7 +1948,7 @@ def test_assessment_only_filter_across_inventory_preview_candidates_and_drafts(
         source={"difficulty": "中", "usage": "assessment"},
         answer="C",
     )
-    q_sc_exam_untagged = _seed_question(
+    _seed_question(
         db,
         instance_id=cid,
         owner_id=owner,

@@ -721,10 +721,14 @@ function Workbench() {
     user && !user.must_change_password && !hub && !globalPage && course
       ? course.id
       : null;
-  const inboxBadge = useCourseInboxBadge(activeCourseIdForBadge, inboxRevision);
+  const inboxBadge = useCourseInboxBadge(
+    activeCourseIdForBadge, inboxRevision, inboxOpen && inboxTab === "jobs", user?.id,
+  );
   const adminBadge = useAdminInboxBadge(
     Boolean(user && !user.must_change_password && user.role === "admin" && globalPage),
     inboxRevision,
+    inboxOpen,
+    user?.id,
   );
 
   // Lazy-fetch chapter options when Town Preview dialog opens
@@ -2339,6 +2343,8 @@ function Workbench() {
         mode={globalPage ? "admin" : "course"}
         courseId={activeCourseIdForBadge}
         initialTab={inboxTab}
+        feed={globalPage ? adminBadge : inboxBadge}
+        onTabChange={setInboxTab}
         onOpenMaterial={(materialId, pageNo) =>
           openCoursewarePage(materialId, pageNo)
         }

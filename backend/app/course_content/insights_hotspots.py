@@ -57,13 +57,15 @@ def compute_assistant_hotspots(
     Counter[int],
     AssistantQuestionCounts,
     list[AssistantHotspotItem],
+    dict[str, dict[str, int]],
 ]:
     assistant_learners: set[int] = set()
     room_assistant_msgs: Counter[int] = Counter()
     room_assistant_questions: Counter[int] = Counter()
+    activity_totals = {key: {"sessions": 0, "messages": 0} for key in ("learning", "practice")}
     empty_questions: AssistantQuestionCounts = {"learning": 0, "practice": 0, "total": 0}
     if not rooms.ids:
-        return assistant_learners, room_assistant_msgs, room_assistant_questions, empty_questions, []
+        return assistant_learners, room_assistant_msgs, room_assistant_questions, empty_questions, [], activity_totals
 
     students = formal_students()
     activity_lookup = {
@@ -100,13 +102,14 @@ def compute_assistant_hotspots(
     learning_questions = 0
     practice_questions = 0
 
-    sess_rows = db.scalars(
-        select(AssistantSession)
+    sess_rows = db.execute(
+        select(AssistantSession.classroom_id, AssistantSession.user_id, AssistantSession.activity_id,
+               AssistantSession.material_id, AssistantSession.messages)
         .where(
             AssistantSession.classroom_id.in_(rooms.id_subquery()),
             AssistantSession.user_id.in_(students),
         )
-        .execution_options(include_deleted=True)
+        .execution_options(include_deleted=True, yield_per=100)
     )
     for sess in sess_rows:
         if not any(isinstance(m, dict) and m.get("role") == "user" for m in sess.messages):
@@ -124,6 +127,9 @@ def compute_assistant_hotspots(
         room_assistant_msgs[sess.classroom_id] += msg_count
         room_assistant_questions[sess.classroom_id] += q_count
         act = activity_lookup.get(sess.activity_id) if sess.activity_id else None
+        bucket = activity_totals["practice" if act is not None and act.kind == "practice" else "learning"]
+        bucket["sessions"] += 1
+        bucket["messages"] += msg_count
         if act is not None and act.kind == "practice":
             practice_questions += q_count
         else:
@@ -166,7 +172,7 @@ def compute_assistant_hotspots(
         "practice": practice_questions,
         "total": learning_questions + practice_questions,
     }
-    return assistant_learners, room_assistant_msgs, room_assistant_questions, question_counts, items
+    return assistant_learners, room_assistant_msgs, room_assistant_questions, question_counts, items, activity_totals
 
 
 def compute_difficult_questions(

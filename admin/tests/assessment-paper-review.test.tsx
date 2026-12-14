@@ -38,6 +38,14 @@ function renderReview(options: Partial<PaperDraftReview> = {}, failingId?: strin
       chapterRequests.push(JSON.parse(String(init?.body)));
       return Response.json({ items: paper.drafts, total: paper.drafts.length });
     }
+    if (path.endsWith("/questions/batch-approve")) {
+      const ids: string[] = JSON.parse(String(init?.body)).question_ids;
+      updates.push(`${path} ${ids.join(",")}`);
+      return Response.json({
+        approved_ids: ids.filter((id) => id !== failingId),
+        errors: failingId ? [{ id: failingId, detail: "审核失败" }] : [],
+      });
+    }
     const id = path.split("/").at(-1);
     if (init?.method === "PUT") {
       updates.push(`${path} ${JSON.parse(String(init.body)).status}`);
@@ -59,15 +67,12 @@ it("批量通过仅处理本卷可审核的题，移出共享题不改变其状�
   expect(screen.queryByText("变量题 outside")).toBeNull();
   await user.click(screen.getByRole("button", { name: "通过本卷 (2)" }));
   await waitFor(() => expect(paper.onStatus).toHaveBeenCalledWith(["q2", "q1"], "approved"));
-  expect(updates).toEqual([
-    "/api/teacher/courses/9/questions/q2 ready",
-    "/api/teacher/courses/9/questions/q1 ready",
-  ]);
+  expect(updates).toEqual(["/api/teacher/courses/9/questions/batch-approve q2,q1"]);
   expect(chapterRequests).toHaveLength(0);
   expect(paper.onBack).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "移出试卷 变量题 shared" }));
   expect(paper.onRemove).toHaveBeenCalledWith("shared");
-  expect(updates).toHaveLength(2);
+  expect(updates).toHaveLength(1);
 });
 
 it("从试卷打开单题只展示该题详情，通过后回到试卷", async () => {

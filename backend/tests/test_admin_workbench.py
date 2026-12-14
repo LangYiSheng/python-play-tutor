@@ -1,9 +1,10 @@
+import logging
 from typing import Any
 
 from course_fixtures import create_test_class
 from fastapi.testclient import TestClient
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 from sqlalchemy.orm import Session
 
 from app.models import Classroom, CourseInstance, Material, Membership, PlayerQuest, TownPreviewStudent, User, now
@@ -155,6 +156,44 @@ def test_delete_teacher_removes_owned_courses_and_preserves_other_classrooms(cli
     assert db.get(Membership, (student["id"], retained["id"]))
     assert list(db.scalars(select(PlayerPosition.classroom_id))) == [retained["id"]]
     assert not db.execute(text("PRAGMA foreign_key_check")).all()
+
+
+def test_global_monitoring_queries_do_not_scale_with_roster_or_classrooms(client, db, admin_account, classroom):
+    from app.models import ChapterRelease
+
+    def measured_overview():
+        statements = []
+
+        def capture(_conn, _cursor, sql, *_):
+            if sql.lstrip().startswith("SELECT"):
+                statements.append(sql)
+
+        event.listen(db.bind, "before_cursor_execute", capture)
+        try:
+            response = client.get("/api/admin/overview", headers=admin_account["headers"])
+        finally:
+            event.remove(db.bind, "before_cursor_execute", capture)
+        assert response.status_code == 200, response.text
+        return response.json()["items"], len(statements)
+
+    baseline, initial_count = measured_overview()
+    second = Classroom(name="另一个班", course_id=classroom["course_id"], join_code="SECOND")
+    db.add(second)
+    db.flush()
+    for chapter_id in (179, 180):
+        db.add(ChapterRelease(classroom_id=second.id, chapter_id=chapter_id, status="published"))
+    for i in range(9):
+        account = User(name=f"学员{i}", student_id=f"1300010{i}", password_hash="fixture")
+        db.add(account)
+        db.flush()
+        db.add(Membership(user_id=account.id, classroom_id=second.id if i < 5 else classroom["id"]))
+    db.commit()
+    expanded, expanded_count = measured_overview()
+    logging.getLogger(__name__).info("Overview SELECTs: 1 learner=%d, 10 learners=%d", initial_count, expanded_count)
+    assert [r["student_count"] for r in expanded] == [5, 5]
+    assert [r["task_total"] for r in expanded] == [baseline[0]["task_total"] * 5] * 2
+    assert expanded_count <= initial_count + 1, (initial_count, expanded_count)
+    assert expanded_count <= 16
 
 
 def test_scoped_global_monitoring(client, db, admin_account, teacher, student, classroom):

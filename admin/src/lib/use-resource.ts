@@ -8,7 +8,7 @@ type ResourceState<T> = {
   loading: boolean;
 };
 
-export function useResource<T>(path: string | null, version = 0) {
+export function useResource<T>(path: string | null, version: number | string = 0) {
   const [state, setState] = useState<ResourceState<T>>({
     path,
     data: null,

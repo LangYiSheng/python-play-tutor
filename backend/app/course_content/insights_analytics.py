@@ -4,8 +4,8 @@ from collections import defaultdict
 from types import SimpleNamespace
 from typing import Literal, TypedDict
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import select, union
+from sqlalchemy.orm import Session, load_only
 
 from app.auth import as_utc
 from app.course_content.analytics_scope import RoomScope, formal_students
@@ -87,6 +87,7 @@ class ClassroomInsightItem(TypedDict):
 
 
 class CourseInsightsExtras(TypedDict):
+    assistant: dict[str, dict[str, int]]
     active_students: int
     assistant_students: int
     assistant_questions: AssistantQuestionCounts
@@ -103,6 +104,7 @@ class CourseInsightsExtras(TypedDict):
 
 def _empty_extras() -> CourseInsightsExtras:
     return {
+        "assistant": {key: {"sessions": 0, "messages": 0} for key in ("learning", "practice")},
         "active_students": 0,
         "assistant_students": 0,
         "assistant_questions": {"learning": 0, "practice": 0, "total": 0},
@@ -195,7 +197,7 @@ def build_course_insights_extras(
     if chapters:
         valid_chapter_ids = {c.id for c in chapters}
         for link, material in db.execute(
-            select(MaterialChapter, Material)
+            select(MaterialChapter, Material).options(load_only(MaterialChapter.task_role), load_only(Material.id))
             .join(Material, Material.id == MaterialChapter.material_id)
             .where(
                 Material.course_instance_id == course_id,
@@ -224,33 +226,22 @@ def build_course_insights_extras(
     ready_qids_by_activity, binding_valid_by_activity = bound_activity_questions_batch(
         db, activities, course_id=course_id, teacher_id=teacher_id
     )
-    assessment_activity_ids = set(
-        db.scalars(
-            select(Activity.id)
-            .where(Activity.course_instance_id == course_id, Activity.kind == "assessment")
-            .execution_options(include_deleted=True)
-        )
-    )
+    assessment_activity_ids = {act.id for act in activities if act.kind == "assessment"}
 
     active_learners_by_room: dict[int, set[int]] = defaultdict(set)
-    for mp in db.scalars(
-        select(MaterialParticipation).where(
-            MaterialParticipation.classroom_id.in_(room_subq),
-            MaterialParticipation.user_id.in_(students),
-        )
-    ):
-        if mp.user_id in roster_by_room[mp.classroom_id]:
-            active_learners_by_room[mp.classroom_id].add(mp.user_id)
-
-    for model in (LearningRecord, PracticeRound, AssessmentAttempt):
-        for room_id, uid in db.execute(
-            select(model.classroom_id, model.user_id).where(
-                model.activity_id.is_not(None), model.classroom_id.in_(room_subq),
-                model.user_id.in_(students),
-            )
-        ):
-            if uid in roster_by_room[room_id]:
-                active_learners_by_room[room_id].add(uid)
+    # The roster already excludes previews. Only distinct participant identities
+    # matter here, not reading evidence or an entire row per practice attempt.
+    active = union(
+        select(MaterialParticipation.classroom_id, MaterialParticipation.user_id)
+        .where(MaterialParticipation.classroom_id.in_(room_subq)),
+        select(LearningRecord.classroom_id, LearningRecord.user_id)
+        .where(LearningRecord.classroom_id.in_(room_subq), LearningRecord.activity_id.is_not(None)),
+        select(PracticeRound.classroom_id, PracticeRound.user_id)
+        .where(PracticeRound.classroom_id.in_(room_subq), PracticeRound.activity_id.is_not(None)),
+    )
+    for room_id, uid in db.execute(active):
+        if uid in roster_by_room[room_id]:
+            active_learners_by_room[room_id].add(uid)
 
     from app.models import ChapterProgressState, TaskStarBest
     bests = {(room, key, uid): stars for room, key, uid, stars in db.execute(
@@ -271,31 +262,29 @@ def build_course_insights_extras(
             AssessmentAttempt.user_id.in_(students),
         )
     ):
+        if uid in roster_by_room[room_id]:
+            active_learners_by_room[room_id].add(uid)
         attempts_by_key[(room_id, act_id, uid)] = SimpleNamespace(
             state=state, question_ids=qids, submission_ids=sub_ids
         )
 
     assessment_sub_status: dict[tuple[int, int, str, str, str], str] = {}
     fb_source = Submission.feedback["source"].as_string()
-    for sub_id, room_id, act_id, uid, qid, mode, status, source in db.execute(
+    for sub_id, room_id, act_id, uid, qid, status, source in db.execute(
         select(
             Submission.id,
             Submission.classroom_id,
             Submission.activity_id,
             Submission.user_id,
             Submission.question_id,
-            Submission.mode,
             Submission.status,
             fb_source,
         )
         .where(
             Submission.activity_id.is_not(None), Submission.classroom_id.in_(room_subq),
-            Submission.user_id.in_(students),
+            Submission.user_id.in_(students), Submission.mode == "submit",
         )
-        .order_by(Submission.created_at.desc(), Submission.id.desc())
     ):
-        if mode != "submit":
-            continue
         if uid in roster_by_room[room_id]:
             active_learners_by_room[room_id].add(uid)
         if source != "browser_practice" and act_id in assessment_activity_ids:
@@ -324,6 +313,7 @@ def build_course_insights_extras(
         room_assistant_questions,
         assistant_questions,
         assistant_hotspots,
+        assistant,
     ) = compute_assistant_hotspots(db, course_id, rooms, chapter_titles)
     difficult_questions, inline_active_by_room = compute_difficult_questions(
         db, course_id, rooms, chapter_titles
@@ -447,6 +437,7 @@ def build_course_insights_extras(
     return {
         "active_students": len(all_active_learners),
         "assistant_students": len(assistant_learners),
+        "assistant": assistant,
         "assistant_questions": assistant_questions,
         "attention_students": attention_summary,
         "completion": {

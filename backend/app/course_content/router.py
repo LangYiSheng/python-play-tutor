@@ -1,6 +1,6 @@
 """Teacher course content HTTP routes and authenticated dependencies."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
@@ -16,13 +16,14 @@ from app.course_content.catalog import teacher_courses as _teacher_courses
 from app.course_content.catalog import point_detail, point_page, selected_point_labels
 from app.course_content.progress import progress as _progress
 from app.course_content.progress import student_record as _student_record
-from app.course_content.question_contracts import CodingBatchImportInput, QuestionBatchUsageInput, QuestionInput, QuestionUpdate
+from app.course_content.question_approval import approve_questions
+from app.course_content.question_contracts import CodingBatchImportInput, QuestionApprovalInput, QuestionBatchUsageInput, QuestionInput, QuestionUpdate
 from app.course_content.questions import batch_update_question_usage as _batch_update_question_usage
 from app.course_content.questions import create_question as _create_question
 from app.course_content.questions import delete_question as _delete_question
 from app.course_content.questions import import_coding_questions as _import_coding_questions
 from app.course_content.questions import list_questions as _list_questions
-from app.course_content.questions import chapter_candidates, question_detail, question_page
+from app.course_content.questions import activity_question_previews, chapter_candidates, question_detail, question_page
 from app.course_content.questions import update_question as _update_question
 from app.course_content.releases import ReleaseInput
 from app.course_content.releases import list_releases as _list_releases
@@ -42,7 +43,7 @@ def release_chapter(
 
 @router.get("/teacher/courses/{course_id}/catalog")
 def teacher_courses(db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)],
-                    course_id: int | None = None, view: Literal["chapters", "full"] = "full"):
+                    course_id: int | None = None, view: Literal["chapters", "activities", "full"] = "full") -> dict[str, Any]:
     return _teacher_courses(db=db, user=user, course_id=course_id, view=view)
 
 
@@ -127,6 +128,16 @@ def import_coding_questions(
     return _import_coding_questions(body=body, db=db, user=user, course_id=course_id)
 
 
+@router.post("/teacher/courses/{course_id}/questions/batch-approve")
+def batch_approve_questions(
+    body: QuestionApprovalInput,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_teacher)],
+    course_id: int,
+) -> dict[str, Any]:
+    return approve_questions(db, user, course_id, body)
+
+
 @router.post("/teacher/courses/{course_id}/questions/batch-usage")
 def batch_update_question_usage(
     body: QuestionBatchUsageInput,
@@ -143,7 +154,8 @@ def list_questions(db: Annotated[Session, Depends(get_db)], user: Annotated[User
                    kind: str | None = None, status: str | None = None, source: str | None = None,
                    difficulty: str | None = None, coding_type: str | None = None, usage: str | None = None,
                    usage_state: Literal["used", "unused"] | None = None,
-                   knowledge_point_id: int | None = None, chapter_id: int | None = None, reviewable: bool = False):
+                   knowledge_point_id: int | None = None, chapter_id: int | None = None, reviewable: bool = False,
+                   projection: Literal["list", "approval"] = "list"):
     if (
         page is not None
         or knowledge_point_id is not None
@@ -156,13 +168,21 @@ def list_questions(db: Annotated[Session, Depends(get_db)], user: Annotated[User
     ):
         return question_page(db, user, course_id, page or 1, size, search, kind, status, source,
                              knowledge_point_id, chapter_id, reviewable=reviewable,
-                             difficulty=difficulty, coding_type=coding_type, usage=usage, usage_state=usage_state)
+                             difficulty=difficulty, coding_type=coding_type, usage=usage, usage_state=usage_state,
+                             approval_only=projection == "approval" and reviewable)
     return _list_questions(db=db, user=user, course_id=course_id)
 
 
 @router.get("/teacher/courses/{course_id}/questions/{question_id:path}")
 def get_question(question_id: str, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)], course_id: int):
     return question_detail(db, user, course_id, question_id)
+
+
+@router.get("/teacher/courses/{course_id}/activities/{activity_id}/question-previews")
+def preview_fixed_questions(
+    course_id: int, activity_id: str, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)],
+) -> list[dict[str, Any]]:
+    return activity_question_previews(db, user, course_id, activity_id)
 
 
 @router.get("/teacher/courses/{course_id}/chapters/{chapter_id}/question-candidates")

@@ -1,7 +1,7 @@
 """Reusable question input contracts and pure payload validation."""
 
 import json
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, field_validator, model_validator
 
@@ -94,6 +94,12 @@ class QuestionBatchUsageInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     question_ids: list[str] = Field(min_length=1, max_length=500)
     usage: Literal["both", "assessment"]
+
+
+class QuestionApprovalInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question_ids: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(min_length=1, max_length=100)
+    expected_status: Literal["draft", "disabled"] = "draft"
 
 
 class QuestionUpdate(BaseModel):

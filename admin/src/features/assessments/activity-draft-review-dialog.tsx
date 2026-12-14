@@ -1,3 +1,4 @@
+import { approveDrafts } from "@/features/questions/approve-drafts";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
@@ -673,7 +674,7 @@ export function ActivityDraftReviewPanel({
     try {
       await api.put(
         scoped(`/teacher/questions/${encodeURIComponent(item.id)}`, courseId),
-        { status: "ready" },
+        { status: "ready", expected_status: "draft" },
         controller.signal,
       );
       if (!mountedRef.current || controller.signal.aborted) return;
@@ -709,23 +710,9 @@ export function ActivityDraftReviewPanel({
     approveAbortRef.current = controller;
     setBatchApproving(true);
     setError("");
-    const succeededIds: string[] = [];
-    const failures: string[] = [];
     try {
-      for (const row of targets) {
-        if (!mountedRef.current || controller.signal.aborted) break;
-        try {
-          await api.put(
-            scoped(`/teacher/questions/${encodeURIComponent(row.id)}`, courseId),
-            { status: "ready" },
-            controller.signal,
-          );
-          succeededIds.push(row.id);
-        } catch (cause) {
-          if (controller.signal.aborted) break;
-          failures.push(`${row.title.slice(0, 18)}：${errorMessage(cause)}`);
-        }
-      }
+      const { approved: succeededIds, failed } = await approveDrafts(courseId, targets, controller.signal);
+      const failures = failed.map((entry) => entry.message);
       if (!mountedRef.current || controller.signal.aborted) return;
       if (succeededIds.length > 0) {
         const doneSet = new Set(succeededIds);

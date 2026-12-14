@@ -168,12 +168,15 @@ def get_service(user: Teacher, db: Database, period: DateRange, classroom_id: in
     authorize_scope(db, user, classroom_id)
     row = db.get(JudgeService, 1)
     heartbeat = row.worker_seen_at if row else None
+    counts = queue_counts(db, classroom_id, period)
+    global_counts = None
+    if user.role == "admin":
+        global_counts = counts if classroom_id is None and period == (None, None) else queue_counts(db)
     return {"paused": bool(row and row.paused), "health": row.health if row else {},
             "checked_at": as_utc(row.checked_at) if row and row.checked_at else None,
             "worker_seen_at": as_utc(heartbeat) if heartbeat else None,
             "worker_alive": bool(heartbeat and (now() - as_utc(heartbeat)).total_seconds() < 180),
-            "counts": queue_counts(db, classroom_id, period),
-            "global_counts": queue_counts(db) if user.role == "admin" else None,
+            "counts": counts, "global_counts": global_counts,
             "events": events_in_period(row.events, period) if row and user.role == "admin" else []}
 
 
@@ -253,12 +256,21 @@ def list_submissions(user: Teacher, db: Database, period: DateRange, classroom_i
     if q.strip():
         query = query.where(or_(User.name.contains(q.strip(), autoescape=True), User.student_id.contains(q.strip(), autoescape=True),
                                 Question.title.contains(q.strip(), autoescape=True), Submission.id == q.strip()))
-    total = db.scalar(select(func.count()).select_from(query.subquery()).execution_options(include_deleted=True)) or 0
-    rows = db.execute(query.order_by(Submission.created_at.desc(), Submission.id).offset((page - 1) * size).limit(size)).all()
-    return {
-        "items": [summary(sub, student, question, activity, classroom_name) for sub, student, question, activity, classroom_name in rows],
-        "total": total,
-    }
+    # This list is polled regularly. Source, diagnostic output, question bodies and
+    # account fields belong to other endpoints and should never be hydrated here.
+    total = db.scalar(query.with_only_columns(func.count(Submission.id))) or 0
+    if total <= (page - 1) * size:
+        return {"items": [], "total": total}
+    visible = query.with_only_columns(
+        Submission.id, Submission.classroom_id, Classroom.name.label("classroom_name"),
+        User.name.label("student_name"), User.student_id,
+        Question.title.label("question_title"), Activity.title.label("activity_title"),
+        Submission.status, Submission.created_at, Submission.updated_at,
+        Submission.feedback["passed_count"].label("passed_count"),
+        Submission.feedback["total_count"].label("total_count"),
+    )
+    rows = db.execute(visible.order_by(Submission.created_at.desc(), Submission.id).offset((page - 1) * size).limit(size))
+    return {"items": [dict(row) for row in rows.mappings()], "total": total}
 
 
 @router.get("/submissions/{submission_id}")

@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 from itertools import batched
+from typing import Any
 import re
 
 from fastapi import HTTPException
@@ -13,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.coding_questions import CODING_TYPES, normalize_question_source_usage, normalize_question_usage
 from app.content_relations import question_chapter_ids, question_knowledge_point_ids, set_question_chapters, set_question_knowledge_points
 from app.course_content.question_contracts import CodingBatchImportInput, QuestionBatchUsageInput, QuestionInput, QuestionUpdate
-from app.course_content.review_catalog import question_scope
+from app.course_content.review_catalog import question_scope, visible
 from app.material_blocks.models import MaterialExerciseAttempt, MaterialInsertedPage
 from app.models import (
     Activity,
@@ -651,6 +652,7 @@ def question_page(
     coding_type=None,
     usage=None,
     usage_state=None,
+    approval_only=False,
 ):
     from app.course_content.catalog import page_window, point_detail
 
@@ -727,6 +729,8 @@ def question_page(
             query = query.where(Question.id.not_in(bound_activities))
             for chunk in batched(extra_used_qids, 500):
                 query = query.where(Question.id.not_in(chunk))
+    if approval_only:
+        query = query.with_only_columns(Question.id, Question.title, Question.kind, Question.status)
     meta, window = page_window(
         db,
         query.order_by(
@@ -737,6 +741,8 @@ def question_page(
         page,
         size,
     )
+    if approval_only:
+        return {**meta, "items": [dict(row) for row in db.execute(window).mappings()]}
     items: list[dict] = []
     for row in db.execute(window).mappings():
         prompt_plain = _prompt_to_plain_text(str(row.get("prompt_raw") or ""))
@@ -802,6 +808,43 @@ def question_detail(db, user, course_id, question_id):
     if question is None:
         raise HTTPException(404, "题目不存在")
     return teacher_question_payload(db, question, user)
+
+
+def activity_question_previews(db: Session, user: User, course_id: int, activity_id: str) -> list[dict[str, Any]]:
+    """Only the ordered, visible questions in a fixed paper. Details stay lazy."""
+    instance = teacher_instance_id(db, user, course_id)
+    activity = db.scalar(
+        select(Activity.id).join(Chapter, Chapter.id == Activity.chapter_id)
+        .where(Activity.id == activity_id, *visible(Activity, instance, user), *visible(Chapter, instance, user))
+    )
+    if activity is None:
+        raise HTTPException(404, "活动不存在")
+    rows = db.execute(
+        select(Question.id, Question.title, Question.kind, Question.prompt,
+               Question.source["difficulty"].as_string().label("difficulty"))
+        .select_from(ActivityQuestion).join(Question, Question.id == ActivityQuestion.question_id)
+        .where(ActivityQuestion.activity_id == activity, *visible(Question, instance, user))
+        .order_by(ActivityQuestion.order_index, Question.id)
+    )
+    by_id: dict[str, dict[str, Any]] = {
+        row.id: {
+            "id": row.id, "title": row.title, "kind": row.kind, "difficulty": row.difficulty,
+            "prompt_preview": _prompt_to_preview(_prompt_to_plain_text(str(row.prompt or ""))),
+            "knowledge_point_ids": [],
+        } for row in rows
+    }
+    if by_id:
+        points = (
+            select(QuestionKnowledgePoint.question_id, KnowledgePoint.id)
+            .join(KnowledgePoint, KnowledgePoint.id == QuestionKnowledgePoint.knowledge_point_id)
+            .join(Chapter, Chapter.id == KnowledgePoint.chapter_id)
+            .where(QuestionKnowledgePoint.question_id.in_(by_id),
+                   *visible(KnowledgePoint, instance, user), *visible(Chapter, instance, user))
+            .order_by(KnowledgePoint.id)
+        )
+        for qid, point_id in db.execute(points):
+            by_id[qid]["knowledge_point_ids"].append(point_id)
+    return list(by_id.values())
 
 
 def chapter_candidates(db, user, course_id, chapter_id):

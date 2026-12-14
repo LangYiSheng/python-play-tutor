@@ -324,6 +324,11 @@ def ai_edit_question(
     )
 
 
+@router.get("/assessment-counts")
+def assessment_counts(course_id: int, db: Db, user: Teacher) -> dict[str, int]:
+    return exam_service.assessment_counts(db, user, course_id)
+
+
 @router.get("/exams")
 def list_exams(course_id: int, db: Db, user: Teacher) -> dict[str, Any]:
     return {"exams": exam_service.list_exams(db, user, course_id)}

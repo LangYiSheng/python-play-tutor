@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..course_content.review_catalog import question_scope
 from ..question_usages import empty_usage, question_usages
 from ..auth import as_utc
 from ..models import Chapter, KnowledgePoint, Question, QuestionChapter, QuestionKnowledgePoint, QuestionSecret, User
@@ -380,6 +381,14 @@ def _run_exam_fill_gaps(db: Session, job: CourseStudioJob) -> dict[str, Any]:
         )
 
     return {"created": total_created, "skipped": total_skipped, "notes": notes[:10]}
+
+
+def assessment_counts(db: Session, user: User, course_id: int) -> dict[str, int]:
+    instance_id = teacher_instance_id(db, user, course_id)
+    drafts = select(func.count(Question.id)).where(*question_scope(instance_id, user)).scalar_subquery()
+    exams = select(func.count(CourseStudioExam.id)).where(CourseStudioExam.course_instance_id == instance_id).scalar_subquery()
+    question_count, exam_count = db.execute(select(drafts, exams)).one()
+    return {"question_count": question_count, "exam_count": exam_count}
 
 
 def list_exams(db: Session, user: User, course_id: int) -> list[dict[str, Any]]:

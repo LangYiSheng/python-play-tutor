@@ -1,3 +1,4 @@
+import { approveDrafts } from "@/features/questions/approve-drafts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -250,7 +251,7 @@ export function useDraftReviewSession({
       try {
         await api.put(
           scoped(`/teacher/questions/${encodeURIComponent(item.id)}`, courseId),
-          { status: targetApiStatus },
+          { status: targetApiStatus, ...(targetApiStatus === "ready" ? { expected_status: "draft" } : {}) },
           controller.signal,
         );
         if (!mountedRef.current || controller.signal.aborted) return;
@@ -301,23 +302,9 @@ export function useDraftReviewSession({
       opAbortRef.current = controller;
       setBatchBusy(true);
       setError("");
-      const succeededIds: string[] = [];
-      const failures: string[] = [];
       try {
-        for (const row of valid) {
-          if (!mountedRef.current || controller.signal.aborted) break;
-          try {
-            await api.put(
-              scoped(`/teacher/questions/${encodeURIComponent(row.id)}`, courseId),
-              { status: "ready" },
-              controller.signal,
-            );
-            succeededIds.push(row.id);
-          } catch (cause) {
-            if (controller.signal.aborted) break;
-            failures.push(`${row.title.slice(0, 18)}：${errorMessage(cause)}`);
-          }
-        }
+        const { approved: succeededIds, failed } = await approveDrafts(courseId, valid, controller.signal);
+        const failures = failed.map((entry) => entry.message);
         if (!mountedRef.current || controller.signal.aborted) return succeededIds.length;
         if (succeededIds.length > 0) {
           recordChanges(succeededIds, "approved");

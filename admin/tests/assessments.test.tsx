@@ -266,6 +266,10 @@ it("supports one-click approve, batch approve, and hides completed AI jobs from 
     }
     if (url.pathname.endsWith("/course-studio/exams")) return json({ exams: [] });
     if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/questions/batch-approve") && init?.method === "POST") {
+      updates.push({ path: url.pathname, body: JSON.parse(String(init.body)) });
+      return json({ approved_ids: ["q2"], errors: [] });
+    }
     if (url.pathname.includes("/questions/") && init?.method === "PUT") {
       updates.push({ path: url.pathname, body: JSON.parse(String(init.body)) });
       return json({ ok: true });
@@ -299,7 +303,7 @@ it("supports one-click approve, batch approve, and hides completed AI jobs from 
   await user.click(screen.getByRole("checkbox", { name: "选择待审第二题" }));
   await user.click(await screen.findByRole("button", { name: /批量通过审核/ }));
   await waitFor(() => expect(updates).toHaveLength(2));
-  expect(updates[1]).toEqual({ path: "/api/teacher/courses/12/questions/q2", body: { status: "ready", expected_status: "draft" } });
+  expect(updates[1]).toEqual({ path: "/api/teacher/courses/12/questions/batch-approve", body: { question_ids: ["q2"], expected_status: "draft" } });
 });
 
 it("shows partial created counts on interrupted and legacy exercise jobs", async () => {
@@ -1287,6 +1291,11 @@ it("reviews and approves drafts in place from Step 2 (single & batch) and refres
         owner_id: 2,
       });
     }
+    if (url.pathname.endsWith("/questions/batch-approve") && init?.method === "POST") {
+      const ids: string[] = JSON.parse(String(init.body)).question_ids;
+      approvedIds.push(...ids);
+      return json({ approved_ids: ids, errors: [] });
+    }
     if (url.pathname.includes("/teacher/courses/12/questions/") && init?.method === "PUT") {
       const qid = url.pathname.split("/").pop()!;
       const body = JSON.parse(String(init.body));
@@ -1826,11 +1835,11 @@ it("approves all reviewable drafts across pages while skipping interactive quest
     if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
     if (url.pathname.endsWith("/course-studio/exams")) return json({ exams: [] });
     if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [chapter] });
-    if (url.pathname.includes("/questions/") && init?.method === "PUT") {
-      const id = decodeURIComponent(url.pathname.split("/questions/")[1] ?? "");
-      approvedIds.add(id);
-      updates.push({ path: url.pathname, body: JSON.parse(String(init.body)) });
-      return json({ ok: true });
+    if (url.pathname.endsWith("/questions/batch-approve") && init?.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      for (const id of body.question_ids) approvedIds.add(id);
+      updates.push({ path: url.pathname, body });
+      return json({ approved_ids: body.question_ids, errors: [] });
     }
     if (url.pathname.endsWith("/questions")) {
       listQueries.push(url.searchParams);
@@ -1917,12 +1926,11 @@ it("approves all reviewable drafts across pages while skipping interactive quest
   await user.click(within(dialog).getByRole("button", { name: "确认全部通过" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
-  expect(updates.map((u) => u.path).sort()).toEqual([
-    "/api/teacher/courses/12/questions/q-draft-1",
-    "/api/teacher/courses/12/questions/q-draft-2",
-    "/api/teacher/courses/12/questions/q-draft-3",
-  ]);
-  expect(updates.every((u) => u.body.status === "ready" && u.body.expected_status === "draft")).toBe(true);
+  expect(batchFetchParams.every((p) => p.get("projection") === "approval")).toBe(true);
+  expect(updates).toEqual([{
+    path: "/api/teacher/courses/12/questions/batch-approve",
+    body: { question_ids: ["q-draft-1", "q-draft-2", "q-draft-3"], expected_status: "draft" },
+  }]);
   // Table reloaded after completion
   await waitFor(() => {
     const pageLoads = listQueries.filter((p) => p.get("size") === "10");
@@ -1939,11 +1947,8 @@ it("disables confirm when only interactive drafts exist and keeps dialog open on
     if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
     if (url.pathname.endsWith("/course-studio/exams")) return json({ exams: [] });
     if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [chapter] });
-    if (url.pathname.includes("/questions/") && init?.method === "PUT") {
-      if (failSecond && url.pathname.endsWith("/q-fail")) {
-        return json({ detail: "题目选项不足" }, 400);
-      }
-      return json({ ok: true });
+    if (url.pathname.endsWith("/questions/batch-approve") && init?.method === "POST") {
+      return json({ approved_ids: ["q-ok"], errors: [{ id: "q-fail", detail: "题目选项不足" }] });
     }
     if (url.pathname.endsWith("/questions")) {
       const size = Number(url.searchParams.get("size") || 10);

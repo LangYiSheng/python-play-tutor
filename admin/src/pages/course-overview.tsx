@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { cn } from "cn";
 import {
   AlertTriangle,
@@ -53,28 +53,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { toast } from "@/components/ui/toast";
-import { computeChapterPrepSummary } from "@/features/chapter-studio/chapter-prep-summary";
-import {
-  displayMessage,
-  KIND_LABELS,
-  studioJobRetried,
-} from "@/features/content-workspace/studio-job-list";
-import { api, errorMessage, scoped } from "@/lib/api";
-import { chapterReleaseState, type ChapterRelease } from "@/lib/chapter-release";
-import {
-  courseStudioApi,
-  type CourseStudioJob,
-  type CourseVideoItem,
-  type KnowledgeOverview,
-  type KnowledgePointItem,
-} from "@/lib/course-studio-api";
-import type {
-  Classroom,
-  Course,
-  Material,
-} from "@/lib/types";
+import { KIND_LABELS } from "@/features/content-workspace/studio-job-list";
+import { api, errorMessage } from "@/lib/api";
+import { chapterReleaseState } from "@/lib/chapter-release";
+import { releaseMap, type OverviewSummary } from "@/lib/preparation";
+import type { Classroom } from "@/lib/types";
 import { useResource } from "@/lib/use-resource";
-import type { GuideTarget, OnboardingSummary } from "./course-guide";
+import type { GuideTarget } from "./course-guide";
 
 export interface CourseOverviewProps {
   courseId: number;
@@ -102,32 +87,11 @@ export interface CourseOverviewProps {
   onNavigate: (target: GuideTarget, extra?: Record<string, string>) => void;
 }
 
-type MaterialsPayload =
-  | Material[]
-  | { items?: Material[]; total?: number; page?: number };
-
 interface ReviewSummary {
   total?: number;
   material_count: number;
   question_count: number;
   narration_count?: number;
-}
-
-interface CourseExtrasSnapshot {
-  courseId: number;
-  materials: Material[];
-  videos: CourseVideoItem[];
-  knowledge: KnowledgeOverview | null;
-  jobs: CourseStudioJob[];
-  reviewSummary: ReviewSummary | null;
-}
-
-interface ReleasesSnapshot {
-  courseId: number;
-  roomKey: string;
-  byRoom: Map<number, ChapterRelease[]>;
-  loadedRoomIds: Set<number>;
-  loaded: boolean;
 }
 
 interface OnboardingStepItem {
@@ -138,11 +102,6 @@ interface OnboardingStepItem {
   onClick: () => void;
 }
 
-const EMPTY_MATERIALS: Material[] = [];
-const EMPTY_VIDEOS: CourseVideoItem[] = [];
-const EMPTY_JOBS: CourseStudioJob[] = [];
-const EMPTY_RELEASES_MAP = new Map<number, ChapterRelease[]>();
-const EMPTY_ROOM_ID_SET = new Set<number>();
 const CHAPTER_PREFIX_RE =
   /^第\s*(?:\d+|[零一二三四五六七八九十百千万两]+)\s*章/;
 
@@ -176,19 +135,6 @@ function writeCollapsedPreference(courseId: number, collapsed: boolean) {
   }
 }
 
-function normalizeMaterials(payload: MaterialsPayload | null | undefined): Material[] {
-  const raw = Array.isArray(payload)
-    ? payload
-    : Array.isArray(payload?.items)
-      ? payload.items
-      : [];
-  return raw.map((item) => ({
-    ...item,
-    kind: typeof item.kind === "string" ? item.kind : "",
-    chapter_ids: Array.isArray(item.chapter_ids) ? item.chapter_ids : [],
-  }));
-}
-
 async function copyCode(code: string) {
   try {
     await navigator.clipboard.writeText(code);
@@ -219,163 +165,15 @@ export function CourseOverview({
   onOpenChapter,
   onNavigate,
 }: CourseOverviewProps) {
-  const hasExternalReviewSummary = externalReviewSummary !== undefined;
-  // Core course resources (only these errors show the page ErrorNotice)
-  const summary = useResource<OnboardingSummary>(
-    `/teacher/courses/${courseId}/onboarding`,
-    revision,
+  const summary = useResource<OverviewSummary>(
+    "/teacher/courses/" + courseId + "/preparation-summary", revision,
   );
-  const catalog = useResource<Course>(
-    scoped("/teacher/catalog", courseId),
-    revision,
-  );
-
-  const d = summary.data;
-
-  // Supplementary course resources (fault-tolerant via Promise.allSettled)
-  const [extrasState, setExtrasState] = useState<CourseExtrasSnapshot>({
-    courseId,
-    materials: EMPTY_MATERIALS,
-    videos: EMPTY_VIDEOS,
-    knowledge: null,
-    jobs: EMPTY_JOBS,
-    reviewSummary: null,
-  });
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void Promise.allSettled([
-      api.get<MaterialsPayload>(
-        scoped("/teacher/materials", courseId),
-        controller.signal,
-      ),
-      courseStudioApi.listVideos(courseId, controller.signal),
-      courseStudioApi.listKnowledge(courseId, controller.signal),
-      courseStudioApi.listJobs(courseId, 20, controller.signal),
-      hasExternalReviewSummary
-        ? Promise.resolve<ReviewSummary | null>(null)
-        : api.get<ReviewSummary>(
-            `/teacher/courses/${courseId}/content-review/summary`,
-            controller.signal,
-          ),
-    ]).then(([matRes, videosRes, knowledgeRes, jobsRes, reviewRes]) => {
-      if (controller.signal.aborted) return;
-      setExtrasState({
-        courseId,
-        materials:
-          matRes.status === "fulfilled"
-            ? normalizeMaterials(matRes.value)
-            : EMPTY_MATERIALS,
-        videos:
-          videosRes.status === "fulfilled" &&
-          Array.isArray(videosRes.value?.items)
-            ? videosRes.value.items
-            : EMPTY_VIDEOS,
-        knowledge:
-          knowledgeRes.status === "fulfilled" &&
-          Array.isArray(knowledgeRes.value?.chapters)
-            ? knowledgeRes.value
-            : null,
-        jobs:
-          jobsRes.status === "fulfilled" && Array.isArray(jobsRes.value?.jobs)
-            ? jobsRes.value.jobs
-            : EMPTY_JOBS,
-        reviewSummary:
-          reviewRes.status === "fulfilled" &&
-          reviewRes.value &&
-          typeof reviewRes.value === "object"
-            ? reviewRes.value
-            : null,
-      });
-    });
-    return () => controller.abort();
-  }, [courseId, revision, hasExternalReviewSummary]);
-
-  const currentExtras = extrasState.courseId === courseId ? extrasState : null;
-  const materials = currentExtras?.materials ?? EMPTY_MATERIALS;
-  const videosByMaterialId = useMemo(() => {
-    const map = new Map<number, CourseVideoItem>();
-    for (const item of currentExtras?.videos ?? EMPTY_VIDEOS) {
-      map.set(item.material_id, item);
-    }
-    return map;
-  }, [currentExtras?.videos]);
-  const knowledge = currentExtras?.knowledge ?? null;
-  const studioJobs = currentExtras?.jobs ?? EMPTY_JOBS;
-  const reviewSummary = hasExternalReviewSummary
-    ? externalReviewSummary
-    : (currentExtras?.reviewSummary ?? null);
-
-  // Per-classroom releases (fault-tolerant via Promise.allSettled)
-  const activeRoomIdsKey = useMemo(() => {
-    const ids = (d?.classrooms ?? []).map((room) => room.id);
-    return ids.join(",");
-  }, [d?.classrooms]);
-
-  const [releasesState, setReleasesState] = useState<ReleasesSnapshot>({
-    courseId,
-    roomKey: "",
-    byRoom: EMPTY_RELEASES_MAP,
-    loadedRoomIds: EMPTY_ROOM_ID_SET,
-    loaded: false,
-  });
-
-  useEffect(() => {
-    if (!d) return;
-    const roomIds = activeRoomIdsKey
-      ? activeRoomIdsKey
-          .split(",")
-          .map((value) => Number(value))
-          .filter((id) => Number.isFinite(id) && id > 0)
-      : [];
-
-    if (roomIds.length === 0) {
-      return;
-    }
-
-    const controller = new AbortController();
-    void Promise.allSettled(
-      roomIds.map(async (roomId) => {
-        const list = await api.get<ChapterRelease[]>(
-          `/teacher/classrooms/${roomId}/releases`,
-          controller.signal,
-        );
-        return [roomId, Array.isArray(list) ? list : []] as const;
-      }),
-    ).then((results) => {
-      if (controller.signal.aborted) return;
-      const byRoom = new Map<number, ChapterRelease[]>();
-      const loadedRoomIds = new Set<number>();
-      for (const result of results) {
-        if (result.status === "fulfilled") {
-          byRoom.set(result.value[0], result.value[1]);
-          loadedRoomIds.add(result.value[0]);
-        }
-      }
-      setReleasesState({
-        courseId,
-        roomKey: activeRoomIdsKey,
-        byRoom,
-        loadedRoomIds,
-        loaded: true,
-      });
-    });
-    return () => controller.abort();
-  }, [courseId, d, activeRoomIdsKey, revision]);
-
-  const hasRooms = Boolean(d && d.classrooms.length > 0);
-  const releasesMatchCurrent =
-    releasesState.courseId === courseId &&
-    releasesState.roomKey === activeRoomIdsKey;
-  const releasesByClassroom =
-    hasRooms && releasesMatchCurrent ? releasesState.byRoom : EMPTY_RELEASES_MAP;
-  const loadedReleaseRoomIds =
-    hasRooms && releasesMatchCurrent
-      ? releasesState.loadedRoomIds
-      : EMPTY_ROOM_ID_SET;
-  const releasesLoaded = Boolean(
-    d && (!hasRooms || (releasesMatchCurrent && releasesState.loaded)),
-  );
+  const data = summary.data;
+  const d = data?.onboarding;
+  const reviewSummary = externalReviewSummary ?? data?.review_summary;
+  const releasesByClassroom = useMemo(() => releaseMap(data), [data]);
+  const loadedReleaseRoomIds = useMemo(() => new Set(releasesByClassroom.keys()), [releasesByClassroom]);
+  const releasesLoaded = Boolean(data);
 
   // Course rename dialog state (C2)
   const [renamedOverride, setRenamedOverride] = useState<{
@@ -493,28 +291,10 @@ export function CourseOverview({
     }
   }
 
-  // Learning activities count shared between Step 6 and KPI Card 1 (published vs draft)
-  const activityStats = useMemo(() => {
-    if (!d) return { published: 0, draft: 0 };
-    const catalogActivities = (catalog.data?.activities ?? []).filter(
-      (activity) =>
-        activity.kind === "practice" || activity.kind === "assessment",
-    );
-    const onboardingPublished =
-      d.published_practice_count + d.published_assessment_count;
-    if (catalog.data) {
-      const published = Math.max(
-        catalogActivities.filter((activity) => activity.published !== false)
-          .length,
-        onboardingPublished,
-      );
-      const draft = catalogActivities.filter(
-        (activity) => activity.published === false,
-      ).length;
-      return { published, draft };
-    }
-    return { published: onboardingPublished, draft: 0 };
-  }, [d, catalog.data]);
+  const activityStats = useMemo(() => ({
+    published: d ? d.published_practice_count + d.published_assessment_count : 0,
+    draft: data?.draft_activity_count ?? 0,
+  }), [data, d]);
 
   // Collapsible 7-step onboarding state persisted per courseId (C1)
   const [collapsedPrefState, setCollapsedPrefState] = useState<{
@@ -677,109 +457,9 @@ export function CourseOverview({
     setCollapsedPrefState({ courseId, value: next });
   }
 
-  // Derived chapters & per-chapter prep summaries (C3)
-  const chapters = useMemo(
-    () =>
-      [...(catalog.data?.chapters ?? [])].sort(
-        (a, b) => a.order_index - b.order_index || a.id - b.id,
-      ),
-    [catalog.data],
-  );
-
-  const knowledgePointsByChapter = useMemo(() => {
-    const map = new Map<number, KnowledgePointItem[]>();
-    if (knowledge && Array.isArray(knowledge.chapters)) {
-      for (const chapter of knowledge.chapters) {
-        map.set(chapter.id, Array.isArray(chapter.points) ? chapter.points : []);
-      }
-      return map;
-    }
-    for (const point of catalog.data?.knowledge_points ?? []) {
-      const list = map.get(point.chapter_id) ?? [];
-      list.push({
-        id: point.id,
-        stable_id: String(point.id),
-        chapter_id: point.chapter_id,
-        title: point.title,
-        section: "",
-        brief: "",
-        question_count: 1,
-        sources: [],
-      });
-      map.set(point.chapter_id, list);
-    }
-    return map;
-  }, [knowledge, catalog.data?.knowledge_points]);
-
-  const prepClassrooms = useMemo<Classroom[]>(() => {
-    if (activeClasses && activeClasses.length > 0) {
-      return activeClasses.filter(
-        (room) => room.status !== "archived" && room.status !== "deleted",
-      );
-    }
-    return (d?.classrooms ?? []).map((room) => ({
-      id: room.id,
-      course_id: courseId,
-      name: room.name,
-      teacher_id: 0,
-      join_code: room.join_code,
-      status: "active" as const,
-    }));
-  }, [activeClasses, d?.classrooms, courseId]);
-
-  const chapterPreps = useMemo(() => {
-    const allActivities = catalog.data?.activities ?? [];
-    const hasLoadedRoomReleases =
-      releasesLoaded &&
-      (prepClassrooms.length === 0 || loadedReleaseRoomIds.size > 0);
-    const refRoom =
-      prepClassrooms.find((room) => room.id === classroomId) ??
-      prepClassrooms[0] ??
-      null;
-    return chapters.map((chapter) => {
-      const chapterMaterials = materials.filter((material) =>
-        material.chapter_ids.includes(chapter.id),
-      );
-      const chapterPoints = knowledgePointsByChapter.get(chapter.id) ?? [];
-      const chapterActivities = allActivities.filter(
-        (activity) => activity.chapter_id === chapter.id,
-      );
-      const prep = computeChapterPrepSummary({
-        chapter,
-        chapterMaterials,
-        chapterPoints,
-        activities: chapterActivities,
-        videosByMaterialId,
-        activeClassrooms: prepClassrooms,
-        refClassroom: refRoom,
-        releasesByClassroom,
-        releasesLoaded: hasLoadedRoomReleases,
-      });
-      return { chapter, prep };
-    });
-  }, [
-    chapters,
-    materials,
-    videosByMaterialId,
-    knowledgePointsByChapter,
-    catalog.data?.activities,
-    prepClassrooms,
-    classroomId,
-    releasesByClassroom,
-    releasesLoaded,
-    loadedReleaseRoomIds,
-  ]);
-
-  // Failed / interrupted background jobs (C3)
-  const failedJobs = useMemo(
-    () =>
-      studioJobs.filter(
-        (job) =>
-          !studioJobRetried(job) &&
-          (job.status === "failed" || job.status === "interrupted"),
-      ),
-    [studioJobs],
-  );
+  const chapters = useMemo(() => data?.chapters ?? [], [data]);
+  const failedJobs = data?.failed_jobs ?? [];
+  const attentionCount = data?.failed_job_count ?? 0;
 
   // Pending review counts (C3)
   const pendingNarrationPages = d
@@ -856,14 +536,13 @@ export function CourseOverview({
 
   const archivedCount = archivedClasses?.length ?? 0;
   const totalChaptersCount = d ? chapters.length || d.chapter_count : 0;
-  const attentionCount = failedJobs.length;
   const hasTodayUrgentItems =
-    failedJobs.length > 0 ||
+    attentionCount > 0 ||
     pendingNarrationPages > 0 ||
     pendingDraftQuestions > 0;
 
   function handleAttentionCardClick() {
-    if (failedJobs.length > 0) {
+    if (attentionCount > 0) {
       onOpenReview("jobs");
       return;
     }
@@ -921,7 +600,12 @@ export function CourseOverview({
         </div>
       </div>
 
-      <ErrorNotice message={summary.error || catalog.error} />
+      {summary.error && (
+        <div className="flex items-center gap-3">
+          <ErrorNotice message={summary.error} />
+          <Button variant="outline" size="sm" onClick={summary.reload}>重新加载概览</Button>
+        </div>
+      )}
 
       {d && (
         <>
@@ -1296,8 +980,8 @@ export function CourseOverview({
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="text-xs text-muted-foreground">
-                  {failedJobs.length > 0
-                    ? `任务异常 ${failedJobs.length} 项 · 点击打开后台任务重试`
+                  {attentionCount > 0
+                    ? `任务异常 ${attentionCount} 项 · 点击打开后台任务重试`
                     : pendingReviewTotal > 0
                       ? `任务异常 0 项 · 另有 ${pendingReviewTotal} 项待审，可前往判题核查`
                       : "任务异常 0 项 · 可前往判题监控核查"}
@@ -1328,7 +1012,7 @@ export function CourseOverview({
                 </CardAction>
               </CardHeader>
               <CardContent className="divide-y px-0">
-                {chapterPreps.length === 0 ? (
+                {chapters.length === 0 ? (
                   <div className="space-y-3 px-4 py-8 text-center">
                     <p className="text-sm text-muted-foreground">
                       还没有章节，可在备课页批量导入多份 PPT 自动分章，或手动创建第一章。
@@ -1342,7 +1026,7 @@ export function CourseOverview({
                     </Button>
                   </div>
                 ) : (
-                  chapterPreps.map(({ chapter, prep }, index) => (
+                  chapters.map((chapter, index) => (
                     <button
                       key={chapter.id}
                       type="button"
@@ -1363,26 +1047,26 @@ export function CourseOverview({
                         </span>
                       </div>
                       <Progress
-                        value={prep.percent}
+                        value={chapter.percent}
                         className="w-20 shrink-0 sm:w-28"
                         indicatorClassName={
-                          prep.percent === 100 ? "bg-emerald-600" : undefined
+                          chapter.percent === 100 ? "bg-emerald-600" : undefined
                         }
                         aria-label={`${chapter.title}备课完成度`}
                       />
                       <span className="w-9 shrink-0 text-right font-mono text-xs tabular-nums text-muted-foreground">
-                        {prep.percent}%
+                        {chapter.percent}%
                       </span>
                       <span
                         className={cn(
                           "w-14 shrink-0 text-right text-xs font-medium tabular-nums",
-                          prep.todoCount > 0
+                          chapter.todo_count > 0
                             ? "text-amber-700 dark:text-amber-400"
                             : "text-emerald-700 dark:text-emerald-400",
                         )}
                       >
-                        {prep.todoCount > 0
-                          ? `${prep.todoCount} 待办`
+                        {chapter.todo_count > 0
+                          ? `${chapter.todo_count} 待办`
                           : "已就绪"}
                       </span>
                     </button>
@@ -1405,7 +1089,7 @@ export function CourseOverview({
                       size="xs"
                       variant="outline"
                       onClick={() =>
-                        onOpenReview(failedJobs.length > 0 ? "jobs" : "review")
+                        onOpenReview(attentionCount > 0 ? "jobs" : "review")
                       }
                     >
                       <Inbox aria-hidden />
@@ -1432,7 +1116,7 @@ export function CourseOverview({
                             ：{KIND_LABELS[job.kind] ?? "后台任务"}
                           </p>
                           <p className="mt-0.5 line-clamp-2 text-xs text-destructive/85">
-                            {displayMessage(job) ||
+                            {job.message ||
                               job.error ||
                               "请前往后台任务查看详情并重试"}
                           </p>
@@ -1450,9 +1134,9 @@ export function CourseOverview({
                     </div>
                   ))}
 
-                  {failedJobs.length > 2 && (
+                  {attentionCount > 2 && (
                     <p className="text-right text-xs text-muted-foreground">
-                      另有 {failedJobs.length - 2} 条异常任务，可在「待处理」中心查看
+                      另有 {attentionCount - 2} 条异常任务，可在「待处理」中心查看
                     </p>
                   )}
 

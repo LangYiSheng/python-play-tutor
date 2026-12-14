@@ -268,6 +268,12 @@ def sync_chapter_progress_state(db, user_id, room, chapter, *, authorized=False)
 
 def reading_quiz_slots(db, course_id, teacher_id, material_tasks):
     """Eligible question slots inside each material's assigned reading range."""
+    slots = chapter_reading_quiz_slots(db, course_id, teacher_id, material_tasks)
+    return {mid: group for (_, mid), group in slots.items()}
+
+
+def chapter_reading_quiz_slots(db, course_id, teacher_id, material_tasks, *, inserted_pages=None):
+    """Keep ranges separate when a deck is assigned to more than one chapter."""
     from app.material_blocks.models import MaterialInsertedPage
     from app.practice_rules import eligible_questions
     from app.models import Question, QuestionSecret
@@ -277,18 +283,20 @@ def reading_quiz_slots(db, course_id, teacher_id, material_tasks):
         if material.kind not in {"pdf", "presentation"}:
             continue
         rule = link.rule or {}
-        page_numbers[material.id] = {
-            p["page_no"] for p in material.content.get("pages", [])
-            if rule.get("scope") != "range" or rule["start_page"] <= p["page_no"] <= rule["end_page"]
+        page_numbers.setdefault(material.id, {})[link.chapter_id] = {
+            p["page_no"] for p in material.content.get("pages", []) if "page_no" in p
+            and (rule.get("scope") != "range" or rule["start_page"] <= p["page_no"] <= rule["end_page"])
         }
     if not page_numbers:
         return {}
-    pages = db.scalars(select(MaterialInsertedPage).filter_by(course_instance_id=course_id, block_type="exercise")
-                       .where(MaterialInsertedPage.material_id.in_(page_numbers)))
-    slots = {material_id: set() for material_id in page_numbers}
-    for page in pages:
-        if page.after_page_no in page_numbers[page.material_id]:
-            slots[page.material_id].update((page.id, qid) for qid in page.config.get("question_ids", []))
+    if inserted_pages is None:
+        inserted_pages = db.scalars(select(MaterialInsertedPage).filter_by(course_instance_id=course_id, block_type="exercise")
+                                     .where(MaterialInsertedPage.material_id.in_(page_numbers)))
+    slots = {(cid, mid): set() for mid, chapter_pages in page_numbers.items() for cid in chapter_pages}
+    for page in inserted_pages:
+        for cid, numbers in page_numbers.get(page.material_id, {}).items():
+            if page.after_page_no in numbers:
+                slots[cid, page.material_id].update((page.id, qid) for qid in page.config.get("question_ids", []))
     candidates = {qid for group in slots.values() for _, qid in group}
     if not candidates:
         return slots

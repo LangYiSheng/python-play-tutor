@@ -1,15 +1,6 @@
 import { cn } from "cn";
 import type { ChapterPrepCheckItem } from "./chapter-prep-summary";
 
-const FALLBACK_CHECKS: readonly ChapterPrepCheckItem[] = [
-  { key: "deck", label: "课件就绪", done: false, detail: "尚未导入 PPT / PDF 课件", stage: 1 },
-  { key: "script", label: "讲稿梳理", done: false, detail: "待导入课件", stage: 1 },
-  { key: "audio", label: "语音配音", done: false, detail: "待导入课件", stage: 1 },
-  { key: "inserted", label: "随堂测试", done: false, detail: "待导入课件", stage: 1 },
-  { key: "practice", label: "闯关练习", done: false, detail: "尚未创建闯关练习", stage: 2 },
-  { key: "assessment", label: "章末测验", done: false, detail: "尚未创建章末测验", stage: 2 },
-];
-
 export interface ChapterPrepSegmentsProps {
   checks?: readonly ChapterPrepCheckItem[];
   doneCount?: number;
@@ -25,7 +16,10 @@ export function ChapterPrepSegments({
   variant = "rail",
   className,
 }: ChapterPrepSegmentsProps) {
-  const items = checks && checks.length === 6 ? checks : FALLBACK_CHECKS;
+  if (!checks || checks.length !== 6) {
+    return <div className="h-[3px] bg-muted" aria-label="备课进度暂不可用" />;
+  }
+  const items = checks;
   const resolvedDone = doneCount ?? items.filter((item) => item.done).length;
   const resolvedPercent = percent ?? Math.round((resolvedDone / 6) * 100);
   const pendingLabels = items.filter((item) => !item.done).map((item) => item.label);

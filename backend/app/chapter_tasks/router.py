@@ -11,7 +11,7 @@ from app.auth import current_user, require_teacher
 from app.chapter_maps import geometry
 from app.chapter_tasks.rules import validate_rule
 from app.chapter_tasks.stars import reading_quiz_slots, refresh_reading, required_count, sync_chapter_progress_state
-from app.chapter_tasks.service import chapter_materials, chapters_state_batch
+from app.chapter_tasks.service import chapter_materials, chapters_state_batch, material_item
 from app.course_content.access import authorize_chapter, authorize_classroom
 from app.course_scope import lock_course
 from app.db import get_db
@@ -63,11 +63,6 @@ def tasks(classroom_id: int, db: Db, user: Viewer):
     if wallet is not None:
         payload["wallet"] = wallet
     return payload
-
-
-def material_item(row, material):
-    return {"material_id": material.id, "title": material.title, "kind": material.kind,
-            "task_role": row.task_role, "rule": row.rule, "order_index": row.order_index}
 
 
 @router.get(AUTHOR_PATH)

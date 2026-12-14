@@ -22,7 +22,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from ..auth import as_utc
 from ..material_blocks.models import MaterialInsertedPage
@@ -834,6 +834,7 @@ def _serialize_export(
     export: MaterialVideoExport | None,
     *,
     current_fingerprint: str | None,
+    include_chapters: bool = True,
 ) -> dict[str, Any] | None:
     if export is None:
         return None
@@ -846,11 +847,75 @@ def _serialize_export(
         "total_pages": int(export.total_pages or 0),
         "duration_seconds": int(export.duration_seconds or 0),
         "size_bytes": int(export.size_bytes or 0),
-        "chapters": list(export.chapters_meta or []),
+        "chapters": list(export.chapters_meta or []) if include_chapters else [],
         "updated_at": as_utc(export.updated_at).isoformat() if export.updated_at else None,
         "stream_url": f"/api/teacher/courses/{course_id}/course-studio/materials/{material_id}/video/file",
         "download_url": f"/api/teacher/courses/{course_id}/course-studio/materials/{material_id}/video/file?download=1",
         "subtitles_url": f"/api/teacher/courses/{course_id}/course-studio/materials/{material_id}/video/subtitles",
+    }
+
+
+def load_video_state(
+    db: Session, course_id: int, material_ids: Sequence[int], *, compact: bool = False,
+) -> tuple[dict[int, MaterialVideoExport], dict[int, CourseStudioJob]]:
+    """Retrieve exports and only the newest job per deck, regardless of the size of the job history."""
+    if not material_ids:
+        return {}, {}
+    exports = select(MaterialVideoExport).where(
+        MaterialVideoExport.course_instance_id == course_id,
+        MaterialVideoExport.material_id.in_(material_ids),
+    )
+    if compact:
+        exports = exports.options(defer(MaterialVideoExport.chapters_meta, raiseload=True))
+    exports_by_mat = {export.material_id: export for export in db.scalars(exports)}
+    order = CourseStudioJob.created_at.desc(), CourseStudioJob.id.desc()
+    ranked = select(
+        CourseStudioJob.id,
+        func.row_number().over(partition_by=CourseStudioJob.scope_key, order_by=order).label("position"),
+    ).where(
+        CourseStudioJob.course_instance_id == course_id,
+        CourseStudioJob.kind == "video_export",
+        CourseStudioJob.scope_key.in_([f"video_export:m:{mid}" for mid in material_ids]),
+    ).subquery()
+    latest = select(CourseStudioJob).join(ranked, ranked.c.id == CourseStudioJob.id).where(
+        ranked.c.position == 1, CourseStudioJob.status.in_(("queued", "running", "failed", "interrupted")),
+    )
+    jobs_by_mat: dict[int, CourseStudioJob] = {}
+    for job in db.scalars(latest):
+        mid = (job.payload or {}).get("material_id")
+        progress = job.progress or {}
+        if isinstance(mid, int) and (
+            job.status in {"queued", "running"} or not (progress.get("queue_dismissed") or progress.get("retried"))
+        ):
+            jobs_by_mat[mid] = job
+    return exports_by_mat, jobs_by_mat
+
+
+def deck_video_item(
+    course_id: int, mat: Material, chapter_ids: list[int], *, playable: list[dict[str, Any]],
+    total_pages: int, accepted_count: int, inserted_count: int, export: MaterialVideoExport | None,
+    active_job: CourseStudioJob | None, compact: bool = False,
+) -> dict[str, Any]:
+    current_fp = (
+        compute_video_fingerprint(mat, playable, include_subtitles=bool(export.include_subtitles))
+        if playable and export else None
+    )
+    return {
+        "material_id": mat.id,
+        "title": mat.title,
+        "kind": mat.kind,
+        "source_type": "narrated_deck",
+        "status": mat.status,
+        "chapter_ids": chapter_ids,
+        "total_pages": total_pages,
+        "playable_pages": len(playable),
+        "accepted_pages": accepted_count,
+        "inserted_exercise_count": inserted_count,
+        "estimated_seconds": sum(int(p["audio_seconds"]) for p in playable),
+        "size_bytes": int(export.size_bytes) if export else 0,
+        "export": _serialize_export(course_id, mat.id, export, current_fingerprint=current_fp, include_chapters=not compact),
+        "active_job": jobs.serialize_job(active_job) if active_job else None,
+        "media_url": None,
     }
 
 
@@ -894,8 +959,7 @@ def list_course_videos(db: Session, user: User, course_id: int) -> dict[str, Any
     narratable_ids = [m.id for m in materials if m.kind in _NARRATABLE_KINDS]
     narrations_by_mat: dict[int, list[PageNarration]] = defaultdict(list)
     contents_by_mat: dict[int, dict[int, PageContent]] = defaultdict(dict)
-    exports_by_mat: dict[int, MaterialVideoExport] = {}
-    jobs_by_mat: dict[int, CourseStudioJob] = {}
+    exports_by_mat, jobs_by_mat = load_video_state(db, course_id, narratable_ids)
     inserted_counts_by_mat: dict[int, int] = defaultdict(int)
 
     if narratable_ids:
@@ -921,34 +985,6 @@ def list_course_videos(db: Session, user: User, course_id: int) -> dict[str, Any
             select(PageContent).where(PageContent.material_id.in_(narratable_ids))
         ):
             contents_by_mat[crow.material_id][crow.page_no] = crow
-
-        for erow in db.scalars(
-            select(MaterialVideoExport).where(MaterialVideoExport.material_id.in_(narratable_ids))
-        ):
-            exports_by_mat[erow.material_id] = erow
-
-        scope_keys = [f"video_export:m:{mid}" for mid in narratable_ids]
-        seen_job_mats: set[int] = set()
-        for jrow in db.scalars(
-            select(CourseStudioJob)
-            .where(
-                CourseStudioJob.course_instance_id == instance_id,
-                CourseStudioJob.kind == "video_export",
-                CourseStudioJob.scope_key.in_(scope_keys),
-            )
-            .order_by(CourseStudioJob.created_at.desc(), CourseStudioJob.id.desc())
-        ):
-            mid_raw = (jrow.payload or {}).get("material_id")
-            if not isinstance(mid_raw, int) or mid_raw in seen_job_mats:
-                continue
-            seen_job_mats.add(mid_raw)
-            prog = jrow.progress or {}
-            if jrow.status in {"queued", "running"} or (
-                jrow.status in {"failed", "interrupted"}
-                and not prog.get("queue_dismissed")
-                and not prog.get("retried")
-            ):
-                jobs_by_mat[mid_raw] = jrow
 
     items: list[dict[str, Any]] = []
     for mat in materials:
@@ -985,36 +1021,11 @@ def list_course_videos(db: Session, user: User, course_id: int) -> dict[str, Any
             pages,
             contents_by_mat.get(mat.id, {}),
         )
-        export = exports_by_mat.get(mat.id)
-        current_fp = (
-            compute_video_fingerprint(
-                mat,
-                playable,
-                include_subtitles=bool(export.include_subtitles) if export else True,
-            )
-            if playable
-            else None
-        )
-        active_job = jobs_by_mat.get(mat.id)
-        items.append(
-            {
-                "material_id": mat.id,
-                "title": mat.title,
-                "kind": mat.kind,
-                "source_type": "narrated_deck",
-                "status": mat.status,
-                "chapter_ids": chapter_ids,
-                "total_pages": len(pages),
-                "playable_pages": len(playable),
-                "accepted_pages": accepted_count,
-                "inserted_exercise_count": inserted_counts_by_mat.get(mat.id, 0),
-                "estimated_seconds": sum(int(p["audio_seconds"]) for p in playable),
-                "size_bytes": int(export.size_bytes) if export else 0,
-                "export": _serialize_export(course_id, mat.id, export, current_fingerprint=current_fp),
-                "active_job": jobs.serialize_job(active_job) if active_job else None,
-                "media_url": None,
-            }
-        )
+        items.append(deck_video_item(
+            course_id, mat, chapter_ids, playable=playable, total_pages=len(pages), accepted_count=accepted_count,
+            inserted_count=inserted_counts_by_mat.get(mat.id, 0), export=exports_by_mat.get(mat.id),
+            active_job=jobs_by_mat.get(mat.id),
+        ))
 
     def _sort_key(item: dict[str, Any]) -> tuple[int, int, int]:
         cids = item["chapter_ids"]

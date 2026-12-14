@@ -35,7 +35,6 @@ from app.course_content.learning import bound_activity_questions_batch
 from app.course_content.report_contracts import ClassroomReport, ReportActivity, TaskResult
 from app.course_content.report_export import ExportFormat, ExportKind, ExportView, export_report
 from app.db import get_db
-from app.integration_models import AssistantSession
 from app.models import (
     Activity,
     AssessmentAttempt,
@@ -191,12 +190,12 @@ def insights(
             else 0
         ),
     }
-    for key, model in (("chapters", Chapter), ("materials", Material), ("points", KnowledgePoint), ("questions", Question)):
-        totals[key] = db.scalar(
-            select(func.count(model.id)).where(model.course_instance_id == course_id, model.deleted_at.is_(None))
-        ) or 0
+    counters = {"chapters": Chapter, "materials": Material, "points": KnowledgePoint, "questions": Question}
+    totals.update(db.execute(select(*(
+        select(func.count(model.id)).where(model.course_instance_id == course_id, model.deleted_at.is_(None))
+        .scalar_subquery().label(key) for key, model in counters.items()
+    ))).mappings().one())
     usage: Counter[str] = Counter()
-    assistant = {key: {"sessions": 0, "messages": 0} for key in ("learning", "practice")}
     if ids:
         evidence = participation(room_subq)
         for kind, count in db.execute(
@@ -213,18 +212,6 @@ def insights(
                 MaterialParticipation.classroom_id.in_(room_subq), MaterialParticipation.user_id.in_(formal_students())
             )
         ) or 0
-        query = (
-            select(Activity.kind, AssistantSession.messages)
-            .select_from(AssistantSession)
-            .outerjoin(Activity, Activity.id == AssistantSession.activity_id)
-            .where(AssistantSession.classroom_id.in_(room_subq), AssistantSession.user_id.in_(formal_students()))
-            .execution_options(include_deleted=True)
-        )
-        for kind, messages in db.execute(query):
-            if any(m.get("role") == "user" for m in messages):
-                bucket = assistant["practice" if kind == "practice" else "learning"]
-                bucket["sessions"] += 1
-                bucket["messages"] += sum(m.get("role") in {"user", "assistant"} for m in messages)
     extras = build_course_insights_extras(db, course, rooms)
     teacher = db.get(User, course.teacher_id)
     return {
@@ -233,7 +220,6 @@ def insights(
         "scope": scope_echo(rooms),
         "totals": totals,
         "usage": usage,
-        "assistant": assistant,
         **extras,
     }
 
@@ -244,7 +230,14 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
     members = select(Membership.user_id).where(Membership.classroom_id == room.id)
     roster = set(db.scalars(members))
     evidence = participation([room.id])
-    student_ids = union(members, select(evidence.c.user_id)) if grades else members
+    # Grades retain former students with evidence. Read the four evidence
+    # sources once and reuse the same membership and activity sets.
+    started = set(db.execute(select(evidence.c.user_id, evidence.c.activity_id)))
+    departed = {uid for uid, _ in started} - roster if grades else set()
+    student_ids = members
+    if departed:
+        student_ids = union(members, select(evidence.c.user_id)) if len(departed) > 400 else union(
+            members, select(User.id).where(User.id.in_(departed)))
     students = list(
         db.execute(
             select(User.id, User.name, User.student_id)
@@ -270,9 +263,8 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
         activities_query = activities_query.where(
             Activity.kind == "assessment",
             (Activity.deleted_at.is_(None) & Chapter.deleted_at.is_(None))
-            | Activity.id.in_(select(evidence.c.activity_id)),
+            | Activity.id.in_({aid for _, aid in started}),
         ).execution_options(include_deleted=True)
-    started = set(db.execute(select(evidence.c.user_id, evidence.c.activity_id)))
     releases = {r.chapter_id: r for r in db.scalars(select(ChapterRelease).where(ChapterRelease.classroom_id == room.id))}
     chapter_rows = list(
         db.scalars(
@@ -292,14 +284,16 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
         and (not rel.opens_at or as_utc(rel.opens_at) <= current_time)
     )
     from app.models import TaskStarBest, ChapterProgressState
-    bests = {(r.task_key, r.user_id): r.best_stars for r in db.scalars(
-        select(TaskStarBest).where(TaskStarBest.classroom_id == room.id, TaskStarBest.user_id.in_(members)))} if not grades else {}
+    bests = {(key, uid): stars for key, uid, stars in db.execute(
+        select(TaskStarBest.task_key, TaskStarBest.user_id, TaskStarBest.best_stars)
+        .where(TaskStarBest.classroom_id == room.id, TaskStarBest.user_id.in_(members)))} if not grades else {}
     columns: list[ReportActivity] = []
     if not grades:
         records = {
             (r.chapter_id, r.material_id, r.user_id): r.evidence
-            for r in db.scalars(
-                select(MaterialParticipation).where(
+            for r in db.execute(
+                select(MaterialParticipation.chapter_id, MaterialParticipation.material_id,
+                       MaterialParticipation.user_id, MaterialParticipation.evidence).where(
                     MaterialParticipation.classroom_id == room.id,
                     MaterialParticipation.user_id.in_(members),
                     MaterialParticipation.user_id.in_(formal_students()),
@@ -377,15 +371,18 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
 
     rounds = defaultdict(list)
     if not grades:
-        for row in db.scalars(select(PracticeRound).where(PracticeRound.classroom_id == room.id,
-                              PracticeRound.activity_id.is_not(None), PracticeRound.grants_stars.is_(True))
+        for row in db.execute(select(PracticeRound.activity_id, PracticeRound.user_id, PracticeRound.mode,
+                                     PracticeRound.status, PracticeRound.correct_count, PracticeRound.total_count)
+                              .where(PracticeRound.classroom_id == room.id, PracticeRound.user_id.in_(members),
+                                     PracticeRound.activity_id.is_not(None), PracticeRound.grants_stars.is_(True))
                               .order_by(PracticeRound.round_no, PracticeRound.started_at, PracticeRound.id)):
             rounds[(row.activity_id, row.user_id)].append(row)
 
     attempt_submitted_at: dict[tuple[str, int], str | None] = {}
     attempt_by_key: dict[tuple[str, int], SimpleNamespace] = {}
-    for start in range(0, len(activity_ids), chunk_size):
-        a_chunk = activity_ids[start : start + chunk_size]
+    assessments = [item.id for item in activity_objs if item.kind == "assessment"]
+    for start in range(0, len(assessments), chunk_size):
+        a_chunk = assessments[start : start + chunk_size]
         for aid, uid, state, qids, sub_ids, submitted_at in db.execute(
             select(
                 AssessmentAttempt.activity_id,
@@ -396,6 +393,7 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
                 AssessmentAttempt.submitted_at,
             ).where(
                 AssessmentAttempt.classroom_id == room.id,
+                AssessmentAttempt.user_id.in_(formal_students() if grades else members),
                 AssessmentAttempt.activity_id.in_(a_chunk),
             )
         ):
@@ -404,7 +402,6 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
                 state=state, question_ids=qids, submission_ids=sub_ids
             )
 
-    sub_status_by_key: dict[tuple[str, int], dict[str, str]] = defaultdict(dict)
     sub_status_by_qid_sid_key: dict[tuple[str, int], dict[tuple[str, str], str]] = defaultdict(dict)
     accepted_by_key: dict[tuple[str, int], set[str]] = defaultdict(set)
     if activity_ids:
@@ -422,16 +419,15 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
                 )
                 .where(
                     Submission.classroom_id == room.id,
+                    Submission.user_id.in_(formal_students() if grades else members),
                     Submission.activity_id.in_(a_chunk),
                     Submission.mode == "submit",
                 )
-                .order_by(Submission.created_at.desc(), Submission.id.desc())
             ):
                 key = (aid, uid)
-                if status in ACCEPTED:
+                if not grades and status in ACCEPTED:
                     accepted_by_key[key].add(qid)
-                if source != "browser_practice":
-                    sub_status_by_key[key][sid] = status
+                if source != "browser_practice" and key in attempt_by_key:
                     sub_status_by_qid_sid_key[key][(qid, sid)] = status
 
     for activity, chapter_title in activity_rows:
@@ -456,7 +452,7 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
                     att.question_ids if att else None,
                     att.submission_ids if att else None,
                     fixed_qids,
-                    sub_status_by_key[key],
+                    {},
                     binding_valid=binding_valid,
                     submission_status_by_qid_sid=sub_status_by_qid_sid_key[key],
                 )

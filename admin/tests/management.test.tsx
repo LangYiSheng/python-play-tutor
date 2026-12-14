@@ -1,3 +1,4 @@
+import { overview, readiness, teachingChapter } from "./preparation-fixture";
 import { useState } from "react";
 import { render } from "./render-with-toasts";
 import { act, screen, waitFor, within } from "@testing-library/react";
@@ -467,6 +468,10 @@ it("clears right-hand classroom details and all write actions when switching to 
     "fetch",
     vi.fn(async (url: string) => {
       if (url.endsWith("/classrooms")) return Response.json(activeRooms);
+      if (url.endsWith("/preparation-summary?view=teaching")) return Response.json({
+        chapters: [teachingChapter(1, "第一章：Python 入门")],
+        releases_by_classroom: { 101: [], 102: [{ chapter_id: 1, status: "published", opens_at: null }] },
+      });
       if (url.includes("/releases")) return Response.json([{ chapter_id: 1, status: "published", opens_at: null }]);
       if (url.includes("/catalog")) {
         return Response.json({
@@ -618,8 +623,8 @@ it("avoids duplicate chapter prefix badges and keeps Today's Action Items card n
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
-      if (url.endsWith("/onboarding")) {
-        return Response.json({
+      if (url.endsWith("/preparation-summary")) {
+        return Response.json(overview({
           classrooms: [{ id: 7, name: "一班", join_code: "PY1001", student_count: 10 }],
           student_count: 10,
           chapter_count: 2,
@@ -637,18 +642,10 @@ it("avoids duplicate chapter prefix badges and keeps Today's Action Items card n
           required_reading_count: 0,
           open_chapter_count: 1,
           scheduled_chapter_count: 0,
-        });
-      }
-      if (url.includes("/catalog")) {
-        return Response.json({
-          chapters: [
-            { id: 1, order_index: 1, title: "第一章：Python 入门", owner_id: 1 },
-            { id: 2, order_index: 2, title: "变量与表达式", owner_id: 1 },
-          ],
-          knowledge_points: [],
-          activities: [],
-          npcs: [],
-        });
+        }, [
+          { ...readiness(1, "000000"), title: "第一章：Python 入门" },
+          { ...readiness(2, "000000"), title: "变量与表达式" },
+        ]));
       }
       if (url.includes("/content-review/summary")) {
         return Response.json({ material_count: 0, question_count: 0, narration_count: 0 });
@@ -701,12 +698,11 @@ it("uses natural completed-job wording in GlobalInboxSheet when all drafts are r
       if (url.includes("/questions?")) {
         return Response.json({ items: [], total: 0, page: 1, size: 10 });
       }
-      if (url.includes("/synthesis?view=running")) {
-        return Response.json({ items: [], total: 0, counts: {} });
-      }
-      if (url.includes("/synthesis?view=history")) {
+      if (url.includes("/synthesis/inbox")) {
         return Response.json({
-          items: [
+          active_count: 0, failed_keys: ["studio:job-partial"],
+          review: { question_count: 0, material_count: 0, narration_count: 0 },
+          running: [], history: [
             {
               source: "studio",
               job: {
@@ -770,60 +766,17 @@ it("uses natural completed-job wording in GlobalInboxSheet when all drafts are r
   expect(onOpenQuestionBank).toHaveBeenCalledOnce();
 });
 
-it("uses scoped /teacher/courses/:id/catalog instead of 404 /teacher/catalog, stops polling when 0 tasks run, and renders static idle icon in GlobalInboxSheet", async () => {
+it("fetches only task data in GlobalInboxSheet and stops polling when idle", async () => {
   vi.useFakeTimers();
   try {
     const requestedUrls: string[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        requestedUrls.push(url);
-        if (url === "/api/teacher/courses/9/catalog") {
-          return Response.json({
-            knowledge_points: [{ id: 101, title: "列表推导式" }],
-          });
-        }
-        if (url.includes("/content-review/materials")) {
-          return Response.json({ items: [], total: 0, page: 1, question_count: 1 });
-        }
-        if (url.includes("/questions?")) {
-          return Response.json({
-            items: [
-              {
-                id: "q-draft-1",
-                title: "列表推导式辨析",
-                kind: "single_choice",
-                status: "draft",
-                source_type: "ai_generated",
-                prompt_preview: "以下写法正确的是？",
-              },
-            ],
-            total: 1,
-            page: 1,
-            size: 10,
-          });
-        }
-        if (url.endsWith("/questions/q-draft-1")) {
-          return Response.json({
-            id: "q-draft-1",
-            title: "列表推导式辨析",
-            kind: "single_choice",
-            status: "draft",
-            prompt: "以下写法正确的是？",
-            options: ["[x for x in range(3)]", "range(3)"],
-            answer: "A",
-            knowledge_point_ids: [101],
-          });
-        }
-        if (url.includes("/synthesis?view=running")) {
-          return Response.json({ items: [], total: 0, counts: {} });
-        }
-        if (url.includes("/synthesis?view=history")) {
-          return Response.json({ items: [], total: 0, counts: {} });
-        }
-        return Response.json({});
-      }),
-    );
+    vi.stubGlobal("fetch", async (url: string) => {
+      requestedUrls.push(url);
+      return Response.json({
+        active_count: 0, failed_keys: [], running: [], history: [],
+        review: { question_count: 1, material_count: 0, narration_count: 0 },
+      });
+    });
 
     render(
       <GlobalInboxSheet
@@ -841,9 +794,7 @@ it("uses scoped /teacher/courses/:id/catalog instead of 404 /teacher/catalog, st
       await Promise.resolve();
     });
 
-    // Must never call deprecated /api/teacher/catalog?course_id=...
-    expect(requestedUrls.some((u) => u.includes("/api/teacher/catalog"))).toBe(false);
-    expect(requestedUrls).toContain("/api/teacher/courses/9/catalog");
+    expect(requestedUrls).toEqual(["/api/teacher/courses/9/synthesis/inbox?details=true"]);
 
     // 0 running tasks -> static idle icon instead of spinning LoaderCircle
     const runningHeading = screen.getByRole("heading", { name: /进行中任务/ });
@@ -851,17 +802,10 @@ it("uses scoped /teacher/courses/:id/catalog instead of 404 /teacher/catalog, st
     expect(runningHeading.querySelector('[data-icon="running-tasks"]')).toBeNull();
     expect(runningHeading.querySelector(".animate-spin")).toBeNull();
 
-    // Advance 16 seconds: 0 running tasks must NOT keep polling synthesis?view=running/history
-    const initialRunningCalls = requestedUrls.filter((u) => u.includes("/synthesis?view=running")).length;
-    const initialHistoryCalls = requestedUrls.filter((u) => u.includes("/synthesis?view=history")).length;
-    expect(initialRunningCalls).toBe(1);
-    expect(initialHistoryCalls).toBe(1);
-
     await act(async () => {
       await vi.advanceTimersByTimeAsync(16_000);
     });
-    expect(requestedUrls.filter((u) => u.includes("/synthesis?view=running"))).toHaveLength(1);
-    expect(requestedUrls.filter((u) => u.includes("/synthesis?view=history"))).toHaveLength(1);
+    expect(requestedUrls).toHaveLength(1);
   } finally {
     vi.useRealTimers();
   }
@@ -874,11 +818,11 @@ it("keeps polling GlobalInboxSheet while a task is running and stops once runnin
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
-        if (url.includes("/synthesis?view=running")) {
+        if (url.includes("/synthesis/inbox")) {
           runningPollCount += 1;
           if (runningPollCount === 1) {
             return Response.json({
-              items: [
+              active_count: 1, failed_keys: [], history: [], running: [
                 {
                   source: "studio",
                   job: {
@@ -901,7 +845,7 @@ it("keeps polling GlobalInboxSheet while a task is running and stops once runnin
               counts: {},
             });
           }
-          return Response.json({ items: [], total: 0, counts: {} });
+          return Response.json({ active_count: 0, failed_keys: [], running: [], history: [] });
         }
         return Response.json({ items: [], total: 0, counts: {}, knowledge_points: [] });
       }),
@@ -943,14 +887,14 @@ it("keeps polling GlobalInboxSheet while a task is running and stops once runnin
   }
 });
 
-it("resolves kpNames from /teacher/courses/:id/catalog in expanded review cards", async () => {
+it("uses the question page for knowledge point names in expanded review cards", async () => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
-      if (url === "/api/teacher/courses/9/catalog") {
-        return Response.json({
-          knowledge_points: [{ id: 101, title: "列表推导式" }],
-        });
+      if (url.includes("/synthesis/inbox")) {
+        return Response.json({ active_count: 0, failed_keys: [], review: {
+          material_count: 0, narration_count: 0, question_count: 1,
+        } });
       }
       if (url.includes("/content-review/materials")) {
         return Response.json({ items: [], total: 0, page: 1, question_count: 1 });
@@ -961,6 +905,7 @@ it("resolves kpNames from /teacher/courses/:id/catalog in expanded review cards"
             {
               id: "q-draft-1",
               title: "列表推导式辨析",
+              knowledge_point_titles: ["列表推导式"],
               kind: "single_choice",
               status: "draft",
               source_type: "ai_generated",
@@ -1013,8 +958,8 @@ it("collapses 7/7 completed onboarding into a light-green summary bar by default
     "fetch",
     vi.fn(async (url: string) => {
       requestedUrls.push(url);
-      if (url.endsWith("/onboarding")) {
-        return Response.json({
+      if (url.endsWith("/preparation-summary")) {
+        return Response.json(overview({
           classrooms: [{ id: 7, name: "计科一班", join_code: "PY1001", student_count: 35 }],
           student_count: 35,
           chapter_count: 6,
@@ -1032,33 +977,9 @@ it("collapses 7/7 completed onboarding into a light-green summary bar by default
           required_reading_count: 6,
           open_chapter_count: 6,
           scheduled_chapter_count: 0,
-        });
-      }
-      if (url.includes("/catalog")) {
-        const publishedPractices = Array.from({ length: 6 }, (_, i) => ({
-          id: `p-${i}`,
-          chapter_id: 1,
-          title: `练习 ${i}`,
-          kind: "practice",
-          published: true,
-        }));
-        const publishedAssessments = Array.from({ length: 6 }, (_, i) => ({
-          id: `a-${i}`,
-          chapter_id: 1,
-          title: `测验 ${i}`,
-          kind: "assessment",
-          published: true,
-        }));
-        return Response.json({
-          chapters: [{ id: 1, order_index: 1, title: "第一章：Python 入门", owner_id: 1 }],
-          knowledge_points: [],
-          activities: [
-            ...publishedPractices,
-            ...publishedAssessments,
-            { id: "draft-1", chapter_id: 1, title: "草稿测验", kind: "assessment", published: false },
-          ],
-          npcs: [],
-        });
+        }, [
+          { ...readiness(1, "100011"), title: "第一章：Python 入门" },
+        ], 1));
       }
       return Response.json({ items: [], jobs: [], chapters: [] });
     }),

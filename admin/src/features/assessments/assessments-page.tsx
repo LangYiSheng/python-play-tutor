@@ -200,28 +200,14 @@ export function AssessmentsPage({
   // Load draft summary & exam count for tab badges
   useEffect(() => {
     const controller = new AbortController();
-    void Promise.allSettled([
-      api.get<{ question_count?: number }>(
-        `/teacher/courses/${courseId}/content-review/summary`,
-        controller.signal,
-      ),
-      courseStudioApi.listExams(courseId, controller.signal),
-    ]).then(([sumRes, examRes]) => {
+    void api.get<{ question_count: number; exam_count: number }>(
+      "/teacher/courses/" + courseId + "/course-studio/assessment-counts", controller.signal,
+    ).then((counts) => {
       if (controller.signal.aborted) return;
-      if (
-        sumRes.status === "fulfilled"
-        && sumRes.value
-        && typeof sumRes.value.question_count === "number"
-      ) {
-        setDraftTotal(sumRes.value.question_count);
-      }
-      if (
-        examRes.status === "fulfilled"
-        && examRes.value
-        && Array.isArray(examRes.value.exams)
-      ) {
-        setExamCount(examRes.value.exams.length);
-      }
+      if (typeof counts?.question_count === "number") setDraftTotal(counts.question_count);
+      if (typeof counts?.exam_count === "number") setExamCount(counts.exam_count);
+    }).catch(() => {
+      // Badges are optional. The list retains its own error and retry actions.
     });
     return () => controller.abort();
   }, [courseId, summaryTick, examRevision]);

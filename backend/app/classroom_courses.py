@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -22,7 +22,7 @@ from .models import (
     MaterialChapter, MaterialParticipation, Membership, Question, QuestionChapter, QuestionKnowledgePoint, Submission,
     TownPreviewStudent, User, now,
 )
-from .narration.models import MaterialTagDict, NarrationJob
+from .narration.models import MaterialTagDict, NarrationJob, PageNarration
 from .narration.repository import job_running
 from .teacher_scope import own_course
 from .classrooms.lifecycle import history_rows, management_list
@@ -53,6 +53,49 @@ def courses(db: Db, user: Teacher):
     if user.role != "admin":
         query = query.where(CourseInstance.teacher_id == user.id)
     return [{**instance_payload(course), "teacher_name": teacher} for course, teacher in db.execute(query)]
+
+
+@router.get("/card-stats")
+def course_card_stats(db: Db, user: Teacher) -> dict[int, dict[str, int]]:
+    """Load the teacher's card counters without traversing slides, classes or students."""
+    courses = select(CourseInstance.id)
+    admin = user.role == "admin"
+    if not admin:
+        courses = courses.where(CourseInstance.teacher_id == user.id)
+
+    allowed = courses.cte("allowed_courses")
+    ids = select(allowed.c.id)
+    chapters = select(Chapter.course_instance_id.label("cid"), func.count().label("total")).where(
+        Chapter.course_instance_id.in_(ids), Chapter.deleted_at.is_(None),
+        true() if admin else or_(Chapter.owner_id.is_(None), Chapter.owner_id == user.id),
+    ).group_by(Chapter.course_instance_id).subquery()
+    questions = select(
+        Question.course_instance_id.label("cid"),
+        func.count().filter(Question.status == "ready").label("ready"),
+        func.count().filter(Question.status == "draft").label("pending"),
+    ).where(
+        Question.course_instance_id.in_(ids), Question.deleted_at.is_(None),
+        Question.status.in_(("ready", "draft")),
+        true() if admin else or_(Question.owner_id == user.id, Question.owner_id.is_(None) & (Question.status == "ready")),
+    ).group_by(Question.course_instance_id).subquery()
+    scripts = select(Material.course_instance_id.label("cid"), func.count().label("pending")).join(
+        PageNarration, PageNarration.material_id == Material.id,
+    ).where(
+        Material.course_instance_id.in_(ids), Material.deleted_at.is_(None),
+        Material.kind.in_(("presentation", "pdf")), PageNarration.status == "draft",
+        true() if admin else or_(Material.owner_id.is_(None), Material.owner_id == user.id),
+    ).group_by(Material.course_instance_id).subquery()
+    # Ownership and all three groups must use the same database snapshot,
+    # including when a course changes hands during a dashboard refresh.
+    stats = select(
+        allowed.c.id, chapters.c.total, questions.c.ready, questions.c.pending, scripts.c.pending,
+    ).select_from(allowed).outerjoin(chapters, chapters.c.cid == allowed.c.id).outerjoin(
+        questions, questions.c.cid == allowed.c.id,
+    ).outerjoin(scripts, scripts.c.cid == allowed.c.id)
+    return {
+        cid: {"chapters": total or 0, "questions": ready or 0, "pending": (drafts or 0) + (pages or 0)}
+        for cid, total, ready, drafts, pages in db.execute(stats)
+    }
 
 
 @router.post("", status_code=201)

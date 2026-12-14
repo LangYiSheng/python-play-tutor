@@ -52,6 +52,22 @@ All routes use /api. JSON fields use snake_case. Bearer session authentication i
 
 ## Teachers and authoring
 
+`GET /teacher/courses/{course_id}/preparation-summary` 供课程负责人和管理员查询本课程备课状态。各视图共用 `chapters` 与 `releases_by_classroom`。章节依章序返回标题、知识点数量、必做与选做课件及已发布练习数量、已发布测验数量和星级门槛。每章 `checks` 包括课件就绪、讲稿梳理、语音配音、随堂测试、练习和测验六项，`done_count` 与 `percent` 按六项计算。每份课件分别累计讲稿和配音缺项，因此 `todo_count` 和 `todo_items` 的数量可能多于未完成的类别数。开放状态按在教班级 ID 分组，无记录为 `[]`，不计入六项进度。
+
+- 默认 `view=overview` 同时返回 `onboarding`、`review_summary`、活动草稿总数 `draft_activity_count`，以及未处理的工作室异常任务数 `failed_job_count` 和最近两条摘要 `failed_jobs`。
+- `view=chapters` 附带 PDF 和演示文稿的讲稿、配音、随堂小测及导出状态 `videos`，以及按章分组的 `material_tasks_by_chapter`。各章随堂题数遵循自己的阅读范围。导出元数据中的 `chapters` 留空，逐页口播详情由 `/course-studio/videos` 提供。
+- `view=teaching` 只返回章节与各在教班开放安排，班级归档后仍可通过授权的班级接口查询历史安排。
+
+`GET /teacher/courses/card-stats` 按可管理课程 ID 返回 `chapters`、`questions` 和 `pending`。后两项分别为可用题数、可审核题目与待审讲稿页数之和。空课程各项为零。授权与分组统计在同一条查询中完成。
+
+以下接口以 `/teacher/courses/{course_id}` 为前缀。
+
+- `GET /catalog?view=activities` 返回章节和活动，含活动的有序题目 ID。`view=chapters` 只取章节，省略参数时仍返回完整目录。
+- `GET /course-studio/assessment-counts` 返回待审题数 `question_count` 和课程试卷数 `exam_count`，不读取试卷内容。
+- `GET /activities/{activity_id}/question-previews` 只返回当前教师可见的固定题单摘要，按题序排列，包含题目 ID、标题、题型、题干摘要、难度和知识点 ID。展开详情时单独读取题目。知识点练习仍按章节候选题预览。
+- `GET /questions?reviewable=true&projection=approval` 对可审核题目使用轻量分页结果。`POST /questions/batch-approve` 接收 1 至 100 个 `question_ids` 和预期状态 `expected_status`（默认 `draft`，重新启用时为 `disabled`）。仅更改通过校验的题目状态，按 ID 去重，返回 `approved_ids` 和逐题的 `errors[{id,detail}]`。交互题须先在编辑器中试答，引用、状态或权限不符的题目保留原状。
+- `GET /synthesis/inbox` 返回正在运行或排队的任务总数 `active_count`、最近 30 条历史内仍需关注的 `failed_keys` 和课程审批汇总 `review`。`details=true` 时附带至多 20 条 `running` 和 30 条 `history`。管理员全站入口为 `GET /admin/synthesis/inbox`，`review` 为 `null`。
+
 `GET /teacher/courses` 列出可管理课程，`POST /teacher/courses {name}` 创建空课程。课程可以没有班级。以 `/teacher/courses/{course_id}` 为前缀，`GET /onboarding` 返回开课引导七步就绪统计（在教班级与加入码、正式学生数、章节与就绪课件数、有效讲稿/配音页数与知识点数、可用/草稿题数、必读与已发布练习测验数、已开放与定时章节数），`GET/POST /classrooms` 列班或开班，`GET /insights`（筛选 `classroom_id,scope=active|all`，默认 `scope=active`）按统一班级范围汇总教学规模、活跃学生覆盖（含随堂练习）、开放必做完成率、测验表现与各测验已出分均分对比（`assessment_averages`）、章节四阶段推进总览、各班章节推进对比（`classroom_chapters`）、班级横向对比（含 `status`）、去噪高频卡点题目（`difficult_questions`，附首次通过率与仍未掌握人数，排序口径与错题 `unresolved` 一致）与智能体提问热点，并返回范围回显 `scope`（统一排除体验账号、已删除班级及教师/管理员本号助教会话，且错题仅计入已判定提交）。同前缀下 `GET /analytics/mistakes`（筛选 `classroom_id,scope=active|all,source,chapter_id,knowledge_point_id,search,include=all|points|questions,sort=unresolved|first_pass|correction|wrong_submissions,page,size`；省略 `scope` 时默认 `all`，`knowledge_point_id=0` 表示未关联知识点）按 `(user_id, question_id)` 去噪聚合随堂练习（按插页独立序合批）、普通练习与单元测验（排除 `browser_practice` 回执，优先按正式试卷 `submission_ids` 绑定，缺失绑定或历史无试卷时回退最新已判提交）的首次通过率、最终掌握率、订正率、低样本标记（`< 5` 人次）与仍未掌握人数，`knowledge_points` 不受知识点与搜索筛选塌缩并附 `chapter_order/retired/top_questions`，题目明细返回历史已删标记 `retired`；`GET /analytics/assistant`（筛选 `classroom_id,scope=active|all,scene,chapter_id,view=full|overview|pages|questions|students|messages,trend=7|30|all,student_id,material_id,page_no,question_id,question_source,date_from,date_to,sort,search,page,size`；省略 `scope` 时默认 `all`，`date_from > date_to` 返回 422）按 `Asia/Shanghai` 自然日（超 90 天按周）统计提问趋势与近 7 日提问数（含当日上界）、区分历史提问人数 `asking_students` 与在籍提问人数 `enrolled_asking_students`、提供按页签拆分的课件页码热力带（`view=pages` 支持 `page_no` 精确定位并保留完整热力带）、随堂/普通练习区分的题目热点、学生分布与脱敏提问原文分页，且下钻筛选仅过滤原文明细不塌缩热点列表。`GET /teacher/classrooms/{id}/activity-report` 支持在教与已归档班级只读查看，返回开放章数统计、班级状态，并按章列出资料、练习和测验、必做状态、三态进度计数与各生进度（含练习补题数与测验题数统计），`?grades=true` 查看测验成绩；`GET /teacher/classrooms/{id}/activity-report/export?kind=grades|details&fmt=xlsx|csv&view=matrix|summary` 导出全班成绩单或任务点明细（`.xlsx` 包含双工作表，学号以文本格式保存；`.csv` 采用 UTF-8 BOM 并转义公式前缀）。班级独立设置各章的发布、暂停和开放时间。
 
 课程内容工作区的只读图谱入口为 `GET /teacher/courses/{course_id}/course-graph`，返回课程名称、章节及资料摘要和章节关系。子路径同样校验当前课程权限。

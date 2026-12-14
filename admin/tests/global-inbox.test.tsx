@@ -1,4 +1,4 @@
-import { act, render, renderHook, screen } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -124,7 +124,7 @@ describe("inbox-events", () => {
       await api.put("/teacher/courses/9/questions/q1", { status: "ready" });
       await api.delete("/teacher/courses/9/questions/q2");
       await api.post("/teacher/courses/9/course-studio/chapters/1/exercises/generate", {});
-      expect(received).toEqual([null, null, null]);
+      expect(received).toEqual([9, 9, 9]);
     } finally {
       unsubscribe();
     }
@@ -140,13 +140,11 @@ describe("useCourseInboxBadge", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
-        if (url.includes("/content-review/summary")) {
+        if (url.endsWith("/synthesis/inbox")) {
           summaryCalls += 1;
-          return Response.json({
-            material_count: 0,
-            question_count: questionCount,
-            narration_count: 0,
-          });
+          return Response.json({ active_count: 0, failed_keys: [], review: {
+            material_count: 0, question_count: questionCount, narration_count: 0,
+          } });
         }
         if (url.includes("/content-review/materials")) {
           return Response.json({ items: [], total: 0, page: 1, question_count: questionCount });
@@ -207,13 +205,11 @@ describe("useCourseInboxBadge", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
-        if (url.includes("/content-review/summary")) {
+        if (url.endsWith("/synthesis/inbox")) {
           summaryCalls += 1;
-          return Response.json({
-            material_count: 0,
-            question_count: questionCount,
-            narration_count: 0,
-          });
+          return Response.json({ active_count: 0, failed_keys: [], review: {
+            material_count: 0, question_count: questionCount, narration_count: 0,
+          } });
         }
         return Response.json({ items: [], total: 0, counts: {} });
       }),
@@ -241,147 +237,132 @@ describe("useCourseInboxBadge", () => {
     expect(result.current.questionCount).toBe(4);
   });
 
-  it("polls every 4s while activeJobsCount > 0, performs one 600ms post-completion catch-up refresh, and then stops", async () => {
+  it("shares one request per 4s tick between the badge and the open jobs drawer until idle", async () => {
     vi.useFakeTimers();
-    let runningCalls = 0;
-    let summaryCalls = 0;
-    let phase: "running" | "just_finished" | "persisted" = "running";
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        if (url.includes("/synthesis?view=running")) {
-          runningCalls += 1;
-          return Response.json({
-            items: phase === "running" ? [runningStudioRow("job-1", 9)] : [],
-            total: phase === "running" ? 1 : 0,
-            counts: {},
-          });
-        }
-        if (url.includes("/content-review/summary")) {
-          summaryCalls += 1;
-          const qCount = phase === "persisted" ? 3 : 0;
-          return Response.json({
-            material_count: 0,
-            question_count: qCount,
-            narration_count: 0,
-          });
-        }
-        return Response.json({ items: [], total: 0, counts: {} });
-      }),
-    );
-
-    const { result } = renderHook(() => useCourseInboxBadge(9));
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
+    let active = 21;
+    const requested: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      requested.push(url);
+      return Response.json({
+        active_count: active, failed_keys: [],
+        review: { material_count: 1, narration_count: 58, question_count: active ? 0 : 3 },
+        running: active ? [runningStudioRow()] : [],
+        history: [],
+      });
     });
-    expect(runningCalls).toBe(1);
-    expect(result.current.activeJobsCount).toBe(1);
-    expect(result.current.questionCount).toBe(0);
+    function Screen() {
+      const feed = useCourseInboxBadge(9, 0, true);
+      return <>
+        <output data-testid="count">{feed.totalBadge}</output>
+        <GlobalInboxSheet open feed={feed} onOpenChange={vi.fn()} courseId={9} initialTab="jobs"
+          onOpenMaterial={vi.fn()} onOpenQuestionBank={vi.fn()} />
+      </>;
+    }
+    render(<Screen />);
+    await act(async () => { await Promise.resolve(); });
+    expect(requested).toEqual(["/api/teacher/courses/9/synthesis/inbox?details=true"]);
+    expect(screen.getByTestId("count")).toHaveTextContent("79");
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    active = 0;
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(requested).toHaveLength(3);
+    expect(screen.getByTestId("count")).toHaveTextContent("61");
+    await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
+    expect(requested).toHaveLength(3);
+  });
 
-    // 4s later: still running -> polls again
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(4_000);
+  it("keeps the last valid counts on failure and isolates the next course", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    vi.stubGlobal("fetch", async () => {
+      calls++;
+      if (calls > 1) return Response.json({ detail: "读取失败" }, { status: 500 });
+      return Response.json({ active_count: 2, failed_keys: ["studio:1"],
+        review: { material_count: 1, narration_count: 4, question_count: 5 } });
     });
-    expect(runningCalls).toBe(2);
-    expect(result.current.activeJobsCount).toBe(1);
-
-    // Next 4s poll observes job finished (0 active), drafts not yet visible in parallel summary
-    phase = "just_finished";
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(4_000);
-    });
-    expect(runningCalls).toBe(3);
-    expect(result.current.activeJobsCount).toBe(0);
-    expect(result.current.questionCount).toBe(0);
-
-    // Drafts finish committing; 600ms catch-up refresh captures the new draft questions
-    phase = "persisted";
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(600);
-    });
-    expect(runningCalls).toBe(4);
-    expect(summaryCalls).toBe(4);
-    expect(result.current.questionCount).toBe(3);
-    expect(result.current.totalBadge).toBe(3);
-
-    // Now idle: advancing 20s must NOT perform any further polls
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(20_000);
-    });
-    expect(runningCalls).toBe(4);
-    expect(summaryCalls).toBe(4);
+    const { result, rerender } = renderHook((id: number) => useCourseInboxBadge(id), { initialProps: 9 });
+    await act(async () => { await Promise.resolve(); });
+    expect(result.current.totalBadge).toBe(12);
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(result.current.totalBadge).toBe(12);
+    expect(result.current.jobsError).toBe("读取失败");
+    rerender(10);
+    expect(result.current.totalBadge).toBe(0);
+    expect(result.current.reviewSummary).toBeNull();
+    await act(async () => { await Promise.resolve(); });
   });
 });
 
 describe("useAdminInboxBadge", () => {
-  it("refreshes on global inbox event, polls while running, and stops when idle", async () => {
+  it("uses one admin summary per active poll and wakes on course changes", async () => {
     vi.useFakeTimers();
-    let runningCalls = 0;
-    let isRunning = false;
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        if (url.includes("/admin/synthesis?view=running")) {
-          runningCalls += 1;
-          return Response.json({
-            items: isRunning ? [runningStudioRow("admin-job-1", 12)] : [],
-            total: isRunning ? 1 : 0,
-            counts: {},
-          });
-        }
-        return Response.json({ items: [], total: 0, counts: {} });
-      }),
-    );
-
+    let active = 0;
+    const fetch = vi.fn(async () => Response.json({ active_count: active, failed_keys: [], review: null }));
+    vi.stubGlobal("fetch", fetch);
     const { result } = renderHook(() => useAdminInboxBadge(true));
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(runningCalls).toBe(1);
-    expect(result.current.activeJobsCount).toBe(0);
-
-    // Idle -> no polling
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(12_000);
-    });
-    expect(runningCalls).toBe(1);
-
-    // Mutation starts a job -> event triggers refresh -> polling activates
-    isRunning = true;
-    act(() => {
-      notifyInboxRefresh(12);
-    });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(250);
-    });
-    expect(runningCalls).toBe(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(12000); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith("/api/admin/synthesis/inbox", expect.anything());
+    active = 1;
+    act(() => { notifyInboxRefresh(12); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
     expect(result.current.activeJobsCount).toBe(1);
-
-    // 4s later job finishes -> 600ms catch-up -> stops polling
-    isRunning = false;
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(4_000);
-    });
-    expect(runningCalls).toBe(3);
+    active = 0;
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
     expect(result.current.activeJobsCount).toBe(0);
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(600);
-    });
-    expect(runningCalls).toBe(4);
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(16_000);
-    });
-    expect(runningCalls).toBe(4);
+    await act(async () => { await vi.advanceTimersByTimeAsync(16000); });
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 });
 
 describe("GlobalInboxSheet synchronization", () => {
+  it("collects all matching drafts before a paged approval and never reloads course materials for a search", async () => {
+    const user = userEvent.setup();
+    const requests: string[] = [];
+    const batches: string[][] = [];
+    const rows = Array.from({ length: 103 }, (_, n) => ({
+      id: `q${n}`, title: `变量题 ${n}`, kind: n === 100 ? "interactive" : "single_choice", status: "draft",
+    }));
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      const url = new URL(path, location.origin);
+      requests.push(path);
+      if (url.pathname.endsWith("/synthesis/inbox")) {
+        return Response.json({ active_count: 0, failed_keys: [],
+          review: { material_count: 0, narration_count: 0, question_count: rows.length } });
+      }
+      if (url.pathname.endsWith("/content-review/materials")) {
+        return Response.json({ items: [], total: 0, page: 1, question_count: rows.length });
+      }
+      if (url.pathname.endsWith("/questions/batch-approve")) {
+        const ids: string[] = JSON.parse(String(init?.body)).question_ids;
+        batches.push(ids);
+        return Response.json({
+          approved_ids: ids.filter((id) => id !== "q101"),
+          errors: ids.includes("q101") ? [{ id: "q101", detail: "题目状态已变更" }] : [],
+        });
+      }
+      const size = Number(url.searchParams.get("size"));
+      const page = Number(url.searchParams.get("page"));
+      return Response.json({ items: rows.slice((page - 1) * size, page * size), total: rows.length, page, size });
+    });
+    render(<GlobalInboxSheet open onOpenChange={vi.fn()} courseId={9} initialTab="review"
+      onOpenMaterial={vi.fn()} onOpenQuestionBank={vi.fn()} />);
+    await screen.findByText("变量题 0");
+    await user.type(screen.getByRole("searchbox"), "变量");
+    const button = await screen.findByRole("button", { name: "通过全部匹配题目" });
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
+    expect(await screen.findByText(/1 道未通过。变量题 101：题目状态已变更/)).toBeVisible();
+    expect(batches.map((ids) => ids.length)).toEqual([100, 2]);
+    expect(batches.flat()).not.toContain("q100");
+    const previews = requests.filter((path) => path.includes("projection=approval"));
+    expect(previews).toHaveLength(2);
+    expect(previews.every((path) => new URL(path, location.origin).searchParams.get("search") === "变量")).toBe(true);
+    expect(requests.filter((path) => path.includes("/content-review/materials"))).toHaveLength(1);
+    expect(requests.some((path) => path.endsWith("/catalog"))).toBe(false);
+    expect(requests.indexOf(previews[1])).toBeLessThan(requests.findIndex((path) => path.endsWith("/batch-approve")));
+  });
+
   it("dispatches inbox refresh event when approving a draft question or dismissing a failed job", async () => {
     const events: (number | null)[] = [];
     const listener = (event: Event) => {
@@ -418,9 +399,10 @@ describe("GlobalInboxSheet synchronization", () => {
             size: 10,
           });
         }
-        if (url.includes("/synthesis?view=history")) {
+        if (url.includes("/synthesis/inbox")) {
           return Response.json({
-            items: [
+            review: { question_count: 1, material_count: 0, narration_count: 0 },
+            active_count: 0, failed_keys: ["studio:job-fail-1"], running: [], history: [
               {
                 source: "studio",
                 job: {

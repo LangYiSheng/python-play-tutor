@@ -27,7 +27,7 @@ export function MaterialDialog({
   autoBatchMode = false,
 }: {
   editor: ReturnType<typeof useMaterialEditor>;
-  course: { data: Course | null };
+  course: { data: Pick<Course, "chapters"> | null };
   autoBatchMode?: boolean;
 }) {
   const {

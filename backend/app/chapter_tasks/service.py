@@ -21,6 +21,11 @@ from app.models import (
     PracticeRoundItem,
 )
 
+def material_item(row, material):
+    return {"material_id": material.id, "title": material.title, "kind": material.kind,
+            "task_role": row.task_role, "rule": row.rule, "order_index": row.order_index}
+
+
 def chapter_materials(chapter, teacher_id):
     return (
         select(MaterialChapter, Material)

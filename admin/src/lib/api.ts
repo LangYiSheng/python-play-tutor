@@ -1,4 +1,5 @@
 import {
+  inboxCourseId,
   notifyInboxRefresh,
   shouldRefreshInboxForMutation,
 } from "./inbox-events";
@@ -15,6 +16,7 @@ export class ApiError extends Error {
 }
 export const token = () => sessionStorage.getItem(TOKEN_KEY);
 export function setToken(value: string | null) {
+  if (value !== token()) reads.clear();
   if (value) sessionStorage.setItem(TOKEN_KEY, value);
   else sessionStorage.removeItem(TOKEN_KEY);
 }
@@ -59,22 +61,76 @@ export async function request<T>(
     throw responseError(response.status, data, captured);
   }
   const method = (init.method ?? "GET").toUpperCase();
-  const isMutation = method !== "GET" && method !== "HEAD";
+  const isStatusLookup = method === "POST" && path.split("?", 1)[0].endsWith("/activity-assembly/paper/jobs");
+  const isMutation = method !== "GET" && method !== "HEAD" && !isStatusLookup;
+  // A refresh after a mutation must not join a read started before the write.
+  if (isMutation) reads.clear();
   if (response.status === 204) {
     if (isMutation && shouldRefreshInboxForMutation(path)) {
-      notifyInboxRefresh();
+      notifyInboxRefresh(inboxCourseId(path));
     }
     return undefined as T;
   }
   const payload = (await response.json()) as T;
   if (init.signal?.aborted) throw toAbortError(init.signal);
   if (isMutation && shouldRefreshInboxForMutation(path)) {
-    notifyInboxRefresh();
+    notifyInboxRefresh(inboxCourseId(path));
   }
   return payload;
 }
+interface PendingRead {
+  session: string | null;
+  request: Promise<unknown>;
+  controller: AbortController;
+  consumers: number;
+}
+const reads = new Map<string, PendingRead>();
+
+// Share only concurrent, identical JSON reads. No result cache or expiry window:
+// editing, navigation and polling still see the next server response.
+function read<T>(path: string, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) return Promise.reject(toAbortError(signal));
+  // Restrict sharing to resource snapshots. Job completion, narration edits
+  // and explicit detail reloads must be able to overtake an earlier request.
+  const resource = path.split("?", 1)[0];
+  if (!/^\/(teacher|admin)\//.test(resource) ||
+      !/\/(?:courses|card-stats|preparation-summary|assessment-counts|catalog|materials|classrooms|releases|knowledge|question-candidates|question-previews|inbox)$/.test(resource)) {
+    return request<T>(path, { signal });
+  }
+  const session = token();
+  let entry = reads.get(path);
+  if (!entry || entry.session !== session) {
+    const controller = new AbortController();
+    const pending = request<T>(path, { signal: controller.signal }).finally(() => {
+      if (reads.get(path)?.controller === controller) reads.delete(path);
+    });
+    entry = { session, request: pending, controller, consumers: 0 };
+    reads.set(path, entry);
+  }
+  const shared = entry;
+  shared.consumers++;
+  return new Promise<T>((resolve, reject) => {
+    function cancel() {
+      reject(toAbortError(signal));
+      if (--shared.consumers === 0) {
+        if (reads.get(path) === shared) reads.delete(path);
+        shared.controller.abort();
+      }
+    }
+    signal?.addEventListener("abort", cancel, { once: true });
+    shared.request.then((data) => {
+      signal?.removeEventListener("abort", cancel);
+      if (session !== token()) reject(toAbortError());
+      else resolve(data as T);
+    }, (error) => {
+      signal?.removeEventListener("abort", cancel);
+      reject(error);
+    });
+  });
+}
+
 export const api = {
-  get: <T>(p: string, signal?: AbortSignal) => request<T>(p, { signal }),
+  get: read,
   post: <T>(p: string, b: unknown, signal?: AbortSignal) =>
     request<T>(p, { method: "POST", body: JSON.stringify(b), signal }),
   patch: <T>(p: string, b: unknown) =>

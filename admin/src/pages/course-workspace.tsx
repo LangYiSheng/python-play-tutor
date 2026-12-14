@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import {
   ArrowRight,
   BookOpen,
@@ -37,7 +37,6 @@ import { api, errorMessage, request } from "@/lib/api";
 import { toast } from "@/components/ui/toast";
 import { useResource } from "@/lib/use-resource";
 import type { Classroom, CourseInstance } from "@/lib/types";
-import type { OnboardingSummary } from "./course-guide";
 import { CreateCourseDialog } from "./create-course-dialog";
 import { CourseDeleteDialog } from "./course-delete-dialog";
 
@@ -84,54 +83,10 @@ export function CoursePicker({
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
-  const [statsByCourse, setStatsByCourse] = useState<Map<number, CourseCardStats>>(
-    () => new Map(),
+  const cards = useResource<Record<string, CourseCardStats>>(
+    items.length ? "/teacher/courses/card-stats" : null,
+    items.map((item) => [item.id, item.revision].join(":")).join(","),
   );
-
-  const itemIdsKey = items.map((c) => c.id).join(",");
-
-  // Non-blocking per-course overview stats (chapter_count, ready_question_count, pending reviews)
-  useEffect(() => {
-    const ids = itemIdsKey
-      ? itemIdsKey
-          .split(",")
-          .map((s) => Number(s))
-          .filter((n) => Number.isFinite(n) && n > 0)
-          .slice(0, 12)
-      : [];
-    if (ids.length === 0) {
-      setStatsByCourse(new Map());
-      return;
-    }
-    const controller = new AbortController();
-    void Promise.allSettled(
-      ids.map(async (id) => {
-        const res = await api.get<OnboardingSummary>(
-          `/teacher/courses/${id}/onboarding`,
-          controller.signal,
-        );
-        if (!res || typeof res.chapter_count !== "number") return null;
-        return [
-          id,
-          {
-            chapters: res.chapter_count,
-            questions: res.ready_question_count ?? 0,
-            pending: (res.narration_draft_pages ?? 0) + (res.draft_question_count ?? 0),
-          },
-        ] as const;
-      }),
-    ).then((results) => {
-      if (controller.signal.aborted) return;
-      const next = new Map<number, CourseCardStats>();
-      for (const r of results) {
-        if (r.status === "fulfilled" && r.value) {
-          next.set(r.value[0], r.value[1]);
-        }
-      }
-      setStatsByCourse(next);
-    });
-    return () => controller.abort();
-  }, [itemIdsKey]);
 
   const teachers = useResource<{
     total: number;
@@ -202,7 +157,7 @@ export function CoursePicker({
         {items.map((c) => {
           const roomList = classroomsByCourseId.get(c.id) ?? [];
           const rooms = roomList.map((room) => room.name).join("、");
-          const stats = statsByCourse.get(c.id);
+          const stats = cards.data?.[c.id];
           const ownerLabel = c.teacher_name || teacherName;
           return (
             <Card

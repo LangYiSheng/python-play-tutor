@@ -129,7 +129,8 @@ import type { MaterialPreview } from "@/features/materials/types";
 import { useMaterialEditor } from "@/features/materials/use-editor";
 import { kinds } from "@/features/questions/types";
 import { api, errorMessage, scoped, updateChapterProgression } from "@/lib/api";
-import { chapterReleaseState, type ChapterRelease } from "@/lib/chapter-release";
+import { releaseMap, type StudioSummary } from "@/lib/preparation";
+import { chapterReleaseState } from "@/lib/chapter-release";
 import {
   courseStudioApi,
   useCourseStudioJobs,
@@ -138,7 +139,6 @@ import {
   type ActivityPreviewGoalRow,
   type CourseStudioJob,
   type CourseVideoItem,
-  type CourseVideosResponse,
   type KnowledgeOverview,
   type KnowledgePointItem,
 } from "@/lib/course-studio-api";
@@ -1062,95 +1062,36 @@ function ActivityQuestionsPreviewDialog({
     setLoading(true);
     setError("");
     api
-      .get<QuestionCandidate[]>(
-        scoped(`/teacher/chapters/${chapterId}/question-candidates`, courseId),
+      .get<Array<Pick<QuestionCandidate,
+        "id" | "title" | "kind" | "prompt_preview" | "difficulty" | "knowledge_point_ids"
+      > & Partial<Pick<QuestionCandidate, "status" | "usage">>>>(
+        scoped(
+          isGoalPractice
+            ? `/teacher/chapters/${chapterId}/question-candidates`
+            : `/teacher/activities/${encodeURIComponent(activity.id)}/question-previews`,
+          courseId,
+        ),
         controller.signal,
       )
-      .then(async (candidates) => {
+      .then((candidates) => {
         if (controller.signal.aborted) return;
         const list = Array.isArray(candidates) ? candidates : [];
-        const byId = new Map(list.map((q) => [q.id, q]));
 
-        if (isGoalPractice) {
-          const targetKpIds = new Set(
-            (activity.practice_rules?.goals ?? []).map((g) => g.knowledge_point_id),
-          );
-          const matched = list
-            .filter(
-              (q) =>
-                q.status === "ready" &&
-                q.kind !== "python" &&
-                q.usage !== "assessment" &&
-                q.usage !== "inserted_page" &&
-                q.knowledge_point_ids.some((kid) => targetKpIds.has(kid)),
-            )
-            .slice(0, 30)
-            .map((q) => ({
-              id: q.id,
-              title: q.title,
-              kind: q.kind,
-              prompt: q.prompt_preview ?? "",
-              difficulty: q.difficulty,
-              knowledgePointIds: q.knowledge_point_ids,
-            }));
-          setQuestions(matched);
-          return;
-        }
-
-        const out: PreviewQuestionItem[] = [];
-        const missingIds: string[] = [];
-        for (const qid of activity.question_ids) {
-          const hit = byId.get(qid);
-          if (hit) {
-            out.push({
-              id: hit.id,
-              title: hit.title,
-              kind: hit.kind,
-              prompt: hit.prompt_preview ?? "",
-              difficulty: hit.difficulty,
-              knowledgePointIds: hit.knowledge_point_ids,
-            });
-          } else {
-            missingIds.push(qid);
-          }
-        }
-        if (missingIds.length > 0) {
-          const fetched = await Promise.allSettled(
-            missingIds.slice(0, 15).map((qid) =>
-              api.get<Question>(
-                scoped(`/teacher/questions/${encodeURIComponent(qid)}`, courseId),
-                controller.signal,
-              ),
-            ),
-          );
-          if (controller.signal.aborted) return;
-          const seeded: Record<string, Question> = {};
-          for (const res of fetched) {
-            if (res.status === "fulfilled" && res.value) {
-              const q = res.value;
-              seeded[q.id] = q;
-              out.push({
-                id: q.id,
-                title: q.title,
-                kind: q.kind,
-                prompt: q.prompt,
-                difficulty:
-                  typeof q.source?.difficulty === "string" ? q.source.difficulty : null,
-                knowledgePointIds: q.knowledge_point_ids,
-              });
-            }
-          }
-          if (Object.keys(seeded).length > 0) {
-            detailCacheRef.current = { ...detailCacheRef.current, ...seeded };
-            setDetailCache((prev) => ({ ...prev, ...seeded }));
-          }
-        }
-        // Preserve original activity.question_ids order
-        const outById = new Map(out.map((item) => [item.id, item]));
-        const ordered = activity.question_ids
-          .map((qid) => outById.get(qid))
-          .filter((item): item is PreviewQuestionItem => Boolean(item));
-        setQuestions(ordered);
+        const targetKpIds = new Set(
+          (activity.practice_rules?.goals ?? []).map((g) => g.knowledge_point_id),
+        );
+        const preview = isGoalPractice
+          ? list.filter((q) =>
+              q.status === "ready" && q.kind !== "python" &&
+              q.usage !== "assessment" && q.usage !== "inserted_page" &&
+              q.knowledge_point_ids.some((kid) => targetKpIds.has(kid)),
+            ).slice(0, 30)
+          : list;
+        setQuestions(preview.map((q) => ({
+          id: q.id, title: q.title, kind: q.kind,
+          prompt: q.prompt_preview ?? "", difficulty: q.difficulty,
+          knowledgePointIds: q.knowledge_point_ids,
+        })));
       })
       .catch((cause) => {
         if (!controller.signal.aborted) {
@@ -2448,14 +2389,16 @@ function ChapterStudioInner({
   }, [initialView]);
 
   // Core data resources
-  const course = useResource<Course>(scoped("/teacher/catalog", courseId));
+  const course = useResource<Pick<Course, "chapters" | "activities">>(scoped("/teacher/catalog?view=activities", courseId));
   const matResource = useResource<MaterialsPayload>(scoped("/teacher/materials", courseId));
   const knowledge = useResource<KnowledgeOverview>(
     `/teacher/courses/${courseId}/course-studio/knowledge`,
   );
-  const videosRes = useResource<CourseVideosResponse>(
-    `/teacher/courses/${courseId}/course-studio/videos`,
+  const preparation = useResource<StudioSummary>(
+    "/teacher/courses/" + courseId + "/preparation-summary?view=chapters",
   );
+  const snapshot = Array.isArray(preparation.data?.chapters) ? preparation.data : null;
+  const reloadPreparation = preparation.reload;
 
   // Background material conversion polling (non-flashing snapshot pattern)
   const [polledMaterialsSnapshot, setPolledMaterialsSnapshot] = useState<{
@@ -2496,9 +2439,12 @@ function ChapterStudioInner({
   );
 
   const reloadMatResource = matResource.reload;
-  const reloadCourse = course.reload;
+  const reloadCatalog = course.reload;
+  const reloadCourse = useCallback(() => {
+    reloadCatalog();
+    reloadPreparation();
+  }, [reloadCatalog, reloadPreparation]);
   const reloadKnowledge = knowledge.reload;
-  const reloadVideos = videosRes.reload;
 
   const reloadMaterials = useCallback(() => {
     materialsReloadGenRef.current += 1;
@@ -2571,9 +2517,9 @@ function ChapterStudioInner({
     activePipelineKeys.current = current;
     if (finishedAny) {
       reloadKnowledge();
-      reloadVideos();
+      reloadPreparation();
     }
-  }, [taskJobs, reloadKnowledge, reloadVideos]);
+  }, [taskJobs, reloadKnowledge, reloadPreparation]);
 
   const handleStudioJobDone = useCallback(
     (job: CourseStudioJob) => {
@@ -2589,10 +2535,10 @@ function ChapterStudioInner({
           type: "success",
         });
       } else if (job.kind === "video_export") {
-        reloadVideos();
+        reloadPreparation();
       }
     },
-    [reloadKnowledge, reloadVideos],
+    [reloadKnowledge, reloadPreparation],
   );
   const handleStudioJobFailed = useCallback(
     (job: CourseStudioJob) => {
@@ -2603,21 +2549,21 @@ function ChapterStudioInner({
           type: "error",
         });
       } else if (job.kind === "video_export") {
-        reloadVideos();
+        reloadPreparation();
       }
     },
-    [reloadVideos],
+    [reloadPreparation],
   );
   const studioJobs = useCourseStudioJobs(courseId, handleStudioJobDone, handleStudioJobFailed);
 
   // Videos map & live video job map
   const videosByMaterialId = useMemo(() => {
     const map = new Map<number, CourseVideoItem>();
-    for (const item of videosRes.data?.items ?? []) {
+    for (const item of snapshot?.videos ?? []) {
       map.set(item.material_id, item);
     }
     return map;
-  }, [videosRes.data]);
+  }, [snapshot]);
 
   const liveVideoJobsByMaterialId = useMemo(() => {
     const map = new Map<number, CourseStudioJob>();
@@ -2652,7 +2598,6 @@ function ChapterStudioInner({
       ),
     [classrooms],
   );
-  const activeClassroomsKey = activeClassrooms.map((c) => c.id).join(",");
 
   const [refClassroomId, setRefClassroomId] = useState<number | null>(() => {
     if (
@@ -2681,46 +2626,8 @@ function ChapterStudioInner({
     }
   }, [activeClassrooms, defaultClassroomId, refClassroomId]);
 
-  const [releasesByClassroom, setReleasesByClassroom] = useState<
-    Map<number, ChapterRelease[]>
-  >(() => new Map());
-  const [releasesLoaded, setReleasesLoaded] = useState(false);
-
-  useEffect(() => {
-    const roomIds = activeClassroomsKey
-      ? activeClassroomsKey
-          .split(",")
-          .map((s) => Number(s))
-          .filter((n) => Number.isFinite(n) && n > 0)
-      : [];
-    if (roomIds.length === 0) {
-      setReleasesByClassroom(new Map());
-      setReleasesLoaded(true);
-      return;
-    }
-    const controller = new AbortController();
-    setReleasesLoaded(false);
-    void Promise.allSettled(
-      roomIds.map(async (roomId) => {
-        const list = await api.get<ChapterRelease[]>(
-          `/teacher/classrooms/${roomId}/releases`,
-          controller.signal,
-        );
-        return [roomId, Array.isArray(list) ? list : []] as const;
-      }),
-    ).then((results) => {
-      if (controller.signal.aborted) return;
-      const next = new Map<number, ChapterRelease[]>();
-      for (const res of results) {
-        if (res.status === "fulfilled") {
-          next.set(res.value[0], res.value[1]);
-        }
-      }
-      setReleasesByClassroom(next);
-      setReleasesLoaded(true);
-    });
-    return () => controller.abort();
-  }, [activeClassroomsKey]);
+  const releasesByClassroom = useMemo(() => releaseMap(snapshot), [snapshot]);
+  const releasesLoaded = Boolean(snapshot);
 
   const refClassroom =
     activeClassrooms.find((c) => c.id === refClassroomId) ?? activeClassrooms[0] ?? null;
@@ -2752,10 +2659,7 @@ function ChapterStudioInner({
     [materials, selectedMaterialId],
   );
 
-  const materialTasks = useResource<{ items: ChapterMaterialTask[] }>(
-    activeChapter ? scoped(`/teacher/chapters/${activeChapter.id}/material-tasks`, courseId) : null,
-  );
-  const reloadMaterialTasks = materialTasks.reload;
+  const chapterTasks = activeChapter ? snapshot?.material_tasks_by_chapter?.[activeChapter.id] : undefined;
 
   // Sync videos & chapter material-tasks as soon as a converting deck finishes parsing
   // (or a newly uploaded ready deck first appears after initial load), without polling loops.
@@ -2794,24 +2698,20 @@ function ChapterStudioInner({
     };
 
     if (shouldRefreshDeckDetails) {
-      reloadVideos();
-      reloadMaterialTasks();
+      reloadPreparation();
     }
   }, [
     courseId,
     effectiveMaterialsPayload,
     materials,
-    reloadVideos,
-    reloadMaterialTasks,
+    reloadPreparation,
   ]);
 
   const reloadAll = useCallback(() => {
     reloadCourse();
     reloadMaterials();
     reloadKnowledge();
-    reloadMaterialTasks();
-    reloadVideos();
-  }, [reloadCourse, reloadMaterials, reloadKnowledge, reloadMaterialTasks, reloadVideos]);
+  }, [reloadCourse, reloadMaterials, reloadKnowledge]);
 
   // Material editor & delete handlers
   const materialEditor = useMaterialEditor(courseId, reloadAll);
@@ -3189,8 +3089,7 @@ function ChapterStudioInner({
     setRequestedTab(null);
     setRequestedFocusPanel(null);
     setRequestedPage(null);
-    reloadVideos();
-    reloadMaterialTasks();
+    reloadPreparation();
     const destView = returnTarget.view;
     const destChapter = returnTarget.chapterId ?? activeChapter?.id ?? null;
     setView(destView);
@@ -3210,8 +3109,7 @@ function ChapterStudioInner({
     returnTarget,
     activeChapter?.id,
     syncLocalNavigation,
-    reloadVideos,
-    reloadMaterialTasks,
+    reloadPreparation,
   ]);
 
   // Keyboard shortcuts: `[` toggles rail; `Esc` exits Deck Focus Mode
@@ -3425,48 +3323,56 @@ function ChapterStudioInner({
   // Per-chapter prep summaries for D1 nav rail + D2 active chapter card
   const prepByChapterId = useMemo(() => {
     const map = new Map<number, ChapterPrepSummary>();
-    const allActivities = course.data?.activities ?? [];
+    if (!snapshot || !course.data || !effectiveMaterialsPayload) return map;
+    const readiness = new Map(snapshot.chapters.map((row) => [row.id, row]));
+    const activities = new Map<number, Activity[]>();
+    const decks = new Map<number, Material[]>();
+    const points = new Map(knowledgeChapters.map((ch) => [ch.id, ch.points]));
+    for (const activity of course.data.activities ?? []) {
+      if (activity.kind !== "practice" && activity.kind !== "assessment") continue;
+      if (!activities.has(activity.chapter_id)) activities.set(activity.chapter_id, []);
+      activities.get(activity.chapter_id)!.push(activity);
+    }
+    for (const material of materials) {
+      for (const id of material.chapter_ids) {
+        if (!decks.has(id)) decks.set(id, []);
+        decks.get(id)!.push(material);
+      }
+    }
     for (const ch of chapters) {
-      const chMats = materials.filter((m) => m.chapter_ids.includes(ch.id));
-      const chKps = knowledgeChapters.find((kc) => kc.id === ch.id)?.points ?? [];
-      const chActs = allActivities.filter(
-        (a) => a.chapter_id === ch.id && (a.kind === "practice" || a.kind === "assessment"),
-      );
-      const tasksForChapter =
-        activeChapter && ch.id === activeChapter.id ? (materialTasks.data?.items ?? []) : undefined;
-      map.set(
-        ch.id,
-        computeChapterPrepSummary({
-          chapter: ch,
-          chapterMaterials: chMats,
-          materialTasks: tasksForChapter,
-          chapterPoints: chKps,
-          activities: chActs,
-          videosByMaterialId,
-          liveVideoJobsByMaterialId,
-          failedTaskJobs,
-          activeClassrooms,
-          refClassroom,
-          releasesByClassroom,
-          releasesLoaded,
+      const row = readiness.get(ch.id);
+      if (!row) continue;
+      const detail = computeChapterPrepSummary({
+        chapter: ch,
+        chapterMaterials: decks.get(ch.id) ?? [],
+        materialTasks: snapshot.material_tasks_by_chapter?.[ch.id],
+        chapterPoints: points.get(ch.id) ?? [],
+        activities: activities.get(ch.id) ?? [],
+        videosByMaterialId,
+        liveVideoJobsByMaterialId,
+        failedTaskJobs,
+        activeClassrooms,
+        refClassroom,
+        releasesByClassroom,
+        releasesLoaded,
+      });
+      // Detail actions resolve to live components. Both progress bars use the
+      // same server snapshot even while updated materials are still arriving.
+      map.set(ch.id, {
+        ...detail, percent: row.percent, doneCount: row.done_count, todoCount: row.todo_count,
+        checks: detail.checks.map((check) => {
+          const done = row.checks[check.key];
+          return done === check.done ? check : {
+            ...check, done, todo: null, detail: done ? "已就绪" : "待处理",
+          };
         }),
-      );
+      });
     }
     return map;
   }, [
-    chapters,
-    materials,
-    knowledgeChapters,
-    course.data?.activities,
-    activeChapter,
-    materialTasks.data?.items,
-    videosByMaterialId,
-    liveVideoJobsByMaterialId,
-    failedTaskJobs,
-    activeClassrooms,
-    refClassroom,
-    releasesByClassroom,
-    releasesLoaded,
+    snapshot, course.data, effectiveMaterialsPayload, chapters, materials, knowledgeChapters,
+    videosByMaterialId, liveVideoJobsByMaterialId, failedTaskJobs, activeClassrooms,
+    refClassroom, releasesByClassroom, releasesLoaded,
   ]);
 
   const prepSummary = activeChapter ? (prepByChapterId.get(activeChapter.id) ?? null) : null;
@@ -3819,12 +3725,12 @@ function ChapterStudioInner({
     if (!activeMaterial || !focusChapter) return null;
     if (activeChapter && focusChapter.id === activeChapter.id) {
       return (
-        (materialTasks.data?.items ?? []).find((t) => t.material_id === activeMaterial.id) ??
+        (chapterTasks ?? []).find((t) => t.material_id === activeMaterial.id) ??
         null
       );
     }
     return null;
-  }, [activeMaterial, focusChapter, activeChapter, materialTasks.data?.items]);
+  }, [activeMaterial, focusChapter, activeChapter, chapterTasks]);
 
   const focusDeckList = useMemo(() => {
     if (!activeMaterial) return [];
@@ -4054,10 +3960,9 @@ function ChapterStudioInner({
   if (
     view === "chapter" &&
     !activeMaterial &&
-    !course.data &&
-    !matResource.data &&
-    course.loading &&
-    matResource.loading
+    ((!course.data && course.loading) ||
+      (!matResource.data && matResource.loading) ||
+      (!snapshot && preparation.loading))
   ) {
     return <WorkspaceSkeleton />;
   }
@@ -4065,6 +3970,7 @@ function ChapterStudioInner({
   const topError =
     course.error ||
     matResource.error ||
+    preparation.error ||
     previewError ||
     (!materialEditor.open ? materialEditor.error : "");
 
@@ -4073,7 +3979,7 @@ function ChapterStudioInner({
 
   const activeChapterRefRelease =
     activeChapter && refReleaseByChapter ? refReleaseByChapter.get(activeChapter.id) : undefined;
-  const activeChapterRefState = refClassroom
+  const activeChapterRefState = refClassroom && releasesLoaded
     ? chapterReleaseState(activeChapterRefRelease)
     : null;
   const activeChapterRefMeta = activeChapterRefState
@@ -4138,6 +4044,7 @@ function ChapterStudioInner({
       {(topError || missingMaterialNotice) && (
         <div className="shrink-0 space-y-2 border-b bg-background px-6 py-3 lg:px-10">
           <ErrorNotice message={topError} />
+          {preparation.error && <Button size="sm" variant="outline" onClick={reloadPreparation}>重试备课进度</Button>}
 
           {missingMaterialNotice && (
             <Alert variant="warning">
@@ -5007,7 +4914,6 @@ function ChapterStudioInner({
                       </div>
 
                       <div className="space-y-2.5">
-                        <ErrorNotice message={materialTasks.error} />
                         <div
                           className={cn(
                             "overflow-hidden rounded-xl border bg-card",
@@ -5038,7 +4944,7 @@ function ChapterStudioInner({
                             <ChapterDecksList
                               courseId={courseId}
                               chapterId={activeChapter.id}
-                              allTasks={materialTasks.data?.items ?? []}
+                              allTasks={chapterTasks ?? []}
                               materialsById={materialsById}
                               chapterMaterials={chapterMaterials}
                               videosByMaterialId={videosByMaterialId}
@@ -5582,7 +5488,7 @@ function ChapterStudioInner({
               },
             );
             toast.add({ title: "阅读要求已更新", type: "success" });
-            reloadMaterialTasks();
+            reloadPreparation();
           }}
           onClose={() => setFocusRuleTask(null)}
         />

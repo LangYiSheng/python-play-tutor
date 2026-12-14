@@ -5,7 +5,7 @@ from typing import Any, TypedDict
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from app.assessment_grades import evaluate_assessment_summary, resolve_assessment_state
 from app.auth import as_utc
@@ -155,10 +155,11 @@ def student_record(classroom_id: int, student_id: int, db: Session, user: User) 
     return record_payload(classroom_id, student_id, db)
 
 
-def participation_rows(db, room, student):
+def participation_rows(db, room, student, chapters, submissions):
     records = []
     readings = (
         select(MaterialParticipation, Chapter.title, Material)
+        .options(load_only(Material.id, Material.title))
         .join(Chapter, Chapter.id == MaterialParticipation.chapter_id)
         .join(Material, Material.id == MaterialParticipation.material_id)
         .where(
@@ -182,18 +183,20 @@ def participation_rows(db, room, student):
                 **evidence,
             }
         )
-    last_action: dict[str, str | None] = {}
-    for model, timestamp in ((Submission, Submission.created_at), (AssessmentAttempt, AssessmentAttempt.updated_at)):
-        for key, date in db.execute(
-            select(model.activity_id, timestamp).where(model.user_id == student.id, model.classroom_id == room.id)
-        ):
-            iso = as_utc(date).isoformat()
-            prev = last_action.get(key)
-            last_action[key] = max(prev, iso) if prev else iso
+    # Submissions were already loaded oldest-first for the evidence panel.
+    last_action: dict[str, str | None] = {sub.activity_id: as_utc(sub.created_at).isoformat() for sub in submissions}
+    for key, date in db.execute(
+        select(AssessmentAttempt.activity_id, AssessmentAttempt.updated_at)
+        .where(AssessmentAttempt.user_id == student.id, AssessmentAttempt.classroom_id == room.id)
+    ):
+        iso = as_utc(date).isoformat()
+        prev = last_action.get(key)
+        last_action[key] = max(prev, iso) if prev else iso
     for key in db.scalars(
         select(PracticeRound.activity_id).where(
-            PracticeRound.user_id == student.id, PracticeRound.classroom_id == room.id
-        )
+            PracticeRound.user_id == student.id, PracticeRound.classroom_id == room.id,
+            PracticeRound.activity_id.is_not(None),
+        ).distinct()
     ):
         last_action.setdefault(key, None)
     if last_action:
@@ -207,8 +210,11 @@ def participation_rows(db, room, student):
                     .execution_options(include_deleted=True)
                 ).all()
             )
-        tasks = activities_tasks_batch(db, student, room, [act for act, _ in act_rows])
-        for (activity, chapter), task in zip(act_rows, tasks, strict=True):
+        tasks = {task["activity_id"]: task for chapter in chapters for task in chapter["tasks"] if task["activity_id"]}
+        historical = [activity for activity, _ in act_rows if activity.id not in tasks]
+        tasks.update((task["activity_id"], task) for task in activities_tasks_batch(db, student, room, historical))
+        for activity, chapter in act_rows:
+            task = tasks[activity.id]
             records.append(
                 {
                     "id": activity.id,
@@ -228,7 +234,8 @@ def record_payload(classroom_id: int, student_id: int, db: Session) -> StudentRe
     student = db.get(User, student_id)
     subs = list(
         db.scalars(
-            select(Submission)
+            select(Submission).options(load_only(Submission.id, Submission.classroom_id, Submission.user_id, Submission.activity_id, Submission.question_id,
+                Submission.mode, Submission.status, Submission.answer, Submission.code, Submission.feedback, Submission.created_at))
             .where(Submission.classroom_id == classroom_id, Submission.user_id == student_id, Submission.activity_id.is_not(None))
             .order_by(Submission.created_at)
         )
@@ -251,11 +258,12 @@ def record_payload(classroom_id: int, student_id: int, db: Session) -> StudentRe
             .execution_options(include_deleted=True)
         ):
             activities[aid] = title
+    chapters = chapters_state_batch(db, student, room, open_chapters(db, room))
     return {
         "student": {"id": student.id, "name": student.name, "student_id": student.student_id},
-        "chapters": chapters_state_batch(db, student, room, open_chapters(db, room)),
-        "assessments": student_assessments(db, classroom_id, student_id, room=room),
-        "participation": participation_rows(db, room, student),
+        "chapters": chapters,
+        "assessments": student_assessments(db, room, student_id, subs),
+        "participation": participation_rows(db, room, student, chapters, subs),
         "submissions": [
             {
                 "id": s.id,
@@ -276,11 +284,7 @@ def record_payload(classroom_id: int, student_id: int, db: Session) -> StudentRe
     }
 
 
-def student_assessments(db: Session, classroom_id: int, student_id: int, *, room: Classroom | None = None):
-    if room is None:
-        room = db.get(Classroom, classroom_id)
-    if room is None:
-        return []
+def student_assessments(db: Session, room: Classroom, student_id: int, submissions: list[Submission]):
     attempt_rows = list(
         db.execute(
             select(
@@ -295,7 +299,7 @@ def student_assessments(db: Session, classroom_id: int, student_id: int, *, room
             .join(Activity, Activity.id == AssessmentAttempt.activity_id)
             .outerjoin(Chapter, Chapter.id == Activity.chapter_id)
             .where(
-                AssessmentAttempt.classroom_id == classroom_id,
+                AssessmentAttempt.classroom_id == room.id,
                 AssessmentAttempt.user_id == student_id,
                 Activity.course_instance_id == room.course_id,
                 Activity.kind == "assessment",
@@ -307,46 +311,19 @@ def student_assessments(db: Session, classroom_id: int, student_id: int, *, room
         ).all()
     )
 
-    fb_source = Submission.feedback["source"].as_string()
-    sub_rows = list(
-        db.execute(
-            select(
-                Submission.id,
-                Submission.activity_id,
-                Submission.question_id,
-                Submission.status,
-                fb_source,
-                Activity,
-                Chapter.title.label("chapter_title"),
-                Chapter.order_index.label("chapter_order"),
-            )
-            .join(Activity, Activity.id == Submission.activity_id)
-            .outerjoin(Chapter, Chapter.id == Activity.chapter_id)
-            .where(
-                Submission.classroom_id == classroom_id,
-                Submission.user_id == student_id,
-                Submission.mode == "submit", Submission.activity_id.is_not(None),
-                Activity.course_instance_id == room.course_id,
-                Activity.kind == "assessment",
-                Activity.owner_id.is_(None) | (Activity.owner_id == room.teacher_id),
-                Chapter.id.is_(None) | Chapter.owner_id.is_(None) | (Chapter.owner_id == room.teacher_id),
-            )
-            .order_by(Submission.created_at.desc(), Submission.id.desc())
-            .execution_options(include_deleted=True)
-        ).all()
-    )
-
+    if not attempt_rows:
+        return []
+    assessment_ids = {row[5].id for row in attempt_rows}
     sub_status_by_aid_qid_sid: dict[str, dict[tuple[str, str], str]] = {}
-
-    for sid, aid, qid, status, source, _act_obj, _ch_title, _ch_order in sub_rows:
-        if source == "browser_practice":
+    for sub in submissions:
+        if sub.classroom_id != room.id or sub.user_id != student_id:
             continue
-        sub_status_by_aid_qid_sid.setdefault(aid, {})[(qid, sid)] = status
+        if sub.activity_id not in assessment_ids or sub.mode != "submit" or sub.feedback.get("source") == "browser_practice":
+            continue
+        sub_status_by_aid_qid_sid.setdefault(sub.activity_id, {})[(sub.question_id, sub.id)] = sub.status
     ordered_entries: list[tuple[str, str | None, list | None, dict | None, Any, Activity, str | None]] = [
         (row[0], row[1], row[2], row[3], row[4], row[5], row[6]) for row in attempt_rows
     ]
-    if not ordered_entries:
-        return []
 
     need_binding_acts = [
         entry[5] for entry in ordered_entries if entry[1] != "submitted"

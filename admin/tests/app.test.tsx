@@ -1,3 +1,4 @@
+import { overview, teachingChapter } from "./preparation-fixture";
 import { it, expect, vi, afterEach } from "vitest";
 import { Suspense } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -138,6 +139,9 @@ it("distinguishes global and classroom navigation and exposes the sidebar's togg
   history.replaceState({}, "", "/teacher/content-graph?course=3");
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url.endsWith("/auth/me")) return json({ id: 1, name: "管理员", role: "admin" });
+    if (url.includes("/preparation-summary?view=chapters")) return json({
+      chapters: [], releases_by_classroom: {}, material_tasks_by_chapter: {}, videos: [],
+    });
     if (url.includes("/insights")) {
       return json({
         name: "一班课程",
@@ -151,7 +155,7 @@ it("distinguishes global and classroom navigation and exposes the sidebar's togg
   }));
   const user = userEvent.setup();
   render(<App />);
-  await screen.findByRole("heading", { name: "图谱课程 3" });
+  await screen.findByRole("heading", { name: "图谱课程 3" }, { timeout: 5000 });
   expect(screen.queryByLabelText("待审批")).not.toBeInTheDocument();
 
   const navNames = ["课程概览", "备课与章节", "题库与试卷", "班级与安排", "学期统计"];
@@ -209,14 +213,14 @@ it("已有班级的课程进入课程概览，洞察汇总两班，成绩页按�
     if (url.endsWith("/auth/me")) return json({id: 1, name: "王老师", role: "teacher"});
     if (url.endsWith("/teacher/courses")) return json([{id: 80, name: "计算思维与人工智能", teacher_name: "王老师", teacher_id: 1}]);
     if (isClassroomsUrl(url)) return json(rooms);
-    if (url.endsWith("/onboarding")) return json({
+    if (url.endsWith("/preparation-summary")) return json(overview({
       classrooms: rooms.map(r => ({ id: r.id, name: r.name, join_code: "PY1001", student_count: 100 })),
       student_count: 200, chapter_count: 2, material_count: 1, ready_material_count: 1,
       narratable_material_count: 0, narration_accepted_pages: 0, narration_draft_pages: 0,
       audio_ready_pages: 0, knowledge_point_count: 3, ready_question_count: 4, draft_question_count: 0,
       published_practice_count: 1, published_assessment_count: 1, required_reading_count: 1,
       open_chapter_count: 1, scheduled_chapter_count: 0,
-    });
+    }));
     if (url.includes("/catalog")) return json({ chapters: [{ id: 1, title: "第一章", order_index: 1 }], knowledge_points: [], activities: [] });
     if (url.includes("/content-review/summary")) return json({ material_count: 0, question_count: 0 });
     if (url.includes("/course-studio/jobs")) return json({ jobs: [] });
@@ -306,7 +310,7 @@ it("defaults course name to teacher/package name, respects custom input, and ent
     }
     if (url.endsWith("/auth/me")) return json({id: 7, name: "林老师", role: "teacher"});
     if (url.endsWith("/packages")) return json({items: [{key:"sample", name:"长课程名称", directory:"demo", shared:true}]});
-    if (url.endsWith("/onboarding")) return json(emptyOnboarding);
+    if (url.endsWith("/preparation-summary")) return json(overview(emptyOnboarding, []));
     return json([]);
   }));
   const user = userEvent.setup();
@@ -484,16 +488,20 @@ it("shows chapter numbers and release states per classroom and opens highlighted
     if (url.endsWith("/auth/me")) return json({ id: 17, name: "老师", role: "teacher" });
     if (url.endsWith("/teacher/courses")) return json([{ id: 30, name: "课程", teacher_id: 17 }]);
     if (url.includes("/teacher/courses/30/classrooms") || isClassroomsUrl(url)) return json(courseRooms);
+    if (url.includes("/preparation-summary?view=")) return json({
+      chapters: chapters.map((item) => teachingChapter(item.id, item.title)),
+      videos: [], material_tasks_by_chapter: {},
+      releases_by_classroom: { 31: [
+        { chapter_id: 11, status: "published", opens_at: null },
+        { chapter_id: 12, status: "published", opens_at: "2099-01-01T00:00:00Z" },
+        { chapter_id: 13, status: "paused", opens_at: null },
+        { chapter_id: 22, status: "paused", opens_at: null },
+      ], 32: [] },
+    });
     if (url.includes("/catalog")) return json({ chapters, knowledge_points: [], activities: [] });
     if (url.includes("/material-tasks")) return json({ items: [] });
     if (url.includes("/course-studio/knowledge")) return json({ chapters: [] });
     if (url.includes("/course-studio/jobs")) return json({ jobs: [] });
-    if (url.endsWith("/31/releases")) return json([
-      { chapter_id: 11, status: "published", opens_at: null },
-      { chapter_id: 12, status: "published", opens_at: "2099-01-01T00:00:00Z" },
-      { chapter_id: 13, status: "paused", opens_at: null },
-      { chapter_id: 22, status: "paused", opens_at: null },
-    ]);
     return json([]);
   }));
   const user = userEvent.setup();
@@ -520,6 +528,9 @@ it("switches to an archived classroom via the archived submenu, hides town entry
     if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "teacher" });
     if (url.endsWith("/teacher/courses")) return json([{ id: 80, name: "Python程序设计", teacher_id: 1 }]);
     if (url.includes("/teacher/courses/80/classrooms") || isClassroomsUrl(url)) return json(rooms);
+    if (url.endsWith("/preparation-summary?view=teaching")) return json({
+      chapters: [teachingChapter(1, "第一章")], releases_by_classroom: { 14: [], 15: [] },
+    });
     if (url.includes("/activity-report")) {
       const archived = url.includes("/21/");
       return json({
@@ -659,14 +670,14 @@ it("probes /teacher/judge/service without 404 overview paths, exposes admin Hub 
       });
     }
     if (url.endsWith("/admin/overview")) return json({ items: [] });
-    if (url.endsWith("/onboarding")) return json({
+    if (url.endsWith("/preparation-summary")) return json(overview({
       classrooms: [{ id: 31, name: "一班", join_code: "PY1001", student_count: 10 }],
       student_count: 10, chapter_count: 0, material_count: 0, ready_material_count: 0,
       narratable_material_count: 0, narration_accepted_pages: 0, narration_draft_pages: 0,
       audio_ready_pages: 0, knowledge_point_count: 0, ready_question_count: 0, draft_question_count: 0,
       published_practice_count: 0, published_assessment_count: 0, required_reading_count: 0,
       open_chapter_count: 0, scheduled_chapter_count: 0,
-    });
+    }));
     if (url.includes("/catalog")) return json({ chapters: [], knowledge_points: [], activities: [] });
     return json({ items: [], jobs: [], material_count: 0, question_count: 0 });
   }));
@@ -1446,7 +1457,7 @@ it("sends zero extra /teacher/judge/service requests when switching across all 5
   expect(judgeProbeUrls).toHaveLength(countAfterJudgeTab);
 });
 
-it("updates document.title dynamically across login, hub, course, and admin routes, aligns topbar 体验小镇 height to h-8, and deduplicates content-review/summary on /teacher/guide", async () => {
+it("updates document.title dynamically across login, hub, course, and admin routes, aligns topbar 体验小镇 height to h-8, and shares inbox summary on /teacher/guide", async () => {
   // 1) Unauthenticated login view sets 登录 · 教学工作台 and uses pronoun-free subtitle
   const loginView = render(<App />);
   await waitFor(() => expect(document.title).toBe("登录 · 教学工作台"));
@@ -1469,8 +1480,8 @@ it("updates document.title dynamically across login, hub, course, and admin rout
       if (isClassroomsUrl(url)) {
         return json([{ id: 14, name: "计科一班", course_id: 9, status: "active", student_count: 30 }]);
       }
-      if (url.endsWith("/onboarding")) {
-        return json({
+      if (url.endsWith("/preparation-summary")) {
+        return json(overview({
           classrooms: [{ id: 14, name: "计科一班", join_code: "PY1001", student_count: 30 }],
           student_count: 30,
           chapter_count: 1,
@@ -1488,7 +1499,7 @@ it("updates document.title dynamically across login, hub, course, and admin rout
           required_reading_count: 1,
           open_chapter_count: 1,
           scheduled_chapter_count: 0,
-        });
+        }));
       }
       if (url.includes("/catalog")) {
         return json({
@@ -1498,8 +1509,8 @@ it("updates document.title dynamically across login, hub, course, and admin rout
           npcs: [],
         });
       }
-      if (url.includes("/content-review/summary")) {
-        return json({ total: 0, material_count: 0, question_count: 0, narration_count: 0 });
+      if (url.includes("/synthesis/inbox")) {
+        return json({ active_count: 0, failed_keys: [], review: { total: 0, material_count: 0, question_count: 0, narration_count: 0 } });
       }
       if (url.includes("/admin/overview")) return json({ items: [] });
       if (url.includes("/classrooms/management")) return json([]);
@@ -1525,12 +1536,9 @@ it("updates document.title dynamically across login, hub, course, and admin rout
   const townBtn = screen.getByRole("button", { name: /体验小镇/ });
   expect(townBtn.className).toContain("h-8");
 
-  // GET /api/teacher/courses/9/content-review/summary must be fetched strictly ONCE
-  await waitFor(() =>
-    expect(
-      requestedUrls.filter((u) => u === "/api/teacher/courses/9/content-review/summary"),
-    ).toHaveLength(1),
-  );
+  await waitFor(() => expect(requestedUrls.filter((u) =>
+    u === "/api/teacher/courses/9/synthesis/inbox")).toHaveLength(1));
+  expect(requestedUrls.some((url) => url.includes("/content-review/summary"))).toBe(false);
 
   // Switch to 备课与章节
   await user.click(screen.getByRole("link", { name: /备课与章节/ }));

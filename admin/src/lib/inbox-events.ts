@@ -25,6 +25,11 @@ function normalizeCourseId(courseId?: number | null): number | null {
     : null;
 }
 
+export function inboxCourseId(path: string): number | null {
+  const match = /^\/(?:api\/)?teacher\/courses\/(\d+)\//.exec(path);
+  return match ? normalizeCourseId(Number(match[1])) : null;
+}
+
 export function notifyInboxRefresh(courseId?: number | null): void {
   if (typeof window === "undefined") return;
   window.dispatchEvent(
@@ -53,5 +58,6 @@ export function shouldRefreshInboxForMutation(path: string): boolean {
   const clean = path.split(/[?#]/, 1)[0]?.trim() ?? "";
   if (!clean) return false;
   if (/^\/(?:api\/)?student(?:\/|$)/.test(clean)) return false;
+  if (/\/questions\/batch-usage$|\/materials\/[^/]+\/narrations\/(?:preview|estimate)$/.test(clean)) return false;
   return INBOX_MUTATION_PATTERNS.some((pattern) => pattern.test(clean));
 }

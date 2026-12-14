@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from .auth import hash_password, require_admin
 from .account_deletion import delete_account_data, owned_classroom_ids
+from .admin_task_counts import populate_task_counts
 from .course_scope import lock_course_content
 from .db import get_db
 from .judge_management import python_submission
@@ -42,7 +43,8 @@ class AccountStatusInput(BaseModel):
 def list_accounts(role: Literal["teacher", "student"], db: Database, q: str = Query(default="", max_length=100),
                   classroom_id: int | None = Query(default=None, ge=1), page: int = Query(default=1, ge=1), size: int = Query(default=25, ge=1, le=100)):
     staff = role == "teacher"
-    query = select(User).where(User.role.in_(("admin", "teacher")) if staff else
+    query = select(User.id, User.student_id, User.name, User.role, User.must_change_password, User.disabled).where(
+        User.role.in_(("admin", "teacher")) if staff else
         (User.role == "student") & User.id.not_in(select(TownPreviewStudent.student_user_id)))
     if classroom_id is not None:
         visible_class = select(Classroom.id).where(Classroom.id == classroom_id, Classroom.status != "deleted")
@@ -53,8 +55,10 @@ def list_accounts(role: Literal["teacher", "student"], db: Database, q: str = Qu
     if q.strip():
         query = query.where(or_(User.student_id.contains(q.strip(), autoescape=True),
                                 User.name.contains(q.strip(), autoescape=True)))
-    total = db.scalar(select(func.count()).select_from(query.subquery()))
-    accounts = db.scalars(query.order_by(User.student_id, User.id).limit(size).offset((page - 1) * size)).all()
+    total = db.scalar(query.with_only_columns(func.count(User.id))) or 0
+    if total <= (page - 1) * size:
+        return {"items": [], "total": total}
+    accounts = db.execute(query.order_by(User.student_id, User.id).limit(size).offset((page - 1) * size)).all()
     ids = [user.id for user in accounts]
     if staff:
         classes = select(CourseInstance.teacher_id, Classroom.id, Classroom.name, Classroom.status).join(Classroom).where(CourseInstance.teacher_id.in_(ids))
@@ -161,28 +165,21 @@ def delete_account(user_id: int, db: Database):
 
 @router.get("/overview")
 def overview(db: Database, teacher_id: int | None = None, classroom_id: int | None = None):
-    query = select(Classroom, User.name).select_from(Classroom).join(CourseInstance).join(User, CourseInstance.teacher_id == User.id).where(Classroom.status == "active")
+    query = (select(Classroom.id, Classroom.name, CourseInstance.teacher_id, User.name)
+             .select_from(Classroom).join(CourseInstance).join(User, CourseInstance.teacher_id == User.id)
+             .where(Classroom.status == "active"))
     if teacher_id is not None:
         query = query.where(CourseInstance.teacher_id == teacher_id)
     if classroom_id is not None:
         query = query.where(Classroom.id == classroom_id)
-    rows = {c.id: {"classroom_id": c.id, "classroom_name": c.name, "teacher_id": c.teacher_id,
+    rows = {rid: {"classroom_id": rid, "classroom_name": room_name, "teacher_id": owner,
                    "teacher_name": name, "student_count": 0, "task_total": 0, "task_completed": 0,
                    "synthesis_counts": {}, "judge_counts": {}}
-            for c, name in db.execute(query.order_by(Classroom.id))}
+            for rid, room_name, owner, name in db.execute(query.order_by(Classroom.id))}
+    if not rows:
+        return {"items": []}
     previews = select(TownPreviewStudent.student_user_id)
-    from .chapter_tasks.service import chapter_state, open_chapters
-
-    members = db.execute(select(Membership.classroom_id, User).join(User, Membership.user_id == User.id)
-                         .where(Membership.classroom_id.in_(rows), User.role == "student", User.id.not_in(previews)))
-    chapters_by_room = {key: open_chapters(db, db.get(Classroom, key)) for key in rows}
-    for key, student in members:
-        room = db.get(Classroom, key)
-        rows[key]["student_count"] += 1
-        for chapter in chapters_by_room[key]:
-            tasks = chapter_state(db, student, room, chapter)["tasks"]
-            rows[key]["task_total"] += sum(t["required"] for t in tasks)
-            rows[key]["task_completed"] += sum(t["required"] and t["completed"] for t in tasks)
+    populate_task_counts(db, rows)
     state = history_state()
     synthesis = (select(Classroom.id, state, func.count()).select_from(NarrationRun)
                  .join(Material, Material.id == NarrationRun.material_id)

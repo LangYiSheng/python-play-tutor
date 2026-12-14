@@ -16,7 +16,7 @@ from typing import Any, BinaryIO
 from uuid import uuid4
 
 from fastapi import HTTPException, UploadFile
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -491,21 +491,35 @@ def visible_materials(instance_id, user):
     return query
 
 
+def _material_catalog(db, user, course_id):
+    instance_id = teacher_instance_id(db, user, course_id)
+    query = visible_materials(instance_id, user).with_only_columns(
+        Material.id, Material.title, Material.kind, Material.status, Material.error, Material.owner_id)
+    links = select(MaterialChapter.material_id, Chapter.id).join(Chapter, Chapter.id == MaterialChapter.chapter_id).where(
+        Chapter.course_instance_id == instance_id, Chapter.deleted_at.is_(None))
+    if user.role != "admin":
+        links = links.where(Chapter.owner_id.is_(None) | (Chapter.owner_id == user.id))
+    return query, links
+
+
+def _materials_with_chapters(db, query, links):
+    rows = {row.id: dict(row, chapter_ids=[]) for row in db.execute(query).mappings()}
+    if rows:
+        for material_id, chapter_id in db.execute(links.where(MaterialChapter.material_id.in_(rows)).order_by(Chapter.id)):
+            rows[material_id]["chapter_ids"].append(chapter_id)
+    return list(rows.values())
+
+
 def teacher_materials(user: User, db: Session, course_id: int | None = None):
-    query = visible_materials(teacher_instance_id(db, user, course_id), user)
-    return [teacher_material_payload(db, material, user) for material in db.scalars(query.order_by(Material.id))]
+    query, links = _material_catalog(db, user, course_id)
+    pages = func.coalesce(func.json_array_length(Material.content["pages"]), 0).label("pages")
+    return _materials_with_chapters(db, query.add_columns(pages).order_by(Material.id), links)
 
 
 def material_page(db, user, course_id, page, size, search, kind, status):
     from app.course_content.catalog import page_window
 
-    instance_id = teacher_instance_id(db, user, course_id)
-    query = visible_materials(instance_id, user).with_only_columns(
-        Material.id, Material.title, Material.kind, Material.status, Material.error, Material.owner_id)
-    links = select(MaterialChapter.material_id, Chapter.id).join(Chapter, Chapter.id == MaterialChapter.chapter_id).where(
-        Chapter.course_instance_id == instance_id)
-    if user.role != "admin":
-        links = links.where(Chapter.owner_id.is_(None) | (Chapter.owner_id == user.id))
+    query, links = _material_catalog(db, user, course_id)
     if search.strip():
         query = query.where(Material.title.icontains(search.strip(), autoescape=True))
     if kind == "unassigned":
@@ -515,11 +529,7 @@ def material_page(db, user, course_id, page, size, search, kind, status):
     if status:
         query = query.where(Material.status.in_(("queued", "processing")) if status == "converting" else Material.status == status)
     meta, window = page_window(db, query.order_by(Material.id), page, size)
-    rows = {row.id: dict(row, chapter_ids=[]) for row in db.execute(window).mappings()}
-    if rows:
-        for material_id, chapter_id in db.execute(links.where(MaterialChapter.material_id.in_(rows)).order_by(Chapter.id)):
-            rows[material_id]["chapter_ids"].append(chapter_id)
-    return {**meta, "items": list(rows.values())}
+    return {**meta, "items": _materials_with_chapters(db, window, links)}
 
 
 def teacher_material_preview(material_id: int, user: User, db: Session, course_id: int | None = None):

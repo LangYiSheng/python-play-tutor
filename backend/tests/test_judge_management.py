@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from sqlalchemy import event
 from sqlalchemy.orm import sessionmaker
 
 from app import judge_management as management, practice
@@ -33,6 +34,31 @@ def adapter_with_outputs(outputs):
     return GoJudgeAdapter("http://judge", httpx.MockTransport(lambda _: httpx.Response(200, json=[{
         "status": "Accepted", "exitStatus": 0, "time": 12_000_000, "memory": 1024,
         "files": {"stdout": next(iterator), "stderr": ""}}])))
+
+
+def test_admin_live_counts_once_and_queue_reads_summary_columns_only(client, db, admin_account, submission):
+    statements = []
+
+    def capture(_conn, _cursor, sql, *_):
+        if "FROM submissions" in sql:
+            statements.append(sql)
+
+    event.listen(db.bind, "before_cursor_execute", capture)
+    try:
+        service = client.get("/api/teacher/judge/service", headers=admin_account["headers"]).json()
+        assert service["counts"] == service["global_counts"]
+        assert len(statements) == 1
+        statements.clear()
+        result = client.get("/api/teacher/judge/submissions", headers=admin_account["headers"]).json()
+        assert result["items"][0]["id"] == submission
+        assert len(statements) == 2
+        for sql in statements:
+            columns = sql.split("FROM submissions")[0]
+            assert "submissions.code" not in columns
+            assert "questions.prompt" not in columns
+            assert "password_hash" not in columns
+    finally:
+        event.remove(db.bind, "before_cursor_execute", capture)
 
 
 def test_date_range_consistent_counts_records_events_and_live_queue(client, db, teacher, classroom, submission):

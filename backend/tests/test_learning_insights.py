@@ -1,5 +1,6 @@
 """Verify enriched course insights breakdown and student submission question metadata."""
 from fixture_rounds import recorded_round
+from sqlalchemy import event
 from app.integration_models import AssistantSession
 from app.models import (
     Activity,
@@ -16,7 +17,7 @@ from app.models import (
 )
 
 
-def test_course_insights_breakdown_and_student_record_titles(client, db, teacher, student):
+def test_course_insights_breakdown_and_student_record_titles(client, db, teacher, student, admin_account):
     headers = teacher["headers"]
     course = client.post("/api/teacher/courses", headers=headers, json={"name": "Python程序设计"}).json()
     cid = course["id"]
@@ -145,9 +146,21 @@ def test_course_insights_breakdown_and_student_record_titles(client, db, teacher
     ])
     db.commit()
 
-    insights = client.get(f"/api/teacher/courses/{cid}/insights", headers=headers)
+    statements = []
+
+    def capture(_conn, _cursor, sql, *_):
+        if "assistant_sessions.messages" in sql:
+            statements.append(sql)
+
+    event.listen(db.bind, "before_cursor_execute", capture)
+    try:
+        insights = client.get(f"/api/teacher/courses/{cid}/insights", headers=headers)
+    finally:
+        event.remove(db.bind, "before_cursor_execute", capture)
     assert insights.status_code == 200, insights.text
+    assert len(statements) == 1 and "assistant_sessions.runtime" not in statements[0]
     payload = insights.json()
+    assert payload["assistant"] == {"learning": {"messages": 2, "sessions": 1}, "practice": {"messages": 0, "sessions": 0}}
     assert payload["active_students"] == 1
     assert payload["assistant_students"] == 1
     assert payload["totals"]["chapters"] == 1
@@ -174,6 +187,10 @@ def test_course_insights_breakdown_and_student_record_titles(client, db, teacher
     assert payload["attention_students"]["items"][0]["reason"] == "below_threshold"
     assert payload["attention_students"]["items"][0]["required_completed"] == 2
     assert payload["attention_students"]["items"][0]["required_total"] == 3
+
+    # The dashboard must count the graded exam and earned reading star only.
+    overview = client.get("/api/admin/overview", headers=admin_account["headers"]).json()["items"][0]
+    assert (overview["task_completed"], overview["task_total"]) == (2, 3)
     assert payload["attention_students"]["items"][0]["below_threshold_chapters"] == 1
 
     details = client.get(f"/api/teacher/classrooms/{room_id}/activity-report", headers=headers).json()

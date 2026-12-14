@@ -68,11 +68,15 @@ import { codingTypeLabels, type CodingType } from "@/features/questions/types";
 import type { StudioTaskRow } from "@/features/synthesis/studio-task-detail";
 import { api, errorMessage } from "@/lib/api";
 import { type CourseStudioJob } from "@/lib/course-studio-api";
-import { notifyInboxRefresh, subscribeInboxRefresh } from "@/lib/inbox-events";
+import { notifyInboxRefresh } from "@/lib/inbox-events";
+import { approveDrafts } from "@/features/questions/approve-drafts";
 import { formatTimestamp } from "@/lib/time";
 import type { Question } from "@/lib/types";
 import { useDebouncedQuery } from "@/lib/use-debounced-query";
-import { useVisibilityPoll } from "@/lib/use-visibility-poll";
+import { useResource } from "@/lib/use-resource";
+import { readDismissedSet, writeDismissedSet, useInboxFeed, type CourseInboxBadge } from "./use-inbox-feed";
+
+export { useCourseInboxBadge, useAdminInboxBadge, type CourseInboxBadge } from "./use-inbox-feed";
 
 export type InboxTab = "review" | "jobs";
 
@@ -106,6 +110,7 @@ interface QuestionListRow {
   kind: Question["kind"];
   status: Question["status"];
   source_type?: Question["source_type"];
+  knowledge_point_titles?: string[];
   prompt_preview?: string;
   prompt?: string;
   difficulty?: string | null;
@@ -141,41 +146,12 @@ type SynthesisNarrationRow = TaskSnapshot & {
   retry_note: string;
 };
 
-type SynthesisRow = SynthesisNarrationRow | StudioTaskRow;
-
-interface SynthesisOverview {
-  items: SynthesisRow[];
-  total: number;
-  counts: Record<string, number>;
-}
+export type SynthesisRow = SynthesisNarrationRow | StudioTaskRow;
 
 const USAGE_LABELS: Record<string, string> = {
   both: "通用",
   assessment: "测验专用",
 };
-
-function dismissedStorageKey(scope: string): string {
-  return `pythontopia_dismissed_jobs_${scope}`;
-}
-
-function readDismissedSet(scope: string): Set<string> {
-  try {
-    const raw = localStorage.getItem(dismissedStorageKey(scope));
-    if (!raw) return new Set();
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
-  } catch {
-    return new Set();
-  }
-}
-
-function writeDismissedSet(scope: string, set: Set<string>): void {
-  try {
-    localStorage.setItem(dismissedStorageKey(scope), JSON.stringify([...set]));
-  } catch {
-    // ignore storage quota errors
-  }
-}
 
 function rowJobKey(row: SynthesisRow): string {
   return isStudioRow(row) ? `studio:${row.job.id}` : `narration:${row.id}`;
@@ -188,13 +164,6 @@ function isRowFailed(row: SynthesisRow): boolean {
     !row.superseded &&
     (row.status === "failed" || row.status === "interrupted")
   );
-}
-
-function isRowRunning(row: SynthesisRow): boolean {
-  if (isStudioRow(row)) {
-    return row.job.status === "queued" || row.job.status === "running";
-  }
-  return Boolean(row.running || row.queued || row.status === "running" || row.status === "cancelling");
 }
 
 function hasStudioJobActions(job: CourseStudioJob): boolean {
@@ -245,337 +214,6 @@ function extractCorrectOptionSet(options: string[], answer: unknown): Set<number
     }
   }
   return indices;
-}
-
-export interface CourseInboxBadge {
-  materialCount: number;
-  materialPagesCount: number;
-  questionCount: number;
-  reviewCount: number;
-  activeJobsCount: number;
-  failedJobsCount: number;
-  totalBadge: number;
-  reviewSummary: ReviewSummary | null;
-  refresh: () => void;
-}
-
-export function useCourseInboxBadge(
-  courseId: number | null,
-  revision = 0,
-): CourseInboxBadge {
-  const [summaryState, setSummaryState] = useState<{
-    courseId: number | null;
-    data: ReviewSummary | null;
-  }>({ courseId: null, data: null });
-  const [materialPagesCount, setMaterialPagesCount] = useState(0);
-  const [activeJobsCount, setActiveJobsCount] = useState(0);
-  const [failedJobsCount, setFailedJobsCount] = useState(0);
-  const [tick, setTick] = useState(0);
-  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const postCompleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const prevActiveJobsRef = useRef(0);
-
-  const clearDebounceTimer = useCallback(() => {
-    if (debounceTimerRef.current !== null) {
-      clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
-    }
-  }, []);
-
-  const clearPostCompleteTimer = useCallback(() => {
-    if (postCompleteTimerRef.current !== null) {
-      clearTimeout(postCompleteTimerRef.current);
-      postCompleteTimerRef.current = null;
-    }
-  }, []);
-
-  const refresh = useCallback(() => {
-    clearDebounceTimer();
-    setTick((n) => n + 1);
-  }, [clearDebounceTimer]);
-
-  const scheduleDebouncedRefresh = useCallback(() => {
-    clearDebounceTimer();
-    debounceTimerRef.current = setTimeout(() => {
-      debounceTimerRef.current = null;
-      setTick((n) => n + 1);
-    }, 200);
-  }, [clearDebounceTimer]);
-
-  useEffect(() => {
-    prevActiveJobsRef.current = 0;
-    clearDebounceTimer();
-    clearPostCompleteTimer();
-    return () => {
-      clearDebounceTimer();
-      clearPostCompleteTimer();
-    };
-  }, [courseId, clearDebounceTimer, clearPostCompleteTimer]);
-
-  useEffect(() => {
-    clearDebounceTimer();
-    if (!courseId) {
-      setSummaryState({ courseId: null, data: null });
-      setMaterialPagesCount(0);
-      setActiveJobsCount(0);
-      setFailedJobsCount(0);
-      return;
-    }
-    const controller = new AbortController();
-    const dismissed = readDismissedSet(`course_${courseId}`);
-    void Promise.allSettled([
-      api.get<ReviewSummary>(
-        `/teacher/courses/${courseId}/content-review/summary`,
-        controller.signal,
-      ),
-      api.get<MaterialReviewPage>(
-        `/teacher/courses/${courseId}/content-review/materials?page=1&size=50`,
-        controller.signal,
-      ),
-      api.get<SynthesisOverview>(
-        `/teacher/courses/${courseId}/synthesis?view=running&page=1&size=20`,
-        controller.signal,
-      ),
-      api.get<SynthesisOverview>(
-        `/teacher/courses/${courseId}/synthesis?view=history&page=1&size=30`,
-        controller.signal,
-      ),
-    ]).then(([sumRes, matRes, runRes, histRes]) => {
-      if (controller.signal.aborted) return;
-      let pagesSum = 0;
-      if (matRes.status === "fulfilled" && Array.isArray(matRes.value?.items)) {
-        pagesSum = matRes.value.items.reduce(
-          (acc, m) => acc + (typeof m.narration_count === "number" ? m.narration_count : 0),
-          0,
-        );
-        setMaterialPagesCount(pagesSum);
-      } else {
-        setMaterialPagesCount(0);
-      }
-      if (
-        sumRes.status === "fulfilled" &&
-        sumRes.value &&
-        typeof sumRes.value.material_count === "number"
-      ) {
-        const nextSummary: ReviewSummary = {
-          ...sumRes.value,
-          narration_count:
-            typeof sumRes.value.narration_count === "number"
-              ? sumRes.value.narration_count
-              : pagesSum,
-        };
-        setSummaryState({ courseId, data: nextSummary });
-      }
-      if (runRes.status === "fulfilled" && Array.isArray(runRes.value?.items)) {
-        const nextActive = runRes.value.items.filter(isRowRunning).length;
-        const prevActive = prevActiveJobsRef.current;
-        prevActiveJobsRef.current = nextActive;
-        setActiveJobsCount(nextActive);
-        if (prevActive > 0 && nextActive === 0) {
-          clearPostCompleteTimer();
-          postCompleteTimerRef.current = setTimeout(() => {
-            postCompleteTimerRef.current = null;
-            setTick((n) => n + 1);
-          }, 600);
-        }
-      } else {
-        prevActiveJobsRef.current = 0;
-        setActiveJobsCount(0);
-      }
-      if (histRes.status === "fulfilled" && Array.isArray(histRes.value?.items)) {
-        setFailedJobsCount(
-          histRes.value.items.filter((row) => isRowFailed(row) && !dismissed.has(rowJobKey(row)))
-            .length,
-        );
-      } else {
-        setFailedJobsCount(0);
-      }
-    });
-    return () => controller.abort();
-  }, [courseId, revision, tick, clearDebounceTimer, clearPostCompleteTimer]);
-
-  useEffect(() => {
-    if (!courseId) return;
-    const onFocus = () => refresh();
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") {
-        refresh();
-      }
-    };
-    const unsubscribe = subscribeInboxRefresh((eventCourseId) => {
-      if (eventCourseId === null || eventCourseId === courseId) {
-        scheduleDebouncedRefresh();
-      }
-    });
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      unsubscribe();
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-  }, [courseId, refresh, scheduleDebouncedRefresh]);
-
-  useVisibilityPoll(
-    () => {
-      refresh();
-      return Promise.resolve(true);
-    },
-    {
-      enabled: Boolean(courseId) && activeJobsCount > 0,
-      intervalMs: 4000,
-      immediate: false,
-      scopeKey: courseId ?? "none",
-    },
-  );
-
-  const reviewSummary =
-    courseId && summaryState.courseId === courseId ? summaryState.data : null;
-  const materialCount = reviewSummary?.material_count ?? 0;
-  const questionCount = reviewSummary?.question_count ?? 0;
-  const effectiveMaterials =
-    materialPagesCount > 0
-      ? materialPagesCount
-      : (reviewSummary?.narration_count ?? materialCount);
-  const reviewCount = effectiveMaterials + questionCount;
-  const totalBadge = reviewCount + activeJobsCount + failedJobsCount;
-
-  return {
-    materialCount,
-    materialPagesCount,
-    questionCount,
-    reviewCount,
-    activeJobsCount,
-    failedJobsCount,
-    totalBadge,
-    reviewSummary,
-    refresh,
-  };
-}
-
-export function useAdminInboxBadge(enabled: boolean, revision = 0) {
-  const [activeJobsCount, setActiveJobsCount] = useState(0);
-  const [failedJobsCount, setFailedJobsCount] = useState(0);
-  const [tick, setTick] = useState(0);
-  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const postCompleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const prevActiveJobsRef = useRef(0);
-
-  const clearDebounceTimer = useCallback(() => {
-    if (debounceTimerRef.current !== null) {
-      clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
-    }
-  }, []);
-
-  const clearPostCompleteTimer = useCallback(() => {
-    if (postCompleteTimerRef.current !== null) {
-      clearTimeout(postCompleteTimerRef.current);
-      postCompleteTimerRef.current = null;
-    }
-  }, []);
-
-  const refresh = useCallback(() => {
-    clearDebounceTimer();
-    setTick((n) => n + 1);
-  }, [clearDebounceTimer]);
-
-  const scheduleDebouncedRefresh = useCallback(() => {
-    clearDebounceTimer();
-    debounceTimerRef.current = setTimeout(() => {
-      debounceTimerRef.current = null;
-      setTick((n) => n + 1);
-    }, 200);
-  }, [clearDebounceTimer]);
-
-  useEffect(() => {
-    if (!enabled) {
-      prevActiveJobsRef.current = 0;
-      clearDebounceTimer();
-      clearPostCompleteTimer();
-    }
-    return () => {
-      clearDebounceTimer();
-      clearPostCompleteTimer();
-    };
-  }, [enabled, clearDebounceTimer, clearPostCompleteTimer]);
-
-  useEffect(() => {
-    clearDebounceTimer();
-    if (!enabled) {
-      setActiveJobsCount(0);
-      setFailedJobsCount(0);
-      return;
-    }
-    const controller = new AbortController();
-    const dismissed = readDismissedSet("admin");
-    void Promise.allSettled([
-      api.get<SynthesisOverview>("/admin/synthesis?view=running&page=1&size=20", controller.signal),
-      api.get<SynthesisOverview>("/admin/synthesis?view=history&page=1&size=30", controller.signal),
-    ]).then(([runRes, histRes]) => {
-      if (controller.signal.aborted) return;
-      if (runRes.status === "fulfilled" && Array.isArray(runRes.value?.items)) {
-        const nextActive = runRes.value.items.filter(isRowRunning).length;
-        const prevActive = prevActiveJobsRef.current;
-        prevActiveJobsRef.current = nextActive;
-        setActiveJobsCount(nextActive);
-        if (prevActive > 0 && nextActive === 0) {
-          clearPostCompleteTimer();
-          postCompleteTimerRef.current = setTimeout(() => {
-            postCompleteTimerRef.current = null;
-            setTick((n) => n + 1);
-          }, 600);
-        }
-      }
-      if (histRes.status === "fulfilled" && Array.isArray(histRes.value?.items)) {
-        setFailedJobsCount(
-          histRes.value.items.filter((row) => isRowFailed(row) && !dismissed.has(rowJobKey(row)))
-            .length,
-        );
-      }
-    });
-    return () => controller.abort();
-  }, [enabled, revision, tick, clearDebounceTimer, clearPostCompleteTimer]);
-
-  useEffect(() => {
-    if (!enabled) return;
-    const onFocus = () => refresh();
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") {
-        refresh();
-      }
-    };
-    const unsubscribe = subscribeInboxRefresh(() => {
-      scheduleDebouncedRefresh();
-    });
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      unsubscribe();
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-  }, [enabled, refresh, scheduleDebouncedRefresh]);
-
-  useVisibilityPoll(
-    () => {
-      refresh();
-      return Promise.resolve(true);
-    },
-    {
-      enabled: enabled && activeJobsCount > 0,
-      intervalMs: 4000,
-      immediate: false,
-      scopeKey: enabled ? "admin" : "disabled",
-    },
-  );
-
-  return {
-    activeJobsCount,
-    failedJobsCount,
-    totalBadge: activeJobsCount + failedJobsCount,
-    refresh,
-  };
 }
 
 function isStudioRow(row: SynthesisRow): row is StudioTaskRow {
@@ -636,6 +274,8 @@ export interface GlobalInboxSheetProps {
   mode?: "course" | "admin";
   courseId: number | null;
   initialTab?: InboxTab;
+  onTabChange?: (tab: InboxTab) => void;
+  feed?: CourseInboxBadge;
   onOpenMaterial: (materialId: number, pageNo?: number) => void;
   onOpenQuestionBank: (opts?: { status?: string; questionId?: string }) => void;
   onOpenVideos?: () => void;
@@ -644,7 +284,14 @@ export interface GlobalInboxSheetProps {
   onUpdated?: () => void;
 }
 
-export function GlobalInboxSheet({
+export function GlobalInboxSheet(props: GlobalInboxSheetProps) {
+  const key = props.feed?.scopeKey ?? props.courseId ?? "admin";
+  return <InboxDrawer key={key} {...props} />;
+}
+
+function InboxDrawer({
+  feed,
+  onTabChange,
   open,
   onOpenChange,
   mode = "course",
@@ -657,17 +304,13 @@ export function GlobalInboxSheet({
   onUpdated,
 }: GlobalInboxSheetProps) {
   const isAdminMode = mode === "admin" || !courseId;
-  const scopeKey = isAdminMode ? "admin" : `course_${courseId}`;
   const [tab, setTab] = useState<InboxTab>(isAdminMode ? "jobs" : initialTab);
-  const [refreshTick, setRefreshTick] = useState(0);
+  const local = useInboxFeed(!feed && open ? (isAdminMode ? "admin" : courseId) : null, 0, isAdminMode || tab === "jobs");
+  const inbox = feed ?? local;
+  const { scopeKey, runningJobs, historyJobs, jobsLoading, jobsError } = inbox;
   const [dismissedKeys, setDismissedKeys] = useState<Set<string>>(() =>
     readDismissedSet(scopeKey),
   );
-
-  // Pending materials
-  const [matPage, setMatPage] = useState<MaterialReviewPage | null>(null);
-  const [matLoading, setMatLoading] = useState(false);
-  const [matError, setMatError] = useState("");
 
   // Pending questions (default collapsed!)
   const [qSearch, setQSearch] = useState("");
@@ -676,28 +319,18 @@ export function GlobalInboxSheet({
   });
   const [qPageNum, setQPageNum] = useState(1);
   const [qPageSize, setQPageSize] = useState<5 | 10 | 20>(10);
-  const [qData, setQData] = useState<QuestionCatalogPage | null>(null);
-  const [qLoading, setQLoading] = useState(false);
-  const [qError, setQError] = useState("");
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [detailMap, setDetailMap] = useState<Record<string, Question>>({});
   const [detailLoadingIds, setDetailLoadingIds] = useState<Set<string>>(() => new Set());
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [deletingQuestion, setDeletingQuestion] = useState<QuestionListRow | null>(null);
   const [batchApproving, setBatchApproving] = useState(false);
-  const [kpNames, setKpNames] = useState<Map<number, string>>(() => new Map());
+  const [matPageNum, setMatPageNum] = useState(1);
+  const [batchError, setBatchError] = useState("");
+  const actionRef = useRef<AbortController | null>(null);
+  useEffect(() => () => actionRef.current?.abort(), []);
 
-  // Jobs tab
-  const [runningJobs, setRunningJobs] = useState<SynthesisRow[]>([]);
-  const [historyJobs, setHistoryJobs] = useState<SynthesisRow[]>([]);
-  const [jobsLoading, setJobsLoading] = useState(false);
-  const [jobsError, setJobsError] = useState("");
-
-  const triggerRefresh = useCallback(() => {
-    setRefreshTick((n) => n + 1);
-    onUpdated?.();
-    notifyInboxRefresh(isAdminMode ? null : courseId);
-  }, [courseId, isAdminMode, onUpdated]);
+  const triggerRefresh = inbox.refresh;
 
   const taskCommands = useTaskCommands(
     isAdminMode ? undefined : (courseId ?? undefined),
@@ -712,6 +345,7 @@ export function GlobalInboxSheet({
     if (open) {
       setTab(isAdminMode ? "jobs" : initialTab);
       setExpandedIds(new Set());
+      setDetailMap({});
     }
   }, [open, initialTab, isAdminMode]);
 
@@ -719,150 +353,26 @@ export function GlobalInboxSheet({
     setQPageNum(1);
   }, [debouncedQSearch.committed, courseId, qPageSize]);
 
-  // Fetch KP titles once for readable metadata chips inside review cards
-  useEffect(() => {
-    if (!open || isAdminMode || !courseId) {
-      setKpNames(new Map());
-      return;
-    }
-    const controller = new AbortController();
-    api
-      .get<{ knowledge_points?: { id: number; title: string }[] }>(
-        `/teacher/courses/${courseId}/catalog`,
-        controller.signal,
-      )
-      .then((res) => {
-        if (controller.signal.aborted) return;
-        const map = new Map<number, string>();
-        for (const kp of res?.knowledge_points ?? []) {
-          map.set(kp.id, kp.title);
-        }
-        setKpNames(map);
-      })
-      .catch(() => {});
-    return () => controller.abort();
-  }, [open, isAdminMode, courseId]);
-
-  // Fetch review data whenever sheet is open in course mode (regardless of active tab so badges stay accurate!)
-  useEffect(() => {
-    if (!open || isAdminMode || !courseId) return;
-    const controller = new AbortController();
-    setMatLoading(true);
-    setMatError("");
-    api
-      .get<MaterialReviewPage>(
-        `/teacher/courses/${courseId}/content-review/materials?page=1&size=20`,
-        controller.signal,
-      )
-      .then((res) => {
-        if (!controller.signal.aborted) setMatPage(res);
-      })
-      .catch((err) => {
-        if (!controller.signal.aborted) setMatError(errorMessage(err));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setMatLoading(false);
-      });
-
-    setQLoading(true);
-    setQError("");
-    const params = new URLSearchParams({
-      page: String(qPageNum),
-      size: String(qPageSize),
-      status: "draft",
-      reviewable: "true",
-    });
-    if (debouncedQSearch.committed.trim()) {
-      params.set("search", debouncedQSearch.committed.trim());
-    }
-    api
-      .get<QuestionCatalogPage>(
-        `/teacher/courses/${courseId}/questions?${params}`,
-        controller.signal,
-      )
-      .then((res) => {
-        if (!controller.signal.aborted) setQData(res);
-      })
-      .catch((err) => {
-        if (!controller.signal.aborted) setQError(errorMessage(err));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setQLoading(false);
-      });
-
-    return () => controller.abort();
-  }, [open, isAdminMode, courseId, qPageNum, qPageSize, debouncedQSearch.committed, refreshTick]);
-
-  // Load jobs when sheet opens, and only keep polling while there are active running tasks
-  const jobsPollEnabled = open && (isAdminMode || Boolean(courseId));
-  const jobsScopeKey = `${scopeKey}:${refreshTick}`;
-  const jobsLoadedScopeRef = useRef<string | null>(null);
-  const jobsHadRunningRef = useRef(false);
-
-  useEffect(() => {
-    if (!open) {
-      jobsLoadedScopeRef.current = null;
-      jobsHadRunningRef.current = false;
-    }
-  }, [open]);
-
-  useVisibilityPoll(
-    async (signal) => {
-      const base = isAdminMode
-        ? "/admin/synthesis"
-        : `/teacher/courses/${courseId}/synthesis`;
-      const isFirstLoad = jobsLoadedScopeRef.current !== jobsScopeKey;
-      if (isFirstLoad) {
-        setJobsLoading(true);
-      }
-      setJobsError("");
-      try {
-        const [runRes, histRes] = await Promise.all([
-          api.get<SynthesisOverview>(`${base}?view=running&page=1&size=20`, signal),
-          api.get<SynthesisOverview>(`${base}?view=history&page=1&size=30`, signal),
-        ]);
-        if (signal.aborted) return false;
-        const nextRunning = runRes.items ?? [];
-        const nextHistory = histRes.items ?? [];
-        setRunningJobs(nextRunning);
-        setHistoryJobs(nextHistory);
-        jobsLoadedScopeRef.current = jobsScopeKey;
-        const wasRunning = jobsHadRunningRef.current;
-        const hasRunning = nextRunning.some(isRowRunning);
-        jobsHadRunningRef.current = hasRunning;
-        if (wasRunning && !hasRunning) {
-          notifyInboxRefresh(isAdminMode ? null : courseId);
-        }
-        return hasRunning;
-      } catch (err) {
-        if (
-          signal.aborted ||
-          (typeof err === "object" &&
-            err !== null &&
-            "name" in err &&
-            (err as { name?: unknown }).name === "AbortError")
-        ) {
-          return false;
-        }
-        setJobsError(errorMessage(err));
-        jobsLoadedScopeRef.current = jobsScopeKey;
-        if (jobsHadRunningRef.current) {
-          throw err;
-        }
-        return false;
-      } finally {
-        if (!signal.aborted && isFirstLoad) {
-          setJobsLoading(false);
-        }
-      }
-    },
-    {
-      enabled: jobsPollEnabled,
-      intervalMs: 4000,
-      immediate: true,
-      scopeKey: jobsScopeKey,
-    },
+  const review = inbox.reviewSummary;
+  const reviewing = open && !isAdminMode && courseId && tab === "review" && (review || inbox.jobsError);
+  const matResource = useResource<MaterialReviewPage>(
+    reviewing ? `/teacher/courses/${courseId}/content-review/materials?page=${matPageNum}&size=20` : null,
+    review?.narration_count ?? 0,
   );
+  const { data: matPage, loading: matLoading, error: matError } = matResource;
+  const params = new URLSearchParams({
+    page: String(qPageNum), size: String(qPageSize), status: "draft", reviewable: "true",
+  });
+  const filter = debouncedQSearch.committed.trim();
+  if (filter) params.set("search", filter);
+  const questionResource = useResource<QuestionCatalogPage>(
+    reviewing ? `/teacher/courses/${courseId}/questions?${params}` : null,
+    review?.question_count ?? 0,
+  );
+  const { data: qData, loading: qLoading, error: qError } = questionResource;
+  useEffect(() => {
+    if (qData?.page && qData.page !== qPageNum) setQPageNum(qData.page);
+  }, [qData, qPageNum]);
 
   const loadQuestionDetail = useCallback(
     async (questionId: string) => {
@@ -893,13 +403,13 @@ export function GlobalInboxSheet({
   );
 
   function toggleCard(id: string) {
+    if (!expandedIds.has(id)) void loadQuestionDetail(id);
     setExpandedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) {
         next.delete(id);
       } else {
         next.add(id);
-        void loadQuestionDetail(id);
       }
       return next;
     });
@@ -923,7 +433,7 @@ export function GlobalInboxSheet({
   }
 
   async function approveSingle(q: QuestionListRow) {
-    if (!courseId || approvingId || deletingQuestion) return;
+    if (!courseId || approvingId || deletingQuestion || batchApproving) return;
     setApprovingId(q.id);
     try {
       await api.put(
@@ -931,7 +441,7 @@ export function GlobalInboxSheet({
         { status: "ready", expected_status: "draft" },
       );
       toast.add({ title: "题目已通过并进入题池", type: "success" });
-      triggerRefresh();
+      onUpdated?.();
     } catch (err) {
       toast.add({
         title: "通过失败",
@@ -944,57 +454,54 @@ export function GlobalInboxSheet({
   }
 
   function requestDeleteDraft(q: QuestionListRow) {
-    if (!courseId || approvingId) return;
+    if (!courseId || approvingId || batchApproving) return;
     setDeletingQuestion(q);
   }
 
   async function batchApproveAll() {
-    if (!courseId || batchApproving) return;
+    if (!courseId || batchApproving || approvingId || deletingQuestion) return;
+    const controller = new AbortController();
+    actionRef.current = controller;
     setBatchApproving(true);
+    setBatchError("");
     try {
-      const first = await api.get<QuestionCatalogPage>(
-        `/teacher/courses/${courseId}/questions?page=1&size=100&status=draft&reviewable=true`,
-      );
-      const targets = (first.items ?? []).filter((q) => q.kind !== "interactive");
+      const params = new URLSearchParams({
+        page: "1", size: "100", status: "draft", reviewable: "true", projection: "approval",
+      });
+      if (filter) params.set("search", filter);
+      const targets: QuestionListRow[] = [];
+      const seen = new Set<string>();
+      // Resolve IDs before writing so the queue cannot shift between pages.
+      for (let page = 1; ; page++) {
+        params.set("page", String(page));
+        const list = await api.get<QuestionCatalogPage>(
+          `/teacher/courses/${courseId}/questions?${params}`, controller.signal,
+        );
+        const before = seen.size;
+        for (const q of list.items) {
+          if (!seen.has(q.id) && q.kind !== "interactive") targets.push(q);
+          seen.add(q.id);
+        }
+        if (seen.size >= list.total || seen.size === before) break;
+      }
       if (!targets.length) {
         toast.add({ title: "当前没有可批量通过的待审草稿", type: "info" });
         return;
       }
-      let okCount = 0;
-      let failCount = 0;
-      let cursor = 0;
-      const workerCount = Math.min(4, targets.length);
-      await Promise.all(
-        Array.from({ length: workerCount }, async () => {
-          while (cursor < targets.length) {
-            const item = targets[cursor];
-            cursor += 1;
-            try {
-              await api.put(
-                `/teacher/courses/${courseId}/questions/${encodeURIComponent(item.id)}`,
-                { status: "ready", expected_status: "draft" },
-              );
-              okCount += 1;
-            } catch {
-              failCount += 1;
-            }
-          }
-        }),
-      );
+      const { approved, failed } = await approveDrafts(courseId, targets, controller.signal);
+      if (controller.signal.aborted) return;
+      const message = failed.length ? `${failed.length} 道未通过。${failed[0].message}` : "";
+      setBatchError(message);
       toast.add({
-        title: `已批量通过 ${okCount} 道待审题目`,
-        description: failCount > 0 ? `另有 ${failCount} 道需进题库编辑器核对` : undefined,
-        type: failCount > 0 ? "warning" : "success",
+        title: `已批量通过 ${approved.length} 道待审题目`,
+        description: message || undefined,
+        type: failed.length ? "warning" : "success",
       });
-      triggerRefresh();
+      if (approved.length) onUpdated?.();
     } catch (err) {
-      toast.add({
-        title: "批量通过失败",
-        description: errorMessage(err),
-        type: "error",
-      });
+      if (!controller.signal.aborted) setBatchError(errorMessage(err));
     } finally {
-      setBatchApproving(false);
+      if (!controller.signal.aborted) setBatchApproving(false);
     }
   }
 
@@ -1005,26 +512,21 @@ export function GlobalInboxSheet({
     setDismissedKeys(next);
     writeDismissedSet(scopeKey, next);
     toast.add({ title: "已忽略该异常告警，任务记录保留在历史中", type: "info" });
-    onUpdated?.();
     notifyInboxRefresh(isAdminMode ? null : courseId);
   }
 
-  const totalDraftPages = useMemo(
-    () => (matPage?.items ?? []).reduce((sum, m) => sum + (m.narration_count || 0), 0),
-    [matPage],
-  );
-  const totalDraftQuestions = qData?.total ?? matPage?.question_count ?? 0;
-  const reviewCountsLoaded = qData !== null || matPage !== null;
+  const totalDraftPages = review?.narration_count ??
+    (matPage?.items ?? []).reduce((sum, m) => sum + (m.narration_count || 0), 0);
+  const totalDraftQuestions = review?.question_count ?? matPage?.question_count ?? qData?.total ?? 0;
+  const reviewCountsLoaded = Boolean(review || qData || matPage);
   const reviewBadgeCount = totalDraftPages + totalDraftQuestions;
   const qTotal = qData?.total ?? 0;
   const qTotalPages = Math.max(1, Math.ceil(qTotal / qPageSize));
   const qStart = qTotal === 0 ? 0 : (qPageNum - 1) * qPageSize + 1;
   const qEnd = Math.min(qTotal, qPageNum * qPageSize);
 
-  const activeRunningCount = runningJobs.filter(isRowRunning).length;
-  const undismissedFailedCount = historyJobs.filter(
-    (row) => isRowFailed(row) && !dismissedKeys.has(rowJobKey(row)),
-  ).length;
+  const activeRunningCount = inbox.activeJobsCount;
+  const undismissedFailedCount = inbox.failedJobsCount;
 
   const pageNumbers = useMemo(() => {
     const nums: number[] = [];
@@ -1316,6 +818,7 @@ export function GlobalInboxSheet({
                                   onOpenQuestionBank();
                                 } else {
                                   setTab("review");
+                                  onTabChange?.("review");
                                 }
                               }}
                             >
@@ -1540,7 +1043,11 @@ export function GlobalInboxSheet({
         ) : (
           <Tabs
             value={tab}
-            onValueChange={(v) => setTab(v === "jobs" ? "jobs" : "review")}
+            onValueChange={(v) => {
+              const next = v === "jobs" ? "jobs" : "review";
+              setTab(next);
+              onTabChange?.(next);
+            }}
             className="flex min-h-0 flex-1 flex-col gap-0"
           >
             <div className="flex shrink-0 items-center justify-between gap-2 border-b px-5">
@@ -1549,7 +1056,7 @@ export function GlobalInboxSheet({
                   <CheckCircle2 className="size-4" aria-hidden />
                   待审核
                   <Badge variant="secondary" className="h-4.5 px-1.5 text-[11px] tabular-nums">
-                    {reviewBadgeCount}
+                    {reviewCountsLoaded ? reviewBadgeCount : "…"}
                   </Badge>
                 </TabsTrigger>
                 <TabsTrigger value="jobs" className="gap-1.5">
@@ -1578,7 +1085,7 @@ export function GlobalInboxSheet({
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="flex items-center gap-1.5 text-sm font-semibold">
                     <BookOpen className="size-4 text-muted-foreground" aria-hidden />
-                    待审讲稿（{totalDraftPages} 页）
+                    待审讲稿（{review || matPage ? totalDraftPages : "…"} 页）
                   </h3>
                 </div>
 
@@ -1590,12 +1097,12 @@ export function GlobalInboxSheet({
                   </Alert>
                 )}
 
-                {matLoading && !matPage ? (
+                {(!reviewing || matLoading) && !matPage ? (
                   <div className="space-y-2">
                     <Skeleton className="h-14 w-full rounded-xl" />
                     <Skeleton className="h-14 w-full rounded-xl" />
                   </div>
-                ) : (matPage?.items ?? []).length === 0 ? (
+                ) : matError && !matPage ? null : (matPage?.items ?? []).length === 0 ? (
                   <div className="rounded-lg border border-dashed px-4 py-4 text-center text-xs text-muted-foreground">
                     暂无待审讲稿，全部课件口播已审校完成。
                   </div>
@@ -1650,6 +1157,15 @@ export function GlobalInboxSheet({
                     })}
                   </div>
                 )}
+                {matPage && matPage.total > 20 && (
+                  <div className="flex items-center justify-end gap-2 text-xs">
+                    <Button size="xs" variant="outline" disabled={matPage.page <= 1}
+                      onClick={() => setMatPageNum(matPage.page - 1)}>上一页</Button>
+                    第 {matPage.page} / {Math.ceil(matPage.total / 20)} 页
+                    <Button size="xs" variant="outline" disabled={matPage.page * 20 >= matPage.total}
+                      onClick={() => setMatPageNum(matPage.page + 1)}>下一页</Button>
+                  </div>
+                )}
               </section>
 
               <Separator />
@@ -1659,7 +1175,7 @@ export function GlobalInboxSheet({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="flex items-center gap-1.5 text-sm font-semibold">
                     <FileQuestionMark className="size-4 text-muted-foreground" aria-hidden />
-                    待审题目（{totalDraftQuestions} 道）
+                    待审题目（{reviewCountsLoaded ? totalDraftQuestions : "…"} 道）
                   </h3>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {visibleDrafts.length > 0 && (
@@ -1680,7 +1196,7 @@ export function GlobalInboxSheet({
                     {totalDraftQuestions > 0 && (
                       <Button
                         size="xs"
-                        disabled={batchApproving}
+                        disabled={batchApproving || Boolean(approvingId || deletingQuestion) || qLoading || !visibleDrafts.length || filter !== qSearch.trim()}
                         onClick={() => void batchApproveAll()}
                       >
                         {batchApproving ? (
@@ -1691,7 +1207,7 @@ export function GlobalInboxSheet({
                         ) : (
                           <CheckCircle2 aria-hidden />
                         )}
-                        批量全部通过
+                        {filter ? "通过全部匹配题目" : "批量全部通过"}
                       </Button>
                     )}
                     <Button
@@ -1724,6 +1240,7 @@ export function GlobalInboxSheet({
                   </div>
                 )}
 
+                {batchError && <Alert variant="destructive"><AlertDescription>{batchError}</AlertDescription></Alert>}
                 {qError && (
                   <Alert variant="destructive">
                     <AlertTriangle />
@@ -1732,13 +1249,13 @@ export function GlobalInboxSheet({
                   </Alert>
                 )}
 
-                {qLoading && !qData ? (
+                {(!reviewing || qLoading) && !qData ? (
                   <div className="space-y-2">
                     <Skeleton className="h-14 w-full rounded-xl" />
                     <Skeleton className="h-14 w-full rounded-xl" />
                     <Skeleton className="h-14 w-full rounded-xl" />
                   </div>
-                ) : visibleDrafts.length === 0 ? (
+                ) : qError && !qData ? null : visibleDrafts.length === 0 ? (
                   <div className="rounded-lg border border-dashed px-4 py-6 text-center text-xs text-muted-foreground">
                     {qSearch.trim()
                       ? "未找到匹配的待审题目。"
@@ -1808,7 +1325,7 @@ export function GlobalInboxSheet({
                                 {q.kind !== "interactive" && (
                                   <Button
                                     size="xs"
-                                    disabled={approvingId === q.id || deletingQuestion?.id === q.id}
+                                    disabled={batchApproving || Boolean(approvingId || deletingQuestion)}
                                     onClick={() => void approveSingle(q)}
                                   >
                                     {approvingId === q.id ? (
@@ -1839,7 +1356,7 @@ export function GlobalInboxSheet({
                                   className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                                   aria-label={`删除草稿 ${q.title}`}
                                   title="删除草稿"
-                                  disabled={approvingId === q.id}
+                                  disabled={batchApproving || Boolean(approvingId)}
                                   onClick={() => requestDeleteDraft(q)}
                                 >
                                   <Trash2 />
@@ -1959,13 +1476,13 @@ export function GlobalInboxSheet({
                                           用途：{USAGE_LABELS[usageVal] ?? "通用"}
                                         </Badge>
                                       )}
-                                      {(detail.knowledge_point_ids ?? []).map((kpId) => (
+                                      {(q.knowledge_point_titles ?? []).map((title) => (
                                         <Badge
-                                          key={kpId}
+                                          key={title}
                                           variant="secondary"
                                           className="h-4.5 px-1.5 text-[10px]"
                                         >
-                                          {kpNames.get(kpId) ?? `知识点 #${kpId}`}
+                                          {title}
                                         </Badge>
                                       ))}
                                       {refPage && (
@@ -2066,7 +1583,7 @@ export function GlobalInboxSheet({
           onDone={() => {
             setDeletingQuestion(null);
             toast.add({ title: "待审草稿已删除", type: "success" });
-            triggerRefresh();
+            onUpdated?.();
           }}
         />
       )}

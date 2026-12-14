@@ -81,6 +81,7 @@ import { ImportCodingDialog } from "./import-coding-dialog";
 import { QuestionInlineMarkdown, stripInlineMarkdown, toPlainPromptText } from "./question-markdown";
 import "./questions.css";
 import { codingTypeLabels, kinds, questionUsageLabels, statuses, type CodingType, type QuestionUsage } from "./types";
+import { approveDrafts } from "./approve-drafts";
 import { useQuestionEditor } from "./use-editor";
 
 type QuestionRow = Pick<
@@ -134,7 +135,6 @@ export interface QuestionsActionsHandle {
 
 const RECENT_WINDOW_MS = 2 * 60 * 60 * 1000;
 const APPROVE_ALL_PAGE_SIZE = 100;
-const APPROVE_ALL_CONCURRENCY = 4;
 const SELECT_ALL_MAX_PAGES = 5;
 
 function parseCreatedAtMs(value?: string | null): number | null {
@@ -530,7 +530,7 @@ export function Questions({
     }
   }, [deletion.selected.length, allFilteredSelected]);
 
-  const selectedApprovable = deletion.selected.filter((row) => row.status !== "ready");
+  const selectedApprovable = deletion.selected.filter((row) => row.status !== "ready" && row.kind !== "interactive");
   const selectedAssessmentRows = deletion.selected.filter((row) => row.usage === "assessment");
   const selectedUsageTargets =
     selectedAssessmentRows.length > 0
@@ -629,23 +629,16 @@ export function Questions({
   }
 
   async function batchApprove(rows: QuestionRow[]) {
-    if (!rows.length || batchApproving || batchUpdatingUsage) return;
+    if (!rows.length || batchApproving || batchUpdatingUsage || approveAllOpen) return;
+    const controller = new AbortController();
+    approveAllAbortRef.current = controller;
     setBatchApproving(true);
     setDetailError("");
-    let okCount = 0;
-    const failures: string[] = [];
     try {
-      for (const row of rows) {
-        try {
-          await api.put(scoped(`/teacher/questions/${encodeURIComponent(row.id)}`, courseId), {
-            status: "ready",
-            ...(row.status === "draft" ? { expected_status: "draft" } : {}),
-          });
-          okCount += 1;
-        } catch (cause) {
-          failures.push(`${row.title.slice(0, 18)}：${errorMessage(cause)}`);
-        }
-      }
+      const { approved, failed } = await approveDrafts(courseId, rows, controller.signal);
+      if (controller.signal.aborted) return;
+      const okCount = approved.length;
+      const failures = failed.map((entry) => entry.message);
       if (okCount > 0) {
         deletion.clear();
         setAllFilteredSelected(false);
@@ -661,7 +654,10 @@ export function Questions({
         });
       }
     } finally {
-      setBatchApproving(false);
+      if (approveAllAbortRef.current === controller) {
+        approveAllAbortRef.current = null;
+        setBatchApproving(false);
+      }
     }
   }
 
@@ -754,6 +750,7 @@ export function Questions({
           size: String(APPROVE_ALL_PAGE_SIZE),
           status: "draft",
           reviewable: "true",
+          projection: "approval",
         });
         if (trimmedQuery) params.set("search", trimmedQuery);
         if (sourceFilter !== "all") params.set("source", sourceFilter);
@@ -823,43 +820,11 @@ export function Questions({
     setApproveAllResultError("");
     setApproveAllProgress({ done: 0, total: targets.length });
 
-    let cursor = 0;
-    let done = 0;
-    let okCount = 0;
-    const failureEntries: { index: number; row: QuestionRow; message: string }[] = [];
-    const workerCount = Math.min(APPROVE_ALL_CONCURRENCY, targets.length);
-
     try {
-      async function worker() {
-        while (cursor < targets.length) {
-          if (controller.signal.aborted) return;
-          const index = cursor;
-          cursor += 1;
-          const row = targets[index];
-          try {
-            await api.put(
-              scoped(`/teacher/questions/${encodeURIComponent(row.id)}`, courseId),
-              { status: "ready", expected_status: "draft" },
-              controller.signal,
-            );
-            okCount += 1;
-          } catch (cause) {
-            if (controller.signal.aborted) return;
-            failureEntries.push({
-              index,
-              row,
-              message: `${row.title.slice(0, 18)}：${errorMessage(cause)}`,
-            });
-          } finally {
-            if (!controller.signal.aborted) {
-              done += 1;
-              setApproveAllProgress({ done, total: targets.length });
-            }
-          }
-        }
-      }
-
-      await Promise.all(Array.from({ length: workerCount }, () => worker()));
+      const { approved, failed: failureEntries } = await approveDrafts(
+        courseId, targets, controller.signal, (done) => setApproveAllProgress({ done, total: targets.length }),
+      );
+      const okCount = approved.length;
       if (controller.signal.aborted) return;
 
       deletion.clear();
@@ -872,7 +837,6 @@ export function Questions({
         setApproveAllProgress({ done: 0, total: 0 });
         toast.add({ title: `已批量通过 ${okCount} 道待审核题目`, type: "success" });
       } else {
-        failureEntries.sort((a, b) => a.index - b.index);
         const failedRows = failureEntries.map((entry) => entry.row);
         setApproveAllTargets((prev) => ({ ...prev, approvable: failedRows }));
         setApproveAllResultError(
