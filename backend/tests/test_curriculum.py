@@ -28,6 +28,29 @@ def another_teacher(db):
     return {"id": user.id, "headers": {"Authorization": "Bearer " + issue(db, user)["access_token"]}}
 
 
+def test_point_reference_check_respects_activity_course(client, db, teacher, classroom):
+    headers = teacher["headers"]
+    course_id = classroom["course_id"]
+    chapter = db.scalar(select(Chapter).where(Chapter.course_instance_id == course_id))
+    point = KnowledgePoint(title="待删除知识点", course_instance_id=course_id, chapter_id=chapter.id, owner_id=teacher["id"])
+    db.add(point)
+    db.flush()
+    path = f"/api/teacher/courses/{course_id}/knowledge-points/{point.id}"
+    other = client.post("/api/teacher/courses", json={"name": "独立课程"}, headers=headers).json()["id"]
+    foreign = Chapter(course_instance_id=other, order_index=1, title="独立章节")
+    db.add(foreign)
+    db.flush()
+    # A stale numeric reference in a different course cannot block this course's edit.
+    for owner, target in ((course_id, chapter), (other, foreign)):
+        db.add(Activity(id=f"check-{owner}", course_instance_id=owner, chapter_id=target.id,
+                        title="关联检查", kind="practice", content={"knowledge_point_ids": [point.id]}))
+    db.commit()
+    assert client.delete(path, headers=headers).status_code == 409
+    db.get(Activity, f"check-{course_id}").content = {}
+    db.commit()
+    assert client.delete(path, headers=headers).status_code == 200
+
+
 def test_teacher_owns_chapter_and_kc_crud_shared_is_readonly(client, db, teacher, student, classroom):
     headers = teacher["headers"]
     assert client.post(f"/api/teacher/courses/{classroom['course_id']}/chapters", json={"title": "No student author"}, headers=student["headers"]).status_code == 403

@@ -256,14 +256,16 @@ def update_point(point_id: int, body: PointUpdate, db: Annotated[Session, Depend
 
 
 @router.delete("/knowledge-points/{point_id}")
-def delete_point(point_id: int, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)], course_id: int | None = None):
+def delete_point(point_id: int, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)],
+                 course_id: int | None = None) -> dict[str, bool]:
     instance_id = teacher_instance_id(db, user, course_id, exclusive=True)
     point = editable(db.get(KnowledgePoint, point_id), user, instance_id)
     if any(db.scalar(select(model.id).where(model.knowledge_point_id == point_id).limit(1)) is not None
            for model in (MaterialInsertedPage, MaterialExerciseAttempt)):
         raise HTTPException(409, "知识点已关联随堂插页或作答记录，请调整插页或使用删除预览")
-    if (db.scalar(select(QuestionKnowledgePoint).where(QuestionKnowledgePoint.knowledge_point_id == point_id).limit(1))
-            or any(point_id in a.content.get("knowledge_point_ids", []) for a in db.scalars(select(Activity)))):
+    links = select(Activity.content["knowledge_point_ids"]).where(Activity.course_instance_id == instance_id)
+    if (db.scalar(select(QuestionKnowledgePoint.question_id).where(QuestionKnowledgePoint.knowledge_point_id == point_id).limit(1))
+            or any(point_id in ids for ids in db.scalars(links) if ids)):
         raise HTTPException(409, "知识点已被活动引用，不能删除")
     db.delete(point)
     commit_metadata(db, instance_id)
