@@ -153,10 +153,12 @@ it("固定题单按老师删题后的空位补题，部分生成失败时保留�
   await screen.findByRole("button", { name: "移除 原有练习 0" });
   for (let i = 0; i < 4; i++) {
     await user.click(screen.getByRole("button", { name: `移除 原有练习 ${i}` }));
+    expect(screen.getByRole("tab", { name: /已选题单/ })).toHaveTextContent(String(9 - i));
     expect(screen.getByRole("button", { name: `开始 AI 补 ${i + 1} 题` })).toBeEnabled();
   }
   await user.click(screen.getByRole("button", { name: "开始 AI 补 4 题" }));
   expect(await screen.findByText("本次生成甲")).toBeVisible();
+  expect(screen.getByRole("tab", { name: /已选题单/ })).toHaveTextContent("8");
   expect(server.generations).toEqual([expect.objectContaining({ usage: "both", paper_mode: "fixed" })]);
   const [request] = server.generations;
   expect(request.paper_batch_id).toBeTruthy();

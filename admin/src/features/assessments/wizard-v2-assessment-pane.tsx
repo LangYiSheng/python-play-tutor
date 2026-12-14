@@ -753,7 +753,9 @@ export function FixedActivityRightCanvas({
   const paperQuestionIds = paper?.order ?? selectedQuestionIds;
   const draftById = new Map(paper?.drafts.map((item) => [item.id, item]));
   const readyIndexById = new Map(selectedQuestionIds.map((id, index) => [id, index]));
-  const previewCount = paper && quotaModeActive ? Math.max(paper.target, paperQuestionIds.length) : paperQuestionIds.length;
+  const previewCount = isAssessment && paper && quotaModeActive
+    ? Math.max(paper.target, paperQuestionIds.length)
+    : paperQuestionIds.length;
   const [showAnswers, setShowAnswers] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [kpSearch, setKpSearch] = useState("");
