@@ -13,6 +13,7 @@ const chapter = { id: 17, stable_id: "ch-17", title: "基础语法", order_index
 const point = { id: 81, stable_id: "kp-81", title: "表达式", chapter_id: 17, owner_id: 2 };
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+const emptyAssessmentPaper = () => json({ revision: 0, paper: null, jobs: [], questions: [] });
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -3179,6 +3180,7 @@ it("separates existing fixed-paper editing from quota re-assembly in ActivityWiz
 
   vi.stubGlobal("fetch", async (path: string) => {
     const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/activity-assembly/paper")) return emptyAssessmentPaper();
     if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
     if (url.pathname.endsWith("/activity-assembly/inventory")) {
       return json({
@@ -3255,7 +3257,7 @@ it("separates existing fixed-paper editing from quota re-assembly in ActivityWiz
   expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
   await user.click(toggleBtn);
   expect(screen.getByRole("button", { name: "收起重新组卷" })).toHaveAttribute("aria-expanded", "true");
-  expect(screen.getByText(/还差 9 题/)).toBeVisible();
+  expect(screen.getByText(/还差 12 题/)).toBeVisible();
   expect(screen.getByText("AI 补测验专用题")).toBeVisible();
   expect(screen.getByRole("button", { name: "整套重抽" })).toBeVisible();
   expect(screen.getByRole("button", { name: "按现有题池保存并发布" })).toBeEnabled();
@@ -3267,7 +3269,7 @@ it("separates existing fixed-paper editing from quota re-assembly in ActivityWiz
 
   // Re-expanding restores quota mode cleanly
   await user.click(screen.getByRole("button", { name: "重新按配额组卷" }));
-  expect(screen.getByText(/还差 9 题/)).toBeVisible();
+  expect(screen.getByText(/还差 12 题/)).toBeVisible();
 });
 
 it("applies consistent dirty-state leave guard for ExamWizard across tab switch, back, and cancel, and deduplicates chapter prefixes", async () => {
@@ -3438,6 +3440,7 @@ it("defaults 仅用测验专用题 on for new assessments in ActivityWizardModal
 
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/activity-assembly/paper")) return emptyAssessmentPaper();
     if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
     if (url.pathname.endsWith("/activity-assembly/inventory")) {
       inventoryUrls.push(url);
@@ -3945,6 +3948,107 @@ it("supports 0-question cold start, 1/5 base-vs-full fill scale toggle, and 80% 
   expect(screen.getByLabelText("活动名称")).toBeVisible();
 });
 
+it("fills the current assessment's seven empty slots, then nine after two removals, independent of chapter drafts", async () => {
+  const slots = ["single_choice", "single_choice", "single_choice", "multiple_choice", "boolean", "boolean", "fill", "python"];
+  const candidates = slots.map((kind, index) => ({
+    id: `q-${index + 1}`,
+    title: `测验题 ${index + 1}`,
+    kind, slot: kind, coding_type: kind === "python" ? "design" : "",
+    status: "ready", owner_id: 1, usage: "assessment", difficulty: "易",
+    prompt_preview: `题干 ${index + 1}`, has_samples: kind === "python",
+    knowledge_point_ids: [81], knowledge_point_titles: ["表达式"],
+    usages: [], used_in_assessment: false, used_in_practice: false, used_in_inserted_page: false,
+  }));
+  const ready = { single_choice: 3, multiple_choice: 1, boolean: 2, fill: 1, python: 1 };
+  const drafts = { single_choice: 10 };
+  const requests: unknown[] = [];
+  const newDraft = { ...candidates[0], id: "new-1", title: "新生成的测验题", status: "draft", can_approve: true };
+  const secondDraft = { ...newDraft, id: "new-2", title: "第二道新题" };
+  let revision = 0;
+  let saved: unknown = null;
+  let previews = 0;
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/activity-assembly/paper")) {
+      if (init?.method === "PUT") {
+        const payload = JSON.parse(String(init.body));
+        expect(payload.revision).toBe(revision);
+        saved = payload.paper;
+        return json({ revision: ++revision });
+      }
+      return json({ revision, paper: saved, jobs: [], questions: [...candidates, newDraft, { ...secondDraft, status: "ready" }] });
+    }
+    if (url.pathname.endsWith("/activity-assembly/inventory")) {
+      return json({
+        chapter_id: 17, chapter_title: "基础语法", category: "assessment", difficulty: "all",
+        total_ready: 8, total_draft: 10, untagged_ready: 0, untagged_draft: 0,
+        ready_by_slot: ready, draft_by_slot: drafts, untagged_ready_by_slot: {}, untagged_draft_by_slot: {},
+        points: [{ id: 81, title: "表达式", section: "1.1", ready_total: 8, draft_total: 10,
+          ready_by_slot: ready, draft_by_slot: drafts }],
+        existing_activities: [],
+      });
+    }
+    if (url.pathname.endsWith("/question-candidates")) return json(candidates);
+    if (url.pathname.endsWith("/activity-assembly/preview")) {
+      previews++;
+      return json({ questions: candidates, total_requested: 15, total_picked: 8, total_shortage: 7, ok: false });
+    }
+    if (url.pathname.endsWith("/exercises/generate")) {
+      requests.push(JSON.parse(String(init?.body)));
+      return json({ id: "batch-new", status: "queued", kind: "exercises_generate" }, 202);
+    }
+    if (url.pathname.endsWith("/activity-assembly/paper/jobs")) {
+      return json({
+        jobs: [{ id: "batch-new", status: "done", result: { requested: 9, created: 2, question_ids: ["new-1", "new-2"] } }],
+        questions: [newDraft, secondDraft],
+      });
+    }
+    if (url.pathname.endsWith("/questions/new-2")) {
+      return json({ ...secondDraft, prompt: "第二道新题的题干", status: init?.method === "PUT" ? "ready" : "draft" });
+    }
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    return json({});
+  });
+  const user = userEvent.setup();
+  const view = render(
+    <ActivityWizardModal open courseId={12} chapterId={17} initialKind="assessment"
+      onOpenChange={() => {}} onSaved={() => {}} />,
+  );
+  expect(await screen.findByRole("button", { name: "开始 AI 补 7 道测验题" })).toBeEnabled();
+  expect(screen.getByRole("tab", { name: /本章草稿.*10/ })).toBeVisible();
+  expect(screen.getAllByText("待补充")).toHaveLength(7);
+  await user.click(screen.getByRole("button", { name: "移除 测验题 1" }));
+  await user.click(screen.getByRole("button", { name: "移除 测验题 2" }));
+  expect(screen.getAllByText("待补充")).toHaveLength(9);
+  await user.click(screen.getByRole("button", { name: "开始 AI 补 9 道测验题" }));
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0]).toMatchObject({
+    usage: "assessment",
+    point_quotas: [{ knowledge_point_id: 81, single: 4, multiple: 1, true_false: 3, fill_blank: 1 }],
+  });
+  expect(await screen.findByText("新生成的测验题")).toBeVisible();
+  expect(screen.getByText("待审核 2 道")).toBeVisible();
+  expect(screen.getByRole("button", { name: "重试 7 道" })).toBeEnabled();
+  expect(screen.getAllByText("待补充")).toHaveLength(7);
+  // Approving the second draft first must keep both questions in their original slots.
+  await user.click(screen.getByRole("button", { name: "审核 第二道新题" }));
+  await user.click(await screen.findByRole("button", { name: "通过 第二道新题" }));
+  expect((await screen.findByText("新生成的测验题")).closest("button")).toHaveTextContent(/^07/);
+  expect(screen.getByText("第二道新题").closest("button")).toHaveTextContent(/^08/);
+  expect(screen.getByText("待审核 1 道")).toBeVisible();
+  expect(screen.getByRole("button", { name: "开始 AI 补 7 道测验题" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "创建并发布" })).toBeDisabled();
+  view.unmount();
+  render(<ActivityWizardModal open courseId={12} chapterId={17} initialKind="assessment"
+    onOpenChange={() => {}} onSaved={() => {}} />);
+  expect(await screen.findByText("已恢复上次编辑的试卷")).toBeVisible();
+  expect(screen.getByText("新生成的测验题").closest("button")).toHaveTextContent(/^07/);
+  expect(screen.getByRole("button", { name: "重试 7 道" })).toBeEnabled();
+  expect(previews).toBe(1);
+  await user.click(screen.getByRole("button", { name: "移除 新生成的测验题" }));
+  expect(screen.getByRole("button", { name: "开始 AI 补 8 道测验题" })).toBeEnabled();
+});
+
 it("auto-assembles new assessment on open with zero empty-paper red box, shows partial KP coverage, and re-assembles on preset switch", async () => {
   const previewPayloads: Record<string, unknown>[] = [];
   const generateCalls: Record<string, unknown>[] = [];
@@ -3986,6 +4090,7 @@ it("auto-assembles new assessment on open with zero empty-paper red box, shows p
 
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/activity-assembly/paper")) return emptyAssessmentPaper();
     if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
     if (url.pathname.endsWith("/activity-assembly/inventory")) {
       return json({

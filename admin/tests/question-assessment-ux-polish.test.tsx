@@ -474,6 +474,9 @@ describe("Round 3 UX polish — ActivityWizardModal, AiGenerateDialog, Xuexitong
   it("clears English (reopened) from assessment alert and expands 重新按配额组卷 cleanly in Final V2", async () => {
     vi.stubGlobal("fetch", async (path: string) => {
       const url = new URL(path, location.origin);
+      if (url.pathname.endsWith("/activity-assembly/paper")) {
+        return json({ revision: 0, paper: null, questions: [], jobs: [] });
+      }
       if (url.pathname.endsWith("/activity-assembly/inventory")) {
         return json({
           chapter_id: 1,

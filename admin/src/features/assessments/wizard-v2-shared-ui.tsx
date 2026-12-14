@@ -275,7 +275,7 @@ export function categoryShortDefaultTitle(category: ActivityAssemblyCategory): s
 }
 
 export function slotForQuestion(
-  q: Pick<QuestionCandidate, "kind" | "coding_type">,
+  q: { kind: string; coding_type?: string | null },
   splitCoding: boolean,
 ): string {
   if (q.kind !== "python") return q.kind;

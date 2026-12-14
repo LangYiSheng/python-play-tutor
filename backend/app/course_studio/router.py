@@ -20,6 +20,7 @@ from . import (
     exercise_service,
     jobs,
     knowledge_service,
+    paper_service,
     script_export_service,
     video_export_service,
 )
@@ -47,6 +48,11 @@ from .contracts import (
     KnowledgeExtractRequest,
     KnowledgeOverviewResponse,
     PacingPreviewResponse,
+    PaperJobsRequest,
+    PaperJobsResponse,
+    PaperResponse,
+    PaperRevision,
+    PaperUpdate,
     QuestionAiEditRequest,
     QuestionAiEditResponse,
     VideoExportBatchRequest,
@@ -436,6 +442,34 @@ def list_activity_assembly_drafts(
     user: Teacher,
 ) -> dict[str, Any]:
     return activity_assembly_service.list_scoped_drafts(db, user, course_id, body)
+
+
+def _paper_scope(
+    course_id: int,
+    db: Db,
+    user: Teacher,
+    chapter_id: int = Query(..., ge=1),
+    activity_id: str | None = Query(None, min_length=1, max_length=100),
+) -> paper_service.PaperScope:
+    return paper_service.scope_for(db, user, course_id, chapter_id, activity_id)
+
+
+PaperScope = Annotated[paper_service.PaperScope, Depends(_paper_scope)]
+
+
+@router.get("/activity-assembly/paper", response_model=PaperResponse)
+def get_assessment_paper(scope: PaperScope, db: Db, user: Teacher) -> dict[str, Any]:
+    return paper_service.read_paper(db, user, scope)
+
+
+@router.put("/activity-assembly/paper", response_model=PaperRevision)
+def put_assessment_paper(scope: PaperScope, db: Db, body: PaperUpdate) -> dict[str, int]:
+    return paper_service.save_paper(db, scope, body)
+
+
+@router.post("/activity-assembly/paper/jobs", response_model=PaperJobsResponse)
+def refresh_paper_jobs(scope: PaperScope, db: Db, user: Teacher, body: PaperJobsRequest) -> dict[str, Any]:
+    return paper_service.refresh_jobs(db, user, scope, body.job_ids)
 
 
 @router.get("/jobs", response_model=JobListResponse)

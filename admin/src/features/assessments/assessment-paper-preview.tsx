@@ -1,0 +1,239 @@
+import { useState } from "react";
+import { CheckCheck, LoaderCircle, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { QTypeTag } from "./studio-v2-shared";
+import { SLOT_LABELS } from "./wizard-v2-shared-ui";
+
+export interface AssessmentPaper {
+  order: readonly string[];
+  drafts: readonly { id: string; title: string; kind: string; coding_type?: string | null }[];
+  generating: number;
+  emptySlots: readonly string[];
+  batch?: { requested: number; created: number; failed: number; message?: string } | null;
+  target: number;
+  restored: boolean;
+  busy: boolean;
+  onReview: (ids: string[]) => void;
+  onRemove: (id: string) => void;
+  onRegenerate: () => void;
+  onRetry: () => void;
+  onDiscard: () => void;
+}
+
+type PaperChange = {
+  title: string;
+  description: string;
+  label: string;
+  execute: () => void;
+};
+
+export function usePaperConfirmation(locked: boolean) {
+  const [change, setChange] = useState<PaperChange | null>(null);
+  return {
+    confirm: setChange,
+    dialog: change && (
+      <Dialog open onOpenChange={(open) => !open && setChange(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{change.title}</DialogTitle>
+            <DialogDescription>{change.description}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setChange(null)}>取消</Button>
+            <Button
+              type="button"
+              disabled={locked}
+              onClick={() => {
+                setChange(null);
+                change.execute();
+              }}
+            >
+              {change.label}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    ),
+  };
+}
+
+export function AssessmentPaperSummary({
+  paper,
+  ready,
+  locked,
+  quotaMode,
+  onClear,
+  confirm,
+}: {
+  paper: AssessmentPaper;
+  ready: number;
+  locked: boolean;
+  quotaMode: boolean;
+  onClear: () => void;
+  confirm: (change: PaperChange) => void;
+}) {
+  const { batch, drafts, target, emptySlots, generating } = paper;
+  const pending = drafts.length;
+  const retryCount = Math.min(batch?.failed ?? 0, emptySlots.length);
+  const canReplace = ready + pending > 0;
+  return (
+    <>
+      {paper.restored && (
+        <div className="flex items-center justify-between gap-2 border-b bg-muted/40 px-3.5 py-1.5 text-xs">
+          已恢复上次编辑的试卷
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            disabled={locked}
+            onClick={() => confirm({
+              title: "放弃上次编辑的试卷？",
+              description: "未保存的组卷调整将丢失。已发布的试卷和本章题库不受影响。",
+              label: "放弃编辑",
+              execute: paper.onDiscard,
+            })}
+          >
+            放弃上次编辑
+          </Button>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/35 px-3.5 py-2 text-xs">
+        <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground tabular-nums">
+          {quotaMode && <span>目标 {target} 道</span>}
+          <span className="font-medium text-foreground">已就绪 {ready} 道</span>
+          {pending > 0 && (
+            <span className="font-medium text-amber-700 dark:text-amber-300">待审核 {pending} 道</span>
+          )}
+          {generating > 0 && <span>生成中 {generating} 道</span>}
+          {quotaMode && <span>空缺 {emptySlots.length} 道</span>}
+        </div>
+        <div className="flex flex-wrap items-center gap-1">
+          {pending > 0 && (
+            <Button
+              type="button"
+              size="xs"
+              disabled={locked}
+              onClick={() => paper.onReview(drafts.map((item) => item.id))}
+            >
+              <CheckCheck aria-hidden="true" />
+              审核本卷 {pending} 道题
+            </Button>
+          )}
+          {quotaMode && target > 0 && canReplace && (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={locked}
+              onClick={() => confirm({
+                title: `用 AI 重新生成全部 ${target} 道题？`,
+                description: "将按当前方案生成整套新题，替换卷面上的已选题和待审题。原题仍保留在题库，已发布的试卷在重新发布前保持不变。",
+                label: "生成整套新题",
+                execute: paper.onRegenerate,
+              })}
+            >
+              <Sparkles aria-hidden="true" />
+              整套 AI 出题
+            </Button>
+          )}
+          {canReplace && (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              className="text-muted-foreground"
+              disabled={locked}
+              onClick={() => pending === 0 ? onClear() : confirm({
+                title: "清空题单？",
+                description: `本卷的 ${ready} 道已选题和 ${pending} 道待审题将全部移出试卷，题库中的原题和草稿会保留。`,
+                label: "确认清空",
+                execute: onClear,
+              })}
+            >
+              <Trash2 aria-hidden="true" />
+              清空题单
+            </Button>
+          )}
+        </div>
+      </div>
+      {batch && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2.5 text-xs">
+          <div role="status" className="min-w-0 space-y-1 tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="inline-flex items-center gap-1 font-medium">
+                {generating ? (
+                  <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                ) : <Sparkles className="size-3.5" aria-hidden="true" />}
+                {generating ? "AI 正在补题" : "上轮 AI 补题"}
+              </span>
+              <span>计划 {batch.requested} 道 · 已生成 {batch.created} 道</span>
+              {batch.failed > 0 && <span className="text-destructive">{batch.failed} 道未生成</span>}
+            </div>
+            {batch.message && <p className="break-words text-muted-foreground">{batch.message}</p>}
+          </div>
+          {retryCount > 0 && !generating && (
+            <Button type="button" variant="outline" size="xs" disabled={locked} onClick={paper.onRetry}>
+              <RefreshCw aria-hidden="true" />
+              重试 {retryCount} 道
+            </Button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+export function AssessmentOpenSlots({
+  paper,
+  start,
+  locked,
+  onPick,
+}: {
+  paper: AssessmentPaper;
+  start: number;
+  locked: boolean;
+  onPick: (slot: string) => void;
+}) {
+  const slots = [...Array<string>(paper.generating).fill(""), ...paper.emptySlots];
+  return slots.map((slot, offset) => {
+    const number = start + offset + 1;
+    return (
+      <div
+        key={number}
+        className="flex min-h-10 items-center gap-2 border-dashed bg-muted/15 px-3.5 py-2 text-xs text-muted-foreground"
+      >
+        <span className="w-5 shrink-0 font-medium tabular-nums">{String(number).padStart(2, "0")}</span>
+        {slot ? (
+          <>
+            <QTypeTag kind={slot} />
+            <span>待补充</span>
+            <span className="min-w-0 flex-1 border-t border-dashed" aria-hidden="true" />
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              aria-label={`为第 ${number} 题手动选择${SLOT_LABELS[slot] ?? "题目"}`}
+              disabled={locked}
+              onClick={() => onPick(slot)}
+            >
+              <Plus aria-hidden="true" /> 手动选题
+            </Button>
+          </>
+        ) : (
+          <>
+            <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+            AI 生成中
+          </>
+        )}
+      </div>
+    );
+  });
+}

@@ -39,6 +39,19 @@ class CourseStudioExam(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
 
 
+class CourseStudioPaper(Base):
+    """A teacher's current assembly workspace. An empty activity key means a new assessment."""
+
+    __tablename__ = "course_studio_papers"
+
+    course_instance_id: Mapped[int] = mapped_column(ForeignKey("course_instances.id", ondelete="CASCADE"), primary_key=True)
+    chapter_id: Mapped[int] = mapped_column(ForeignKey("chapters.id", ondelete="CASCADE"), primary_key=True)
+    teacher_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    activity_key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    paper: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+
+
 class CourseStudioJob(Base):
     """Persistent async job queue for Course Studio AI extraction, question generation, and gap filling."""
 

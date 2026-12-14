@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
 from app.question_usages import QuestionUsageFields
 
@@ -626,6 +627,62 @@ class ActivityAssemblyDraftsResponse(BaseModel):
     category: ActivityAssemblyCategory
     total: int
     items: list[ActivityPreviewQuestion]
+
+
+class PaperJobsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    job_ids: list[Annotated[str, Field(min_length=1, max_length=36)]] = Field(max_length=100)
+
+    @field_validator("job_ids")
+    @classmethod
+    def unique_jobs(cls, ids: list[str]) -> list[str]:
+        if len(set(ids)) != len(ids):
+            raise ValueError("补题任务不能重复")
+        return ids
+
+
+class PaperWorkspace(PaperJobsRequest):
+    question_ids: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(max_length=100)
+    state: dict[str, JsonValue] = Field(default_factory=dict)
+
+    @field_validator("question_ids")
+    @classmethod
+    def unique_questions(cls, ids: list[str]) -> list[str]:
+        if len(set(ids)) != len(ids):
+            raise ValueError("试卷题目不能重复")
+        return ids
+
+    @field_validator("state")
+    @classmethod
+    def bounded_state(cls, state: dict[str, JsonValue]) -> dict[str, JsonValue]:
+        encoded = json.dumps(state, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        if len(encoded.encode()) > 65536:
+            raise ValueError("试卷编辑设置不能超过 64 KiB")
+        return state
+
+
+class PaperRevision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revision: int = Field(strict=True, ge=0)
+
+
+class PaperUpdate(PaperRevision):
+    paper: PaperWorkspace | None
+
+
+class PaperQuestion(ActivityPreviewQuestion):
+    status: Literal["draft", "ready"]
+
+
+class PaperJobsResponse(BaseModel):
+    jobs: list[JobSnapshot]
+    questions: list[PaperQuestion]
+
+
+class PaperResponse(PaperUpdate, PaperJobsResponse):
+    pass
 
 
 class VideoExportRequest(BaseModel):

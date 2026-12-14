@@ -36,6 +36,20 @@ import type { GoalRowView } from "./wizard-v2-shared-ui";
 
 export type DraftReviewStatus = "pending" | "approved" | "rejected";
 
+export interface PaperDraftReview {
+  scope: "chapter" | "paper";
+  draftIds: readonly string[];
+  drafts: readonly ActivityPreviewQuestion[];
+  focusId?: string | null;
+  assessmentOnly: boolean;
+  canAdd: boolean;
+  onStatus: (ids: string[], status: DraftReviewStatus) => void;
+  onAdd: (item: ActivityPreviewQuestion & { status: "ready" }) => void;
+  onRemove: (id: string) => void;
+  onRefresh: () => void;
+  onBack: () => void;
+}
+
 export interface ReviewSessionSummary {
   total: number;
   approved: number;
@@ -46,14 +60,16 @@ export interface ReviewSessionSummary {
 }
 
 export interface UseDraftReviewSessionResult {
+  paper?: PaperDraftReview;
   items: ActivityPreviewQuestion[];
+  totalAvailable: number;
   statuses: Record<string, DraftReviewStatus>;
   loading: boolean;
   error: string;
   actingId: string | null;
   batchBusy: boolean;
   summary: ReviewSessionSummary;
-  approveOne: (item: ActivityPreviewQuestion) => Promise<void>;
+  approveOne: (item: ActivityPreviewQuestion, addToPaper?: boolean) => Promise<void>;
   rejectOne: (item: ActivityPreviewQuestion) => Promise<void>;
   undoOne: (item: ActivityPreviewQuestion) => Promise<void>;
   approveBatch: (targets: ActivityPreviewQuestion[], label?: string) => Promise<number>;
@@ -73,6 +89,7 @@ export function useDraftReviewSession({
   allChapterKpIds,
   reloadSignal,
   onInventoryMutated,
+  paper,
 }: {
   enabled: boolean;
   courseId: number;
@@ -81,14 +98,31 @@ export function useDraftReviewSession({
   allChapterKpIds: readonly number[];
   reloadSignal: number;
   onInventoryMutated: () => void;
+  paper?: PaperDraftReview;
 }): UseDraftReviewSessionResult {
-  const [items, setItems] = useState<ActivityPreviewQuestion[]>([]);
+  const [chapterItems, setChapterItems] = useState<ActivityPreviewQuestion[]>([]);
+  const [chapterTotal, setChapterTotal] = useState(0);
   const [statuses, setStatuses] = useState<Record<string, DraftReviewStatus>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [actingId, setActingId] = useState<string | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
   const [manualTick, setManualTick] = useState(0);
+
+  // The chapter list is capped at 100. A saved paper may reference older drafts.
+  const reviewPaper = paper?.scope === "paper";
+  const assessmentOnly = paper?.assessmentOnly;
+  const items = useMemo(() => {
+    if (paper?.scope !== "paper") return chapterItems;
+    const byId = new Map(paper.drafts.map((item) => [item.id, item]));
+    const visible: ActivityPreviewQuestion[] = [];
+    for (const id of new Set(paper.draftIds)) {
+      if (paper.focusId && paper.focusId !== id) continue;
+      const item = byId.get(id);
+      if (item) visible.push(item);
+    }
+    return visible;
+  }, [chapterItems, paper]);
 
   const mountedRef = useRef(true);
   const busyRef = useRef(false);
@@ -116,9 +150,16 @@ export function useDraftReviewSession({
 
   useEffect(() => {
     if (!enabled) return;
+    setError("");
+    if (reviewPaper) {
+      setLoading(false);
+      setStatuses({});
+      return;
+    }
     const controller = new AbortController();
     setLoading(true);
-    setError("");
+    setChapterItems([]);
+    setChapterTotal(0);
     courseStudioApi
       .listActivityAssemblyDrafts(
         courseId,
@@ -128,20 +169,16 @@ export function useDraftReviewSession({
           knowledge_point_ids: stableKpIds,
           include_untagged: true,
           difficulty: "all",
+          assessment_only: assessmentOnly,
         },
         controller.signal,
       )
       .then((res) => {
         if (controller.signal.aborted) return;
         const list = Array.isArray(res?.items) ? res.items : [];
-        setItems(list);
-        setStatuses((prev) => {
-          const next: Record<string, DraftReviewStatus> = {};
-          for (const item of list) {
-            next[item.id] = prev[item.id] ?? "pending";
-          }
-          return next;
-        });
+        setChapterItems(list);
+        setChapterTotal(res.total ?? list.length);
+        setStatuses({});
         setLoading(false);
       })
       .catch((cause) => {
@@ -150,7 +187,7 @@ export function useDraftReviewSession({
         setLoading(false);
       });
     return () => controller.abort();
-  }, [enabled, courseId, chapterId, category, stableKpIds, reloadSignal, manualTick]);
+  }, [enabled, courseId, chapterId, category, stableKpIds, reloadSignal, manualTick, reviewPaper, assessmentOnly]);
 
   const summary = useMemo<ReviewSessionSummary>(() => {
     let approved = 0;
@@ -176,14 +213,33 @@ export function useDraftReviewSession({
     };
   }, [items, statuses, actingId, batchBusy]);
 
+  const recordChanges = useCallback(
+    (ids: string[], status: DraftReviewStatus) => {
+      setStatuses((prev) => {
+        const next = { ...prev };
+        for (const id of ids) next[id] = status;
+        return next;
+      });
+      paper?.onStatus(ids, status);
+      onMutatedRef.current();
+      if (paper?.scope === "paper" && status === "approved"
+        && (paper.focusId ? ids.includes(paper.focusId) : paper.draftIds.every((id) => ids.includes(id)))) {
+        paper.onBack();
+      }
+    },
+    [paper],
+  );
+
   const updateQuestionStatus = useCallback(
     async (
       item: ActivityPreviewQuestion,
       targetApiStatus: "ready" | "disabled" | "draft",
       nextLocalStatus: DraftReviewStatus,
       toastText: string,
+      addToPaper = false,
     ) => {
-      if (busyRef.current) return;
+      if (busyRef.current || !items.some((row) => row.id === item.id)) return;
+      if (addToPaper && (!paper?.canAdd || paper.draftIds.includes(item.id))) return;
       if (targetApiStatus === "ready" && !isQuickApprovable(item)) return;
       if (item.can_approve === false) return;
       busyRef.current = true;
@@ -198,9 +254,9 @@ export function useDraftReviewSession({
           controller.signal,
         );
         if (!mountedRef.current || controller.signal.aborted) return;
-        setStatuses((prev) => ({ ...prev, [item.id]: nextLocalStatus }));
+        recordChanges([item.id], nextLocalStatus);
+        if (addToPaper) paper?.onAdd({ ...item, status: "ready" });
         toast.add({ title: toastText, type: "success" });
-        onMutatedRef.current();
       } catch (cause) {
         if (!mountedRef.current || controller.signal.aborted) return;
         const msg = errorMessage(cause);
@@ -212,12 +268,13 @@ export function useDraftReviewSession({
         if (mountedRef.current) setActingId(null);
       }
     },
-    [courseId],
+    [courseId, items, paper, recordChanges],
   );
 
   const approveOne = useCallback(
-    (item: ActivityPreviewQuestion) =>
-      updateQuestionStatus(item, "ready", "approved", `已通过：${item.title.slice(0, 24)}`),
+    (item: ActivityPreviewQuestion, addToPaper = false) =>
+      updateQuestionStatus(item, "ready", "approved",
+        `${addToPaper ? "已通过并加入试卷" : "已通过"}：${item.title.slice(0, 24)}`, addToPaper),
     [updateQuestionStatus],
   );
 
@@ -235,7 +292,9 @@ export function useDraftReviewSession({
 
   const approveBatch = useCallback(
     async (targets: ActivityPreviewQuestion[], label?: string): Promise<number> => {
-      const valid = targets.filter((t) => (statuses[t.id] ?? "pending") === "pending" && isQuickApprovable(t));
+      const targetIds = new Set(targets.map((t) => t.id));
+      const valid = items.filter((t) => targetIds.has(t.id)
+        && (statuses[t.id] ?? "pending") === "pending" && isQuickApprovable(t));
       if (busyRef.current || valid.length === 0) return 0;
       busyRef.current = true;
       const controller = new AbortController();
@@ -261,12 +320,7 @@ export function useDraftReviewSession({
         }
         if (!mountedRef.current || controller.signal.aborted) return succeededIds.length;
         if (succeededIds.length > 0) {
-          setStatuses((prev) => {
-            const next = { ...prev };
-            for (const id of succeededIds) next[id] = "approved";
-            return next;
-          });
-          onMutatedRef.current();
+          recordChanges(succeededIds, "approved");
         }
         if (failures.length === 0) {
           toast.add({
@@ -287,7 +341,7 @@ export function useDraftReviewSession({
         if (mountedRef.current) setBatchBusy(false);
       }
     },
-    [courseId, statuses],
+    [courseId, statuses, items, recordChanges],
   );
 
   const approveAllPending = useCallback(
@@ -296,12 +350,19 @@ export function useDraftReviewSession({
   );
 
   const reload = useCallback(() => {
+    setError("");
+    if (paper?.scope === "paper") {
+      paper.onRefresh();
+      return;
+    }
     setStatuses({});
     setManualTick((n) => n + 1);
-  }, []);
+  }, [paper]);
 
   return {
+    paper,
     items,
+    totalAvailable: reviewPaper ? items.length : chapterTotal,
     statuses,
     loading,
     error,
@@ -349,7 +410,7 @@ export function ReviewLeftStatsPanel({
         <h3 className="text-base font-semibold text-foreground">审校进度</h3>
         <Button type="button" size="xs" variant="ghost" onClick={onBackToConfig}>
           <ArrowLeft aria-hidden="true" />
-          返回配置
+          {category === "assessment" ? "返回试卷" : "返回配置"}
         </Button>
       </div>
 
@@ -459,6 +520,17 @@ export function DraftReviewRightCanvas({
   const [kindFilter, setKindFilter] = useState("all");
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const [allExpanded, setAllExpanded] = useState(false);
+  const { paper } = session;
+  const reviewingPaper = paper?.scope === "paper";
+  const reviewingOne = reviewingPaper && Boolean(paper.focusId);
+  const partialList = session.totalAvailable > session.items.length;
+  const paperDraftIds = new Set(paper?.draftIds);
+
+  useEffect(() => {
+    setKindFilter("all");
+    setExpandedMap({});
+    setAllExpanded(false);
+  }, [paper?.scope, paper?.focusId]);
 
   const availableKinds = useMemo(() => {
     const present = new Set(session.items.map((item) => item.kind));
@@ -519,67 +591,91 @@ export function DraftReviewRightCanvas({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3.5 py-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            disabled={filteredItems.length === 0}
-            onClick={toggleAllExpanded}
-          >
-            {allExpanded ? (
-              <ChevronsDownUp aria-hidden="true" />
-            ) : (
-              <ChevronsUpDown aria-hidden="true" />
-            )}
-            {allExpanded ? "全部收起" : "全部展开"}
-          </Button>
-          <SelectField
-            aria-label="按题型筛选待审草稿"
-            className="h-7 w-28 bg-background text-xs"
-            value={kindFilter}
-            onValueChange={setKindFilter}
-          >
-            <option value="all">全部题型</option>
-            {availableKinds.map((k) => (
-              <option key={k} value={k}>
-                {kinds[k]}
-              </option>
-            ))}
-          </SelectField>
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            aria-label="刷新待审列表"
-            disabled={session.loading || session.summary.busy}
-            onClick={session.reload}
-          >
-            <RefreshCw className={session.loading ? "animate-spin" : undefined} aria-hidden="true" />
-          </Button>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-muted-foreground tabular-nums">
-            待审 {session.summary.pending} 道
+      {paper && (
+        <div className="flex flex-wrap items-baseline gap-2">
+          <h3 className="text-sm font-semibold">
+            {reviewingOne ? "审核本题" : reviewingPaper ? "审核本卷待审题" : "本章草稿"}
+          </h3>
+          <span className="text-xs text-muted-foreground">
+            {reviewingPaper
+              ? "通过后留在原题位。移出试卷后，题目仍保留在本章草稿。"
+              : paper.canAdd
+                ? "选择「通过并加入」可补到本卷空位。"
+                : "本卷暂无空位，审核通过的题目可在手动选题中使用。"}
           </span>
-          <Button
-            type="button"
-            size="sm"
-            disabled={session.summary.busy || session.summary.pendingApprovable === 0}
-            onClick={() => void session.approveAllPending()}
-          >
-            {session.batchBusy ? (
-              <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-            ) : (
-              <CheckCheck aria-hidden="true" />
-            )}
-            {session.batchBusy
-              ? "正在通过…"
-              : `一键全部通过 (${session.summary.pendingApprovable})`}
-          </Button>
         </div>
-      </div>
+      )}
+      {!reviewingOne && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3.5 py-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={filteredItems.length === 0}
+              onClick={toggleAllExpanded}
+            >
+              {allExpanded ? (
+                <ChevronsDownUp aria-hidden="true" />
+              ) : (
+                <ChevronsUpDown aria-hidden="true" />
+              )}
+              {allExpanded ? "全部收起" : "全部展开"}
+            </Button>
+            <SelectField
+              aria-label="按题型筛选待审草稿"
+              className="h-7 w-28 bg-background text-xs"
+              value={kindFilter}
+              onValueChange={setKindFilter}
+            >
+              <option value="all">全部题型</option>
+              {availableKinds.map((k) => (
+                <option key={k} value={k}>
+                  {kinds[k]}
+                </option>
+              ))}
+            </SelectField>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label="刷新待审列表"
+              disabled={session.loading || session.summary.busy}
+              onClick={session.reload}
+            >
+              <RefreshCw className={session.loading ? "animate-spin" : undefined} aria-hidden="true" />
+            </Button>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {partialList ? `共 ${session.totalAvailable} 道 · 本批 ${session.items.length} 道` : `待审 ${session.summary.pending} 道`}
+            </span>
+            {partialList && session.summary.approved + session.summary.rejected > 0 && (
+              <Button type="button" size="sm" variant="outline"
+                disabled={session.loading || session.summary.busy}
+                onClick={session.reload}
+              >
+                载入更多草稿
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              disabled={session.summary.busy || session.summary.pendingApprovable === 0}
+              onClick={() => void session.approveAllPending()}
+            >
+              {session.batchBusy ? (
+                <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              ) : (
+                <CheckCheck aria-hidden="true" />
+              )}
+              {session.batchBusy
+                ? "正在通过…"
+                : `${reviewingPaper ? "通过本卷" : partialList ? "通过本批" : paper ? "通过本章" : "一键全部通过"} (${session.summary.pendingApprovable})`}
+            </Button>
+          </div>
+        </div>
+      )}
 
       <ErrorNotice message={session.error} />
 
@@ -587,11 +683,13 @@ export function DraftReviewRightCanvas({
         <div className="rounded-lg border border-border bg-card p-4">
           <DialogSkeleton rows={3} />
         </div>
-      ) : grouped.length === 0 ? (
+      ) : session.error && session.items.length === 0 ? null : grouped.length === 0 ? (
         <div className="rounded-lg border border-border bg-card py-10">
           <Empty
-            title={session.items.length === 0 ? "当前本章没有待审草稿" : "当前筛选下没有待审题目"}
-            description="通过审核的题目已立即进入可用题库。"
+            title={session.items.length === 0
+              ? reviewingPaper ? "本卷没有可审核的草稿" : "当前本章没有待审草稿"
+              : "当前筛选下没有待审题目"}
+            description={reviewingPaper ? "可返回试卷查看题目状态。" : "通过审核的题目已立即进入可用题库。"}
           />
         </div>
       ) : (
@@ -600,6 +698,9 @@ export function DraftReviewRightCanvas({
             const pendingInGroup = group.items.filter(
               (item) => (session.statuses[item.id] ?? "pending") === "pending" && isQuickApprovable(item),
             );
+            const waiting = group.items.filter(
+              (item) => (session.statuses[item.id] ?? "pending") === "pending",
+            ).length;
             return (
               <section
                 key={group.kpId}
@@ -615,10 +716,10 @@ export function DraftReviewRightCanvas({
                     )}
                     <span className="truncate font-semibold text-foreground">{group.title}</span>
                     <span className="shrink-0 text-muted-foreground tabular-nums">
-                      {group.items.length} 道 · 待审 {pendingInGroup.length}
+                      {group.items.length} 道 · 待审 {waiting}
                     </span>
                   </div>
-                  {pendingInGroup.length > 0 ? (
+                  {reviewingOne ? null : pendingInGroup.length > 0 ? (
                     <Button
                       type="button"
                       size="sm"
@@ -633,7 +734,7 @@ export function DraftReviewRightCanvas({
                     >
                       通过本组 ({pendingInGroup.length})
                     </Button>
-                  ) : (
+                  ) : waiting > 0 ? null : (
                     <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--status-ready)]">
                       <Check className="size-3.5" aria-hidden="true" />
                       已处理
@@ -647,6 +748,7 @@ export function DraftReviewRightCanvas({
                     const expanded = isRowExpanded(item, idxInGroup);
                     const isActing = session.actingId === item.id;
                     const quickOk = isQuickApprovable(item);
+                    const onPaper = paperDraftIds.has(item.id);
 
                     return (
                       <div key={item.id} className="bg-card">
@@ -683,6 +785,9 @@ export function DraftReviewRightCanvas({
                               <Badge variant="secondary" className="hidden h-5 px-1.5 text-[11px] sm:inline-flex">
                                 测验专用
                               </Badge>
+                            )}
+                            {onPaper && !reviewingPaper && st === "pending" && (
+                              <Badge variant="warning">本卷待审</Badge>
                             )}
                             {expanded ? (
                               <ChevronUp className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -727,6 +832,17 @@ export function DraftReviewRightCanvas({
                               </>
                             ) : (
                               <>
+                                {paper && !onPaper && quickOk && paper.canAdd && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    disabled={session.summary.busy}
+                                    aria-label={`通过并加入试卷 ${item.title}`}
+                                    onClick={() => void session.approveOne(item, true)}
+                                  >
+                                    通过并加入
+                                  </Button>
+                                )}
                                 {quickOk ? (
                                   <Button
                                     type="button"
@@ -750,7 +866,22 @@ export function DraftReviewRightCanvas({
                                 ) : (
                                   <Badge variant="warning">需编辑器校验</Badge>
                                 )}
-                                {item.can_approve !== false && (
+                                {onPaper && paper ? (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    disabled={session.summary.busy}
+                                    aria-label={`移出试卷 ${item.title}`}
+                                    onClick={() => {
+                                      paper.onRemove(item.id);
+                                      if (reviewingOne || (reviewingPaper && paper.draftIds.length === 1)) paper.onBack();
+                                    }}
+                                  >
+                                    <X aria-hidden="true" />
+                                    移出试卷
+                                  </Button>
+                                ) : item.can_approve !== false && (
                                   <Button
                                     type="button"
                                     size="sm"

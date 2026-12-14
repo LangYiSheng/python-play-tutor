@@ -28,14 +28,6 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { codingTypeLabels, kinds, type CodingType } from "@/features/questions/types";
 import type {
   ActivityAssemblyCategory,
@@ -49,8 +41,13 @@ import { cn } from "cn";
 import type { QuestionKind } from "../../../../shared/questions";
 import { DraftQuestionDetail } from "./activity-draft-review-dialog";
 import {
+  AssessmentOpenSlots,
+  AssessmentPaperSummary,
+  usePaperConfirmation,
+  type AssessmentPaper,
+} from "./assessment-paper-preview";
+import {
   allocateStudioCounts,
-  buildStudioPointQuotaPlan,
   estimateActivityMinutes,
   formatMixBreakdown,
   QTypeTag,
@@ -67,7 +64,6 @@ import {
   CompactPager,
   estimateMinutesFromQuotas,
   FillRunningBanner,
-  formatCompactQuota,
   PROGRAMMING_PRESETS,
   QuotaBlocks,
   RightToolbarTabs,
@@ -79,6 +75,7 @@ import {
   type QuotaRowView,
 } from "./wizard-v2-shared-ui";
 
+export type { AssessmentPaper } from "./assessment-paper-preview";
 export type FixedRightTab = "paper" | "blueprint" | "picker" | "custom" | "review";
 
 export interface AssessmentFillPlan {
@@ -90,6 +87,7 @@ export interface AssessmentFillPlan {
 }
 
 export interface FixedLeftRailProps {
+  paper?: AssessmentPaper;
   category: Exclude<ActivityAssemblyCategory, "objective_practice">;
   isColdStart: boolean;
   isExistingFixedPaper: boolean;
@@ -134,6 +132,7 @@ export interface FixedLeftRailProps {
 }
 
 export function FixedActivityLeftRail({
+  paper,
   category,
   isColdStart,
   isExistingFixedPaper,
@@ -178,15 +177,33 @@ export function FixedActivityLeftRail({
 }: FixedLeftRailProps) {
   const isAssessment = category === "assessment";
   const quotaModeActive = !isExistingFixedPaper || reassembleOpen || reassembled;
+  const locked = !!paper && (paper.busy || paper.generating > 0 || isChapterFillRunning || fillSubmitting);
+  const { confirm, dialog } = usePaperConfirmation(locked);
+  const [recipeOpen, setRecipeOpen] = useState(false);
   const showFillBlock =
-    !isChapterFillRunning && quotaModeActive && (isColdStart || totalGap > 0);
+    !isChapterFillRunning && quotaModeActive && (isAssessment ? assessmentFillPlan.total > 0 : isColdStart || totalGap > 0);
   const compactCards = isAssessment && showFillBlock && fillPreset === "custom";
 
   const codingFillTotal =
     codingFillCounts.fill_code + codingFillCounts.debug + codingFillCounts.design;
 
+  function selectAssessmentPreset(key: Exclude<AssessmentTierKey, "custom">) {
+    if (key === assessmentTier || locked) return;
+    if (!paper?.drafts.length || isColdStart) {
+      onSelectAssessmentPreset(key);
+      return;
+    }
+    confirm({
+      title: "切换方案并重新组卷？",
+      description: `重抽会替换当前题单，${paper.drafts.length} 道待审题仍保留在本章草稿中。`,
+      label: "切换方案",
+      execute: () => onSelectAssessmentPreset(key),
+    });
+  }
+
   return (
     <div className={cn("flex flex-col", compactCards ? "gap-2" : "gap-3")}>
+      {dialog}
       <div className="space-y-0.5">
         <h3 className="text-base font-semibold leading-snug text-foreground">
           {isAssessment ? "这次测验考几题？" : "这次编程练习做几题？"}
@@ -196,7 +213,7 @@ export function FixedActivityLeftRail({
             `当前题单共 ${selectedQuestionIds.length} 题，可直接原样保存或右侧微调`
           ) : isColdStart ? (
             isAssessment
-              ? `本章还没有测验题，先让 AI 出题，审核后就能发布${avoidedCount > 0 ? ` · 已自动避开 ${avoidedCount} 道（${avoidedReasonSummary}）` : ""}`
+              ? `本章暂无可直接选用的测验题，AI 新题审核通过后即可发布。${avoidedCount > 0 ? `已自动避开 ${avoidedCount} 道（${avoidedReasonSummary}）` : ""}`
               : `本章还没有编程题，先让 AI 出题，审核后就能发布${avoidedCount > 0 ? ` · 已自动避开 ${avoidedCount} 道（${avoidedReasonSummary}）` : ""}`
           ) : (
             <>
@@ -237,6 +254,7 @@ export function FixedActivityLeftRail({
             variant="outline"
             aria-expanded={reassembleOpen}
             className="w-full"
+            disabled={locked}
             onClick={onToggleReassemble}
           >
             <SlidersHorizontal aria-hidden="true" />
@@ -251,6 +269,7 @@ export function FixedActivityLeftRail({
               <button
                 type="button"
                 aria-expanded={reassembleOpen}
+                disabled={locked}
                 onClick={onToggleReassemble}
                 className="font-medium text-foreground hover:underline"
               >
@@ -267,17 +286,19 @@ export function FixedActivityLeftRail({
                   <button
                     type="button"
                     className="font-medium text-foreground hover:underline"
-                    onClick={() => onSelectAssessmentPreset("standard")}
+                    disabled={locked}
+                    onClick={() => selectAssessmentPreset("standard")}
                   >
                     恢复标准
                   </button>
                 </div>
               )}
 
-              <div
+              <fieldset
+                disabled={locked}
                 role="radiogroup"
                 aria-label="测验题量方案"
-                className={cn("flex flex-col", compactCards ? "gap-1.5" : "gap-2")}
+                className={cn("flex min-w-0 flex-col disabled:opacity-60", compactCards ? "gap-1.5" : "gap-2")}
               >
                 {ASSESSMENT_PRESETS.map((preset) => {
                   const selected = assessmentTier === preset.key;
@@ -305,7 +326,14 @@ export function FixedActivityLeftRail({
 
                   let statusKind: "ready" | "warn" | "cold";
                   let statusText: string;
-                  if (isColdStart) {
+                  if (selected && paper) {
+                    const gap = paper.emptySlots.length;
+                    statusKind = gap > 0 ? "warn" : "ready";
+                    const progress = gap > 0 ? `还差 ${gap} 题`
+                      : paper.generating > 0 ? "正在出题"
+                      : paper.drafts.length ? `${paper.drafts.length} 题待审` : "已选齐";
+                    statusText = `${progress} · 约 ${mins} 分钟`;
+                  } else if (isColdStart) {
                     statusKind = "cold";
                     statusText = `需先出 ${presetTotal} 题`;
                   } else {
@@ -326,7 +354,7 @@ export function FixedActivityLeftRail({
                       statusText = `题库够用 · 约 ${mins} 分钟`;
                     } else {
                       statusKind = "warn";
-                      statusText = `还差 ${gapForPreset} 题 · 约 ${mins} 分钟`;
+                      statusText = `题库差 ${gapForPreset} 题 · 约 ${mins} 分钟`;
                     }
                   }
 
@@ -342,11 +370,11 @@ export function FixedActivityLeftRail({
                       description={formatMixBreakdown(effectiveObj, codingCnt)}
                       statusKind={statusKind}
                       statusText={statusText}
-                      onSelect={() => onSelectAssessmentPreset(preset.key)}
+                      onSelect={() => selectAssessmentPreset(preset.key)}
                     />
                   );
                 })}
-              </div>
+              </fieldset>
 
               <div className="flex items-center justify-between gap-2 pt-0.5 text-xs">
                 <span className="text-muted-foreground tabular-nums">
@@ -354,6 +382,7 @@ export function FixedActivityLeftRail({
                 </span>
                 <button
                   type="button"
+                  disabled={locked}
                   onClick={onToggleCustomView}
                   className="inline-flex h-6 items-center gap-0.5 whitespace-nowrap font-medium text-muted-foreground transition-colors hover:text-foreground"
                 >
@@ -417,7 +446,14 @@ export function FixedActivityLeftRail({
         </>
       )}
 
-      {isChapterFillRunning ? (
+      {isChapterFillRunning && paper ? (
+        <div className="flex gap-2 rounded-lg border bg-muted/40 p-3 text-xs leading-relaxed" role="status">
+          <LoaderCircle className="mt-0.5 size-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          {paper.generating > 0
+            ? `本轮已生成 ${paper.batch?.created ?? 0} / ${paper.generating} 道，完成后可在试卷预览中审核。`
+            : "本章有出题任务正在进行，完成后可继续补题。"}
+        </div>
+      ) : isChapterFillRunning ? (
         <FillRunningBanner
           runningCount={runningCount}
           draftCount={draftCount}
@@ -434,7 +470,7 @@ export function FixedActivityLeftRail({
                   aria-label="补题目标难度"
                   className="h-6.5 w-20 bg-background text-xs"
                   value={fillDiff}
-                  disabled={fillSubmitting}
+                  disabled={locked || fillSubmitting}
                   onValueChange={(v) => onFillDiffChange(v as "易" | "中" | "难")}
                 >
                   <option value="易">难度：易</option>
@@ -443,28 +479,50 @@ export function FixedActivityLeftRail({
                 </SelectField>
                 <button
                   type="button"
-                  disabled={fillSubmitting}
+                  disabled={locked || fillSubmitting}
                   onClick={onOpenFullAiDialog}
                   className="text-[11px] text-muted-foreground hover:text-foreground hover:underline"
                 >
-                  高级
+                  另出题到题库
                 </button>
               </div>
             </div>
 
             {assessmentFillPlan.objectiveTotal > 0 && (
+              <button
+                type="button"
+                className="flex w-full items-center justify-between gap-1 text-xs font-medium"
+                aria-expanded={recipeOpen}
+                disabled={locked}
+                onClick={() => setRecipeOpen((prev) => !prev)}
+              >
+                {fillPreset === "match_paper" ? "按试卷空位补齐" : "按指定比例补题"}
+                <span className="inline-flex items-center gap-0.5 text-muted-foreground">
+                  调整题型
+                  {recipeOpen ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                </span>
+              </button>
+            )}
+            {assessmentFillPlan.objectiveTotal > 0 && (recipeOpen ? (
               <QuestionMixRecipeControl
                 includeMatchPaper
                 preset={fillPreset}
-                ratios={fillRatios}
+                ratios={fillPreset === "match_paper" ? assessmentFillPlan.objectiveCounts : fillRatios}
                 totalObjectiveCount={assessmentFillPlan.objectiveTotal}
                 codingCount={assessmentFillPlan.codingTotal}
-                disabled={fillSubmitting}
+                disabled={locked || fillSubmitting}
                 singleHitZeroHint={fillSingleHitZero}
                 onSelectPreset={onFillPresetChange}
                 onChangeCustomField={onFillCustomFieldChange}
               />
-            )}
+            ) : (
+              <div className="space-y-1.5">
+                <QuestionMixBar counts={assessmentFillPlan.objectiveCounts} codingCount={assessmentFillPlan.codingTotal} />
+                <p className="text-xs text-muted-foreground tabular-nums">
+                  {formatMixBreakdown(assessmentFillPlan.objectiveCounts, assessmentFillPlan.codingTotal)}
+                </p>
+              </div>
+            ))}
 
             {assessmentFillPlan.codingTotal > 0 && assessmentFillPlan.objectiveTotal === 0 && (
               <div className="flex items-center justify-between rounded-md border border-border bg-muted/30 px-2.5 py-2 text-xs">
@@ -487,10 +545,10 @@ export function FixedActivityLeftRail({
             <Button
               type="button"
               size="sm"
-              variant={isColdStart ? "default" : "outline"}
+              variant="default"
               className="w-full"
               disabled={
-                fillSubmitting
+                locked || fillSubmitting
                 || assessmentFillPlan.total <= 0
                 || assessmentFillPlan.codingTotal > 12
               }
@@ -505,6 +563,9 @@ export function FixedActivityLeftRail({
                 ? "正在提交补题任务…"
                 : `开始 AI 补 ${assessmentFillPlan.total} 道测验题`}
             </Button>
+            <p className="text-xs text-muted-foreground">
+              仅生成新题，保留已选题。待审题占位，审核通过后才能发布。
+            </p>
           </div>
         ) : (
           <div className="space-y-2.5 rounded-lg border border-border bg-card p-3">
@@ -597,6 +658,7 @@ export function FixedActivityLeftRail({
 }
 
 export interface FixedRightCanvasProps {
+  paper?: AssessmentPaper;
   courseId: number;
   category: Exclude<ActivityAssemblyCategory, "objective_practice">;
   rightTab: FixedRightTab;
@@ -641,9 +703,10 @@ export interface FixedRightCanvasProps {
 }
 
 export function FixedActivityRightCanvas({
+  paper,
   courseId,
   category,
-  rightTab,
+  rightTab: requestedTab,
   isColdStart,
   quotaModeActive,
   isChapterFillRunning,
@@ -661,8 +724,6 @@ export function FixedActivityRightCanvas({
   selectedQuestionIds,
   quotas,
   quotaRows,
-  fillPreset,
-  fillRatios,
   fillSubmitting,
   assembling,
   reviewNode,
@@ -684,6 +745,15 @@ export function FixedActivityRightCanvas({
   onOpenCoursewarePage,
 }: FixedRightCanvasProps) {
   const isAssessment = category === "assessment";
+  const rightTab = isAssessment && requestedTab === "blueprint" ? "paper" : requestedTab;
+  const locked = !!paper && (paper.busy || paper.generating > 0 || isChapterFillRunning || fillSubmitting || assembling);
+  const { confirm, dialog } = usePaperConfirmation(locked);
+  // Mixed rows retain their displayed positions through approval. The existing
+  // move and swap callbacks index only the ready questions.
+  const paperQuestionIds = paper?.order ?? selectedQuestionIds;
+  const draftById = new Map(paper?.drafts.map((item) => [item.id, item]));
+  const readyIndexById = new Map(selectedQuestionIds.map((id, index) => [id, index]));
+  const previewCount = paper && quotaModeActive ? Math.max(paper.target, paperQuestionIds.length) : paperQuestionIds.length;
   const [showAnswers, setShowAnswers] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [kpSearch, setKpSearch] = useState("");
@@ -692,7 +762,7 @@ export function FixedActivityRightCanvas({
   const [poolPage, setPoolPage] = useState(1);
   const [poolPageSize, setPoolPageSize] = useState(8);
 
-  const showReviewTab = !isChapterFillRunning && (draftCount > 0 || rightTab === "review");
+  const showReviewTab = !isChapterFillRunning && (isAssessment || draftCount > 0 || rightTab === "review");
   const selectedKpSet = useMemo(() => new Set(selectedKpIds), [selectedKpIds]);
   const kpTitleById = useMemo(() => new Map(points.map((p) => [p.id, p.title])), [points]);
 
@@ -705,7 +775,7 @@ export function FixedActivityRightCanvas({
     [quotas, splitCoding],
   );
 
-  // Blueprint breakdown for cold start
+  // The programming practice blueprint remains separate from the assessment paper.
   const blueprintData = useMemo(() => {
     const rawObj = {
       single: quotas.single_choice ?? 0,
@@ -713,31 +783,11 @@ export function FixedActivityRightCanvas({
       true_false: quotas.boolean ?? 0,
       fill_blank: quotas.fill ?? 0,
     };
-    const objTotal = rawObj.single + rawObj.multiple + rawObj.true_false + rawObj.fill_blank;
     const codingCount = splitCoding
       ? (quotas.fill_code ?? 0) + (quotas.debug ?? 0) + (quotas.design ?? 0)
       : (quotas.python ?? 0);
-    const objCounts =
-      isAssessment && fillPreset !== "match_paper"
-        ? allocateStudioCounts(objTotal, fillRatios, STUDIO_OBJ_KEYS)
-        : rawObj;
-    const activeKps = points.filter((p) => selectedKpSet.has(p.id));
-    const kpList = activeKps.length > 0 ? activeKps : points;
-    const entries =
-      kpList.length > 0 && objTotal > 0
-        ? kpList.map((pt, idx) => ({
-            id: pt.id,
-            count: Math.floor(objTotal / kpList.length) + (idx < objTotal % kpList.length ? 1 : 0),
-          }))
-        : [];
-    const plan = buildStudioPointQuotaPlan(entries, objCounts);
-    const quotaByKp = new Map(plan.quotas.map((q) => [q.knowledge_point_id, q]));
-    const mins = estimateActivityMinutes({
-      ...objCounts,
-      coding: codingCount,
-    });
-    return { objCounts, objTotal, codingCount, total: objTotal + codingCount, quotaByKp, mins };
-  }, [quotas, splitCoding, isAssessment, fillPreset, fillRatios, points, selectedKpSet]);
+    return { objCounts: rawObj, codingCount, total: totalTargetCount, mins: targetMinutes };
+  }, [quotas, splitCoding, totalTargetCount, targetMinutes]);
 
   // Knowledge coverage check for assessment paper (HI-21)
   const coverage = useMemo(() => {
@@ -760,10 +810,10 @@ export function FixedActivityRightCanvas({
 
   const tabs = useMemo(() => {
     const list: { key: FixedRightTab; label: string; badge?: number; highlight?: boolean }[] = [];
-    if (isColdStart && selectedQuestionIds.length === 0) {
+    if (!isAssessment && isColdStart && selectedQuestionIds.length === 0) {
       list.push({
         key: "blueprint",
-        label: isAssessment ? "试卷结构蓝图" : "练习结构蓝图",
+        label: "练习结构蓝图",
         badge: blueprintData.total,
       });
       list.push({ key: "custom", label: "题型与知识点" });
@@ -771,7 +821,7 @@ export function FixedActivityRightCanvas({
       list.push({
         key: "paper",
         label: isAssessment ? "试卷预览" : "已选题单",
-        badge: selectedQuestionIds.length,
+        badge: previewCount,
       });
       list.push({
         key: "picker",
@@ -783,12 +833,18 @@ export function FixedActivityRightCanvas({
       }
     }
     if (showReviewTab) {
-      list.push({ key: "review", label: "待审草稿", badge: draftCount, highlight: true });
+      list.push({
+        key: "review",
+        label: isAssessment ? "本章草稿" : "待审草稿",
+        badge: draftCount,
+        highlight: draftCount > 0,
+      });
     }
     return list;
   }, [
     isColdStart,
     selectedQuestionIds.length,
+    previewCount,
     isAssessment,
     blueprintData.total,
     eligibleAll.length,
@@ -826,6 +882,26 @@ export function FixedActivityRightCanvas({
     });
   }
 
+  function assemble(reroll: boolean) {
+    if (!paper?.drafts.length) {
+      onAutoAssemble(reroll);
+      return;
+    }
+    confirm({
+      title: "从题库重新抽卷？",
+      description: `将替换当前题单，${paper.drafts.length} 道待审题仍保留在本章草稿中。`,
+      label: "确认重抽",
+      execute: () => onAutoAssemble(reroll),
+    });
+  }
+
+  function pickSlot(slot: string) {
+    setPoolKind(CODING_SLOTS.includes(slot as CodingSlotKey) ? "python" : slot);
+    setPoolSearch("");
+    setPoolPage(1);
+    onSelectTab("picker");
+  }
+
   const rightSlot =
     rightTab === "paper" || rightTab === "blueprint" ? (
       <>
@@ -835,6 +911,7 @@ export function FixedActivityRightCanvas({
             title="默认开启：仅从标记为「测验专用」的题目中抽卷；取消勾选后也可混用本章未用于练习/随堂的通用题"
           >
             <Checkbox
+              disabled={locked}
               checked={assessmentOnly}
               onCheckedChange={(checked: boolean) => onAssessmentOnlyChange(checked)}
             />
@@ -843,6 +920,7 @@ export function FixedActivityRightCanvas({
         )}
         <SelectField
           aria-label="命题难度筛选"
+          disabled={locked}
           className="h-7 w-24 bg-background text-xs"
           value={difficulty}
           onValueChange={(v) => onDifficultyChange(v as ActivityDifficultyFilter)}
@@ -857,8 +935,8 @@ export function FixedActivityRightCanvas({
             type="button"
             size="sm"
             variant="outline"
-            disabled={assembling || eligibleAll.length === 0}
-            onClick={() => onAutoAssemble(selectedQuestionIds.length > 0)}
+            disabled={locked || assembling || eligibleAll.length === 0}
+            onClick={() => assemble(selectedQuestionIds.length > 0)}
           >
             <RefreshCw className={assembling ? "animate-spin" : undefined} aria-hidden="true" />
             整套重抽
@@ -880,12 +958,12 @@ export function FixedActivityRightCanvas({
       <Button
         type="button"
         size="sm"
-        disabled={assembling}
+        disabled={locked || assembling}
         onClick={() => {
           if (eligibleAll.length > 0) {
-            onAutoAssemble(false);
+            assemble(false);
           } else {
-            onSelectTab(isColdStart ? "blueprint" : "paper");
+            onSelectTab(!isAssessment && isColdStart ? "blueprint" : "paper");
           }
         }}
       >
@@ -900,6 +978,7 @@ export function FixedActivityRightCanvas({
 
   return (
     <>
+      {dialog}
       <RightToolbarTabs
         tabs={tabs}
         activeKey={rightTab}
@@ -907,7 +986,7 @@ export function FixedActivityRightCanvas({
         rightSlot={rightSlot}
       />
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+      <div key={rightTab} className="min-h-0 flex-1 overflow-y-auto p-4">
         {rightTab === "review" ? (
           reviewNode
         ) : rightTab === "blueprint" ? (
@@ -927,40 +1006,6 @@ export function FixedActivityRightCanvas({
               </div>
             </div>
 
-            {isAssessment && points.length > 0 && blueprintData.objTotal > 0 && (
-              <Table>
-                <TableHeader>
-                  <TableRow className="bg-muted/40">
-                    <TableHead className="w-10">#</TableHead>
-                    <TableHead>知识点（客观题轮流分配）</TableHead>
-                    <TableHead>计划题型</TableHead>
-                    <TableHead className="w-32 text-right">计划题数</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {points.map((pt, idx) => {
-                    const enabled = selectedKpSet.has(pt.id);
-                    const q = blueprintData.quotaByKp.get(pt.id);
-                    const tot = q ? q.single + q.multiple + q.true_false + q.fill_blank : 0;
-                    return (
-                      <TableRow key={pt.id} className={cn(!enabled && "opacity-45")}>
-                        <TableCell className="text-xs text-muted-foreground tabular-nums">
-                          {String(idx + 1).padStart(2, "0")}
-                        </TableCell>
-                        <TableCell className="font-medium text-foreground">{pt.title}</TableCell>
-                        <TableCell>
-                          {enabled ? <QuotaBlocks quota={q} planned /> : "—"}
-                        </TableCell>
-                        <TableCell className="text-right text-xs text-muted-foreground tabular-nums">
-                          {enabled ? `${tot} 题（${formatCompactQuota(q)}）` : "不考"}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            )}
-
             {blueprintData.codingCount > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3 text-xs">
                 <div className="flex items-center gap-2">
@@ -974,13 +1019,11 @@ export function FixedActivityRightCanvas({
             )}
 
             <div className="border-t border-border bg-muted/40 px-4 py-2.5 text-xs text-muted-foreground">
-              {isAssessment
-                ? "生成的测验专用题不会出现在学生日常练习中，审核通过后即可自动成卷。"
-                : "生成的编程题将自动携带公开样例并通过盲解验证，审核通过后即可发布练习。"}
+              生成的编程题将自动携带公开样例并通过盲解验证，审核通过后即可发布练习。
             </div>
           </div>
         ) : rightTab === "custom" ? (
-          <div className="space-y-4 rounded-lg border border-border bg-card p-4">
+          <fieldset disabled={locked} className="min-w-0 space-y-4 rounded-lg border border-border bg-card p-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
               <div>
                 <h4 className="text-sm font-semibold text-foreground">题型配额与题量</h4>
@@ -1136,13 +1179,23 @@ export function FixedActivityRightCanvas({
                 <span>包含未关联知识点的本章题目（可用 {untaggedReady} 题）</span>
               </label>
             )}
-          </div>
+          </fieldset>
         ) : rightTab === "paper" ? (
           <div className="overflow-hidden rounded-lg border border-border bg-card">
+            {paper && !(assembling && !paperQuestionIds.length) && (
+              <AssessmentPaperSummary
+                paper={paper}
+                ready={selectedQuestionIds.length}
+                quotaMode={quotaModeActive}
+                locked={locked}
+                onClear={onClearSelectedQuestions}
+                confirm={confirm}
+              />
+            )}
             {coverage && coverage.uncovered.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/45 px-3.5 py-2 text-xs text-muted-foreground">
                 <span>
-                  当前 {selectedQuestionIds.length} 题覆盖{" "}
+                  已就绪的 {selectedQuestionIds.length} 题覆盖{" "}
                   <strong className="font-medium text-foreground tabular-nums">
                     {coverage.covered.length}/{coverage.total}
                   </strong>{" "}
@@ -1156,54 +1209,56 @@ export function FixedActivityRightCanvas({
                 {!isChapterFillRunning && (
                   <button
                     type="button"
-                    disabled={fillSubmitting}
+                    disabled={locked || fillSubmitting}
                     onClick={() => onFillUncoveredKps(coverage.uncovered.map((k) => k.id))}
                     className="inline-flex items-center gap-0.5 whitespace-nowrap font-medium text-foreground hover:underline disabled:opacity-50"
                   >
-                    <span>为这 {coverage.uncovered.length} 个知识点出测验题</span>
+                    <span>为这 {coverage.uncovered.length} 个知识点出测验题，补到本章草稿</span>
                     <ChevronRight className="size-3.5" aria-hidden="true" />
                   </button>
                 )}
               </div>
             )}
 
-            {assembling && selectedQuestionIds.length === 0 ? (
+            {assembling && !paperQuestionIds.length ? (
               <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
                 <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
                 正在按当前方案自动抽卷…
               </div>
-            ) : selectedQuestionIds.length === 0 ? (
+            ) : !paperQuestionIds.length && !(paper && (paper.generating || (quotaModeActive && paper.emptySlots.length))) ? (
               <div className="py-10">
                 <Empty
                   title="当前尚未选入题目"
-                  description="可点击右上角「整套重抽」自动组卷，或切换到「手动选题」从题库加入。"
+                  description={isAssessment
+                    ? "可从「手动选题」加入题目，或在左侧设置目标题量后补题。"
+                    : "可点击右上角「整套重抽」自动组卷，或切换到「手动选题」从题库加入。"}
                 />
               </div>
             ) : (
               <>
-                <div className="flex items-center justify-between border-b border-border bg-muted/35 px-3.5 py-1.5 text-xs text-muted-foreground">
-                  <span className="tabular-nums">共 {selectedQuestionIds.length} 道题目</span>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    onClick={onClearSelectedQuestions}
-                  >
-                    <Trash2 aria-hidden="true" />
-                    清空题单
-                  </Button>
-                </div>
+                {!paper && (
+                  <div className="flex items-center justify-between border-b border-border bg-muted/35 px-3.5 py-1.5 text-xs text-muted-foreground">
+                    <span className="tabular-nums">共 {selectedQuestionIds.length} 道题目</span>
+                    <Button type="button" size="xs" variant="ghost" onClick={onClearSelectedQuestions}>
+                      <Trash2 aria-hidden="true" />
+                      清空题单
+                    </Button>
+                  </div>
+                )}
                 <div className="divide-y divide-border">
-                  {selectedQuestionIds.map((qid, idx) => {
-                    const q = candidateById.get(qid) ?? extraQuestionsById.get(qid);
-                    const kpTitle = q?.knowledge_point_ids?.[0]
-                      ? kpTitleById.get(q.knowledge_point_ids[0])
+                  {paperQuestionIds.map((qid, idx) => {
+                    const draft = draftById.get(qid);
+                    const readyIndex = readyIndexById.get(qid) ?? -1;
+                    const ready = candidateById.get(qid) ?? extraQuestionsById.get(qid);
+                    const q = draft ?? ready;
+                    const kpTitle = ready?.knowledge_point_ids?.[0]
+                      ? kpTitleById.get(ready.knowledge_point_ids[0])
                       : undefined;
                     const expanded = showAnswers || expandedIds.has(qid);
                     const kindKey =
                       q?.kind === "python" && q.coding_type ? q.coding_type : (q?.kind ?? "single_choice");
                     return (
-                      <div key={`${qid}-${idx}`}>
+                      <div key={qid} className={cn(draft && "bg-amber-50/70 dark:bg-amber-950/25")}>
                         <div className="flex min-h-10 items-center justify-between gap-2 px-3.5 py-2 hover:bg-muted/35">
                           <button
                             type="button"
@@ -1223,9 +1278,13 @@ export function FixedActivityRightCanvas({
                             <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
                               {q?.title ?? qid}
                             </span>
-                            {q?.difficulty && (
+                            {draft ? (
+                              <Badge variant="warning" className="h-5 px-1.5 text-[11px]">
+                                AI 待审
+                              </Badge>
+                            ) : ready?.difficulty && (
                               <Badge variant="outline" className="hidden h-5 px-1.5 text-[11px] sm:inline-flex">
-                                {q.difficulty}
+                                {ready.difficulty}
                               </Badge>
                             )}
                             {expanded ? (
@@ -1234,46 +1293,75 @@ export function FixedActivityRightCanvas({
                               <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                             )}
                           </button>
-                          <div className="flex shrink-0 items-center gap-1">
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => onOpenSwapDialog(idx)}
-                            >
-                              <ArrowLeftRight aria-hidden="true" />
-                              换一题
-                            </Button>
-                            <Button
-                              type="button"
-                              size="icon-xs"
-                              variant="ghost"
-                              aria-label={`上移第 ${idx + 1} 题`}
-                              disabled={idx === 0}
-                              onClick={() => onMoveSelectedQuestion(idx, -1)}
-                            >
-                              <ArrowUp aria-hidden="true" />
-                            </Button>
-                            <Button
-                              type="button"
-                              size="icon-xs"
-                              variant="ghost"
-                              aria-label={`下移第 ${idx + 1} 题`}
-                              disabled={idx === selectedQuestionIds.length - 1}
-                              onClick={() => onMoveSelectedQuestion(idx, 1)}
-                            >
-                              <ArrowDown aria-hidden="true" />
-                            </Button>
-                            <Button
-                              type="button"
-                              size="icon-xs"
-                              variant="ghost"
-                              aria-label={`移除 ${q?.title ?? qid}`}
-                              onClick={() => onToggleQuestionInPaper(qid)}
-                            >
-                              <X aria-hidden="true" />
-                            </Button>
-                          </div>
+                          {draft && paper ? (
+                            <div className="flex shrink-0 items-center gap-1">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                disabled={locked}
+                                aria-label={`审核 ${draft.title}`}
+                                onClick={() => paper.onReview([qid])}
+                              >
+                                审核
+                              </Button>
+                              <Button
+                                type="button"
+                                size="icon-xs"
+                                variant="ghost"
+                                disabled={locked}
+                                title="从试卷移除，保留在本章草稿"
+                                aria-label={`移除 ${draft.title}`}
+                                onClick={() => paper.onRemove(qid)}
+                              >
+                                <X aria-hidden="true" />
+                              </Button>
+                            </div>
+                          ) : (
+                            <fieldset disabled={locked || readyIndex < 0} className="flex shrink-0 items-center gap-1 disabled:opacity-60">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => onOpenSwapDialog(readyIndex)}
+                              >
+                                <ArrowLeftRight aria-hidden="true" />
+                                换一题
+                              </Button>
+                              <Button
+                                type="button"
+                                size="icon-xs"
+                                variant="ghost"
+                                aria-label={`上移第 ${idx + 1} 题`}
+                                title={`上移第 ${idx + 1} 题`}
+                                disabled={readyIndex === 0}
+                                onClick={() => onMoveSelectedQuestion(readyIndex, -1)}
+                              >
+                                <ArrowUp aria-hidden="true" />
+                              </Button>
+                              <Button
+                                type="button"
+                                size="icon-xs"
+                                variant="ghost"
+                                aria-label={`下移第 ${idx + 1} 题`}
+                                title={`下移第 ${idx + 1} 题`}
+                                disabled={readyIndex === selectedQuestionIds.length - 1}
+                                onClick={() => onMoveSelectedQuestion(readyIndex, 1)}
+                              >
+                                <ArrowDown aria-hidden="true" />
+                              </Button>
+                              <Button
+                                type="button"
+                                size="icon-xs"
+                                variant="ghost"
+                                aria-label={`移除 ${q?.title ?? qid}`}
+                                title={`移除 ${q?.title ?? qid}`}
+                                onClick={() => onToggleQuestionInPaper(qid)}
+                              >
+                                <X aria-hidden="true" />
+                              </Button>
+                            </fieldset>
+                          )}
                         </div>
                         {expanded && (
                           <div className="border-t border-border/70 bg-muted/20 px-4 py-3 pl-11">
@@ -1287,6 +1375,9 @@ export function FixedActivityRightCanvas({
                       </div>
                     );
                   })}
+                  {paper && quotaModeActive && (
+                    <AssessmentOpenSlots paper={paper} start={paperQuestionIds.length} locked={locked} onPick={pickSlot} />
+                  )}
                 </div>
               </>
             )}
@@ -1333,7 +1424,10 @@ export function FixedActivityRightCanvas({
             </div>
             {poolSlice.length === 0 ? (
               <div className="py-10">
-                <Empty title="暂无匹配的可用题目" />
+                <Empty
+                  title="暂无匹配的可用题目"
+                  description={paper ? "可调整筛选条件，或返回试卷预览用 AI 补题。" : undefined}
+                />
               </div>
             ) : (
               <div className="divide-y divide-border">
@@ -1381,6 +1475,7 @@ export function FixedActivityRightCanvas({
                         type="button"
                         size="sm"
                         variant={picked ? "outline" : "default"}
+                        disabled={locked || (!!paper && !picked && paperQuestionIds.length >= 100)}
                         onClick={() => onToggleQuestionInPaper(q.id)}
                       >
                         {picked ? <X aria-hidden="true" /> : <Plus aria-hidden="true" />}
