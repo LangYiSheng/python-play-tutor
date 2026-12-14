@@ -938,11 +938,11 @@ describe("Round 5 UX polish — Question bank 1280px widths/tooltip/time, New Qu
     const dialog = await screen.findByRole("dialog");
     await screen.findByRole("button", { name: "按现有题池发布" });
 
-    // Calm publish button (no bg-amber-600), single draft entry in footer, 待审草稿 tab reflects the 2 mocked drafts
+    // Calm publish button (no bg-amber-600), single draft entry in footer, 本章草稿 tab reflects the 2 mocked drafts
     const publishBtn = within(dialog).getByRole("button", { name: "按现有题池发布" });
     expect(publishBtn.className).not.toContain("bg-amber-600");
     expect(within(dialog).getAllByRole("button", { name: "保存草稿" })).toHaveLength(1);
-    expect(within(dialog).getByRole("tab", { name: /待审草稿.*2/ })).toBeVisible();
+    expect(within(dialog).getByRole("tab", { name: /本章草稿.*2/ })).toBeVisible();
     expect(within(dialog).queryByText(/3\. 审校本章草稿/)).not.toBeInTheDocument();
 
     // Cancel button has no redundant X icon inside
@@ -1146,12 +1146,12 @@ describe("Round 5 UX polish — Question bank 1280px widths/tooltip/time, New Qu
     expect(within(dialog).queryByText(/查看已自动避开/)).not.toBeInTheDocument();
     assertNoJargon();
 
-    await user.click(within(dialog).getByRole("tab", { name: /待审草稿/ }));
+    await user.click(within(dialog).getByRole("tab", { name: /本章草稿/ }));
     expect(await within(dialog).findByText("待审客观草稿")).toBeVisible();
     assertNoJargon();
   });
 
-  it("switches to calm loading banner during AI batch fill, defers draft review until completion, and reopens review with toast in ActivityWizardModal", async () => {
+  it("shows progress while generating and retains partial results for review in ActivityWizardModal", async () => {
     vi.useFakeTimers();
     try {
       let jobPhase: "idle" | "running" | "done" = "idle";
@@ -1160,6 +1160,22 @@ describe("Round 5 UX polish — Question bank 1280px widths/tooltip/time, New Qu
 
       vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
         const url = new URL(path, location.origin);
+        if (url.pathname.endsWith("/activity-assembly/paper")) {
+          return json({ revision: 0, mode: "goals", paper: null, jobs: [], questions: [] });
+        }
+        if (url.pathname.endsWith("/activity-assembly/paper/jobs")) {
+          const questions = Array.from({ length: 4 }, (_, index) => ({
+            id: `new-${index}`, title: `生成题目 ${index}`, status: "draft", kind: "single_choice",
+            slot: "single_choice", knowledge_point_ids: [11], knowledge_point_titles: ["变量定义"],
+            usage: "both", can_approve: true,
+          }));
+          return json({
+            jobs: [{ id: "job-fill-ch1", status: jobPhase, result: jobPhase === "done"
+              ? { requested: 5, created: 4, skipped: 1, question_ids: questions.map((q) => q.id) }
+              : null }],
+            questions: jobPhase === "done" ? questions : [],
+          });
+        }
         if (url.pathname.endsWith("/course-studio/jobs")) {
           if (jobPhase === "idle") return json({ jobs: [] });
           return json({
@@ -1240,7 +1256,7 @@ describe("Round 5 UX polish — Question bank 1280px widths/tooltip/time, New Qu
 
       const dialog = screen.getByRole("dialog");
       // Before any running fill job, historical draft review tab is immediately accessible
-      expect(within(dialog).getByRole("tab", { name: /待审草稿.*1/ })).toBeEnabled();
+      expect(within(dialog).getByRole("tab", { name: /本章草稿.*1/ })).toBeEnabled();
 
       // Submit AI batch fill directly from the V2 left recipe rail
       fireEvent.click(within(dialog).getByRole("button", { name: /开始 AI 补 5 题/ }));
@@ -1249,24 +1265,24 @@ describe("Round 5 UX polish — Question bank 1280px widths/tooltip/time, New Qu
       });
 
       // Calm loading banner replaces fill button; draft review tab is deferred while running
-      const runningAlert = within(dialog).getByRole("alert");
-      expect(runningAlert.className).not.toContain("destructive");
-      expect(runningAlert).toHaveTextContent(/AI 正在后台补题中（1 个任务进行中/);
-      expect(runningAlert).toHaveTextContent(/全部生成完成后将自动刷新题库并开放审校/);
-      expect(runningAlert.querySelector(".animate-spin")).not.toBeNull();
+      const runningStatus = within(dialog).getByText(/AI 正在后台补题中（1 个任务进行中/).closest('[role="status"]');
+      expect(runningStatus).toBeVisible();
+      expect(runningStatus).toHaveTextContent(/本轮已生成 0 \/ 5 道，完成后可直接审核/);
+      expect(within(dialog).getByText("生成中 5 道")).toBeVisible();
       expect(within(dialog).queryByRole("button", { name: /开始 AI 补/ })).not.toBeInTheDocument();
-      expect(within(dialog).queryByRole("tab", { name: /待审草稿/ })).not.toBeInTheDocument();
+      expect(within(dialog).queryByRole("tab", { name: /本章草稿/ })).not.toBeInTheDocument();
       expect(within(dialog).getByRole("button", { name: "保存草稿" })).toBeEnabled();
 
-      // Complete the running job -> next poll transitions running -> done, refreshes drafts, shows toast & reopens review
+      // The job has ended but only four of the five requested drafts were generated.
       jobPhase = "done";
       totalDraft = 5;
       await act(async () => {
         await vi.advanceTimersByTimeAsync(3000);
       });
 
-      expect(screen.getByText("AI 批量补题已全部完成，现可统一审校草稿")).toBeVisible();
-      expect(within(dialog).getByRole("tab", { name: /待审草稿.*5/ })).toBeEnabled();
+      expect(within(dialog).getByRole("button", { name: "审核本次 4 道题" })).toBeEnabled();
+      expect(within(dialog).getByRole("button", { name: "重试 1 道" })).toBeEnabled();
+      expect(within(dialog).getByRole("tab", { name: /本章草稿.*5/ })).toBeEnabled();
       expect(savedPayloads).toHaveLength(0);
     } finally {
       vi.useRealTimers();

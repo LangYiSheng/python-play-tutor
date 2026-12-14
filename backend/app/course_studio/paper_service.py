@@ -1,4 +1,4 @@
-"""Teacher-private work in progress for fixed chapter assessments."""
+"""Teacher-private assembly work for assessments and both objective practice modes."""
 
 from __future__ import annotations
 
@@ -12,11 +12,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..coding_questions import CODING_TYPES
-from ..models import Activity, ActivityQuestion, KnowledgePoint, Question, QuestionChapter, QuestionKnowledgePoint, User
-from ..question_usages import inserted_page_question_ids, question_usages
+from ..models import Activity, ActivityQuestion, KnowledgePoint, Question, QuestionChapter, QuestionKnowledgePoint, User, now
+from ..question_usages import OBJECTIVE_PRACTICE_KINDS, inserted_page_question_ids, question_usages
 from ..teacher_scope import own_course, require_scope
 from . import adapter, jobs
-from .contracts import PaperUpdate, PaperWorkspace
+from .contracts import ActivityAssemblyMode, PaperCategory, PaperUpdate, PaperWorkspace
 from .models import CourseStudioJob, CourseStudioPaper
 
 
@@ -27,6 +27,11 @@ class PaperScope:
     teacher_id: int
     activity_key: str
     owner_id: int | None
+    workspace: str
+
+    @property
+    def practice(self) -> bool:
+        return self.workspace != "assessment"
 
     @property
     def key(self) -> dict[str, Any]:
@@ -35,43 +40,101 @@ class PaperScope:
             "chapter_id": self.chapter_id,
             "teacher_id": self.teacher_id,
             "activity_key": self.activity_key,
+            "workspace": self.workspace,
         }
+
+
+def editable_activity(
+    db: Session, user: User, course_id: int, chapter_id: int, activity_id: str, category: PaperCategory,
+) -> Activity:
+    activity: Activity = require_scope(db.get(Activity, activity_id), course_id)
+    if category == "objective_practice":
+        matches = activity.kind == "practice" and (activity.content or {}).get("practice_kind", "objective") == "objective"
+    else:
+        matches = activity.kind == "assessment"
+    if activity.chapter_id != chapter_id or not matches:
+        raise HTTPException(404, "本章活动不存在或类型不匹配")
+    if activity.owner_id != user.id and user.role != "admin":
+        raise HTTPException(403, "无权编辑该活动")
+    return activity
 
 
 def scope_for(
     db: Session, user: User, course_id: int, chapter_id: int, activity_id: str | None,
+    category: PaperCategory = "assessment", mode: ActivityAssemblyMode | None = None,
 ) -> PaperScope:
     course = own_course(db, user, course_id)
     adapter.authoring_chapter(db, user, chapter_id, course_id)
-    owner_id = course.teacher_id
-    if activity_id is not None:
-        activity = require_scope(db.get(Activity, activity_id), course_id)
-        if activity.chapter_id != chapter_id or activity.kind != "assessment":
-            raise HTTPException(404, "本章测验不存在")
-        if activity.owner_id != user.id and user.role != "admin":
-            raise HTTPException(403, "无权编辑该测验")
-        owner_id = activity.owner_id
-    return PaperScope(course_id, chapter_id, user.id, activity_id or "", owner_id)
+    activity = editable_activity(db, user, course_id, chapter_id, activity_id, category) if activity_id else None
+    owner_id = activity.owner_id if activity else course.teacher_id
+    if category == "assessment":
+        if mode == "goals":
+            raise HTTPException(422, "章末测验只支持固定题单")
+        workspace = "assessment"
+    elif mode is not None:
+        workspace = mode
+    else:
+        default = "fixed" if activity and not (activity.content or {}).get("practice_rules") else "goals"
+        workspace = _preferred_mode(db, PaperScope(course_id, chapter_id, user.id, activity_id or "", owner_id, default))
+    return PaperScope(course_id, chapter_id, user.id, activity_id or "", owner_id, workspace)
+
+
+def _preferred_mode(db: Session, scope: PaperScope) -> str:
+    # Preference only applies to the first read. Explicit mode changes never discard another draft.
+    row = CourseStudioPaper
+    saved = db.execute(select(row.workspace, row.paper).where(
+        row.course_instance_id == scope.course_id, row.chapter_id == scope.chapter_id, row.teacher_id == scope.teacher_id,
+        row.activity_key == scope.activity_key, row.workspace.in_(("fixed", "goals")), row.paper.is_not(None),
+    ).order_by(row.updated_at.desc(), row.workspace)).all()
+    if not saved:
+        return scope.workspace
+    recent: str = saved[0].workspace
+    if len(saved) == 1:
+        return recent
+    drafts: set[str] = set()
+    ids = {qid for _, paper in saved if paper for qid in paper["question_ids"]}
+    for batch in batched(ids, 500):
+        drafts.update(db.scalars(_eligible_ids(scope, list(batch)).where(Question.status == "draft")))
+    if drafts:
+        drafts -= inserted_page_question_ids(db, scope.course_id)
+    for mode, paper in saved:
+        if not paper:
+            continue
+        last_fill = paper["state"].get("round")
+        if drafts.intersection(paper["question_ids"]) or (paper["job_ids"] and isinstance(last_fill, dict) and last_fill.get("pending")):
+            return str(mode)
+    return recent
 
 
 def _job_query(scope: PaperScope, ids: list[str]) -> Select[CourseStudioJob]:
-    return select(CourseStudioJob).where(
+    query = select(CourseStudioJob).where(
         CourseStudioJob.course_instance_id == scope.course_id,
         CourseStudioJob.requested_by == scope.teacher_id,
-        CourseStudioJob.kind.in_(("exercises_generate", "coding_exercises_generate")),
         CourseStudioJob.payload["chapter_id"].as_integer() == scope.chapter_id,
-        CourseStudioJob.payload["usage"].as_string() == "assessment",
         CourseStudioJob.id.in_(ids),
+    )
+    if scope.practice:
+        activity_id = CourseStudioJob.payload["paper_activity_id"].as_string()
+        return query.where(
+            CourseStudioJob.kind == "exercises_generate",
+            CourseStudioJob.payload["usage"].as_string() == "both",
+            CourseStudioJob.payload["paper_mode"].as_string() == scope.workspace,
+            activity_id == scope.activity_key if scope.activity_key else activity_id.is_(None),
+        )
+    return query.where(
+        CourseStudioJob.kind.in_(("exercises_generate", "coding_exercises_generate")),
+        CourseStudioJob.payload["usage"].as_string() == "assessment",
     )
 
 
 def _eligible_ids(scope: PaperScope, ids: list[str]) -> Select[str]:
-    practice = (
+    opposite = (
         select(ActivityQuestion.question_id)
         .join(Activity, Activity.id == ActivityQuestion.activity_id)
-        .where(Activity.course_instance_id == scope.course_id, Activity.kind == "practice", Activity.deleted_at.is_(None))
+        .where(Activity.course_instance_id == scope.course_id, Activity.kind == ("assessment" if scope.practice else "practice"),
+               Activity.deleted_at.is_(None))
     )
-    return (
+    query = (
         select(Question.id)
         .join(QuestionChapter, QuestionChapter.question_id == Question.id)
         .where(
@@ -81,10 +144,13 @@ def _eligible_ids(scope: PaperScope, ids: list[str]) -> Select[str]:
             Question.owner_id.is_(None) | (Question.owner_id == scope.owner_id),
             Question.deleted_at.is_(None),
             Question.status.in_(("draft", "ready")),
-            Question.kind.in_(("single_choice", "multiple_choice", "boolean", "fill", "python")),
-            Question.id.not_in(practice),
+            Question.id.not_in(opposite),
         )
     )
+    if scope.practice:
+        usage = Question.source["usage"].as_string()
+        return query.where(Question.kind.in_(OBJECTIVE_PRACTICE_KINDS), usage.is_(None) | (usage != "assessment"))
+    return query.where(Question.kind.in_(("single_choice", "multiple_choice", "boolean", "fill", "python")))
 
 
 def _questions(db: Session, user: User, scope: PaperScope, ids: list[str]) -> list[dict[str, Any]]:
@@ -147,7 +213,7 @@ def refresh_jobs(
             job = by_id.get(jid)
             if job is None:
                 if paper is None:
-                    raise HTTPException(404, "找不到本章的测验补题任务")
+                    raise HTTPException(404, "找不到当前活动的补题任务")
                 continue
             snapshots.append(jobs.serialize_job(job))
             for qid in (job.result or {}).get("question_ids") or []:
@@ -164,32 +230,35 @@ def refresh_jobs(
 def read_paper(db: Session, user: User, scope: PaperScope) -> dict[str, Any]:
     row = db.get(CourseStudioPaper, scope.key)
     revision = row.revision if row else 0
+    mode = {"mode": scope.workspace} if scope.practice else {}
     if row is None or row.paper is None:
-        return {"revision": revision, "paper": None, "jobs": [], "questions": []}
+        return {"revision": revision, "paper": None, "jobs": [], "questions": [], **mode}
     paper = PaperWorkspace.model_validate(row.paper)
     results = refresh_jobs(db, user, scope, paper.job_ids, paper=paper)
     visible = {q["id"] for q in results["questions"]}
     paper.question_ids = [qid for qid in paper.question_ids if qid in visible]
     paper.job_ids = [j["id"] for j in results["jobs"]]
-    return {"revision": revision, "paper": paper, **results}
+    return {"revision": revision, "paper": paper, **results, **mode}
 
 
 def save_paper(db: Session, scope: PaperScope, body: PaperUpdate) -> dict[str, int]:
     paper = body.paper
     if paper is not None:
+        if not scope.practice and len(paper.question_ids) > 100:
+            raise HTTPException(422, "章末测验最多选择 100 道题")
         if paper.job_ids:
             found = db.scalars(_job_query(scope, paper.job_ids).with_only_columns(CourseStudioJob.id))
             if set(found) != set(paper.job_ids):
-                raise HTTPException(404, "找不到本章的测验补题任务")
+                raise HTTPException(404, "找不到当前活动的补题任务")
         if paper.question_ids:
             allowed = set(db.scalars(_eligible_ids(scope, paper.question_ids)))
             allowed -= inserted_page_question_ids(db, scope.course_id)
             if allowed != set(paper.question_ids):
-                raise HTTPException(422, "部分题目已不可用于本章测验，请刷新题单")
+                raise HTTPException(422, "部分题目已不可用于当前活动，请刷新题单")
 
     # Keep a revision even after clearing so stale tabs cannot restore a previously saved paper.
-    conflict = HTTPException(409, "本卷编辑内容已更新，请重新打开后继续")
-    values = {"revision": body.revision + 1, "paper": paper.model_dump() if paper else None}
+    conflict = HTTPException(409, "该活动的编辑内容已更新，请重新打开后继续")
+    values = {"revision": body.revision + 1, "paper": paper.model_dump() if paper else None, "updated_at": now()}
     if body.revision == 0:
         db.add(CourseStudioPaper(**scope.key, **values))
         try:

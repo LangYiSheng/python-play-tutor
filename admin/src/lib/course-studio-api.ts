@@ -111,6 +111,9 @@ export interface PointQuotaPayload {
 export type ExerciseDifficulty = "balanced" | "foundational" | "challenging";
 
 export interface ExerciseGeneratePayload {
+  paper_mode?: "fixed" | "goals";
+  paper_activity_id?: string;
+  paper_batch_id?: string;
   material_id?: number;
   counts?: Record<string, number>;
   point_quotas?: PointQuotaPayload[];

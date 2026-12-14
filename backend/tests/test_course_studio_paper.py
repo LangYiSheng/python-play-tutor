@@ -5,13 +5,15 @@ from pathlib import Path
 from alembic import command
 from alembic.config import Config
 import pytest
-from sqlalchemy import create_engine, inspect, select
+from sqlalchemy import create_engine, inspect, select, text
 from test_course_studio_activity_assembly import _assert_no_secret_leak, _seed_question, _setup_workspace
+from test_course_studio_services import _sample_material
 
 from app import config
 from app.content_relations import set_activity_questions
+from app.course_studio import adapter
 from app.course_studio.models import CourseStudioJob, CourseStudioPaper
-from app.models import Activity, ActivityQuestion, CourseInstance, Question
+from app.models import Activity, ActivityQuestion, Chapter, CourseInstance, Question, User
 
 
 @pytest.fixture
@@ -137,7 +139,125 @@ def test_paper_migration_is_additive(tmp_path: Path, monkeypatch) -> None:
         command.upgrade(cfg, "e9261214aa01")
         assert set(inspect(engine).get_table_names()) == before | {"course_studio_papers"}
         assert {fk["options"]["ondelete"] for fk in inspect(engine).get_foreign_keys("course_studio_papers")} == {"CASCADE"}
+        with engine.begin() as conn:
+            conn.execute(User.__table__.insert().values(id=3, role="teacher", student_id="1025", name="测试教师", password_hash="unused"))
+            conn.execute(CourseInstance.__table__.insert().values(id=1, teacher_id=3, name="测试课程", package_id="sample", package_version="1"))
+            conn.execute(Chapter.__table__.insert().values(id=2, course_instance_id=1, title="测试章节", order_index=1))
+            conn.execute(text("INSERT INTO course_studio_papers (course_instance_id,chapter_id,teacher_id,activity_key,revision,paper) "
+                              "VALUES (1,2,3,'',4,:paper)"), {"paper": '{"question_ids":["kept"]}'})
+        command.upgrade(cfg, "fa261214aa02")
+        with engine.begin() as conn:
+            assert conn.execute(text("SELECT workspace, revision, paper FROM course_studio_papers")).one() == (
+                "assessment", 4, '{"question_ids":["kept"]}',
+            )
+            conn.execute(text("INSERT INTO course_studio_papers (course_instance_id,chapter_id,teacher_id,activity_key,revision,workspace) "
+                              "VALUES (1,2,3,'',1,'fixed'), (1,2,3,'',1,'goals')"))
+        command.downgrade(cfg, "e9261214aa01")
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT revision, paper FROM course_studio_papers")).one() == (4, '{"question_ids":["kept"]}')
         command.downgrade(cfg, "d8261210aa01")
         assert set(inspect(engine).get_table_names()) == before
     finally:
         engine.dispose()
+
+
+def test_practice_modes_isolate_selected_questions_and_settings(client, db, paper_workspace, teacher, admin_account):
+    ws = paper_workspace
+    url, headers = ws["url"], teacher["headers"]
+    new = {"category": "objective_practice", "chapter_id": ws["ch1"]}
+    existing = {**new, "activity_id": "practice"}
+    fixed = {**existing, "mode": "fixed"}
+    goals = {**existing, "mode": "goals"}
+    db.get(Question, "used").source = {}
+    db.get(Question, "old").source = {}
+    _seed_question(db, instance_id=ws["course_id"], owner_id=teacher["id"], qid="draft", kind="fill",
+                   chapter_ids=[ws["ch1"]], kp_ids=[ws["kp1"]], title="填空题", prompt="测试", status="draft")
+    _seed_question(db, instance_id=ws["course_id"], owner_id=teacher["id"], qid="python", kind="python",
+                   chapter_ids=[ws["ch1"]], title="程序", prompt="编程题", status="draft")
+    db.add(Activity(id="programming", title="编程练习", chapter_id=ws["ch1"], course_instance_id=ws["course_id"],
+                    kind="practice", owner_id=teacher["id"], content={"practice_kind": "programming"}))
+    db.commit()
+    assert client.get(url, headers=headers, params=new).json()["mode"] == "goals"
+    assert client.get(url, headers=headers, params=existing).json()["mode"] == "fixed"
+    assert client.get(url, headers=headers, params={**new, "activity_id": "programming"}).status_code == 404
+    assert client.get(url, headers=headers, params={**new, "activity_id": "assessment"}).status_code == 404
+    assert client.get(url, headers=headers, params={**ws["params"], "mode": "goals"}).status_code == 422
+    paper = {"question_ids": ["draft", "used"], "state": {"required": False}, "job_ids": []}
+    request = {"revision": 0, "paper": paper}
+    assert client.put(url, headers=headers, params=existing, json=request).status_code == 422
+    for qid in ("new", "old", "foreign", "python"):
+        response = client.put(url, headers=headers, params=fixed, json={"revision": 0, "paper": {**paper, "question_ids": [qid]}})
+        assert response.status_code == 422
+    assert client.put(url, headers=headers, params=fixed, json=request).json() == {"revision": 1}
+    state = {"goalsMap": {str(ws["kp1"]): {"total": 3}}, "round": {"pointCounts": {str(ws["kp1"]): 1}}}
+    goal_paper = {**paper, "question_ids": ["draft"], "state": state}
+    assert client.put(url, headers=headers, params=goals, json={"revision": 0, "paper": goal_paper}).json() == {"revision": 1}
+    latest = client.get(url, headers=headers, params=existing).json()
+    assert latest["mode"] == "goals" and latest["paper"] == goal_paper
+    assert latest["questions"][0]["status"] == "draft"
+    assert client.get(url, headers=admin_account["headers"], params=existing).json()["paper"] is None
+    assert client.get(url, headers=headers, params=new).json()["paper"] is None
+    assert client.get(url, headers=headers, params=fixed).json()["paper"] == paper
+    # A later settings edit must not hide unfinished review work in the other mode.
+    ready_only = {**paper, "question_ids": ["used"]}
+    assert client.put(url, headers=headers, params=fixed, json={"revision": 1, "paper": ready_only}).json() == {"revision": 2}
+    assert client.get(url, headers=headers, params=existing).json()["mode"] == "goals"
+    assert client.put(url, headers=headers, params=goals, json={"revision": 1, "paper": None}).json() == {"revision": 2}
+    assert client.put(url, headers=headers, params=fixed, json={"revision": 2, "paper": paper}).json() == {"revision": 3}
+    db.get(Question, "draft").status = "ready"
+    db.commit()
+    current = client.get(url, headers=headers, params=existing).json()
+    assert current["mode"] == "fixed" and [q["id"] for q in current["questions"]] == ["draft", "used"]
+    assert current["questions"][0]["status"] == "ready"
+    assert db.get(Activity, "practice").content == {"published": False}
+
+
+def test_objective_batches_are_idempotent_and_scoped_to_activity_and_mode(client, db, teacher, paper_workspace, monkeypatch):
+    ws = paper_workspace
+    url, headers = ws["url"], teacher["headers"]
+    chapter_id = ws["ch1"]
+    _sample_material(db, ws["course_id"], chapter_id, teacher["id"])
+    monkeypatch.setattr(adapter, "authoring_unavailable_reason", lambda _db: None)
+    path = f"/api/teacher/courses/{ws['course_id']}/course-studio/chapters/{chapter_id}/exercises/generate"
+    base = {"category": "objective_practice", "chapter_id": chapter_id}
+    fixed = {**base, "mode": "fixed"}
+    goals = {**base, "mode": "goals", "activity_id": "practice"}
+    body = {"usage": "both", "point_quotas": [{"knowledge_point_id": ws["kp1"], "single": 1}],
+            "paper_batch_id": "batch-001", "paper_mode": "goals", "paper_activity_id": "practice"}
+
+    def submit(**changes):
+        return client.post(path, headers=headers, json={**body, **changes})
+
+    assert submit(usage="assessment").status_code == 422
+    assert submit(paper_activity_id="assessment").status_code == 404
+    assert submit(paper_mode=None).status_code == 422
+    first = submit()
+    assert first.status_code == 202, first.text
+    first_id = first.json()["id"]
+    assert submit().json()["id"] == first_id
+    assert submit(paper_mode="fixed").status_code == 409
+    second_id = submit(paper_batch_id="batch-002").json()["id"]
+    fixed_id = submit(paper_batch_id="batch-003", paper_mode="fixed", paper_activity_id=None).json()["id"]
+    assert len({first_id, second_id, fixed_id}) == 3
+    assert client.post(url + "/jobs", headers=headers, params=fixed, json={"job_ids": [fixed_id]}).status_code == 200
+    for params, jid in (
+        (goals, "job"), (goals, fixed_id), (fixed, first_id), ({**base, "mode": "goals"}, first_id),
+        ({**goals, "mode": "fixed"}, first_id), (ws["params"], first_id),
+    ):
+        response = client.post(url + "/jobs", headers=headers, params=params, json={"job_ids": [jid]})
+        assert response.status_code == 404
+    paper = {"question_ids": [], "job_ids": [first_id, second_id], "state": {"required": True}}
+    assert client.put(url, headers=headers, params=goals, json={"revision": 0, "paper": paper}).status_code == 200
+    first = db.get(CourseStudioJob, first_id)
+    first.status = "failed"
+    db.get(Question, "used").source = {}
+    first.result = {"question_ids": ["used", "new"], "created": 2}
+    db.commit()
+    resumed = client.get(url, headers=headers, params={**base, "activity_id": "practice"}).json()
+    assert resumed["paper"] == paper and resumed["mode"] == "goals"
+    assert [job["status"] for job in resumed["jobs"]] == ["failed", "queued"]
+    assert resumed["jobs"][0]["result"]["question_ids"] == ["used"]
+    assert [q["id"] for q in resumed["questions"]] == ["used"]
+    retry = client.post(f"/api/teacher/courses/{ws['course_id']}/course-studio/jobs/{first_id}/retry", headers=headers)
+    assert retry.status_code == 202 and retry.json()["id"] != first_id
+    assert client.post(url + "/jobs", headers=headers, params=goals, json={"job_ids": [retry.json()["id"]]}).status_code == 200

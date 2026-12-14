@@ -2422,6 +2422,10 @@ it("computes largest-remainder ratios accurately and supports Mode A batch AI fi
 
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/activity-assembly/paper")) return emptyAssessmentPaper();
+    if (url.pathname.endsWith("/activity-assembly/paper/jobs")) {
+      return json({ jobs: [{ id: "job-batch-1", status: "failed", error: "未生成题目" }], questions: [] });
+    }
     if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
     if (url.pathname.endsWith("/course-studio/knowledge")) {
       return json({
@@ -2650,6 +2654,7 @@ it("defaults goals pool to 1+4 and supports 1+4 / 2+6 quick presets and three-ti
 
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/activity-assembly/paper")) return emptyAssessmentPaper();
     if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
     if (url.pathname.endsWith("/activity-assembly/inventory")) {
       return json({
@@ -3831,6 +3836,10 @@ it("supports 0-question cold start, 1/5 base-vs-full fill scale toggle, and 80% 
 
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/activity-assembly/paper")) return emptyAssessmentPaper();
+    if (url.pathname.endsWith("/activity-assembly/paper/jobs")) {
+      return json({ jobs: [{ id: "job-cold-1", status: "running" }], questions: [] });
+    }
     if (url.pathname.endsWith("/course-studio/jobs")) {
       return json({
         jobs: running
@@ -3896,14 +3905,14 @@ it("supports 0-question cold start, 1/5 base-vs-full fill scale toggle, and 80% 
     />,
   );
 
-  // Header metadata stays visible & editable in 0-question cold start, zero draft-review tab
+  // Header metadata stays visible & editable in 0-question cold start
   const titleInput = await screen.findByLabelText("活动名称");
   expect(titleInput).toBeVisible();
   expect(screen.getByRole("switch", { name: /必做任务/ })).toBeChecked();
-  expect(screen.queryByRole("tab", { name: /待审草稿/ })).not.toBeInTheDocument();
 
   // Cold-start subtitle appears once; right canvas shows per-KP fill allocation plan; publish blocked, draft enabled
   expect(await screen.findAllByText(/本章还没有题/)).toHaveLength(1);
+  expect(screen.getByRole("tab", { name: /本章草稿.*0/ })).toBeVisible();
   expect(screen.getByRole("tab", { name: /各知识点补题分配计划/ })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByText("将出 10 题，审核后发布")).toBeVisible();
   expect(screen.getByRole("button", { name: "创建并发布" })).toBeDisabled();
@@ -4366,8 +4375,7 @@ it("supports inline draft review and strictly blocks publishing when an enabled 
     />,
   );
 
-  // Switch into inline 待审草稿 tab (only shown because draftCount === 2)
-  const reviewTab = await screen.findByRole("tab", { name: /待审草稿/ });
+  const reviewTab = await screen.findByRole("tab", { name: /本章草稿/ });
   await user.click(reviewTab);
   expect(await screen.findByText("审校进度")).toBeVisible();
   expect(await screen.findByText("表达式待审题一")).toBeVisible();

@@ -180,6 +180,8 @@ export const PROGRAMMING_PRESETS: readonly ProgrammingPresetDef[] = [
 ];
 
 export interface GoalRowView {
+  pending: ActivityPreviewQuestion[];
+  generating: number;
   pt: ActivityInventoryPoint;
   enabled: boolean;
   goal: ActivityAssemblyGoalItem;

@@ -1,8 +1,5 @@
 import { useMemo, useState } from "react";
 import {
-  ArrowDown,
-  ArrowLeftRight,
-  ArrowUp,
   CheckSquare,
   ChevronDown,
   ChevronRight,
@@ -14,12 +11,10 @@ import {
   RotateCcw,
   Search,
   Sparkles,
-  Trash2,
   Wand2,
   X,
 } from "lucide-react";
 import { Empty } from "@/components/common";
-import { QuestionUsageBadges } from "@/components/question-usage-badges";
 import { SelectField } from "@/components/select-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -34,7 +29,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { kinds } from "@/features/questions/types";
 import type {
   ActivityAssemblyMode,
   ActivityAssemblyPreviewResponse,
@@ -45,7 +39,8 @@ import type {
 } from "@/lib/course-studio-api";
 import type { QuestionCandidate } from "@/lib/types";
 import { cn } from "cn";
-import type { QuestionKind } from "../../../../shared/questions";
+import { AssessmentPaperSummary, usePaperConfirmation, type AssessmentPaper } from "./assessment-paper-preview";
+import type { AssessmentFillPlan } from "./wizard-v2-assessment-pane";
 import { DraftQuestionDetail } from "./activity-draft-review-dialog";
 import {
   estimateActivityMinutes,
@@ -60,7 +55,6 @@ import {
   type StudioObjectiveKey,
 } from "./studio-v2-shared";
 import {
-  CompactPager,
   FillRunningBanner,
   formatCompactQuota,
   PRACTICE_TIERS,
@@ -75,7 +69,7 @@ import {
 } from "./wizard-v2-shared-ui";
 
 export type ObjectiveFillScale = "full" | "base";
-export type ObjectiveRightTab = "preview" | "plan" | "tune" | "paper" | "picker" | "review";
+export type ObjectiveRightTab = "preview" | "plan" | "tune" | "review";
 
 export interface ObjectiveFillPlanResult {
   totals: Record<StudioObjectiveKey, number>;
@@ -89,6 +83,8 @@ export interface ObjectiveFillPlanResult {
 }
 
 export interface ObjectiveLeftRailProps {
+  paper: AssessmentPaper;
+  fixedPlan: AssessmentFillPlan;
   mode: ActivityAssemblyMode;
   isColdStart: boolean;
   eligibleCount: number;
@@ -128,6 +124,8 @@ export interface ObjectiveLeftRailProps {
 }
 
 export function ObjectiveLeftRail({
+  paper,
+  fixedPlan,
   mode,
   isColdStart,
   eligibleCount,
@@ -166,24 +164,26 @@ export function ObjectiveLeftRail({
   onOpenFullAiDialog,
 }: ObjectiveLeftRailProps) {
   const showRecipe =
-    !isChapterFillRunning && (isColdStart || (mode === "goals" ? totalGap > 0 : quotaRows.some((r) => r.gap > 0)));
+    !isChapterFillRunning && (mode === "goals" ? totalGap > 0 : fixedPlan.total > 0);
   const compactTiers = mode === "goals" && showRecipe && fillPreset === "custom";
   const enabledRows = useMemo(() => allGoalRows.filter((r) => r.enabled), [allGoalRows]);
   const tierKpCount = enabledRows.length || allGoalRows.length;
 
-  const fixedGap = useMemo(() => quotaRows.reduce((s, r) => s + r.gap, 0), [quotaRows]);
-  const fixedFillTotal = isColdStart
-    ? Math.max(10, quotaRows.reduce((s, r) => s + r.need, 0))
-    : fixedGap;
+  const fixedFillTotal = fixedPlan.total;
+  const locked = paper.busy || isChapterFillRunning;
+  const { confirm, dialog } = usePaperConfirmation(locked);
 
   return (
-    <div className={cn("flex flex-col", compactTiers ? "gap-2" : "gap-3")}>
+    <fieldset disabled={locked} className={cn("flex min-w-0 flex-col", compactTiers ? "gap-2" : "gap-3")}>
+      {dialog}
       <div className="space-y-0.5">
         <h3 className="text-base font-semibold leading-snug text-foreground">
           {mode === "goals" ? "学生每轮练几题？" : "固定题单练习"}
         </h3>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          {isColdStart ? (
+          {paper.drafts.length ? (
+            `本章 ${eligibleCount} 题可用 · 本次 ${paper.drafts.length} 题待审核`
+          ) : isColdStart ? (
             "本章还没有题，先让 AI 出题，审核后就能发布"
           ) : (
             <>
@@ -220,7 +220,10 @@ export function ObjectiveLeftRail({
               let statusKind: "ready" | "warn" | "cold";
               let statusText: string;
 
-              if (isColdStart) {
+              if (activeTier === tier.key && (paper.drafts.length || paper.generating)) {
+                statusKind = "warn";
+                statusText = paper.generating ? "正在出题" : `${paper.drafts.length} 题待审${totalGap ? ` · 还差 ${totalGap} 题` : ""}`;
+              } else if (isColdStart) {
                 statusKind = "cold";
                 statusText = `需先出 ${tier.maxPerKp * Math.max(1, tierKpCount)} 题`;
               } else {
@@ -330,7 +333,12 @@ export function ObjectiveLeftRail({
             variant="outline"
             className="w-full"
             disabled={assembling || eligibleCount === 0}
-            onClick={() => onAutoAssembleFixed(false)}
+            onClick={() => paper.drafts.length === 0 ? onAutoAssembleFixed(false) : confirm({
+              title: "重新抽取整套题目？",
+              description: `将替换当前题单，${paper.drafts.length} 道待审题仍保留在本章草稿中。`,
+              label: "确认重抽",
+              execute: () => onAutoAssembleFixed(false),
+            })}
           >
             {assembling ? (
               <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
@@ -342,7 +350,12 @@ export function ObjectiveLeftRail({
         </div>
       )}
 
-      {isChapterFillRunning ? (
+      {paper.generating ? (
+        <div role="status" className="space-y-1 rounded-lg border bg-muted/30 p-3 text-xs">
+          <p className="font-medium">AI 正在后台补题中（{runningCount} 个任务进行中）</p>
+          <p className="text-muted-foreground">本轮已生成 {paper.batch?.created ?? 0} / {paper.generating} 道，完成后可直接审核。</p>
+        </div>
+      ) : isChapterFillRunning ? (
         <FillRunningBanner
           runningCount={runningCount}
           draftCount={draftCount}
@@ -430,7 +443,10 @@ export function ObjectiveLeftRail({
 
           <QuestionMixRecipeControl
             preset={fillPreset}
-            ratios={fillRatios}
+            includeMatchPaper={mode === "fixed"}
+            matchPaperLabel="和题单题型一样"
+            matchPaperSub="按当前空位补齐"
+            ratios={mode === "fixed" && fillPreset === "match_paper" ? fixedPlan.objectiveCounts : fillRatios}
             totalObjectiveCount={mode === "goals" ? fillPlan.total : fixedFillTotal}
             disabled={fillSubmitting}
             singleHitZeroHint={fillSingleHitZero}
@@ -459,13 +475,54 @@ export function ObjectiveLeftRail({
           </Button>
         </div>
       ) : null}
+    </fieldset>
+  );
+}
+
+function PracticeDraftSlot({ paper, locked, item, point, number }: {
+  paper: AssessmentPaper;
+  locked: boolean;
+  item: ActivityPreviewQuestion;
+  point: string;
+  number?: number;
+}) {
+  return (
+    <div className="flex min-h-10 items-center gap-2 px-3.5 py-1.5 text-xs">
+      <span className="w-5 shrink-0 text-muted-foreground tabular-nums">
+        {number ? String(number).padStart(2, "0") : <Sparkles aria-hidden="true" className="size-3.5" />}
+      </span>
+      <QTypeTag kind={item.kind} />
+      <span className="hidden max-w-36 shrink-0 truncate text-muted-foreground sm:inline">{point}</span>
+      <span className="min-w-0 flex-1 truncate text-sm font-medium">{item.title}</span>
+      <Badge variant="warning" className="h-5 px-1.5 text-[11px]">AI 待审</Badge>
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        disabled={locked}
+        aria-label={`审核 ${item.title}`}
+        onClick={() => paper.onReview([item.id])}
+      >
+        审核
+      </Button>
+      <Button
+        type="button"
+        size="icon-xs"
+        variant="ghost"
+        disabled={locked}
+        title="从本次补题移除，保留在本章草稿"
+        aria-label={`移除 ${item.title}`}
+        onClick={() => paper.onRemove(item.id)}
+      >
+        <X aria-hidden="true" />
+      </Button>
     </div>
   );
 }
 
 export interface ObjectiveRightCanvasProps {
   courseId: number;
-  mode: ActivityAssemblyMode;
+  paper: AssessmentPaper;
   rightTab: ObjectiveRightTab;
   isColdStart: boolean;
   isChapterFillRunning: boolean;
@@ -473,14 +530,11 @@ export interface ObjectiveRightCanvasProps {
   points: readonly ActivityInventoryPoint[];
   allGoalRows: readonly GoalRowView[];
   eligibleAll: readonly QuestionCandidate[];
-  candidateById: ReadonlyMap<string, QuestionCandidate>;
-  extraQuestionsById: ReadonlyMap<string, ActivityPreviewQuestion>;
   avoidedByKpId: ReadonlyMap<number, ExcludedCandidate[]>;
   fillPlan: ObjectiveFillPlanResult;
   activeGoalsPreview: ActivityAssemblyPreviewResponse | null;
   activeGoalsPreviewError: string;
   assembling: boolean;
-  selectedQuestionIds: readonly string[];
   reviewNode: React.ReactNode;
   onSelectTab: (tab: ObjectiveRightTab) => void;
   onToggleKp: (kpId: number, checked: boolean) => void;
@@ -488,17 +542,12 @@ export interface ObjectiveRightCanvasProps {
   onUpdateGoalField: (kpId: number, field: "total" | "reserve", value: number) => void;
   onAdjustKpFillCount: (kpId: number, delta: number) => void;
   onRetryGoalsPreview: () => void;
-  onOpenSwapDialog: (index: number) => void;
-  onMoveSelectedQuestion: (index: number, dir: -1 | 1) => void;
-  onToggleQuestionInPaper: (qid: string) => void;
-  onClearSelectedQuestions: () => void;
-  onAutoAssembleFixed: (reroll: boolean) => void;
   onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
 }
 
 export function ObjectiveRightCanvas({
   courseId,
-  mode,
+  paper,
   rightTab,
   isColdStart,
   isChapterFillRunning,
@@ -506,14 +555,11 @@ export function ObjectiveRightCanvas({
   points,
   allGoalRows,
   eligibleAll,
-  candidateById,
-  extraQuestionsById,
   avoidedByKpId,
   fillPlan,
   activeGoalsPreview,
   activeGoalsPreviewError,
   assembling,
-  selectedQuestionIds,
   reviewNode,
   onSelectTab,
   onToggleKp,
@@ -521,23 +567,14 @@ export function ObjectiveRightCanvas({
   onUpdateGoalField,
   onAdjustKpFillCount,
   onRetryGoalsPreview,
-  onOpenSwapDialog,
-  onMoveSelectedQuestion,
-  onToggleQuestionInPaper,
-  onClearSelectedQuestions,
-  onAutoAssembleFixed,
   onOpenCoursewarePage,
 }: ObjectiveRightCanvasProps) {
   const [previewSeed, setPreviewSeed] = useState(0);
   const [showAnswers, setShowAnswers] = useState(false);
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
   const [kpSearch, setKpSearch] = useState("");
-  const [poolSearch, setPoolSearch] = useState("");
-  const [poolKind, setPoolKind] = useState("all");
-  const [poolPage, setPoolPage] = useState(1);
-  const [poolPageSize, setPoolPageSize] = useState(8);
-
-  const showReviewTab = !isChapterFillRunning && (draftCount > 0 || rightTab === "review");
+  const locked = paper.busy || isChapterFillRunning;
+  const { confirm, dialog } = usePaperConfirmation(locked);
   const enabledRows = useMemo(() => allGoalRows.filter((r) => r.enabled), [allGoalRows]);
   const totalRoundCount = useMemo(
     () => enabledRows.reduce((s, r) => s + r.base, 0),
@@ -549,45 +586,28 @@ export function ObjectiveRightCanvas({
     [enabledRows],
   );
 
-  const tabs = useMemo(() => {
-    const list: { key: ObjectiveRightTab; label: string; badge?: number; highlight?: boolean }[] = [];
-    if (mode === "goals") {
-      if (isColdStart) {
-        list.push({ key: "plan", label: "各知识点补题分配计划", badge: fillPlan.total });
-        list.push({ key: "tune", label: "按知识点细调", badge: enabledRows.length });
-      } else {
-        list.push({ key: "preview", label: "抽题预览", badge: totalRoundCount });
-        if (totalGap > 0) {
-          list.push({ key: "plan", label: "补题计划", badge: fillPlan.total });
-        }
-        list.push({ key: "tune", label: "按知识点细调", badge: enabledRows.length });
-      }
-    } else {
-      list.push({ key: "paper", label: "已选题单", badge: selectedQuestionIds.length });
-      list.push({ key: "picker", label: "从题库挑题", badge: eligibleAll.length });
-    }
-    if (showReviewTab) {
-      list.push({ key: "review", label: "待审草稿", badge: draftCount, highlight: true });
-    }
-    return list;
-  }, [
-    mode,
-    isColdStart,
-    fillPlan.total,
-    enabledRows.length,
-    totalRoundCount,
-    totalGap,
-    selectedQuestionIds.length,
-    eligibleAll.length,
-    showReviewTab,
-    draftCount,
-  ]);
+  const tabs: { key: ObjectiveRightTab; label: string; badge?: number; highlight?: boolean }[] = [
+    { key: "preview", label: "抽题预览", badge: totalRoundCount },
+  ];
+  if (totalGap > 0) {
+    tabs.push({ key: "plan", label: isColdStart && !paper.batch ? "各知识点补题分配计划" : "补题计划", badge: fillPlan.total });
+  }
+  tabs.push({ key: "tune", label: "按知识点细调", badge: enabledRows.length });
+  if (!isChapterFillRunning) {
+    tabs.push({ key: "review", label: "本章草稿", badge: draftCount, highlight: draftCount > 0 });
+  }
 
   // Sample concrete student round questions from eligibleAll grouped by KP
-  const sampledRound = useMemo(() => {
+  const { sampledRound, moreDrafts, reserve } = useMemo(() => {
+    const moreDrafts = new Map(paper.drafts.map((item) => [item.id, item]));
+    const reserve: { id: number; title: string; empty: number; generating: number }[] = [];
     const byKp = new Map<number, QuestionCandidate[]>();
+    const enabled = new Set(enabledRows.map((r) => r.pt.id));
+    const shared = new Set<string>();
     for (const q of eligibleAll) {
-      for (const kid of q.knowledge_point_ids) {
+      const tags = q.knowledge_point_ids.filter((id) => enabled.has(id));
+      if (tags.length > 1) shared.add(q.id);
+      for (const kid of tags) {
         const arr = byKp.get(kid);
         if (arr) arr.push(q);
         else byKp.set(kid, [q]);
@@ -599,56 +619,45 @@ export function ObjectiveRightCanvas({
       kpId: number;
       kpTitle: string;
       question: QuestionCandidate | null;
+      draft?: ActivityPreviewQuestion;
+      generating: boolean;
     }[] = [];
 
     for (const row of enabledRows) {
       const pool = byKp.get(row.pt.id) ?? [];
+      // Prefer questions unique to this point so shared ones can fill other points.
+      const start = previewSeed % (pool.length || 1);
+      const shuffled = pool.slice(start).concat(pool.slice(0, start));
+      const ordered = shuffled.filter((q) => !shared.has(q.id)).concat(shuffled.filter((q) => shared.has(q.id)));
+      let next = 0;
+      let missing = 0;
       for (let i = 0; i < row.base; i += 1) {
-        let picked: QuestionCandidate | null = null;
-        if (pool.length > 0) {
-          const offset = (previewSeed + i) % pool.length;
-          for (let tries = 0; tries < pool.length; tries += 1) {
-            const cand = pool[(offset + tries) % pool.length];
-            if (!usedIds.has(cand.id)) {
-              picked = cand;
-              usedIds.add(cand.id);
-              break;
-            }
-          }
-          if (!picked && i < row.pt.ready_total) {
-            picked = pool[offset];
-          }
-        }
+        while (next < ordered.length && usedIds.has(ordered[next].id)) next++;
+        const picked = ordered[next++] ?? null;
+        if (picked) usedIds.add(picked.id);
+        const draft = !picked ? row.pending[missing++] : undefined;
+        if (draft) moreDrafts.delete(draft.id);
         rows.push({
+          draft,
+          generating: !picked && !draft && missing <= row.pending.length + row.generating,
           slotKey: `${row.pt.id}-${i}`,
           kpId: row.pt.id,
           kpTitle: row.pt.title,
           question: picked,
         });
       }
+      const generating = Math.max(0, row.generating - Math.max(0, missing - row.pending.length));
+      const empty = row.gap - row.baseGap;
+      if (empty || generating) reserve.push({ id: row.pt.id, title: row.pt.title, empty, generating });
     }
-    return rows;
-  }, [eligibleAll, enabledRows, previewSeed]);
+    return { sampledRound: rows, moreDrafts: Array.from(moreDrafts.values()), reserve };
+  }, [eligibleAll, enabledRows, paper.drafts, previewSeed]);
 
   const filteredGoalRows = useMemo(() => {
     const term = kpSearch.trim().toLowerCase();
     if (!term) return allGoalRows;
     return allGoalRows.filter((r) => `${r.pt.title} ${r.pt.section}`.toLowerCase().includes(term));
   }, [allGoalRows, kpSearch]);
-
-  const poolFiltered = useMemo(() => {
-    const term = poolSearch.trim().toLowerCase();
-    return eligibleAll.filter((q) => {
-      if (poolKind !== "all" && q.kind !== poolKind) return false;
-      if (!term) return true;
-      return `${q.title} ${q.prompt_preview ?? ""}`.toLowerCase().includes(term);
-    });
-  }, [eligibleAll, poolKind, poolSearch]);
-
-  const poolTotalPages = Math.max(1, Math.ceil(poolFiltered.length / poolPageSize));
-  const safePoolPage = Math.min(poolPage, poolTotalPages);
-  const poolStart = (safePoolPage - 1) * poolPageSize;
-  const poolSlice = poolFiltered.slice(poolStart, poolStart + poolPageSize);
 
   function toggleExpanded(key: string) {
     setExpandedKeys((prev) => {
@@ -699,48 +708,16 @@ export function ObjectiveRightCanvas({
             />
           </div>
         )}
-        <Button type="button" size="sm" variant="ghost" onClick={onSelectAllKps}>
+        <Button type="button" size="sm" variant="ghost" disabled={locked} onClick={onSelectAllKps}>
           <CheckSquare aria-hidden="true" />
           全选
         </Button>
-      </>
-    ) : rightTab === "paper" ? (
-      <>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={assembling || eligibleAll.length === 0}
-          onClick={() => onAutoAssembleFixed(selectedQuestionIds.length > 0)}
-        >
-          <RefreshCw className={assembling ? "animate-spin" : undefined} aria-hidden="true" />
-          {selectedQuestionIds.length > 0 ? "整套重抽" : "自动抽卷"}
-        </Button>
-        <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
-          <span>显示答案</span>
-          <Switch
-            size="sm"
-            checked={showAnswers}
-            aria-label="显示答案"
-            onCheckedChange={(checked: boolean) => setShowAnswers(checked)}
-          />
-        </label>
-        {selectedQuestionIds.length > 0 && (
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            onClick={onClearSelectedQuestions}
-          >
-            <Trash2 aria-hidden="true" />
-            清空
-          </Button>
-        )}
       </>
     ) : null;
 
   return (
     <>
+      {dialog}
       <RightToolbarTabs
         tabs={tabs}
         activeKey={rightTab}
@@ -811,6 +788,7 @@ export function ObjectiveRightCanvas({
                         <TableCell className="whitespace-normal">
                           <label className="inline-flex cursor-pointer items-center gap-2">
                             <Checkbox
+                              disabled={locked}
                               checked={r.enabled}
                               aria-label={`启用 ${r.pt.title}`}
                               onCheckedChange={(checked: boolean) => onToggleKp(r.pt.id, checked)}
@@ -837,7 +815,7 @@ export function ObjectiveRightCanvas({
                               type="button"
                               size="icon-xs"
                               variant="outline"
-                              disabled={!r.enabled || kpFillCount <= 0}
+                              disabled={locked || !r.enabled || kpFillCount <= 0}
                               aria-label={`减少 ${r.pt.title} 补题数`}
                               onClick={() => onAdjustKpFillCount(r.pt.id, -1)}
                             >
@@ -850,7 +828,7 @@ export function ObjectiveRightCanvas({
                               type="button"
                               size="icon-xs"
                               variant="outline"
-                              disabled={!r.enabled || kpFillCount >= 20}
+                              disabled={locked || !r.enabled || kpFillCount >= 20}
                               aria-label={`增加 ${r.pt.title} 补题数`}
                               onClick={() => onAdjustKpFillCount(r.pt.id, 1)}
                             >
@@ -895,6 +873,7 @@ export function ObjectiveRightCanvas({
                           <label className="flex cursor-pointer items-start gap-2">
                             <Checkbox
                               className="mt-0.5"
+                              disabled={locked}
                               checked={r.enabled}
                               onCheckedChange={(checked: boolean) => onToggleKp(r.pt.id, checked)}
                             />
@@ -914,7 +893,7 @@ export function ObjectiveRightCanvas({
                               type="button"
                               size="icon-xs"
                               variant="outline"
-                              disabled={!r.enabled || r.goal.total <= 1}
+                              disabled={locked || !r.enabled || r.goal.total <= 1}
                               aria-label={`减少 ${r.pt.title} 每轮题数`}
                               onClick={() => onUpdateGoalField(r.pt.id, "total", r.goal.total - 1)}
                             >
@@ -925,7 +904,7 @@ export function ObjectiveRightCanvas({
                               min={1}
                               max={20}
                               aria-label={`${r.pt.title}每轮题数`}
-                              disabled={!r.enabled}
+                              disabled={locked || !r.enabled}
                               value={r.goal.total}
                               onChange={(e) =>
                                 onUpdateGoalField(
@@ -940,7 +919,7 @@ export function ObjectiveRightCanvas({
                               type="button"
                               size="icon-xs"
                               variant="outline"
-                              disabled={!r.enabled || r.goal.total >= 20}
+                              disabled={locked || !r.enabled || r.goal.total >= 20}
                               aria-label={`增加 ${r.pt.title} 每轮题数`}
                               onClick={() => onUpdateGoalField(r.pt.id, "total", r.goal.total + 1)}
                             >
@@ -954,7 +933,7 @@ export function ObjectiveRightCanvas({
                               type="button"
                               size="icon-xs"
                               variant="outline"
-                              disabled={!r.enabled || (r.goal.reserve ?? 0) <= 0}
+                              disabled={locked || !r.enabled || (r.goal.reserve ?? 0) <= 0}
                               aria-label={`减少 ${r.pt.title} 答错再练题数`}
                               onClick={() =>
                                 onUpdateGoalField(r.pt.id, "reserve", (r.goal.reserve ?? 0) - 1)
@@ -967,7 +946,7 @@ export function ObjectiveRightCanvas({
                               min={0}
                               max={20}
                               aria-label={`${r.pt.title}答错再练题数`}
-                              disabled={!r.enabled}
+                              disabled={locked || !r.enabled}
                               value={r.goal.reserve ?? 0}
                               onChange={(e) =>
                                 onUpdateGoalField(
@@ -982,7 +961,7 @@ export function ObjectiveRightCanvas({
                               type="button"
                               size="icon-xs"
                               variant="outline"
-                              disabled={!r.enabled || (r.goal.reserve ?? 0) >= 20}
+                              disabled={locked || !r.enabled || (r.goal.reserve ?? 0) >= 20}
                               aria-label={`增加 ${r.pt.title} 答错再练题数`}
                               onClick={() =>
                                 onUpdateGoalField(r.pt.id, "reserve", (r.goal.reserve ?? 0) + 1)
@@ -995,11 +974,8 @@ export function ObjectiveRightCanvas({
                         <TableCell className="whitespace-normal text-xs tabular-nums">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span>可用 {r.pt.ready_total} 题</span>
-                            {r.pt.draft_total > 0 && (
-                              <span className="text-muted-foreground">
-                                (+{r.pt.draft_total}待审)
-                              </span>
-                            )}
+                            {r.pending.length > 0 && <span className="text-amber-700 dark:text-amber-300">本次待审 {r.pending.length} 题</span>}
+                            {r.generating > 0 && <span className="text-muted-foreground">生成中 {r.generating} 题</span>}
                             {belowBase ? (
                               <Badge variant="warning" className="h-4.5 px-1.5 text-[10px]">
                                 {r.pt.ready_total < r.base
@@ -1008,7 +984,7 @@ export function ObjectiveRightCanvas({
                               </Badge>
                             ) : r.enabled && r.gap > 0 ? (
                               <span className="text-muted-foreground">再练少 {r.gap} 题</span>
-                            ) : r.enabled ? (
+                            ) : r.enabled && r.pt.ready_total >= r.need ? (
                               <ReadyDot />
                             ) : null}
                           </div>
@@ -1028,6 +1004,13 @@ export function ObjectiveRightCanvas({
           </div>
         ) : rightTab === "preview" ? (
           <div className="overflow-hidden rounded-lg border border-border bg-card">
+            <AssessmentPaperSummary
+              paper={paper}
+              ready={sampledRound.filter((entry) => entry.question).length}
+              quotaMode
+              locked={locked}
+              confirm={confirm}
+            />
             {activeGoalsPreviewError ? (
               <div className="flex items-center justify-between gap-2 border-b border-amber-200/80 bg-amber-50 px-3.5 py-2 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
                 <span>抽题核验失败：{activeGoalsPreviewError}</span>
@@ -1045,7 +1028,7 @@ export function ObjectiveRightCanvas({
             ) : baseShortRows.length > 0 ? (
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/80 bg-amber-50 px-3.5 py-2 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
                 <span>
-                  {baseShortRows.length} 个知识点可用题不足每轮要求（如「{baseShortRows[0].pt.title}」），可在左侧直接 AI 补题或切至「按知识点细调」。
+                  {baseShortRows.length} 个知识点可用题不足每轮要求（如「{baseShortRows[0].pt.title}」），{paper.drafts.length ? "待审题通过后才计入可用题。" : "可在左侧直接 AI 补题或切至「按知识点细调」。"}
                 </span>
               </div>
             ) : totalGap > 0 ? (
@@ -1078,6 +1061,10 @@ export function ObjectiveRightCanvas({
               <div className="divide-y divide-border">
                 {sampledRound.map((entry, idx) => {
                   const q = entry.question;
+                  if (entry.draft) {
+                    return <PracticeDraftSlot key={entry.slotKey} paper={paper} locked={locked}
+                      item={entry.draft} point={entry.kpTitle} number={idx + 1} />;
+                  }
                   if (!q) {
                     return (
                       <div
@@ -1091,10 +1078,10 @@ export function ObjectiveRightCanvas({
                           <span className="truncate font-medium text-foreground">
                             {entry.kpTitle}
                           </span>
-                          <span className="truncate">缺少可用题，待 AI 补题后补入</span>
+                          <span aria-hidden="true" className="grow border-t border-dashed" />
                         </div>
                         <Badge variant="warning" className="h-5 px-1.5 text-[11px]">
-                          待补题
+                          {entry.generating ? "AI 生成中" : "待补题"}
                         </Badge>
                       </div>
                     );
@@ -1143,193 +1130,28 @@ export function ObjectiveRightCanvas({
                 })}
               </div>
             )}
-          </div>
-        ) : rightTab === "paper" ? (
-          <div className="overflow-hidden rounded-lg border border-border bg-card">
-            {selectedQuestionIds.length === 0 ? (
-              <div className="py-10">
-                <Empty
-                  title="当前固定题单为空"
-                  description="可点击右上角「自动抽卷」，或切换到「从题库挑题」逐题加入。"
-                />
-              </div>
-            ) : (
-              <div className="divide-y divide-border">
-                {selectedQuestionIds.map((qid, idx) => {
-                  const q = candidateById.get(qid) ?? extraQuestionsById.get(qid);
-                  const expKey = `fixed-${qid}-${idx}`;
-                  const expanded = showAnswers || expandedKeys.has(expKey);
-                  return (
-                    <div key={expKey}>
-                      <div className="flex min-h-10 items-center justify-between gap-2 px-3.5 py-2 hover:bg-muted/35">
-                        <button
-                          type="button"
-                          aria-expanded={expanded}
-                          onClick={() => toggleExpanded(expKey)}
-                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                        >
-                          <span className="w-5 shrink-0 text-xs font-medium text-muted-foreground tabular-nums">
-                            {String(idx + 1).padStart(2, "0")}
-                          </span>
-                          <QTypeTag kind={q?.kind ?? "single_choice"} />
-                          <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-                            {q?.title ?? qid}
-                          </span>
-                          {q?.difficulty && (
-                            <Badge variant="outline" className="hidden h-5 px-1.5 text-[11px] sm:inline-flex">
-                              {q.difficulty}
-                            </Badge>
-                          )}
-                        </button>
-                        <div className="flex shrink-0 items-center gap-1">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => onOpenSwapDialog(idx)}
-                          >
-                            <ArrowLeftRight aria-hidden="true" />
-                            换一题
-                          </Button>
-                          <Button
-                            type="button"
-                            size="icon-xs"
-                            variant="ghost"
-                            aria-label={`上移第 ${idx + 1} 题`}
-                            disabled={idx === 0}
-                            onClick={() => onMoveSelectedQuestion(idx, -1)}
-                          >
-                            <ArrowUp aria-hidden="true" />
-                          </Button>
-                          <Button
-                            type="button"
-                            size="icon-xs"
-                            variant="ghost"
-                            aria-label={`下移第 ${idx + 1} 题`}
-                            disabled={idx === selectedQuestionIds.length - 1}
-                            onClick={() => onMoveSelectedQuestion(idx, 1)}
-                          >
-                            <ArrowDown aria-hidden="true" />
-                          </Button>
-                          <Button
-                            type="button"
-                            size="icon-xs"
-                            variant="ghost"
-                            aria-label={`移除 ${q?.title ?? qid}`}
-                            onClick={() => onToggleQuestionInPaper(qid)}
-                          >
-                            <X aria-hidden="true" />
-                          </Button>
-                        </div>
-                      </div>
-                      {expanded && (
-                        <div className="border-t border-border/70 bg-muted/20 px-4 py-3 pl-11">
-                          <DraftQuestionDetail
-                            courseId={courseId}
-                            questionId={qid}
-                            onOpenCoursewarePage={onOpenCoursewarePage}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+            {(moreDrafts.length > 0 || reserve.length > 0) && (
+              <div className="divide-y divide-border border-t">
+                <div className="bg-muted/35 px-3.5 py-2 text-xs text-muted-foreground">
+                  <strong className="mr-2 font-medium text-foreground">答错再练与补充题</strong>
+                  审核通过后进入题库，学生按知识点动态抽题。
+                </div>
+                {moreDrafts.map((item) => (
+                  <PracticeDraftSlot key={item.id} paper={paper} locked={locked} item={item}
+                    point={points.find((pt) => item.knowledge_point_ids.includes(pt.id))?.title ?? "未关联知识点"} />
+                ))}
+                {reserve.map((row) => (
+                  <div key={row.id} className="flex min-h-10 items-center gap-2 px-3.5 py-2 text-xs text-muted-foreground">
+                    <span className="truncate">{row.title}</span>
+                    <span className="min-w-4 flex-1 border-t border-dashed" aria-hidden="true" />
+                    {row.generating > 0 && <span>AI 生成中 {row.generating} 道</span>}
+                    {row.empty > 0 && <span>答错再练待补 {row.empty} 道</span>}
+                  </div>
+                ))}
               </div>
             )}
           </div>
-        ) : (
-          <div className="overflow-hidden rounded-lg border border-border bg-card">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3.5 py-2">
-              <div className="relative min-w-44 flex-1">
-                <Search
-                  className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <Input
-                  aria-label="搜索可选题库"
-                  placeholder="搜题名或题干关键词…"
-                  className="h-7 bg-background pl-8 text-xs"
-                  value={poolSearch}
-                  onChange={(e) => {
-                    setPoolSearch(e.target.value);
-                    setPoolPage(1);
-                  }}
-                />
-              </div>
-              <SelectField
-                aria-label="按题型筛选可选题库"
-                className="h-7 w-28 bg-background text-xs"
-                value={poolKind}
-                onValueChange={(v) => {
-                  setPoolKind(v);
-                  setPoolPage(1);
-                }}
-              >
-                <option value="all">全部题型</option>
-                {(Object.entries(kinds) as [QuestionKind, string][])
-                  .filter(([k]) => k !== "python")
-                  .map(([k, label]) => (
-                    <option key={k} value={k}>
-                      {label}
-                    </option>
-                  ))}
-              </SelectField>
-            </div>
-            {poolSlice.length === 0 ? (
-              <div className="py-10">
-                <Empty title="暂无匹配的可用题目" />
-              </div>
-            ) : (
-              <div className="divide-y divide-border">
-                {poolSlice.map((q) => {
-                  const picked = selectedQuestionIds.includes(q.id);
-                  return (
-                    <div
-                      key={q.id}
-                      className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs hover:bg-muted/35"
-                    >
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <QTypeTag kind={q.kind} />
-                          {q.difficulty && (
-                            <Badge variant="outline" className="h-4.5 px-1 text-[10px]">
-                              {q.difficulty}
-                            </Badge>
-                          )}
-                          <span className="truncate text-sm font-medium text-foreground">
-                            {q.title}
-                          </span>
-                        </div>
-                        {q.prompt_preview && q.prompt_preview !== q.title && (
-                          <p className="truncate text-xs text-muted-foreground">
-                            {q.prompt_preview}
-                          </p>
-                        )}
-                        <QuestionUsageBadges source={q} compact />
-                      </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={picked ? "outline" : "default"}
-                        onClick={() => onToggleQuestionInPaper(q.id)}
-                      >
-                        {picked ? <X aria-hidden="true" /> : <Plus aria-hidden="true" />}
-                        {picked ? "移除" : "加入"}
-                      </Button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            <CompactPager
-              page={safePoolPage}
-              pageSize={poolPageSize}
-              total={poolFiltered.length}
-              onPage={setPoolPage}
-              onPageSize={setPoolPageSize}
-            />
-          </div>
-        )}
+        ) : null}
       </div>
     </>
   );

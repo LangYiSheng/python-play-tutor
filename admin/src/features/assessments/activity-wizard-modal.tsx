@@ -58,7 +58,7 @@ import type {
 } from "@/lib/types";
 import { cn } from "cn";
 import type { QuestionKind } from "../../../../shared/questions";
-import { paperGaps, planAssessmentFill, submitAssessmentJobs } from "./assessment-fill";
+import { paperGaps, planAssessmentFill, practiceBatches, submitAssessmentJobs, submitPracticeJobs } from "./assessment-fill";
 import { useAssessmentPaper } from "./use-assessment-paper";
 import { ActivitySwapDialog } from "./activity-swap-dialog";
 import { AiGenerateDialog } from "./ai-generate-dialog";
@@ -850,6 +850,9 @@ function ActivityWizardBody({
 
   const [category] = useState<ActivityAssemblyCategory>(initialCategory);
   const [mode, setMode] = useState<ActivityAssemblyMode>(origMode);
+  const [requestedMode, setRequestedMode] = useState<ActivityAssemblyMode>();
+  const isObjective = category === "objective_practice";
+  const isGoals = isObjective && mode === "goals";
 
   // Core metadata (always visible & editable in Header across all 5 states)
   const [title, setTitle] = useState(() => editing?.title ?? "");
@@ -915,15 +918,13 @@ function ActivityWizardBody({
   const [reviewReloadSignal, setReviewReloadSignal] = useState(0);
 
   // Right-canvas tabs
-  const [objRightTab, setObjRightTab] = useState<ObjectiveRightTab>(
-    origMode === "fixed" ? "paper" : "preview",
-  );
+  const [objRightTab, setObjRightTab] = useState<ObjectiveRightTab | null>(null);
   const [fixedRightTab, setFixedRightTab] = useState<FixedRightTab>("paper");
 
   // AI Fill recipe state
   const [fillScale, setFillScale] = useState<ObjectiveFillScale>("full");
   const [fillPreset, setFillPreset] = useState<StudioMixPresetKey>(
-    initialCategory === "assessment" ? "match_paper" : "choice_mix",
+    initialCategory === "assessment" || (isObjective && origMode === "fixed") ? "match_paper" : "choice_mix",
   );
   const [fillRatios, setFillRatios] = useState<StudioMixRatios>(() =>
     initialCategory === "assessment"
@@ -969,14 +970,25 @@ function ActivityWizardBody({
   const isAssessment = category === "assessment";
   const [reviewIds, setReviewIds] = useState<string[] | null>(null);
   const work = useAssessmentPaper({
-    enabled: isAssessment, courseId, chapterId, activityId: editing?.id,
+    enabled: isAssessment || isObjective, courseId, chapterId, activityId: editing?.id,
+    practice: isObjective, requestedMode, mode,
     selected: selectedQuestionIds, setSelected: setSelectedQuestionIds,
     settings: {
       title, quotas, splitCoding, assessmentOnly, difficulty, assessmentTier,
       selectedKpIds, includeUntagged, fillDiff, fillPreset, fillRatios,
       reassembled: reassembled || reassembleOpen,
+      ...(isObjective ? { required, goalsMap, fillScale, kpFillOverrides } : {}),
     },
-    restore: (saved) => {
+    restore: (saved, restoredMode) => {
+      if (isObjective) {
+        setMode(restoredMode);
+        setRequired(saved.required ?? editing?.required !== false);
+        if (saved.goalsMap) setGoalsMap(saved.goalsMap);
+        setFillScale(saved.fillScale ?? "full");
+        setKpFillOverrides(saved.kpFillOverrides ?? {});
+        setObjRightTab("preview");
+        setFixedRightTab("paper");
+      }
       autoAssembledRef.current = true;
       assessmentOnlyTouchedRef.current = true;
       setTitle(saved.title);
@@ -1012,13 +1024,11 @@ function ActivityWizardBody({
 
   const handleAiJobDone = useCallback(
     (job: CourseStudioJob) => {
-      if (!isAssessment && isChapterAiFillJob(job, chapterId)) {
+      if (!isAssessment && !work.jobIds?.includes(job.id) && isChapterAiFillJob(job, chapterId)) {
         hadCompletedFillJobRef.current = true;
-        setRefreshTick((n) => n + 1);
-        setReviewReloadSignal((n) => n + 1);
       }
     },
-    [isAssessment, chapterId],
+    [isAssessment, work.jobIds, chapterId],
   );
   const studioJobs = useCourseStudioJobs(courseId, handleAiJobDone);
   const { pollCount: jobsPollCount, refresh: refreshStudioJobs } = studioJobs;
@@ -1026,15 +1036,17 @@ function ActivityWizardBody({
     () =>
       studioJobs.jobs.filter(
         (j) =>
-          isChapterAiFillJob(j, chapterId) && (j.status === "queued" || j.status === "running"),
+          !work.jobIds?.includes(j.id) && isChapterAiFillJob(j, chapterId)
+          && (j.status === "queued" || j.status === "running"),
       ),
-    [studioJobs.jobs, chapterId],
+    [studioJobs.jobs, chapterId, work.jobIds],
   );
   const fillSubmittedPending =
     fillSubmittedAtPoll !== null && jobsPollCount <= fillSubmittedAtPoll;
   const isChapterFillRunning = work.generating > 0 || chapterActiveAiJobs.length > 0 || fillSubmittedPending;
   const runningCount =
-    chapterActiveAiJobs.length || (fillSubmittedPending || work.generating ? 1 : 0);
+    chapterActiveAiJobs.length + (work.generating ? work.jobIds?.length || 1 : 0)
+    || (fillSubmittedPending ? 1 : 0);
 
   useEffect(() => {
     if (chapterActiveAiJobs.length > 0) {
@@ -1047,11 +1059,11 @@ function ActivityWizardBody({
       hadCompletedFillJobRef.current = false;
       setRefreshTick((n) => n + 1);
       setReviewReloadSignal((n) => n + 1);
-      if (completed) {
+      if (completed && !isObjective) {
         toast.add({ title: "AI 批量补题已全部完成，现可统一审校草稿", type: "success" });
       }
     }
-  }, [chapterActiveAiJobs.length, fillSubmittedPending, jobsPollCount]);
+  }, [chapterActiveAiJobs.length, fillSubmittedPending, jobsPollCount, isObjective]);
 
   const handleFillSubmitted = useCallback(() => {
     setFillSubmittedAtPoll(jobsPollCount);
@@ -1149,7 +1161,7 @@ function ActivityWizardBody({
     && editing.question_ids.length > 0
     && mode === "fixed",
   );
-  const quotaModeActive = !isExistingFixedPaper || reassembleOpen || reassembled;
+  const quotaModeActive = isObjective || !isExistingFixedPaper || reassembleOpen || reassembled;
 
   const editingQuestionIdSet = useMemo(
     () => new Set(editing?.question_ids ?? []),
@@ -1214,6 +1226,22 @@ function ActivityWizardBody({
     [selectedKpIds],
   );
 
+  // A pending question may have multiple knowledge tags. Reserve it once,
+  // while keeping published availability and readiness checks based on ready items.
+  const pendingByPoint = useMemo(() => {
+    const map = new Map<number, ActivityPreviewQuestion[]>();
+    if (isGoals) {
+      for (const draft of work.drafts) {
+        const id = draft.knowledge_point_ids.find((kid) => selectedKpSet.has(kid));
+        if (id === undefined) continue;
+        const pending = map.get(id) ?? [];
+        pending.push(draft);
+        map.set(id, pending);
+      }
+    }
+    return map;
+  }, [isGoals, work.drafts, selectedKpSet]);
+
   const allGoalRows = useMemo<GoalRowView[]>(
     () =>
       points.map((pt) => {
@@ -1228,15 +1256,21 @@ function ActivityWizardBody({
         const base = Math.max(goal.total, byKindSum);
         const buffer = Math.max(0, goal.reserve ?? DEFAULT_GOAL_RESERVE);
         const need = enabled ? base + buffer : 0;
-        const gap = Math.max(0, need - pt.ready_total);
-        const baseGap = enabled ? Math.max(0, base - pt.ready_total) : 0;
+        const pending = pendingByPoint.get(pt.id) ?? [];
+        const generating = work.generatingByPoint?.[pt.id] ?? 0;
+        const reserved = pt.ready_total + pending.length + generating;
+        const kindGap = Object.entries(goal.by_kind).reduce((sum, [kind, count]) =>
+          sum + Math.max(0, (count ?? 0) - (pt.ready_by_slot[kind] ?? 0)
+            - pending.filter((q) => q.kind === kind).length), 0);
+        const baseGap = enabled ? Math.max(0, base - reserved, kindGap - generating) : 0;
+        const gap = Math.max(baseGap, need - reserved);
         const localByKindShortage = Object.entries(goal.by_kind).some(([k, cnt]) => {
           if (!cnt || cnt <= 0) return false;
           return (pt.ready_by_slot[k] ?? 0) < cnt;
         });
-        return { pt, enabled, goal, base, buffer, need, gap, baseGap, localByKindShortage };
+        return { pt, enabled, goal, base, buffer, need, gap, baseGap, localByKindShortage, pending, generating };
       }),
-    [points, selectedKpSet, goalsMap],
+    [points, selectedKpSet, goalsMap, pendingByPoint, work.generatingByPoint],
   );
 
   const activePracticeTier = useMemo<PracticeTierKey>(() => {
@@ -1270,14 +1304,14 @@ function ActivityWizardBody({
   }, [activeSlots, quotas, eligibleScoped, splitCoding, inventory]);
 
   const quotaRows = useMemo(() => {
-    if (!isAssessment) return inventoryRows;
+    if (!isAssessment && !isObjective) return inventoryRows;
     const occupied = selectedQuestionIds.map((id) => {
       const item = candidateById.get(id) ?? extraQuestionsById.get(id);
       return item ? slotForQuestion(item, splitCoding) : "";
     });
     for (const item of work.drafts) occupied.push(slotForQuestion(item, splitCoding));
     return paperGaps(inventoryRows, occupied);
-  }, [isAssessment, selectedQuestionIds, work.drafts, candidateById, extraQuestionsById, splitCoding, inventoryRows]);
+  }, [isAssessment, isObjective, selectedQuestionIds, work.drafts, candidateById, extraQuestionsById, splitCoding, inventoryRows]);
 
   const totalTargetCount =
     mode === "goals"
@@ -1298,7 +1332,7 @@ function ActivityWizardBody({
 
   // Compute effective right tab safely
   const activeReviewView =
-    category === "objective_practice" ? objRightTab === "review" : fixedRightTab === "review";
+    isGoals ? objRightTab === "review" : fixedRightTab === "review";
 
   const reviewSession = useDraftReviewSession({
     enabled: Boolean(!isChapterFillRunning && activeReviewView),
@@ -1308,13 +1342,18 @@ function ActivityWizardBody({
     allChapterKpIds,
     reloadSignal: reviewReloadSignal,
     onInventoryMutated: () => setRefreshTick((n) => n + 1),
-    paper: isAssessment ? {
+    paper: isAssessment || isObjective ? {
+      practiceMode: isObjective ? mode : undefined,
       scope: reviewIds ? "paper" : "chapter",
       draftIds: work.drafts.map((q) => q.id),
       drafts: work.drafts,
       focusId: reviewIds?.length === 1 ? reviewIds[0] : null,
-      assessmentOnly, canAdd: !paperBlocked && !work.generating && (!quotaModeActive || totalGap > 0),
+      assessmentOnly: isAssessment ? assessmentOnly : undefined, canAdd: !isGoals && !paperBlocked && !work.generating && (!quotaModeActive || totalGap > 0),
       onStatus: (ids, status) => {
+        if (isGoals) {
+          if (status !== "pending") work.setDrafts((prev) => prev.filter((q) => !ids.includes(q.id)));
+          return;
+        }
         const affected = work.drafts.filter((q) => ids.includes(q.id));
         if (status === "approved") {
           setSelectedQuestionIds((prev) => {
@@ -1334,7 +1373,11 @@ function ActivityWizardBody({
       },
       onRemove: (id) => work.setDrafts((prev) => prev.filter((q) => q.id !== id)),
       onRefresh: work.reload,
-      onBack: () => setFixedRightTab("paper"),
+      onBack: () => {
+        setReviewIds(null);
+        if (isGoals) setObjRightTab("preview");
+        else setFixedRightTab("paper");
+      },
     } : undefined,
   });
 
@@ -1343,39 +1386,24 @@ function ActivityWizardBody({
     onBusyChange(saving || assembling || fillSubmitting || reviewBusy || Boolean(clearPrompt));
   }, [saving, assembling, fillSubmitting, reviewBusy, clearPrompt, onBusyChange]);
 
-  const effectiveObjRightTab = useMemo<ObjectiveRightTab>(() => {
-    const canKeepReview =
-      !isChapterFillRunning && (draftCount > 0 || reviewSession.items.length > 0);
-    if (objRightTab === "review" && canKeepReview) return "review";
-    if (mode === "fixed") {
-      if (objRightTab === "picker") return "picker";
-      return "paper";
-    }
-    if (objRightTab === "tune") return "tune";
-    if (isColdStart) return "plan";
-    if (objRightTab === "plan" && totalGap > 0) return "plan";
-    return "preview";
-  }, [
-    objRightTab,
-    isChapterFillRunning,
-    draftCount,
-    reviewSession.items.length,
-    mode,
-    isColdStart,
-    totalGap,
-  ]);
+  const effectiveObjRightTab: ObjectiveRightTab =
+    objRightTab === "review" && !isChapterFillRunning ? "review" :
+    objRightTab === "tune" ? "tune" :
+    objRightTab === "plan" && totalGap > 0 ? "plan" :
+    !objRightTab && isColdStart && !work.tracking && totalGap > 0 ? "plan" : "preview";
 
   const effectiveFixedRightTab = useMemo<FixedRightTab>(() => {
     const canKeepReview =
       !isChapterFillRunning && (draftCount > 0 || reviewSession.items.length > 0);
-    if (fixedRightTab === "review" && (isAssessment || canKeepReview)) return "review";
+    if (fixedRightTab === "review" && (isAssessment || isObjective || canKeepReview)) return "review";
     if (fixedRightTab === "custom") return "custom";
-    if (!isAssessment && isColdStart && selectedQuestionIds.length === 0) return "blueprint";
+    if (!isAssessment && !isObjective && isColdStart && selectedQuestionIds.length === 0) return "blueprint";
     if (fixedRightTab === "picker") return "picker";
     return "paper";
   }, [
     fixedRightTab,
     isAssessment,
+    isObjective,
     isChapterFillRunning,
     draftCount,
     reviewSession.items.length,
@@ -1384,7 +1412,7 @@ function ActivityWizardBody({
   ]);
 
   const inReviewMode =
-    category === "objective_practice"
+    isGoals
       ? effectiveObjRightTab === "review"
       : effectiveFixedRightTab === "review";
 
@@ -1404,8 +1432,8 @@ function ActivityWizardBody({
             : r.gap;
       return { id: r.pt.id, count };
     });
-    const plan = buildStudioPointQuotaPlan(entries, fillRatios);
-    const quotaByKpId = new Map(plan.quotas.map((q) => [q.knowledge_point_id, q]));
+    const plan = practiceBatches(entries, fillRatios);
+    const { quotaByKpId } = plan;
     const total = STUDIO_OBJ_KEYS.reduce((s, k) => s + plan.totals[k], 0);
     return {
       totals: plan.totals,
@@ -1470,9 +1498,10 @@ function ActivityWizardBody({
 
   // Strict three-tier Publish Gate (HI-17)
   const publishGate = useMemo<PublishGateState>(() => {
-    if (paperBlocked || work.generating || work.drafts.length || work.error) {
+    if (paperBlocked || work.generating || (!isGoals && work.drafts.length) || work.error) {
+      const label = isObjective ? "本次练习" : "本卷";
       return { status: "blocked", reason: work.error || (paperBlocked ? "正在核对组卷草稿，请稍后再发布"
-        : work.generating ? "本卷正在生成题目" : "本卷有 " + work.drafts.length + " 道题待审，审核或移出后可发布") };
+        : work.generating ? label + "正在生成题目" : label + "有 " + work.drafts.length + " 道题待审，审核或移出后可发布") };
     }
     if (loading && !inventory) {
       return { status: "blocked", reason: "正在加载本章可用题库，请稍候后再发布。" };
@@ -1590,7 +1619,7 @@ function ActivityWizardBody({
     };
   }, [
     loading,
-    paperBlocked, work.generating, work.drafts.length, work.error,
+    paperBlocked, work.generating, work.drafts.length, work.error, isObjective, isGoals,
     inventory,
     loadError,
     mode,
@@ -1667,7 +1696,7 @@ function ActivityWizardBody({
             : {}),
         });
         const pickedQuestions = Array.isArray(res?.questions) ? res.questions : [];
-        if (category === "assessment") resetRound();
+        if (category !== "programming_practice") resetRound();
         setSelectedQuestionIds(pickedQuestions.map((q) => q.id));
         if (pickedQuestions.length > 0) {
           setExtraQuestionsById((prev) => {
@@ -1677,8 +1706,7 @@ function ActivityWizardBody({
           });
         }
         setSwapIndex(null);
-        if (category === "objective_practice") setObjRightTab("paper");
-        else setFixedRightTab("paper");
+        setFixedRightTab("paper");
 
         if (!opts?.silentShortageToast && !res.ok && res.total_shortage > 0) {
           toast.add({
@@ -1920,66 +1948,45 @@ function ActivityWizardBody({
     if (category === "programming_practice") setProgrammingTier("custom");
   }
 
-  async function handleSubmitObjectiveAiFill() {
-    if (fillSubmitting || isChapterFillRunning) return;
-    setFillSubmitting(true);
-    setError("");
-    try {
-      if (mode === "goals") {
-        if (objectiveFillPlan.batches.length === 0 || objectiveFillPlan.total <= 0) {
-          setError("当前没有需要补充的题目。");
-          return;
-        }
-        const batchCount = await submitBatchedPointQuotas(
-          courseId,
-          chapterId,
-          objectiveFillPlan.batches,
-          {
-            difficulty: mapObjectiveDifficulty(fillDiff),
-            usage: "both",
-          },
-        );
-        toast.add({
-          title:
-            batchCount > 1
-              ? `已分 ${batchCount} 批提交 AI 补题任务（共 ${objectiveFillPlan.total} 道待审题）`
-              : `已提交 AI 补题任务（${objectiveFillPlan.total} 道待审题）`,
-          type: "success",
+  async function submitGoalFill(single?: GoalRowView, retry = false) {
+    if (paperBlocked || fillSubmitting || isChapterFillRunning) return;
+    const entries = single
+      ? [{ id: single.pt.id, count: single.gap }]
+      : allGoalRows.filter((r) => r.enabled).map((r) => {
+          const quota = objectiveFillPlan.quotaByKpId.get(r.pt.id);
+          return { id: r.pt.id, count: quota ? STUDIO_OBJ_KEYS.reduce((n, k) => n + quota[k], 0) : 0 };
         });
-      } else {
-        const fixedTotal = isColdStart
-          ? Math.max(10, quotaRows.reduce((s, r) => s + r.need, 0))
-          : quotaRows.reduce((s, r) => s + r.gap, 0);
-        if (fixedTotal <= 0) return;
-        const counts = allocateStudioCounts(fixedTotal, fillRatios, STUDIO_OBJ_KEYS);
-        await courseStudioApi.generateExercises(courseId, chapterId, {
-          counts,
-          difficulty: mapObjectiveDifficulty(fillDiff),
-          usage: "both",
-        });
-        toast.add({ title: `已提交 AI 补题任务（${fixedTotal} 道待审题）`, type: "success" });
+    if (retry && work.batch) {
+      let remaining = work.batch.failed;
+      for (const entry of entries) {
+        entry.count = Math.min(remaining, entry.count);
+        remaining -= entry.count;
       }
-      handleFillSubmitted();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setFillSubmitting(false);
     }
-  }
-
-  async function handleSubmitSingleKpAiFill(kpId: number, count: number) {
-    if (fillSubmitting || isChapterFillRunning || count <= 0) return;
-    const plan = buildStudioPointQuotaPlan([{ id: kpId, count }], fillRatios);
-    if (plan.batches.length === 0) return;
+    const plan = practiceBatches(entries, fillRatios);
+    const requested = entries.reduce((n, entry) => n + entry.count, 0);
+    if (!requested) return;
+    if (requested + work.drafts.length > 500) {
+      setError("一次最多保留 500 道待审题，请先审核已有题目或减少补题数。");
+      return;
+    }
     setFillSubmitting(true);
     setError("");
     try {
-      await submitBatchedPointQuotas(courseId, chapterId, plan.batches, {
-        difficulty: mapObjectiveDifficulty(fillDiff),
-        usage: "both",
-      });
-      toast.add({ title: `已提交该知识点的 AI 补题任务（${count} 道待审题）`, type: "success" });
-      handleFillSubmitted();
+      const results = await submitPracticeJobs(courseId, chapterId, editing?.id, fillDiff, plan.batches);
+      const ids = results.flatMap((r) => r.status === "fulfilled" ? [r.value.id] : []);
+      const errors = results.flatMap((r) => r.status === "rejected" ? [errorMessage(r.reason)] : []);
+      if (!ids.length) {
+        setError(errors.join("，") || "补题任务提交失败");
+        return;
+      }
+      setKpFillOverrides({});
+      setObjRightTab("preview");
+      setReviewIds(null);
+      setReassembled(true);
+      await work.start(requested, ids, errors.join("，"), false, Object.fromEntries(
+        entries.filter((e) => e.count).map((entry) => [entry.id, entry.count]),
+      ));
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -1992,7 +1999,7 @@ function ActivityWizardBody({
     setFillSubmitting(true);
     setError("");
     try {
-      if (category === "assessment") {
+      if (isAssessment || isObjective) {
         let rows = replace ? paperGaps(inventoryRows, []) : quotaRows;
         if (retry && work.batch && work.batch.failed < totalGap) {
           const gaps = Object.fromEntries(rows.map((r) => [r.slot, r.gap]));
@@ -2001,11 +2008,17 @@ function ActivityWizardBody({
         }
         const plan = planAssessmentFill(rows, fillPreset, fillRatios);
         if (paperBlocked || plan.total <= 0) return;
-        if (totalTargetCount > 100 || plan.codingTotal > 12) {
+        if (isObjective && totalTargetCount > 500) {
+          setError("固定题单最多 500 道题，请减少题量。");
+          return;
+        }
+        if (isAssessment && (totalTargetCount > 100 || plan.codingTotal > 12)) {
           setError("章末测验最多 100 题，单次 AI 编程补题最多 12 道。");
           return;
         }
-        const results = await submitAssessmentJobs(courseId, chapterId, plan, selectedKpIds, fillDiff);
+        const results = isObjective
+          ? await submitPracticeJobs(courseId, chapterId, editing?.id, fillDiff, plan.objectiveCounts)
+          : await submitAssessmentJobs(courseId, chapterId, plan, selectedKpIds, fillDiff);
         const ids = results.flatMap((r) => r.status === "fulfilled" ? [r.value.id] : []);
         const failures = results.flatMap((r) => r.status === "rejected" ? [errorMessage(r.reason)] : []);
         if (!ids.length) {
@@ -2150,9 +2163,9 @@ function ActivityWizardBody({
     setSaving(true);
     setError("");
     try {
-      if (!targetPublished && isAssessment && (work.tracking || editing?.published)) {
+      if (!targetPublished && (isAssessment || isObjective) && (work.tracking || editing?.published)) {
         await work.save();
-        toast.add({ title: "已保存组卷草稿，可在此继续编辑", type: "success" });
+        toast.add({ title: isObjective ? "练习草稿已保存，可稍后继续编辑" : "已保存组卷草稿，可在此继续编辑", type: "success" });
         onClose();
         return;
       }
@@ -2225,7 +2238,7 @@ function ActivityWizardBody({
       }
       if (work.tracking) {
         try { await work.clear(); }
-        catch { toast.add({ title: "试卷已保存，但组卷草稿未清除，请重新打开核对", type: "info" }); }
+        catch { toast.add({ title: isObjective ? "练习已保存，但工作草稿未清除，请重新打开核对" : "试卷已保存，但组卷草稿未清除，请重新打开核对", type: "info" }); }
       }
       setClearPrompt(null);
       onSaved();
@@ -2262,21 +2275,26 @@ function ActivityWizardBody({
   const footerMinutes =
     category === "objective_practice" ? practiceRoundMinutes : selectedPaperMinutes;
 
-  const paper: AssessmentPaper | undefined = isAssessment ? {
+  const paper: AssessmentPaper | undefined = isAssessment || isObjective ? {
+    practiceMode: isObjective ? mode : undefined,
     target: quotaModeActive ? totalTargetCount : selectedQuestionIds.length + work.drafts.length,
-    emptySlots: quotaModeActive
+    emptySlots: isGoals ? Array<string>(totalGap).fill("goal") : quotaModeActive
       ? quotaRows.flatMap((row) => Array<string>(row.gap).fill(row.slot)).slice(work.generating)
       : [],
     order: work.order, drafts: work.drafts, generating: work.generating, batch: work.batch,
     restored: work.restored, busy: paperBlocked || saving || assembling || fillSubmitting || Boolean(work.generating),
     onRemove: (id) => work.setDrafts((prev) => prev.filter((q) => q.id !== id)),
-    onReview: (ids) => { setReviewIds(ids); setFixedRightTab("review"); },
+    onReview: (ids) => {
+      setReviewIds(ids);
+      if (isGoals) setObjRightTab("review");
+      else setFixedRightTab("review");
+    },
     onRegenerate: () => void handleSubmitFixedAiFill(true),
-    onRetry: () => void handleSubmitFixedAiFill(false, true),
+    onRetry: () => isGoals ? void submitGoalFill(undefined, true) : void handleSubmitFixedAiFill(false, true),
     onDiscard: () => {
       setSaving(true);
       void work.clear().then(() => {
-        toast.add({ title: "已放弃本次组卷草稿，题库中的题目仍保留", type: "info" });
+        toast.add({ title: isObjective ? "已放弃练习草稿，题库中的题目仍保留" : "已放弃本次组卷草稿，题库中的题目仍保留", type: "info" });
         onClose();
       }).catch((cause) => setError(errorMessage(cause))).finally(() => setSaving(false));
     },
@@ -2387,15 +2405,18 @@ function ActivityWizardBody({
                   }
                 }}
                 onBackToConfig={() => {
-                  if (category === "objective_practice") {
-                    setObjRightTab(mode === "fixed" ? "paper" : isColdStart ? "plan" : "preview");
+                  setReviewIds(null);
+                  if (isGoals) {
+                    setObjRightTab("preview");
                   } else {
-                    setFixedRightTab(!isAssessment && isColdStart && selectedQuestionIds.length === 0 ? "blueprint" : "paper");
+                    setFixedRightTab(!isAssessment && !isObjective && isColdStart && selectedQuestionIds.length === 0 ? "blueprint" : "paper");
                   }
                 }}
               />
             ) : category === "objective_practice" ? (
               <ObjectiveLeftRail
+                paper={paper!}
+                fixedPlan={assessmentFillPlan}
                 mode={mode}
                 isColdStart={isColdStart}
                 eligibleCount={eligibleAll.length}
@@ -2423,11 +2444,13 @@ function ActivityWizardBody({
                 assembling={assembling}
                 onSelectTier={handleSelectPracticeTier}
                 onToggleMode={() => {
-                  setMode((prev) => {
-                    const next = prev === "goals" ? "fixed" : "goals";
-                    setObjRightTab(next === "fixed" ? "paper" : isColdStart ? "plan" : "preview");
-                    return next;
-                  });
+                  const next = isGoals ? "fixed" : "goals";
+                  setRequestedMode(next);
+                  setMode(next);
+                  setReviewIds(null);
+                  setFixedRightTab("paper");
+                  setObjRightTab("preview");
+                  handleFillPresetChange(next === "fixed" ? "match_paper" : "choice_mix", STUDIO_MIX_PRESETS.choice_mix.ratios);
                 }}
                 onFillScaleChange={(scale) => {
                   setFillScale(scale);
@@ -2437,7 +2460,7 @@ function ActivityWizardBody({
                 onFillCustomFieldChange={handleFillCustomFieldChange}
                 onFillDiffChange={setFillDiff}
                 onResetKpFillOverrides={() => setKpFillOverrides({})}
-                onSubmitAiFill={() => void handleSubmitObjectiveAiFill()}
+                onSubmitAiFill={() => isGoals ? void submitGoalFill() : void handleSubmitFixedAiFill()}
                 onAutoAssembleFixed={(reroll) =>
                   void runFixedAssemble(quotas, { reroll, markReassembled: isExistingFixedPaper })
                 }
@@ -2502,10 +2525,10 @@ function ActivityWizardBody({
             )
           }
           right={
-            category === "objective_practice" ? (
+            isGoals ? (
               <ObjectiveRightCanvas
+                paper={paper!}
                 courseId={courseId}
-                mode={mode}
                 rightTab={effectiveObjRightTab}
                 isColdStart={isColdStart}
                 isChapterFillRunning={isChapterFillRunning}
@@ -2513,28 +2536,18 @@ function ActivityWizardBody({
                 points={points}
                 allGoalRows={allGoalRows}
                 eligibleAll={eligibleAll}
-                candidateById={candidateById}
-                extraQuestionsById={extraQuestionsById}
                 avoidedByKpId={avoidedByKpId}
                 fillPlan={objectiveFillPlan}
                 activeGoalsPreview={activeGoalsPreview}
                 activeGoalsPreviewError={activeGoalsPreviewError}
                 assembling={assembling}
-                selectedQuestionIds={selectedQuestionIds}
                 reviewNode={reviewCanvasNode}
-                onSelectTab={setObjRightTab}
+                onSelectTab={(next) => { setReviewIds(null); setObjRightTab(next); }}
                 onToggleKp={handleToggleKp}
                 onSelectAllKps={handleSelectAllKps}
                 onUpdateGoalField={handleUpdateGoalField}
                 onAdjustKpFillCount={handleAdjustKpFillCount}
                 onRetryGoalsPreview={() => void runGoalsPreview()}
-                onOpenSwapDialog={setSwapIndex}
-                onMoveSelectedQuestion={moveSelectedQuestion}
-                onToggleQuestionInPaper={toggleQuestionInPaper}
-                onClearSelectedQuestions={() => setSelectedQuestionIds([])}
-                onAutoAssembleFixed={(reroll) =>
-                  void runFixedAssemble(quotas, { reroll, markReassembled: isExistingFixedPaper })
-                }
                 onOpenCoursewarePage={onOpenCoursewarePage}
               />
             ) : (
@@ -2616,16 +2629,11 @@ function ActivityWizardBody({
               size="sm"
               variant="outline"
               className="bg-background"
-              disabled={fillSubmitting}
-              onClick={() =>
-                void handleSubmitSingleKpAiFill(
-                  firstMissingGoalRow.pt.id,
-                  Math.max(1, firstMissingGoalRow.need - firstMissingGoalRow.pt.ready_total),
-                )
-              }
+              disabled={fillSubmitting || firstMissingGoalRow.gap <= 0}
+              onClick={() => void submitGoalFill(firstMissingGoalRow)}
             >
               <Sparkles aria-hidden="true" />
-              AI 为它补 {Math.max(1, firstMissingGoalRow.need - firstMissingGoalRow.pt.ready_total)} 题
+              {firstMissingGoalRow.gap > 0 ? `AI 为它补 ${firstMissingGoalRow.gap} 题` : "请先审核待审题"}
             </Button>
             <Button
               type="button"
@@ -2681,7 +2689,7 @@ function ActivityWizardBody({
                   ? `将出 ${assessmentFillPlan.total} 道测验专用题，审核后发布`
                   : category === "programming_practice"
                     ? `将出 ${codingFillCounts.fill_code + codingFillCounts.debug + codingFillCounts.design} 道编程题，审核后发布`
-                    : `将出 ${objectiveFillPlan.total} 题，审核后发布`}
+                    : `将出 ${isGoals ? objectiveFillPlan.total : assessmentFillPlan.total} 题，审核后发布`}
               </span>
             </>
           ) : (

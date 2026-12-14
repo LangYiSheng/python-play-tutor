@@ -25,7 +25,7 @@ from ..models import (
     User,
 )
 from ..teacher_scope import own_course, teacher_instance_id
-from . import adapter, exercise_store, jobs
+from . import adapter, exercise_store, jobs, paper_service
 from .engine import coding_exercises as coding_exercises_engine
 from .engine import exercises as exercises_engine
 from .engine import knowledge as knowledge_engine
@@ -144,11 +144,43 @@ def enqueue_generate_exercises(
     point_quotas: list[dict[str, Any]] | None = None,
     difficulty: str = "balanced",
     usage: Literal["both", "assessment"] = "both",
+    paper_mode: Literal["fixed", "goals"] | None = None,
+    paper_activity_id: str | None = None,
+    paper_batch_id: str | None = None,
 ) -> CourseStudioJob:
     """Validate chapter inputs and enqueue async objective question generation."""
     course = own_course(db, user, course_id, exclusive=True)
     instance_id = course.id
     adapter.authoring_chapter(db, user, chapter_id, instance_id)
+    if paper_activity_id:
+        paper_service.editable_activity(db, user, instance_id, chapter_id, paper_activity_id, "objective_practice")
+    owner_filter = None if user.role == "admin" else course.teacher_id
+    payload = {
+        "chapter_id": chapter_id,
+        "material_id": material_id,
+        "counts": counts,
+        "point_quotas": point_quotas,
+        "difficulty": difficulty,
+        "usage": normalize_question_usage(usage),
+        "owner_filter_id": owner_filter,
+    }
+    scope_key = f"chapter:{chapter_id}:exercises"
+    if paper_mode is not None:
+        payload.update(paper_mode=paper_mode, paper_activity_id=paper_activity_id)
+    if paper_batch_id:
+        # Multiple quota batches from one explicit fill can coexist. A repeated HTTP
+        # submission returns the same task even after it has finished.
+        payload["paper_batch_id"] = paper_batch_id
+        scope_key += f":paper:{user.id}:{paper_batch_id}"
+        existing = db.scalar(select(CourseStudioJob).where(
+            CourseStudioJob.course_instance_id == instance_id,
+            CourseStudioJob.requested_by == user.id,
+            CourseStudioJob.scope_key == scope_key,
+        ))
+        if existing:
+            if existing.payload != payload:
+                raise HTTPException(409, "补题批次已使用，请刷新后重新生成")
+            return existing
     reason = adapter.authoring_unavailable_reason(db)
     if reason:
         raise HTTPException(409, reason)
@@ -174,7 +206,6 @@ def enqueue_generate_exercises(
         if set(kp_ids) - valid_kps:
             raise HTTPException(422, "配额中包含不存在或不属于当前章节的知识点")
 
-    owner_filter = None if user.role == "admin" else course.teacher_id
     pages, _ = collect_chapter_pages(db, instance_id, chapter_id, material_id=material_id, owner_filter_id=owner_filter)
     if not pages:
         raise HTTPException(409, "当前章节下还没有可用于智能出题的资料页面")
@@ -183,17 +214,9 @@ def enqueue_generate_exercises(
         db,
         course_instance_id=instance_id,
         kind="exercises_generate",
-        scope_key=f"chapter:{chapter_id}:exercises",
+        scope_key=scope_key,
         user=user,
-        payload={
-            "chapter_id": chapter_id,
-            "material_id": material_id,
-            "counts": counts,
-            "point_quotas": point_quotas,
-            "difficulty": difficulty,
-            "usage": normalize_question_usage(usage),
-            "owner_filter_id": owner_filter,
-        },
+        payload=payload,
         total=1,
         message="已加入智能出题队列",
     )

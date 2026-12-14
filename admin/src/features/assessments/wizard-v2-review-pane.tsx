@@ -42,7 +42,8 @@ export interface PaperDraftReview {
   draftIds: readonly string[];
   drafts: readonly ActivityPreviewQuestion[];
   focusId?: string | null;
-  assessmentOnly: boolean;
+  assessmentOnly?: boolean;
+  practiceMode?: "goals" | "fixed";
   canAdd: boolean;
   onStatus: (ids: string[], status: DraftReviewStatus) => void;
   onAdd: (item: ActivityPreviewQuestion & { status: "ready" }) => void;
@@ -275,8 +276,8 @@ export function useDraftReviewSession({
   const approveOne = useCallback(
     (item: ActivityPreviewQuestion, addToPaper = false) =>
       updateQuestionStatus(item, "ready", "approved",
-        `${addToPaper ? "已通过并加入试卷" : "已通过"}：${item.title.slice(0, 24)}`, addToPaper),
-    [updateQuestionStatus],
+        `${addToPaper ? paper?.practiceMode ? "已通过并加入题单" : "已通过并加入试卷" : "已通过"}：${item.title.slice(0, 24)}`, addToPaper),
+    [updateQuestionStatus, paper?.practiceMode],
   );
 
   const rejectOne = useCallback(
@@ -462,7 +463,7 @@ export function ReviewLeftStatsPanel({
         </div>
       ) : (
         <div className="space-y-2 rounded-lg border border-border bg-card p-3 text-xs">
-          <div className="font-medium text-foreground">试卷与题库核对</div>
+          <div className="font-medium text-foreground">{category === "assessment" ? "试卷" : "题单"}与题库核对</div>
           <div className="flex items-center justify-between text-muted-foreground">
             <span>目标题数</span>
             <span className="font-semibold text-foreground tabular-nums">
@@ -509,6 +510,9 @@ export function DraftReviewRightCanvas({
   const [allExpanded, setAllExpanded] = useState(false);
   const { paper } = session;
   const reviewingPaper = paper?.scope === "paper";
+  const goals = paper?.practiceMode === "goals";
+  const subject = goals ? "本次补题" : paper?.practiceMode ? "题单" : "试卷";
+  const scope = goals ? "本次" : paper?.practiceMode ? "本题单" : "本卷";
   const reviewingOne = reviewingPaper && Boolean(paper.focusId);
   const partialList = session.totalAvailable > session.items.length;
   const paperDraftIds = new Set(paper?.draftIds);
@@ -581,14 +585,14 @@ export function DraftReviewRightCanvas({
       {paper && (
         <div className="flex flex-wrap items-baseline gap-2">
           <h3 className="text-sm font-semibold">
-            {reviewingOne ? "审核本题" : reviewingPaper ? "审核本卷待审题" : "本章草稿"}
+            {reviewingOne ? "审核本题" : reviewingPaper ? `审核${scope}待审题` : "本章草稿"}
           </h3>
           <span className="text-xs text-muted-foreground">
-            {reviewingPaper
-              ? "通过后留在原题位。移出试卷后，题目仍保留在本章草稿。"
+            {goals ? "审核通过的题目会进入练习题库，学生按知识点动态抽题。" : reviewingPaper
+              ? `通过后留在原题位。移出${subject}后，题目仍保留在本章草稿。`
               : paper.canAdd
-                ? "选择「通过并加入」可补到本卷空位。"
-                : "本卷暂无空位，审核通过的题目可在手动选题中使用。"}
+                ? `选择「通过并加入」可补到${scope}空位。`
+                : `${scope}暂无空位，审核通过的题目可在手动选题中使用。`}
           </span>
         </div>
       )}
@@ -658,7 +662,7 @@ export function DraftReviewRightCanvas({
               )}
               {session.batchBusy
                 ? "正在通过…"
-                : `${reviewingPaper ? "通过本卷" : partialList ? "通过本批" : paper ? "通过本章" : "一键全部通过"} (${session.summary.pendingApprovable})`}
+                : `${reviewingPaper ? `通过${scope}` : partialList ? "通过本批" : paper ? "通过本章" : "一键全部通过"} (${session.summary.pendingApprovable})`}
             </Button>
           </div>
         </div>
@@ -674,9 +678,9 @@ export function DraftReviewRightCanvas({
         <div className="rounded-lg border border-border bg-card py-10">
           <Empty
             title={session.items.length === 0
-              ? reviewingPaper ? "本卷没有可审核的草稿" : "当前本章没有待审草稿"
+              ? reviewingPaper ? `${scope}没有可审核的草稿` : "当前本章没有待审草稿"
               : "当前筛选下没有待审题目"}
-            description={reviewingPaper ? "可返回试卷查看题目状态。" : "通过审核的题目已立即进入可用题库。"}
+            description={reviewingPaper ? `可返回${goals ? "抽题预览" : subject}查看题目状态。` : "通过审核的题目已立即进入可用题库。"}
           />
         </div>
       ) : (
@@ -774,7 +778,7 @@ export function DraftReviewRightCanvas({
                               </Badge>
                             )}
                             {onPaper && !reviewingPaper && st === "pending" && (
-                              <Badge variant="warning">本卷待审</Badge>
+                              <Badge variant="warning">{scope}待审</Badge>
                             )}
                             {expanded ? (
                               <ChevronUp className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -824,7 +828,7 @@ export function DraftReviewRightCanvas({
                                     type="button"
                                     size="sm"
                                     disabled={session.summary.busy}
-                                    aria-label={`通过并加入试卷 ${item.title}`}
+                                    aria-label={`通过并加入${subject} ${item.title}`}
                                     onClick={() => void session.approveOne(item, true)}
                                   >
                                     通过并加入
@@ -859,14 +863,14 @@ export function DraftReviewRightCanvas({
                                     size="sm"
                                     variant="ghost"
                                     disabled={session.summary.busy}
-                                    aria-label={`移出试卷 ${item.title}`}
+                                    aria-label={`移出${subject} ${item.title}`}
                                     onClick={() => {
                                       paper.onRemove(item.id);
                                       if (reviewingOne || (reviewingPaper && paper.draftIds.length === 1)) paper.onBack();
                                     }}
                                   >
                                     <X aria-hidden="true" />
-                                    移出试卷
+                                    移出{subject}
                                   </Button>
                                 ) : item.can_approve !== false && (
                                   <Button

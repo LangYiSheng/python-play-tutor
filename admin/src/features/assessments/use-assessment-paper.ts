@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
-import type { ActivityDifficultyFilter, ActivityPreviewQuestion, CourseStudioJob } from "@/lib/course-studio-api";
+import { useVisibilityPoll } from "@/lib/use-visibility-poll";
+import type {
+  ActivityAssemblyGoalItem, ActivityAssemblyMode, ActivityDifficultyFilter, ActivityPreviewQuestion, CourseStudioJob,
+} from "@/lib/course-studio-api";
 import type { StudioMixPresetKey, StudioMixRatios } from "./studio-v2-shared";
 import type { AssessmentTierKey } from "./wizard-v2-shared-ui";
 
@@ -17,6 +20,10 @@ export interface PaperSettings {
   fillPreset: StudioMixPresetKey;
   fillRatios: StudioMixRatios;
   reassembled: boolean;
+  required?: boolean;
+  goalsMap?: Record<number, ActivityAssemblyGoalItem>;
+  kpFillOverrides?: Record<number, number>;
+  fillScale?: "base" | "full";
 }
 
 interface Round {
@@ -25,6 +32,7 @@ interface Round {
   pending: boolean;
   created: number;
   message: string;
+  pointCounts?: Record<number, number>;
 }
 interface Work {
   question_ids: string[];
@@ -37,6 +45,7 @@ interface JobResult {
   questions: PaperQuestion[];
 }
 interface Response extends JobResult {
+  mode?: ActivityAssemblyMode;
   revision: number;
   paper: Work | null;
 }
@@ -78,6 +87,7 @@ export function paperOrder(previous: string[], selected: string[], drafts: strin
 
 export function useAssessmentPaper({
   enabled, courseId, chapterId, activityId, settings, selected, setSelected, restore, onComplete,
+  practice = false, requestedMode, mode = "fixed",
 }: {
   enabled: boolean;
   courseId: number;
@@ -86,11 +96,22 @@ export function useAssessmentPaper({
   settings: PaperSettings;
   selected: string[];
   setSelected: (ids: string[]) => void;
-  restore: (settings: PaperSettings) => void;
+  practice?: boolean;
+  requestedMode?: ActivityAssemblyMode;
+  mode?: ActivityAssemblyMode;
+  restore: (settings: PaperSettings, mode: ActivityAssemblyMode) => void;
   onComplete: (questions: ActivityPreviewQuestion[]) => void;
 }) {
   const root = "/teacher/courses/" + courseId + "/course-studio/activity-assembly/paper";
-  const query = "?chapter_id=" + chapterId + (activityId ? "&activity_id=" + encodeURIComponent(activityId) : "");
+  const scope = "?chapter_id=" + chapterId + (activityId ? "&activity_id=" + encodeURIComponent(activityId) : "")
+    + (practice ? "&category=objective_practice" : "");
+  const query = scope + (practice ? "&mode=" + mode : "");
+  // On first open the server finds the most relevant work. Subsequent refreshes
+  // stay in the current mode even if a newer draft appeared in another tab.
+  const [refreshTarget, setRefreshTarget] = useState<{ scope: string; mode: ActivityAssemblyMode }>();
+  const readMode = requestedMode ?? (refreshTarget?.scope === root + scope ? refreshTarget.mode : undefined);
+  const readQuery = root + scope + (practice && readMode ? "&mode=" + readMode : "");
+  const [loadedQuery, setLoadedQuery] = useState("");
   const [loading, setLoading] = useState(enabled);
   const [loadError, setLoadError] = useState("");
   const [saveError, setSaveError] = useState("");
@@ -99,7 +120,7 @@ export function useAssessmentPaper({
   const [round, setRound] = useState<Round | null>(null);
   const [drafts, setDrafts] = useState<ActivityPreviewQuestion[]>([]);
   const [previous, setPrevious] = useState<string[]>([]);
-  const order = paperOrder(previous, selected, drafts.map((q) => q.id));
+  const order = paperOrder(previous, mode === "goals" ? [] : selected, drafts.map((q) => q.id));
   if (enabled && (order.length !== previous.length || order.some((id, i) => id !== previous[i]))) {
     setPrevious(order);
   }
@@ -115,26 +136,40 @@ export function useAssessmentPaper({
     if (!enabled) return;
     const controller = new AbortController();
     setLoading(true);
-    void api.get<Response>(root + query, controller.signal).then((res) => {
+    void queue.current.then(() => api.get<Response>(readQuery, controller.signal)).then((res) => {
       if (controller.signal.aborted) return;
       revision.current = res.revision;
       setLoadError("");
+      setSaveError("");
+      setPollError("");
+      setProgress(0);
+      setDrafts([]);
+      setRound(null);
+      setTracking(false);
+      setRestored(false);
+      lastSaved.current = "";
       if (!res.paper) return;
       const { state, question_ids: ids } = res.paper;
       const questions = new Map(res.questions.map((q) => [q.id, q]));
+      const restoredMode = res.mode ?? readMode ?? "fixed";
       setPrevious(ids);
-      setSelected(ids.filter((id) => questions.get(id)?.status === "ready"));
+      if (restoredMode === "fixed") setSelected(ids.filter((id) => questions.get(id)?.status === "ready"));
       setDrafts(ids.flatMap((id) => questions.get(id)?.status === "draft" ? [questions.get(id)!] : []));
       setRound(state.round ? { ...state.round, jobIds: res.paper.job_ids } : null);
-      callbacks.current.restore(state);
+      callbacks.current.restore(state, restoredMode);
       setTracking(true);
       setRestored(true);
       lastSaved.current = JSON.stringify({ question_ids: ids, job_ids: res.paper.job_ids, state });
     }).catch((cause) => {
       if (!controller.signal.aborted) setLoadError(errorMessage(cause));
-    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    }).finally(() => {
+      if (!controller.signal.aborted) {
+        setLoadedQuery(readQuery);
+        setLoading(false);
+      }
+    });
     return () => controller.abort();
-  }, [enabled, root, query, readTick, setSelected]);
+  }, [enabled, readQuery, readMode, readTick, setSelected]);
 
   // Serialize writes so that an older response cannot replace a later edit.
   const write = useCallback((work: Work | null) => {
@@ -157,7 +192,8 @@ export function useAssessmentPaper({
       state: { ...settings, round: current },
     };
   }
-  const serialized = tracking && !loading && !loadError ? JSON.stringify(snapshot()) : "";
+  const reading = loading || (enabled && loadedQuery !== readQuery);
+  const serialized = enabled && tracking && !reading && !loadError ? JSON.stringify(snapshot()) : "";
   useEffect(() => {
     if (serialized) void write(JSON.parse(serialized)).catch(() => {});
   }, [serialized, write]);
@@ -166,39 +202,37 @@ export function useAssessmentPaper({
   const requestIds = round?.pending ? JSON.stringify(round.jobIds) : "";
   const [pollTick, setPollTick] = useState(0);
   const [progress, setProgress] = useState(0);
-  useEffect(() => {
-    if (!requestIds || loading || loadError) return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function check() {
-      try {
-        const res = await api.post<JobResult>(root + "/jobs" + query,
-          { job_ids: JSON.parse(requestIds) }, controller.signal);
-        if (controller.signal.aborted || !round) return;
-        const next = mergeRound(round, res, JSON.parse(savedIds));
-        setPollError("");
-        if (!next.pending) {
-          const ready = new Set(res.questions.filter((q) => q.status === "ready").map((q) => q.id));
-          setPrevious([...JSON.parse(savedIds), ...next.additions]);
-          setSelected([...selected, ...next.additions.filter((id) => ready.has(id))]);
-          setDrafts((prev) => [...prev, ...next.drafts]);
-          setRound({ ...round, created: next.created, pending: false, message: next.message });
-          callbacks.current.onComplete(res.questions);
-          return;
-        }
-        setProgress(next.created);
-      } catch (cause) {
-        if (controller.signal.aborted) return;
-        setPollError("暂时无法获取补题结果，将自动重试。" + errorMessage(cause));
+  useVisibilityPoll(async (signal) => {
+    try {
+      const res = await api.post<JobResult>(root + "/jobs" + query,
+        { job_ids: JSON.parse(requestIds) }, signal);
+      if (signal.aborted || !round) return false;
+      const next = mergeRound(round, res, JSON.parse(savedIds));
+      setPollError("");
+      if (!next.pending) {
+        const ready = new Set(res.questions.filter((q) => q.status === "ready").map((q) => q.id));
+        setPrevious([...JSON.parse(savedIds), ...next.additions]);
+        if (mode === "fixed") setSelected([...selected, ...next.additions.filter((id) => ready.has(id))]);
+        setDrafts((prev) => [...prev, ...next.drafts]);
+        setRound({ ...round, created: next.created, pending: false, message: next.message });
+        callbacks.current.onComplete(res.questions);
+        return false;
       }
-      timer = setTimeout(check, document.hidden ? 10000 : 2500);
+      setProgress(next.created);
+      return true;
+    } catch (cause) {
+      if (signal.aborted) return false;
+      setPollError("暂时无法获取补题结果，将自动重试。" + errorMessage(cause));
+      throw cause;
     }
-    void check();
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [loading, loadError, root, query, pollTick, requestIds, savedIds, round, selected, setSelected]);
+  }, {
+    enabled: enabled && Boolean(requestIds) && !reading && !loadError,
+    intervalMs: 2500,
+    scopeKey: JSON.stringify([root, query, pollTick, requestIds, savedIds]),
+  });
 
-  async function start(requested: number, jobIds: string[], message: string, reset: boolean) {
-    const next = { requested, jobIds, pending: jobIds.length > 0, message, created: 0 };
+  async function start(requested: number, jobIds: string[], message: string, reset: boolean, pointCounts?: Record<number, number>) {
+    const next = { requested, jobIds, pending: jobIds.length > 0, message, created: 0, pointCounts };
     const work = snapshot(next, reset);
     work.state.reassembled = true;
     if (reset) {
@@ -222,12 +256,17 @@ export function useAssessmentPaper({
 
   const resetRound = useCallback(() => { setDrafts([]); setRound(null); }, []);
   return {
-    loading, loadError, error: saveError || pollError, restored, tracking,
+    loading: reading, loadError, error: saveError || pollError, restored, tracking,
     drafts, setDrafts, resetRound, order,
+    jobIds: round?.jobIds,
     pollError, retryPoll: () => setPollTick((n) => n + 1),
-    reload: () => setReadTick((n) => n + 1),
+    reload: () => {
+      if (practice && !loadError) setRefreshTarget({ scope: root + scope, mode });
+      setReadTick((n) => n + 1);
+    },
     start, clear, save: () => write(snapshot()),
     generating: round?.pending ? round.requested : 0,
+    generatingByPoint: round?.pending ? round.pointCounts : undefined,
     batch: round && {
       requested: round.requested, created: round.pending ? progress : round.created,
       failed: round.pending ? 0 : Math.max(0, round.requested - round.created),

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..db import Base
@@ -40,7 +40,7 @@ class CourseStudioExam(Base):
 
 
 class CourseStudioPaper(Base):
-    """A teacher's current assembly workspace. An empty activity key means a new assessment."""
+    """One personal workspace per activity and editing mode. Empty activity keys are new work."""
 
     __tablename__ = "course_studio_papers"
 
@@ -48,8 +48,10 @@ class CourseStudioPaper(Base):
     chapter_id: Mapped[int] = mapped_column(ForeignKey("chapters.id", ondelete="CASCADE"), primary_key=True)
     teacher_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     activity_key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    workspace: Mapped[str] = mapped_column(String(16), primary_key=True, server_default="assessment")
     revision: Mapped[int] = mapped_column(Integer)
     paper: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now, server_default=func.now())
 
 
 class CourseStudioJob(Base):

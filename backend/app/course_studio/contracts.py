@@ -173,6 +173,8 @@ class PointQuotaInput(BaseModel):
 
 
 ExerciseDifficulty = Literal["balanced", "foundational", "challenging"]
+ActivityAssemblyMode = Literal["fixed", "goals"]
+PaperCategory = Literal["assessment", "objective_practice"]
 
 
 class ExerciseGenerateRequest(BaseModel):
@@ -183,6 +185,9 @@ class ExerciseGenerateRequest(BaseModel):
     point_quotas: list[PointQuotaInput] | None = Field(default=None, max_length=60)
     difficulty: ExerciseDifficulty = "balanced"
     usage: Literal["both", "assessment"] = "both"
+    paper_mode: ActivityAssemblyMode | None = None
+    paper_activity_id: str | None = Field(default=None, min_length=1, max_length=100)
+    paper_batch_id: str | None = Field(default=None, min_length=8, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
 
     @field_validator("usage", mode="before")
     @classmethod
@@ -212,6 +217,10 @@ class ExerciseGenerateRequest(BaseModel):
 
     @model_validator(mode="after")
     def require_target(self) -> ExerciseGenerateRequest:
+        if self.paper_mode is None and (self.paper_activity_id is not None or self.paper_batch_id is not None):
+            raise ValueError("绑定练习补题任务时须指定练习模式")
+        if self.paper_mode is not None and self.usage != "both":
+            raise ValueError("客观练习不能生成测验专用题")
         has_counts = bool(self.counts and sum(self.counts.values()) > 0)
         has_quotas = bool(
             self.point_quotas
@@ -384,7 +393,6 @@ class ExamPatchRequest(BaseModel):
 
 
 ActivityAssemblyCategory = Literal["assessment", "objective_practice", "programming_practice"]
-ActivityAssemblyMode = Literal["fixed", "goals"]
 ActivityDifficultyFilter = Literal["all", "易", "中", "难"]
 StrictPositiveInt = Annotated[int, Field(strict=True, ge=1)]
 StrictQuotaCount = Annotated[int, Field(strict=True, ge=0, le=500)]
@@ -643,7 +651,7 @@ class PaperJobsRequest(BaseModel):
 
 
 class PaperWorkspace(PaperJobsRequest):
-    question_ids: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(max_length=100)
+    question_ids: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(max_length=500)
     state: dict[str, JsonValue] = Field(default_factory=dict)
 
     @field_validator("question_ids")
@@ -682,7 +690,7 @@ class PaperJobsResponse(BaseModel):
 
 
 class PaperResponse(PaperUpdate, PaperJobsResponse):
-    pass
+    mode: ActivityAssemblyMode | None = None
 
 
 class VideoExportRequest(BaseModel):

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.materials.delivery import stream_storage_key
 from ..auth import require_teacher
 from ..db import get_db
-from ..models import User
+from ..models import User, uid
 from ..teacher_scope import teacher_instance_id
 from . import (
     activity_assembly_service,
@@ -28,6 +28,7 @@ from .contracts import (
     ActivityAssemblyCategory,
     ActivityAssemblyDraftsRequest,
     ActivityAssemblyDraftsResponse,
+    ActivityAssemblyMode,
     ActivityAssemblyPreviewRequest,
     ActivityAssemblyPreviewResponse,
     ActivityDifficultyFilter,
@@ -48,6 +49,7 @@ from .contracts import (
     KnowledgeExtractRequest,
     KnowledgeOverviewResponse,
     PacingPreviewResponse,
+    PaperCategory,
     PaperJobsRequest,
     PaperJobsResponse,
     PaperResponse,
@@ -246,6 +248,9 @@ def generate_chapter_exercises(
         point_quotas=quotas,
         difficulty=body.difficulty,
         usage=body.usage,
+        paper_mode=body.paper_mode,
+        paper_activity_id=body.paper_activity_id,
+        paper_batch_id=body.paper_batch_id,
     )
     return jobs.serialize_job(job)
 
@@ -453,22 +458,27 @@ def _paper_scope(
     course_id: int,
     db: Db,
     user: Teacher,
+    request: Request,
     chapter_id: int = Query(..., ge=1),
     activity_id: str | None = Query(None, min_length=1, max_length=100),
+    category: PaperCategory = "assessment",
+    mode: ActivityAssemblyMode | None = None,
 ) -> paper_service.PaperScope:
-    return paper_service.scope_for(db, user, course_id, chapter_id, activity_id)
+    if category == "objective_practice" and mode is None and request.method != "GET":
+        raise HTTPException(422, "请指定当前客观练习的组题模式")
+    return paper_service.scope_for(db, user, course_id, chapter_id, activity_id, category, mode)
 
 
 PaperScope = Annotated[paper_service.PaperScope, Depends(_paper_scope)]
 
 
-@router.get("/activity-assembly/paper", response_model=PaperResponse)
-def get_assessment_paper(scope: PaperScope, db: Db, user: Teacher) -> dict[str, Any]:
+@router.get("/activity-assembly/paper", response_model=PaperResponse, response_model_exclude_unset=True)
+def get_activity_paper(scope: PaperScope, db: Db, user: Teacher) -> dict[str, Any]:
     return paper_service.read_paper(db, user, scope)
 
 
 @router.put("/activity-assembly/paper", response_model=PaperRevision)
-def put_assessment_paper(scope: PaperScope, db: Db, body: PaperUpdate) -> dict[str, int]:
+def put_activity_paper(scope: PaperScope, db: Db, body: PaperUpdate) -> dict[str, int]:
     return paper_service.save_paper(db, scope, body)
 
 
@@ -532,6 +542,8 @@ def retry_studio_job(course_id: int, job_id: str, db: Db, user: Teacher) -> dict
             body = KnowledgeExtractRequest.model_validate(payload)
             new_job = knowledge_service.enqueue_extract_knowledge(db, user, course_id, chapter_id, material_ids=body.material_ids)
         elif job.kind == "exercises_generate":
+            if payload.get("paper_batch_id"):
+                payload["paper_batch_id"] = uid()
             config = ExerciseGenerateRequest.model_validate(payload)
             new_job = exercise_service.enqueue_generate_exercises(db, user, course_id, chapter_id, **config.model_dump())
         elif job.kind == "coding_exercises_generate":

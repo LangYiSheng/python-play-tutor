@@ -1,0 +1,293 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+import { ActivityWizardModal } from "@/features/assessments/activity-wizard-modal";
+import { practiceBatches, submitPracticeJobs } from "@/features/assessments/assessment-fill";
+
+type Mode = "fixed" | "goals";
+type Draft = { question_ids: string[]; job_ids: string[]; state: Record<string, unknown> };
+type Counts = { single: number; multiple: number; true_false: number; fill_blank: number };
+type Generation = { paper_mode: Mode; paper_batch_id: string; usage: string; counts?: Counts; point_quotas?: Counts[] };
+
+const kinds = ["single_choice", "single_choice", "single_choice", "single_choice",
+  "multiple_choice", "multiple_choice", "boolean", "boolean", "fill", "fill"];
+
+function question(id: string, title: string, kind: string, status: "draft" | "ready") {
+  return {
+    id, title, kind, status, slot: kind, coding_type: "", can_approve: true,
+    usage: "both", difficulty: "易", prompt_preview: title, prompt: title, has_samples: false,
+    knowledge_point_ids: [81], knowledge_point_titles: ["表达式"],
+    usages: [], used_in_assessment: false, used_in_practice: false, used_in_inserted_page: false,
+  };
+}
+
+function practiceServer(readyCount: number, outcome: "partial" | "done" | "failure") {
+  const ready = kinds.slice(0, readyCount).map((kind, i) => question(`q${i}`, `原有练习 ${i}`, kind, "ready"));
+  const unrelated = question("before", "本章其他批次草稿", "boolean", "draft");
+  const generated = [question("x", "本次生成甲", "single_choice", "draft"), question("y", "本次生成乙", "single_choice", "draft")];
+  const papers = new Map<Mode, { revision: number; paper: Draft | null }>();
+  const generations: Generation[] = [];
+  const published: Record<string, unknown>[] = [];
+  const polls: { mode: string | null; category: string | null; job_ids: string[] }[] = [];
+  const writes: { mode: string | null; category: string | null; chapter: string | null; activity: string | null }[] = [];
+  const approved: string[][] = [];
+  const activityWrites: string[] = [];
+  let latest: Mode = "goals";
+  let draws = 0;
+  const candidates = () => [...ready, ...generated.filter((q) => q.status === "ready")];
+  const pending = () => [unrelated, ...(polls.length ? generated.filter((q) => q.status === "draft") : [])];
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    const mode = (url.searchParams.get("mode") ?? latest) as Mode;
+    if (url.pathname.endsWith("/activity-assembly/paper")) {
+      const existing = papers.get(mode) ?? { revision: 0, paper: null };
+      if (init?.method === "PUT") {
+        writes.push({ mode: url.searchParams.get("mode"), category: url.searchParams.get("category"),
+          chapter: url.searchParams.get("chapter_id"), activity: url.searchParams.get("activity_id") });
+        if (existing.revision !== body.revision) return Response.json({ detail: "草稿已更新" }, { status: 409 });
+        latest = mode;
+        const revision = existing.revision + 1;
+        papers.set(mode, { revision, paper: body.paper });
+        return Response.json({ revision });
+      }
+      const questions = [...candidates(), ...pending()].filter((q) => existing.paper?.question_ids.includes(q.id));
+      return Response.json({ mode, ...existing, jobs: [], questions });
+    }
+    if (url.pathname.endsWith("/course-studio/jobs")) return Response.json({ jobs: [] });
+    if (url.pathname.endsWith("/question-candidates")) return Response.json(candidates());
+    if (url.pathname.endsWith("/activity-assembly/inventory")) {
+      const counts = (items: typeof ready) => Object.fromEntries(
+        [...new Set(kinds)].map((kind) => [kind, items.filter((q) => q.kind === kind).length]),
+      );
+      const ready_by_slot = counts(candidates());
+      const draft_by_slot = counts(pending());
+      return Response.json({
+        chapter_id: 17, category: "objective_practice", chapter_title: "基础语法", difficulty: "all",
+        total_ready: candidates().length, total_draft: pending().length,
+        ready_by_slot, draft_by_slot, untagged_ready_by_slot: {}, untagged_draft_by_slot: {},
+        untagged_ready: 0, untagged_draft: 0, existing_activities: [],
+        points: [{ id: 81, title: "表达式", section: "1.1", ready_total: candidates().length,
+          draft_total: pending().length, ready_by_slot, draft_by_slot }],
+      });
+    }
+    if (url.pathname.endsWith("/activity-assembly/preview")) {
+      if (body.mode === "fixed") {
+        draws++;
+        return Response.json({ questions: ready, total_requested: 10, total_picked: ready.length, total_shortage: 0, ok: true });
+      }
+      const shortage = Math.max(0, 5 - candidates().length);
+      return Response.json({ mode: "goals", category: "objective_practice", ok: !shortage, total_shortage: shortage,
+        goal_rows: [{ knowledge_point_id: 81, required_total: 1, reserve: 4, available_ready: candidates().length,
+          shortage, by_kind_shortages: {} }], questions: [], slot_rows: [], feasible_goals: [] });
+    }
+    if (url.pathname.endsWith("/exercises/generate")) {
+      generations.push(body);
+      if (outcome === "failure") return Response.json({ detail: "出题服务暂时不可用" }, { status: 503 });
+      return Response.json({ id: "practice-job", status: "queued", kind: "exercises_generate" }, { status: 202 });
+    }
+    if (url.pathname.endsWith("/activity-assembly/paper/jobs")) {
+      polls.push({ mode: url.searchParams.get("mode"), category: url.searchParams.get("category"), job_ids: body.job_ids });
+      return Response.json({
+        jobs: [{ id: "practice-job", status: outcome === "partial" ? "failed" : "done",
+          result: { requested: outcome === "partial" ? 4 : 2, created: 2, question_ids: generated.map((q) => q.id) },
+          error: outcome === "partial" ? "部分题目未通过校验" : "" }],
+        questions: generated,
+      });
+    }
+    if (url.pathname.endsWith("/activity-assembly/drafts")) return Response.json({ items: pending(), total: pending().length });
+    if (url.pathname.endsWith("/questions/batch-approve")) {
+      approved.push(body.question_ids);
+      for (const item of generated) if (body.question_ids.includes(item.id)) item.status = "ready";
+      return Response.json({ approved_ids: body.question_ids, errors: [] });
+    }
+    if (url.pathname.includes("/questions/")) {
+      const q = generated.find((item) => url.pathname.endsWith(`/${item.id}`));
+      if (q && init?.method === "PUT") q.status = body.status;
+      return Response.json(q ?? unrelated);
+    }
+    if (url.pathname.includes("/activities/") && init?.method === "PUT") {
+      activityWrites.push(url.pathname);
+      return Response.json({ ok: true });
+    }
+    if (url.pathname.endsWith("/activities") && init?.method === "POST") {
+      published.push(body);
+      return Response.json({ ok: true }, { status: 201 });
+    }
+    return Response.json({});
+  });
+  return { generations, published, polls, papers, writes, approved, activityWrites, draws: () => draws };
+}
+
+function openPractice() {
+  return render(<ActivityWizardModal open courseId={12} chapterId={17} initialKind="objective"
+    onOpenChange={vi.fn()} onSaved={vi.fn()} />);
+}
+
+function editPublishedPractice() {
+  const close = vi.fn();
+  render(<ActivityWizardModal open courseId={12} chapterId={17} initialKind="objective"
+    editing={{ id: "practice-7", chapter_id: 17, title: "变量练习", kind: "practice",
+      practice_kind: "objective", required: true, published: true, practice_rules: null,
+      owner_id: 1, npc_key: null, assistant_allowed: true,
+      knowledge_point_ids: [81], question_ids: ["q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9"] }}
+    onOpenChange={close} onSaved={vi.fn()} />);
+  return close;
+}
+
+async function openFixed(user: ReturnType<typeof userEvent.setup>) {
+  await screen.findByRole("tab", { name: /本章草稿/ });
+  const switcher = screen.queryByRole("button", { name: /改用固定题单/ });
+  if (switcher) await user.click(switcher);
+  await screen.findByRole("tab", { name: /已选题单/ });
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("固定题单按老师删题后的空位补题，部分生成失败时保留待审题，重开后审核并按原顺序发布", async () => {
+  const server = practiceServer(10, "partial");
+  const user = userEvent.setup();
+  const view = openPractice();
+  await openFixed(user);
+  if (!server.draws()) await user.click(screen.getByRole("button", { name: "按配额自动抽卷" }));
+  await screen.findByRole("button", { name: "移除 原有练习 0" });
+  for (let i = 0; i < 4; i++) {
+    await user.click(screen.getByRole("button", { name: `移除 原有练习 ${i}` }));
+    expect(screen.getByRole("button", { name: `开始 AI 补 ${i + 1} 题` })).toBeEnabled();
+  }
+  await user.click(screen.getByRole("button", { name: "开始 AI 补 4 题" }));
+  expect(await screen.findByText("本次生成甲")).toBeVisible();
+  expect(server.generations).toEqual([expect.objectContaining({ usage: "both", paper_mode: "fixed" })]);
+  const [request] = server.generations;
+  expect(request.paper_batch_id).toBeTruthy();
+  const counts = request.point_quotas?.[0] ?? request.counts;
+  expect(counts).toMatchObject({ single: 4, multiple: 0, true_false: 0, fill_blank: 0 });
+  expect(server.polls).toContainEqual({ mode: "fixed", category: "objective_practice", job_ids: ["practice-job"] });
+  expect(screen.getByRole("button", { name: "重试 2 道" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "开始 AI 补 2 题" })).toBeEnabled();
+  expect(screen.queryByText("本章其他批次草稿")).toBeNull();
+  expect(screen.getByRole("button", { name: /发布$/ })).toBeDisabled();
+  const expected = ["q4", "q5", "q6", "q7", "q8", "q9", "x", "y"];
+  await waitFor(() => expect(server.papers.get("fixed")?.paper?.question_ids).toEqual(expected));
+  expect(server.writes.every((w) =>
+    w.mode === "fixed" && w.category === "objective_practice" && w.chapter === "17" && w.activity === null)).toBe(true);
+  view.unmount();
+  openPractice();
+  expect(await screen.findByRole("tab", { name: /已选题单/ })).toHaveAttribute("aria-selected", "true");
+  expect(await screen.findByText("本次生成乙")).toBeVisible();
+  expect(screen.getByRole("button", { name: "重试 2 道" })).toBeEnabled();
+  expect(server.draws()).toBe(1);
+  await user.click(screen.getByRole("button", { name: "审核本题单 2 道题" }));
+  await user.click(await screen.findByRole("button", { name: "通过本题单 (2)" }));
+  await waitFor(() => expect(server.approved).toEqual([["x", "y"]]));
+  await user.click(await screen.findByRole("button", { name: "按现有题池发布" }));
+  await waitFor(() => expect(server.published).toEqual([expect.objectContaining({
+    kind: "practice", practice_kind: "objective", published: true, practice_rules: null, question_ids: expected,
+  })]));
+});
+
+it("按知识点刷题只审核本次补题，发布时继续按每轮知识点规则抽题", async () => {
+  const server = practiceServer(3, "done");
+  const user = userEvent.setup();
+  openPractice();
+  await user.click(await screen.findByRole("button", { name: "开始 AI 补 2 题" }));
+  const review = await screen.findByRole("button", { name: "审核本次 2 道题" });
+  expect(server.generations).toMatchObject([{ paper_mode: "goals", usage: "both",
+    point_quotas: [{ knowledge_point_id: 81 }] }]);
+  expect(server.polls).toContainEqual({ mode: "goals", category: "objective_practice", job_ids: ["practice-job"] });
+  expect(screen.queryByRole("button", { name: /开始 AI 补 [1-9]/ })).toBeNull();
+  await user.click(review);
+  expect(screen.queryByText("本章其他批次草稿")).toBeNull();
+  await user.click(await screen.findByRole("button", { name: "通过本次 (2)" }));
+  await waitFor(() => expect(server.approved).toEqual([["x", "y"]]));
+  const publish = await screen.findByRole("button", { name: "创建并发布" });
+  await waitFor(() => expect(publish).toBeEnabled());
+  await user.click(publish);
+  await waitFor(() => expect(server.published).toHaveLength(1));
+  expect(server.published[0]).toMatchObject({ practice_kind: "objective", published: true,
+    practice_rules: { goals: [{ knowledge_point_id: 81, total: 1, by_kind: {} }] } });
+  expect(server.published[0]).not.toHaveProperty("question_ids");
+  expect(server.draws()).toBe(0);
+});
+
+it("出题提交失败后保留原有练习和空位，允许再次补题", async () => {
+  const server = practiceServer(3, "failure");
+  const user = userEvent.setup();
+  openPractice();
+  await user.click(await screen.findByRole("button", { name: "开始 AI 补 2 题" }));
+  expect(await screen.findByText(/出题服务暂时不可用/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "开始 AI 补 2 题" })).toBeEnabled();
+  expect(server.polls).toHaveLength(0);
+  expect(server.published).toHaveLength(0);
+});
+
+it("切换练习模式隔离工作稿，知识点模式的待审题不占用固定题单", async () => {
+  const server = practiceServer(3, "done");
+  const user = userEvent.setup();
+  openPractice();
+  await user.click(await screen.findByRole("button", { name: "开始 AI 补 2 题" }));
+  await screen.findByRole("button", { name: "审核本次 2 道题" });
+  await waitFor(() => expect(server.papers.get("goals")?.paper?.question_ids).toEqual(["x", "y"]));
+  await openFixed(user);
+  expect(screen.queryByText("本次生成甲")).toBeNull();
+  expect(screen.queryByRole("button", { name: /审核本题单/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: /切回按知识点/ }));
+  expect(await screen.findByRole("button", { name: "审核本次 2 道题" })).toBeEnabled();
+  expect(server.generations).toHaveLength(1);
+  expect(server.approved).toHaveLength(0);
+});
+
+it("已发布固定练习的待审题绑定原活动，保存工作稿不覆盖学生正在使用的题单", async () => {
+  const server = practiceServer(10, "done");
+  const user = userEvent.setup();
+  const close = editPublishedPractice();
+  await user.click(await screen.findByRole("button", { name: "开始 AI 补 2 题" }));
+  await screen.findByRole("button", { name: "审核本题单 2 道题" });
+  expect(server.generations).toMatchObject([{ paper_activity_id: "practice-7", paper_mode: "fixed", usage: "both" }]);
+  await user.click(screen.getByRole("button", { name: "保存草稿" }));
+  await waitFor(() => expect(close).toHaveBeenCalledWith(false));
+  expect(server.papers.get("fixed")?.paper?.question_ids.slice(-2)).toEqual(["x", "y"]);
+  expect(server.published).toHaveLength(0);
+  expect(server.activityWrites).toHaveLength(0);
+});
+
+it("已发布固定练习仅手动删题后可保存工作稿，不改动线上题单或调用 AI", async () => {
+  const server = practiceServer(10, "done");
+  const user = userEvent.setup();
+  const close = editPublishedPractice();
+  await user.click(await screen.findByRole("button", { name: "移除 原有练习 3" }));
+  expect(screen.getByRole("button", { name: "开始 AI 补 3 题" })).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "保存草稿" }));
+  await waitFor(() => expect(close).toHaveBeenCalledWith(false));
+  expect(server.writes.at(-1)).toEqual({
+    chapter: "17", mode: "fixed", category: "objective_practice", activity: "practice-7",
+  });
+  expect(server.papers.get("fixed")?.paper?.question_ids).toEqual(["q2", "q4", "q5", "q6", "q7", "q8", "q9"]);
+  expect(server.generations).toHaveLength(0);
+  expect(server.published).toHaveLength(0);
+  expect(server.activityWrites).toHaveLength(0);
+});
+
+it("大题单按接口上限分批并保留练习归属，每个知识点的题数和各题型总量不变", async () => {
+  const server = practiceServer(0, "done");
+  const fixed = { single: 63, multiple: 19, true_false: 2, fill_blank: 1 };
+  await submitPracticeJobs(12, 17, "practice-7", "中", fixed);
+  expect(server.generations).toHaveLength(3);
+  for (const key of Object.keys(fixed) as (keyof Counts)[]) {
+    const numbers = server.generations.map((req) => req.counts?.[key] ?? 0);
+    expect(Math.max(...numbers)).toBeLessThanOrEqual(30);
+    expect(numbers.reduce((a, b) => a + b, 0)).toBe(fixed[key]);
+  }
+  const plan = practiceBatches([{ id: 81, count: 47 }, { id: 82, count: 8 }],
+    { single: 100, multiple: 0, true_false: 0, fill_blank: 0 });
+  expect(plan.quotaByKpId.get(81)?.single).toBe(47);
+  expect(plan.quotaByKpId.get(82)?.single).toBe(8);
+  expect(plan.quotas.every((q) => q.single <= 20)).toBe(true);
+  await submitPracticeJobs(12, 17, "practice-7", "中", plan.batches);
+  expect(server.generations.map((body) => body.paper_mode)).toEqual(["fixed", "fixed", "fixed", "goals"]);
+  expect(new Set(server.generations.map((body) => body.paper_batch_id)).size).toBe(4);
+  for (const body of server.generations) {
+    expect(body).toMatchObject({ usage: "both", paper_activity_id: "practice-7" });
+    expect(body.paper_batch_id).toMatch(/^[A-Za-z0-9_-]{8,40}$/);
+  }
+});

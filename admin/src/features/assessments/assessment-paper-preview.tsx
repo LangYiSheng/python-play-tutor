@@ -9,12 +9,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import type { ActivityPreviewQuestion } from "@/lib/course-studio-api";
 import { QTypeTag } from "./studio-v2-shared";
 import { SLOT_LABELS } from "./wizard-v2-shared-ui";
 
 export interface AssessmentPaper {
   order: readonly string[];
-  drafts: readonly { id: string; title: string; kind: string; coding_type?: string | null }[];
+  drafts: readonly ActivityPreviewQuestion[];
+  practiceMode?: "fixed" | "goals";
   generating: number;
   emptySlots: readonly string[];
   batch?: { requested: number; created: number; failed: number; message?: string } | null;
@@ -77,26 +79,29 @@ export function AssessmentPaperSummary({
   ready: number;
   locked: boolean;
   quotaMode: boolean;
-  onClear: () => void;
+  onClear?: () => void;
   confirm: (change: PaperChange) => void;
 }) {
   const { batch, drafts, target, emptySlots, generating } = paper;
   const pending = drafts.length;
   const retryCount = Math.min(batch?.failed ?? 0, emptySlots.length);
-  const canReplace = ready + pending > 0;
+  const goals = paper.practiceMode === "goals";
+  const subject = goals ? "智能刷题" : paper.practiceMode ? "题单" : "试卷";
+  const scope = goals ? "本次" : paper.practiceMode ? "本题单" : "本卷";
+  const canReplace = !goals && ready + pending > 0;
   return (
     <>
       {paper.restored && (
         <div className="flex items-center justify-between gap-2 border-b bg-muted/40 px-3.5 py-1.5 text-xs">
-          已恢复上次编辑的试卷
+          已恢复上次编辑的{subject}
           <Button
             type="button"
             variant="ghost"
             size="xs"
             disabled={locked}
             onClick={() => confirm({
-              title: "放弃上次编辑的试卷？",
-              description: "未保存的组卷调整将丢失。已发布的试卷和本章题库不受影响。",
+              title: `放弃上次编辑的${subject}？`,
+              description: `未保存的调整将丢失。已发布的${paper.practiceMode ? "练习" : "试卷"}和本章题库不受影响。`,
               label: "放弃编辑",
               execute: paper.onDiscard,
             })}
@@ -107,7 +112,7 @@ export function AssessmentPaperSummary({
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/35 px-3.5 py-2 text-xs">
         <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground tabular-nums">
-          {quotaMode && <span>目标 {target} 道</span>}
+          {quotaMode && <span>{goals ? "每轮" : "目标"} {target} 道</span>}
           <span className="font-medium text-foreground">已就绪 {ready} 道</span>
           {pending > 0 && (
             <span className="font-medium text-amber-700 dark:text-amber-300">待审核 {pending} 道</span>
@@ -124,7 +129,7 @@ export function AssessmentPaperSummary({
               onClick={() => paper.onReview(drafts.map((item) => item.id))}
             >
               <CheckCheck aria-hidden="true" />
-              审核本卷 {pending} 道题
+              审核{scope} {pending} 道题
             </Button>
           )}
           {quotaMode && target > 0 && canReplace && (
@@ -135,7 +140,7 @@ export function AssessmentPaperSummary({
               disabled={locked}
               onClick={() => confirm({
                 title: `用 AI 重新生成全部 ${target} 道题？`,
-                description: "将按当前方案生成整套新题，替换卷面上的已选题和待审题。原题仍保留在题库，已发布的试卷在重新发布前保持不变。",
+                description: `将按当前方案生成整套新题，替换${subject}中的已选题和待审题。原题仍保留在题库，已发布的${subject}在重新发布前保持不变。`,
                 label: "生成整套新题",
                 execute: paper.onRegenerate,
               })}
@@ -144,7 +149,7 @@ export function AssessmentPaperSummary({
               整套 AI 出题
             </Button>
           )}
-          {canReplace && (
+          {canReplace && onClear && (
             <Button
               type="button"
               size="xs"
@@ -153,7 +158,7 @@ export function AssessmentPaperSummary({
               disabled={locked}
               onClick={() => pending === 0 ? onClear() : confirm({
                 title: "清空题单？",
-                description: `本卷的 ${ready} 道已选题和 ${pending} 道待审题将全部移出试卷，题库中的原题和草稿会保留。`,
+                description: `${scope}的 ${ready} 道已选题和 ${pending} 道待审题将全部移出${subject}，题库中的原题和草稿会保留。`,
                 label: "确认清空",
                 execute: onClear,
               })}

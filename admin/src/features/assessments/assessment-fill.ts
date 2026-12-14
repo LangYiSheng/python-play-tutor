@@ -1,4 +1,5 @@
-import { courseStudioApi, type CourseStudioJob } from "@/lib/course-studio-api";
+import { courseStudioApi, type CourseStudioJob, type ExerciseGeneratePayload, type PointQuotaPayload } from "@/lib/course-studio-api";
+import { newId } from "@/lib/id";
 import {
   allocateStudioCounts, buildStudioPointQuotaPlan, MAX_POINT_QUOTAS_PER_BATCH,
   STUDIO_OBJ_KEYS, type StudioMixPresetKey, type StudioMixRatios,
@@ -68,4 +69,39 @@ export function submitAssessmentJobs(
     }));
   }
   return Promise.allSettled(requests);
+}
+
+export function practiceBatches(entries: { id: number; count: number }[], ratios: StudioMixRatios) {
+  const chunks = entries.flatMap(({ id, count }) => Array.from({ length: Math.ceil(count / 20) },
+    (_, index) => ({ id, count: Math.min(20, count - index * 20) })));
+  const plan = buildStudioPointQuotaPlan(chunks, ratios);
+  const quotaByKpId = new Map<number, PointQuotaPayload>();
+  for (const quota of plan.quotas) {
+    const row = quotaByKpId.get(quota.knowledge_point_id);
+    if (!row) quotaByKpId.set(quota.knowledge_point_id, { ...quota });
+    else for (const key of STUDIO_OBJ_KEYS) row[key] += quota[key];
+  }
+  return { ...plan, quotaByKpId };
+}
+
+export function submitPracticeJobs(
+  courseId: number, chapterId: number, activityId: string | undefined,
+  difficulty: "易" | "中" | "难", plan: StudioMixRatios | PointQuotaPayload[][],
+) {
+  const goals = Array.isArray(plan);
+  const payloads: ExerciseGeneratePayload[] = [];
+  if (goals) {
+    for (const point_quotas of plan) payloads.push({ point_quotas });
+  } else {
+    const size = Math.max(...STUDIO_OBJ_KEYS.map((key) => Math.ceil(plan[key] / 30)));
+    for (let i = 0; i < size; i++) {
+      const counts = { ...plan };
+      for (const key of STUDIO_OBJ_KEYS) counts[key] = Math.max(0, Math.min(30, counts[key] - 30 * i));
+      payloads.push({ counts });
+    }
+  }
+  return Promise.allSettled(payloads.map((body) => courseStudioApi.generateExercises(courseId, chapterId, {
+    ...body, difficulty: mapObjectiveDifficulty(difficulty), usage: "both",
+    paper_mode: goals ? "goals" : "fixed", paper_activity_id: activityId, paper_batch_id: newId("batch"),
+  })));
 }

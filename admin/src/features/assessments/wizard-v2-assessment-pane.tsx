@@ -660,7 +660,7 @@ export function FixedActivityLeftRail({
 export interface FixedRightCanvasProps {
   paper?: AssessmentPaper;
   courseId: number;
-  category: Exclude<ActivityAssemblyCategory, "objective_practice">;
+  category: ActivityAssemblyCategory;
   rightTab: FixedRightTab;
   isColdStart: boolean;
   quotaModeActive: boolean;
@@ -745,7 +745,7 @@ export function FixedActivityRightCanvas({
   onOpenCoursewarePage,
 }: FixedRightCanvasProps) {
   const isAssessment = category === "assessment";
-  const rightTab = isAssessment && requestedTab === "blueprint" ? "paper" : requestedTab;
+  const rightTab = paper && requestedTab === "blueprint" ? "paper" : requestedTab;
   const locked = !!paper && (paper.busy || paper.generating > 0 || isChapterFillRunning || fillSubmitting || assembling);
   const { confirm, dialog } = usePaperConfirmation(locked);
   // Mixed rows retain their displayed positions through approval. The existing
@@ -762,7 +762,7 @@ export function FixedActivityRightCanvas({
   const [poolPage, setPoolPage] = useState(1);
   const [poolPageSize, setPoolPageSize] = useState(8);
 
-  const showReviewTab = !isChapterFillRunning && (isAssessment || draftCount > 0 || rightTab === "review");
+  const showReviewTab = !isChapterFillRunning && (paper || draftCount > 0 || rightTab === "review");
   const selectedKpSet = useMemo(() => new Set(selectedKpIds), [selectedKpIds]);
   const kpTitleById = useMemo(() => new Map(points.map((p) => [p.id, p.title])), [points]);
 
@@ -810,7 +810,7 @@ export function FixedActivityRightCanvas({
 
   const tabs = useMemo(() => {
     const list: { key: FixedRightTab; label: string; badge?: number; highlight?: boolean }[] = [];
-    if (!isAssessment && isColdStart && selectedQuestionIds.length === 0) {
+    if (!paper && isColdStart && selectedQuestionIds.length === 0) {
       list.push({
         key: "blueprint",
         label: "练习结构蓝图",
@@ -835,7 +835,7 @@ export function FixedActivityRightCanvas({
     if (showReviewTab) {
       list.push({
         key: "review",
-        label: isAssessment ? "本章草稿" : "待审草稿",
+        label: paper ? "本章草稿" : "待审草稿",
         badge: draftCount,
         highlight: draftCount > 0,
       });
@@ -845,6 +845,7 @@ export function FixedActivityRightCanvas({
     isColdStart,
     selectedQuestionIds.length,
     previewCount,
+    paper,
     isAssessment,
     blueprintData.total,
     eligibleAll.length,
@@ -939,7 +940,7 @@ export function FixedActivityRightCanvas({
             onClick={() => assemble(selectedQuestionIds.length > 0)}
           >
             <RefreshCw className={assembling ? "animate-spin" : undefined} aria-hidden="true" />
-            整套重抽
+            {!isAssessment && !selectedQuestionIds.length ? "自动抽卷" : "整套重抽"}
           </Button>
         )}
         {rightTab === "paper" && (
@@ -963,7 +964,7 @@ export function FixedActivityRightCanvas({
           if (eligibleAll.length > 0) {
             assemble(false);
           } else {
-            onSelectTab(!isAssessment && isColdStart ? "blueprint" : "paper");
+            onSelectTab(!paper && isColdStart ? "blueprint" : "paper");
           }
         }}
       >
@@ -1231,7 +1232,7 @@ export function FixedActivityRightCanvas({
                   title="当前尚未选入题目"
                   description={isAssessment
                     ? "可从「手动选题」加入题目，或在左侧设置目标题量后补题。"
-                    : "可点击右上角「整套重抽」自动组卷，或切换到「手动选题」从题库加入。"}
+                    : "可按配额自动抽卷，或切换到「从题库挑题」加入题目。"}
                 />
               </div>
             ) : (
@@ -1251,8 +1252,8 @@ export function FixedActivityRightCanvas({
                     const readyIndex = readyIndexById.get(qid) ?? -1;
                     const ready = candidateById.get(qid) ?? extraQuestionsById.get(qid);
                     const q = draft ?? ready;
-                    const kpTitle = ready?.knowledge_point_ids?.[0]
-                      ? kpTitleById.get(ready.knowledge_point_ids[0])
+                    const kpTitle = q?.knowledge_point_ids?.[0]
+                      ? kpTitleById.get(q.knowledge_point_ids[0])
                       : undefined;
                     const expanded = showAnswers || expandedIds.has(qid);
                     const kindKey =
@@ -1310,7 +1311,7 @@ export function FixedActivityRightCanvas({
                                 size="icon-xs"
                                 variant="ghost"
                                 disabled={locked}
-                                title="从试卷移除，保留在本章草稿"
+                                title={isAssessment ? "从试卷移除，保留在本章草稿" : "从题单移除，保留在本章草稿"}
                                 aria-label={`移除 ${draft.title}`}
                                 onClick={() => paper.onRemove(qid)}
                               >
@@ -1401,7 +1402,7 @@ export function FixedActivityRightCanvas({
                   }}
                 />
               </div>
-              {isAssessment && (
+              {paper && (
                 <SelectField
                   aria-label="按题型筛选可选题库"
                   className="h-7 w-28 bg-background text-xs"
@@ -1413,7 +1414,7 @@ export function FixedActivityRightCanvas({
                 >
                   <option value="all">全部题型</option>
                   {(Object.entries(kinds) as [QuestionKind, string][])
-                    .filter(([k]) => k !== "interactive")
+                    .filter(([k]) => isAssessment ? k !== "interactive" : k !== "python")
                     .map(([k, label]) => (
                       <option key={k} value={k}>
                         {label}
@@ -1426,7 +1427,7 @@ export function FixedActivityRightCanvas({
               <div className="py-10">
                 <Empty
                   title="暂无匹配的可用题目"
-                  description={paper ? "可调整筛选条件，或返回试卷预览用 AI 补题。" : undefined}
+                  description={paper ? `可调整筛选条件，或返回${isAssessment ? "试卷预览" : "已选题单"}用 AI 补题。` : undefined}
                 />
               </div>
             ) : (
@@ -1475,7 +1476,7 @@ export function FixedActivityRightCanvas({
                         type="button"
                         size="sm"
                         variant={picked ? "outline" : "default"}
-                        disabled={locked || (!!paper && !picked && paperQuestionIds.length >= 100)}
+                        disabled={locked || (!!paper && !picked && paperQuestionIds.length >= (isAssessment ? 100 : 500))}
                         onClick={() => onToggleQuestionInPaper(q.id)}
                       >
                         {picked ? <X aria-hidden="true" /> : <Plus aria-hidden="true" />}
