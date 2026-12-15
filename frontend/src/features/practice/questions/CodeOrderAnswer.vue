@@ -1,63 +1,139 @@
 <template>
-  <fieldset class="order-answer" :disabled="disabled" :aria-labelledby="headingId">
-    <p class="question-answer-hint">按执行顺序排列全部代码块。拖动或用上下按钮调整，保留原有缩进。</p>
-    <ol @dragend="clearDrag">
-      <li
-        v-for="(block, index) in ordered"
-        :key="block.id"
-        :class="{ 'drop-target': target === index }"
-        :draggable="!disabled"
-        @dragstart="startDrag($event, index)"
-        @dragover.prevent="target = origin === null ? null : index"
-        @dragleave="target = null"
-        @drop.prevent="drop(index)"
-      >
-        <span class="position">{{ index + 1 }}</span>
-        <pre><code>{{ block.code }}</code></pre>
-        <div v-if="!disabled" class="order-controls">
-          <button
-            v-for="step in steps" :key="step" type="button" class="town-secondary"
-            :disabled="!ordered[index + step]"
-            :aria-label="(step < 0 ? '上移' : '下移') + '第 ' + (index + 1) + ' 个代码块'"
-            @click="shift(index, index + step, $event)"
+  <fieldset class="order-answer" :disabled="disabled" :aria-labelledby="headingId"
+    :data-escape-layer="armed || picked !== null ? 'true' : undefined">
+    <p class="question-answer-hint">
+      {{ disabled ? "已提交的代码顺序" : "把代码块拖到留出的空位，或用上下按钮调整。缩进随代码块一起移动。" }}
+    </p>
+    <div ref="stack" class="order-stack" :class="{ 'is-dragging': preview }">
+      <ol>
+        <li
+          v-for="(block, index) in ordered"
+          :key="block.id"
+          draggable="false"
+          :class="{
+            'is-picked': picked === index && !preview,
+            'is-source': preview?.from === index,
+            'has-gap': preview?.from === index && preview.to !== index,
+          }"
+          :style="rowStyle(index)"
+        >
+          <component
+            :is="disabled ? 'div' : 'button'"
+            class="order-grab"
+            :type="disabled ? undefined : 'button'"
+            :aria-pressed="disabled ? undefined : picked === index"
+            :aria-label="disabled ? undefined : '第 ' + (index + 1) + ' 个代码块，' + block.code + '，可用上下方向键移动'"
+            @pointerdown="!disabled && begin($event, index)"
+            @keydown="keyMove(index, $event)"
+            @click="activate(index, $event)"
           >
-            <GameIcon :name="step < 0 ? 'arrowUp' : 'arrowDown'" />
-          </button>
+            <span v-if="!disabled" class="order-grip" aria-hidden="true"></span>
+            <span class="position">{{ index + 1 }}</span>
+            <code>{{ block.code }}</code>
+          </component>
+          <div v-if="!disabled" class="order-controls">
+            <button
+              v-for="step in steps" :key="step" type="button" class="town-secondary"
+              :disabled="!ordered[index + step]"
+              :aria-label="(step < 0 ? '上移' : '下移') + '第 ' + (index + 1) + ' 个代码块'"
+              @click="shift(index, index + step, $event)"
+            >
+              <GameIcon :name="step < 0 ? 'arrowUp' : 'arrowDown'" />
+            </button>
+          </div>
+        </li>
+      </ol>
+      <template v-if="preview">
+        <div v-if="preview.to !== preview.from" class="order-gap" aria-hidden="true"
+          :style="{ top: preview.gapTop + 'px', height: preview.height + 'px' }">
+          放入第 {{ preview.to + 1 }} 位
         </div>
-      </li>
-    </ol>
-    <span class="order-status" aria-live="polite">{{ notice }}</span>
+        <div class="order-ghost" aria-hidden="true" :style="{ top: preview.ghostTop + 'px' }">
+          {{ preview.outside ? "松手取消" : "第 " + (preview.from + 1) + " 块 · " + firstLine }}
+        </div>
+      </template>
+    </div>
+    <span class="order-status" :class="{ 'is-picking': picked !== null }" aria-live="polite">{{ status }}</span>
   </fieldset>
 </template>
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { AnswerValue } from "../../../../../shared/questions";
 import { completeOrder, moveBlock, orderBlocks, restoreOrder } from "../../../../../shared/structuredQuestions";
 import type { Question } from "../../../shared/types";
 import GameIcon from "../../../shared/GameIcon.vue";
+import { useOrderDrag } from "./useOrderDrag";
 
 const props = defineProps<{ question: Question; answer: AnswerValue; disabled: boolean; headingId: string }>();
 const emit = defineEmits<{ "update:answer": [answer: AnswerValue] }>();
 const steps = [-1, 1];
-const origin = ref<number | null>(null), target = ref<number | null>(null), notice = ref("");
+const stack = ref<HTMLElement>();
+const picked = ref<number | null>(null);
+const notice = ref("");
 const ordered = computed(() => {
   const blocks = orderBlocks(props.question.structure);
   const draft = restoreOrder(props.answer);
   if (!draft || !completeOrder(blocks, draft)) return blocks;
   return draft.order.map(id => blocks.find(block => block.id === id)!);
 });
-function startDrag(event: DragEvent, index: number) {
-  if (props.disabled) return;
-  origin.value = index;
-  event.dataTransfer?.setData("text/plain", String(index));
+const { preview, armed, begin, cancel } = useOrderDrag(stack, shift, select);
+const firstLine = computed(() => ordered.value[preview.value?.from ?? 0]?.code.trim().split("\n", 1)[0]);
+const status = computed(() => {
+  const drag = preview.value;
+  if (drag) return drag.outside ? "松手取消" : drag.from === drag.to ? "保持原位" : "松手放到第 " + (drag.to + 1) + " 位";
+  if (picked.value !== null) return "已选第 " + (picked.value + 1) + " 块。再点另一块移到该位置，点原块取消。";
+  return notice.value;
+});
+
+function rowStyle(index: number) {
+  const drag = preview.value;
+  if (!drag) return;
+  const { from, to, shift } = drag;
+  if (index >= to && index < from) return { transform: "translateY(" + shift + "px)" };
+  if (index > from && index <= to) return { transform: "translateY(" + -shift + "px)" };
 }
-function clearDrag() { origin.value = null; target.value = null; }
-function drop(index: number) {
-  if (origin.value !== null) shift(origin.value, index);
-  clearDrag();
+
+function dismiss() {
+  picked.value = null;
+  cancel();
 }
-function shift(from: number, to: number, event?: MouseEvent) {
-  if (props.disabled || !ordered.value[to] || from === to) return;
+function escape(event: KeyboardEvent) {
+  if (event.key !== "Escape" || (!armed.value && picked.value === null)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  dismiss();
+  notice.value = "已取消移动";
+}
+onMounted(() => window.addEventListener("keydown", escape, true));
+onBeforeUnmount(() => window.removeEventListener("keydown", escape, true));
+watch([() => props.disabled, () => props.question.id, () => props.headingId, ordered], dismiss);
+watch(() => Boolean(preview.value), moving => { if (moving) picked.value = null; });
+
+function select(index: number) {
+  if (props.disabled || armed.value) return;
+  if (picked.value === null) picked.value = index;
+  else if (picked.value === index) picked.value = null;
+  else shift(picked.value, index);
+}
+function activate(index: number, event: MouseEvent) {
+  // Pointer taps already arrive via pointerup. A keyboard/screen reader click has no pointer detail.
+  if (event.detail === 0) select(index);
+}
+function keyMove(index: number, event: KeyboardEvent) {
+  if (props.disabled || armed.value) return;
+  const targets: Record<string, number> = {
+    ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: ordered.value.length - 1,
+  };
+  const to = targets[event.key];
+  if (to === undefined) return;
+  event.preventDefault();
+  event.stopPropagation();
+  shift(index, to, event);
+}
+
+function shift(from: number, to: number, event?: MouseEvent | KeyboardEvent) {
+  if (props.disabled || armed.value || !ordered.value[to] || !ordered.value[from] || from === to) return;
+  picked.value = null;
   const control = event?.currentTarget as HTMLButtonElement | undefined;
   const ids = ordered.value.map(b => b.id);
   emit("update:answer", { order: moveBlock(ids, from, to) });
@@ -65,21 +141,114 @@ function shift(from: number, to: number, event?: MouseEvent) {
   if (control) void nextTick(() => {
     const next = control.disabled ? control.parentElement?.querySelector<HTMLButtonElement>("button:enabled") : control;
     next?.focus({ preventScroll: true });
+    next?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   });
 }
 </script>
 <style scoped>
-.order-answer { min-width: 0; padding: 0; margin: 0; border: 0; }
-.order-answer ol { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.order-answer li { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px; border: 1px solid var(--game-line); background: var(--game-paper-raised); border-radius: var(--game-control-radius); }
-.order-answer li[draggable=true] { cursor: grab; }
-.order-answer .drop-target { border-color: var(--game-forest); box-shadow: inset 3px 0 var(--game-forest); }
-.order-answer .position { color: var(--game-muted); min-width: 1.5em; text-align: center; font-variant-numeric: tabular-nums; }
-.order-answer pre { margin: 0; min-width: 0; flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
-.order-answer code { font: 0.9375rem/1.6 "JetBrains Mono", Consolas, monospace; tab-size: 4; }
-.order-controls { display: flex; gap: 4px; }
+.order-answer {
+  --order-mint: color-mix(in srgb, var(--game-forest) 9%, var(--game-paper-raised));
+  position: relative;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.order-stack { position: relative; isolation: isolate; }
+.order-answer ol { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.order-answer li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 6px 0 0;
+  border: 1px solid var(--game-line);
+  background: var(--game-paper-raised);
+  border-radius: var(--game-control-radius);
+}
+.order-answer .order-grab {
+  display: flex;
+  flex: 1;
+  align-self: stretch;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-width: 0;
+  min-height: 46px;
+  padding: 6px 0 6px 10px;
+  color: var(--game-ink);
+  background: transparent;
+  border: none;
+  text-align: left;
+  font-weight: normal;
+}
+.order-answer button.order-grab {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  cursor: grab;
+}
+.order-answer .order-grip {
+  flex: none;
+  width: 10px;
+  height: 18px;
+  background: radial-gradient(circle, var(--game-muted) 1.2px, transparent 1.5px) 0 0 / 5px 6px;
+}
+.order-answer .position { flex: none; color: var(--game-muted); min-width: 1.2em; text-align: center; font-variant-numeric: tabular-nums; }
+.order-answer code {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 0.9375rem/1.6 "JetBrains Mono", Consolas, monospace;
+  tab-size: 4;
+}
+.order-answer .is-picked, .order-answer li:has(.order-grab:focus-visible) {
+  border-color: var(--game-forest);
+  background: var(--order-mint);
+}
+.order-answer .order-grab:focus-visible { outline: none; }
+.order-stack.is-dragging button.order-grab { cursor: grabbing; }
+.is-dragging li:not(.is-source) { transition: transform 130ms ease-out; }
+.order-answer .is-source { border-style: dashed; opacity: .4; }
+.order-answer .is-source.has-gap { opacity: 0; }
+.order-gap, .order-ghost {
+  box-sizing: border-box;
+  position: absolute;
+  pointer-events: none;
+  background: var(--order-mint);
+  color: var(--game-forest);
+  border: 1px solid var(--game-forest);
+  border-radius: var(--game-control-radius);
+  font-size: .875rem;
+}
+.order-gap {
+  display: flex;
+  align-items: center;
+  inset-inline: 0;
+  padding-inline-start: clamp(8px, 13%, 140px);
+  border-style: dashed;
+}
+.order-ghost {
+  right: 8px;
+  max-width: 48%;
+  height: 32px;
+  padding: 0 10px;
+  white-space: nowrap;
+  line-height: 30px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 4px 12px rgb(16 42 33 / 12%);
+}
+.order-controls { display: flex; flex: none; gap: 4px; }
 .order-controls button { padding: 0; width: var(--game-control-height, 2.125rem); min-height: var(--game-control-height, 2.125rem); }
-.order-status { position: absolute; height: 1px; width: 1px; overflow: hidden; clip-path: inset(50%); }
+.order-status.is-picking { display: block; margin-top: 6px; color: var(--game-forest); font-size: .875rem; }
+.order-status:not(.is-picking) { position: absolute; height: 1px; width: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (pointer: coarse) { .order-controls button { width: 44px; min-height: 44px; } }
-@media (max-width: 520px) { .order-controls { flex-direction: column; } }
+@media (max-width: 520px) {
+  .order-controls { flex-direction: column; gap: 0; }
+  .order-answer .order-grab { gap: 5px; padding-left: 6px; }
+  .order-answer code { font-size: .875rem; }
+}
+@media (prefers-reduced-motion: reduce) { .is-dragging li:not(.is-source) { transition: none; } }
 </style>
