@@ -563,6 +563,7 @@ export function ObjectiveRightCanvas({
   const [showAnswers, setShowAnswers] = useState(false);
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
   const [kpSearch, setKpSearch] = useState("");
+  const [requirementsPoint, setRequirementsPoint] = useState<number | null>(null);
   const locked = paper.busy || isChapterFillRunning;
   const { confirm, dialog } = usePaperConfirmation(locked);
   const enabledRows = useMemo(() => allGoalRows.filter((r) => r.enabled), [allGoalRows]);
@@ -879,18 +880,25 @@ export function ObjectiveRightCanvas({
                               )}
                             </div>
                           </label>
-                          {r.enabled && <details className="ml-6 mt-1 min-w-44 max-w-sm text-xs">
-                            <summary className="cursor-pointer text-muted-foreground">
+                          {r.enabled && <div className="ml-6 mt-1 max-w-sm text-xs">
+                            <button
+                              type="button"
+                              aria-label={r.pt.title + "题型要求"}
+                              aria-expanded={requirementsPoint === r.pt.id}
+                              onClick={() => setRequirementsPoint(current => current === r.pt.id ? null : r.pt.id)}
+                              className="inline-flex min-h-6 items-center gap-1 text-muted-foreground hover:text-foreground"
+                            >
+                              <ChevronRight className={cn("size-3.5", requirementsPoint === r.pt.id && "rotate-90")} aria-hidden />
                               {minimumCount(r.goal.by_kind) ? "指定题型 · 至少 " + minimumCount(r.goal.by_kind) + " 题" : "题型 · 智能分配"}
-                            </summary>
-                            <div className="mt-2">
+                            </button>
+                            {requirementsPoint === r.pt.id && <div className="mt-2 min-w-44">
                               <PracticeRequirements
                                 disabled={locked} scope={r.pt.title} target={r.goal}
                                 available={r.pt.ready_by_slot} limit={20}
                                 onChange={target => onGoalRequirements(r.goal, target)}
                               />
-                            </div>
-                          </details>}
+                            </div>}
+                          </div>}
                         </TableCell>
                         <TableCell>
                           <div className="inline-flex items-center gap-1">

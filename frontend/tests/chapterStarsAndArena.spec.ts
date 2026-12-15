@@ -728,6 +728,8 @@ describe("TrainingArenaWorkspace permanent free practice", () => {
       "多选题",
       "判断题",
       "填空题",
+      "代码排序题",
+      "代码辨析题",
     ]);
 
     // Quick action "全部已解锁" selects all 3 chapters and KP search (>12 KPs) filters & auto-expands matches

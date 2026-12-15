@@ -34,7 +34,7 @@ def _matches_output(code: str, expected: str, check: _CheckOutput) -> bool:
     for node in nodes:
         if isinstance(node, ast.Call) and node is not call:
             return False
-        if isinstance(node, ast.Constant) and (type(node.value) not in (int, bool) or abs(node.value) > 10**6):
+        if isinstance(node, ast.Constant) and (not isinstance(node.value, int) or abs(node.value) > 10**6):
             return False
         if not isinstance(node, (
             ast.Module, ast.Assign, ast.AugAssign, ast.If, ast.Expr, ast.Call, ast.IfExp,

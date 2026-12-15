@@ -162,7 +162,7 @@ export function PracticeGoalsEditor({
                 </label>
               </div>
               <PracticeRequirements
-                target={goal} disabled={disabled}
+                target={goal}
                 available={pool && pool.reduce<Record<string, number>>((counts, q) => {
                   counts[q.kind] = (counts[q.kind] ?? 0) + 1;
                   return counts;

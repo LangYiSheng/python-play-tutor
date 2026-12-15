@@ -704,7 +704,7 @@ def test_arena_excludes_bound_questions_even_unpublished(db, client, student, te
     options = "/api/training-arena/options"
     base = {"classroom_id": room.id}
     resumed = client.get(options, params=base, headers=h).json()
-    assert resumed["kinds"] == ["single_choice", "multiple_choice", "boolean", "fill"]
+    assert resumed["kinds"] == ["single_choice", "multiple_choice", "boolean", "fill", "code_order", "code_compare"]
     assert client.post(url, headers=h, json={**base, "kinds": ["interactive"]}).status_code == 422
     assert resumed["active_session"]["id"] == row["id"]
     assert resumed["active_session"]["filters"] == {

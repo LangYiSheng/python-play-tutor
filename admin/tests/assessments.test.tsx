@@ -2844,15 +2844,13 @@ it("defaults goals pool to 1+4 and supports 1+4 / 2+6 quick presets and three-ti
   await user.click(await screen.findByRole("button", { name: "加入" }));
   expect(screen.getByRole("button", { name: "按现有题池发布" })).toBeEnabled();
 
-  // Adjust target quota directly in left rail to 1 single_choice (0 others) -> switches to 创建并发布
-  const sInput = screen.getByRole("spinbutton", { name: "单选题目标题数" });
-  await user.clear(sInput);
-  await user.type(sInput, "1");
-  for (const label of ["多选题目标题数", "判断题目标题数", "填空题目标题数"]) {
-    const inp = screen.getByRole("spinbutton", { name: label });
-    await user.clear(inp);
-    await user.type(inp, "0");
-  }
+  // One fixed place with an explicit single-choice minimum.
+  const total = screen.getByRole("spinbutton", { name: "题单总题数" });
+  await user.clear(total);
+  await user.type(total, "1");
+  await user.click(screen.getByRole("combobox", { name: "添加题型要求" }));
+  await user.click(await screen.findByRole("option", { name: "单选题" }));
+  expect(screen.getByRole("spinbutton", { name: "单选题至少" })).toHaveValue(1);
   expect(screen.getByRole("button", { name: "创建并发布" })).toBeEnabled();
   w3.unmount();
 });

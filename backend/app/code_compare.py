@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Callable
 import operator
 from typing import Any
 
@@ -35,15 +36,15 @@ class CompareProbe(BaseModel):
     input: int
 
 
-_BINARY = {
+_BINARY: dict[type[ast.operator], Callable[[int, int], int]] = {
     ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
     ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod,
 }
-_COMPARE = {
+_COMPARE: dict[type[ast.cmpop], Callable[[int, int], bool]] = {
     ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt, ast.LtE: operator.le,
     ast.Gt: operator.gt, ast.GtE: operator.ge,
 }
-_UNARY = {ast.USub: operator.neg, ast.UAdd: operator.pos, ast.Not: operator.not_}
+_UNARY: dict[type[ast.unaryop], Callable[[int], int]] = {ast.USub: operator.neg, ast.UAdd: operator.pos, ast.Not: operator.not_}
 _ALLOWED = (
     ast.IfExp, ast.BinOp, ast.UnaryOp, ast.BoolOp, ast.And, ast.Or, ast.Compare,
     ast.Name, ast.Load, ast.Constant, *_BINARY, *_UNARY, *_COMPARE,
@@ -63,7 +64,7 @@ def _parse(text: str) -> ast.expr:
     for node in nodes:
         if not isinstance(node, _ALLOWED) or (isinstance(node, ast.Name) and node.id != "x"):
             raise ValueError("仅支持变量 x、整数、布尔值、基础整数运算、比较、逻辑和条件表达式")
-        if isinstance(node, ast.Constant) and (type(node.value) not in (int, bool) or abs(node.value) > 10**9):
+        if isinstance(node, ast.Constant) and (not isinstance(node.value, int) or abs(node.value) > 10**9):
             raise ValueError("表达式常量只允许布尔值和绝对值不超过 10⁹ 的整数")
     return tree
 
@@ -71,7 +72,7 @@ def _parse(text: str) -> ast.expr:
 def _value(node: ast.expr, x: int) -> int:
     if isinstance(node, ast.Name):
         return x
-    if isinstance(node, ast.Constant):
+    if isinstance(node, ast.Constant) and isinstance(node.value, int):
         return node.value
     if isinstance(node, ast.IfExp):
         return _value(node.body if _value(node.test, x) else node.orelse, x)

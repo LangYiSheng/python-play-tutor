@@ -349,7 +349,7 @@ function AiGenerateStudioBody({
   const [allQuotas, setQuotas] = useState<Record<number, ObjectiveCounts>>({});
   const includesPractice = objectiveUsage !== "assessment";
   const objectiveKeys = includesPractice ? PRACTICE_OBJ_KEYS : STUDIO_OBJ_KEYS;
-  const counts = includesPractice ? allCounts : coreCounts(allCounts);
+  const counts: ObjectiveCounts = includesPractice ? allCounts : coreCounts(allCounts);
   const quotas = useMemo<Record<number, ObjectiveCounts>>(() => includesPractice ? allQuotas :
     Object.fromEntries(Object.entries(allQuotas).map(([id, row]) => [id, coreCounts(row)])),
     [allQuotas, includesPractice]);

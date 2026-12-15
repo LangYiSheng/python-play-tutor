@@ -37,6 +37,8 @@ def _compute_definition_hash(db, classroom_id):
                 {
                     c.name: getattr(row, c.name)
                     for c in model.__table__.columns
+                    # Adding an unused optional field must not invalidate saved checkpoints.
+                    if not (model is Question and c.name == "structure" and row.structure is None)
                 }
                 for row in model_rows
             ],

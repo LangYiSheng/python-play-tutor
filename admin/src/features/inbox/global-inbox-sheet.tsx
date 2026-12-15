@@ -1336,9 +1336,9 @@ function InboxDrawer({
                                     />
                                   ) : (
                                     <Check aria-hidden />
-                                      通过
-                                  </Button>
-                                )}
+                                  )}
+                                  通过
+                                </Button>
                                 <Button
                                   variant="outline"
                                   size="xs"
