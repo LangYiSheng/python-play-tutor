@@ -180,7 +180,7 @@ Pausing a chapter suspends learner access. Reopening it restores access to the c
 - `GET /activity-assembly/paper?chapter_id=…&activity_id=…` 读取当前教师在该课程、本章、本次测验的工作草稿。省略 `activity_id` 时使用本章新建测验的独立草稿。返回 `{revision,paper,jobs,questions}`，初始为 `{revision:0,paper:null,jobs:[],questions:[]}`。题目包含有序题单与生成结果中当前可用的题目摘要、`status`（`ready` 或 `draft`）和 `can_approve`，剔除已失效或被练习、随堂小测占用的题目。
 - 同地址 `PUT` 接收 `{revision,paper:{question_ids,job_ids,state}}`，两组 ID 各最多 100 个且各自不得重复。`state` 保存标题、配额、选项及本轮生成计划等界面状态，最多 64 KiB。成功返回新 `{revision}`，并发覆盖返回 409，题目不符合本次活动选题条件返回 422。`paper:null` 清除本人当前工作草稿并保留并发标记。保存和清除均不修改正式活动或学生记录，待审题仅占位，审核通过后才能用于活动。
 - `POST /activity-assembly/paper/jobs?chapter_id=…&activity_id=…` 接收 `{job_ids}`，按请求顺序返回 `{jobs,questions}`，含失败任务已产出的有效题目。测验仅允许本人在本章发起的测验用途客观题和编程题任务，任务不存在或越权返回 404。轮询不会触发生题。
-- 上述三项接口支持 `category=objective_practice`。固定题单使用 `mode=fixed`，按知识点刷题使用 `mode=goals`。每种模式的工作稿和版本号独立，按课程、章节、教师和已有活动 ID 隔离，未指定活动 ID 时使用新建练习的草稿。首次 `GET` 可省略 `mode`，优先恢复有待审题或未完成生成任务的模式，其次取最近保存的非空工作稿，通过 `mode` 返回。保存与查询任务时指定当前模式。
+- 上述三项接口支持 `category=objective_practice`。固定题单使用 `mode=fixed`，按知识点刷题使用 `mode=goals`。读取工作稿和轮询任务时，待审辨析题摘要中的 `needs_example_run` 标明审核时是否需要浏览器补验，摘要不包含私有示例。每种模式的工作稿和版本号独立，按课程、章节、教师和已有活动 ID 隔离，未指定活动 ID 时使用新建练习的草稿。首次 `GET` 可省略 `mode`，优先恢复有待审题或未完成生成任务的模式，其次取最近保存的非空工作稿，通过 `mode` 返回。保存与查询任务时指定当前模式。
 - 为客观练习补题时使用 `usage=both`，传入 `paper_batch_id`、`paper_mode` 和已有练习的 `paper_activity_id`。只接受属于本次客观练习和当前模式的任务。练习排除测验专用题及已被测验、随堂小测占用的题目。知识点练习的待审题仅用于本次补题计数，审核后才参与抽题。
 - `GET /jobs?limit=20` 读取任务列表，`GET /jobs/{job_id}` 读取单次执行的状态、进度、结果与错误。详情中的 `output_questions` 按生成顺序列出该任务记录且当前可见的题目 ID 和标题。`POST /jobs/{job_id}/cancel` 请求取消任务。
 
