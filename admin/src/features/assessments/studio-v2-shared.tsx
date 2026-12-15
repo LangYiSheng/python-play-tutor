@@ -277,6 +277,9 @@ export function questionKindMeta(kind: string): {
   colorVar: string;
   isCoding: boolean;
 } {
+  if (kind === "code_compare") {
+    return { label: "代码辨析题", shortLabel: "辨析", colorVar: "var(--qtype-tf)", isCoding: false };
+  }
   if (kind === "code_order") {
     return { label: "代码排序题", shortLabel: "排序", colorVar: "var(--qtype-fill)", isCoding: false };
   }

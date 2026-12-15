@@ -9,13 +9,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import re
 from typing import Any, Literal, get_args
+from .code_compare import comparison_complete, grade_comparison, validate_comparison
 from .code_order import grade_order, order_complete, validate_order
 from .interactive_practice import validate_json_value
 
 # Literal groups also drive request validation. Practice-only types must never
 # enter courseware inserts, exams or paper exports via a general usage flag.
 CoreObjectiveKind = Literal["single_choice", "multiple_choice", "boolean", "fill"]
-StructuredKind = Literal["code_order"]
+StructuredKind = Literal["code_order", "code_compare"]
 STRUCTURED_KINDS: tuple[str, ...] = get_args(StructuredKind)
 ArenaKind = Literal[CoreObjectiveKind, StructuredKind]
 ObjectivePracticeKind = Literal[ArenaKind, "interactive"]
@@ -26,7 +27,7 @@ ASSESSMENT_KINDS = (*CORE_OBJECTIVE_KINDS, "python")
 OBJECTIVE_KINDS: tuple[str, ...] = get_args(ObjectivePracticeKind)
 OBJECTIVE_PRACTICE_KINDS = frozenset(OBJECTIVE_KINDS)
 PRACTICE_ONLY_KINDS = OBJECTIVE_PRACTICE_KINDS.difference(CORE_OBJECTIVE_KINDS)
-KIND_LABELS = {"single_choice": "单选", "multiple_choice": "多选", "boolean": "判断", "fill": "填空", "code_order": "代码排序", "interactive": "交互练习"}
+KIND_LABELS = {"single_choice": "单选", "multiple_choice": "多选", "boolean": "判断", "fill": "填空", "code_order": "代码排序", "code_compare": "代码辨析", "interactive": "交互练习"}
 
 
 def answer_value(value: Any) -> Any:
@@ -186,6 +187,7 @@ QUESTION_TYPES: dict[QuestionKind, QuestionType] = {
     "fill": QuestionType(_fill_definition,
         lambda q, a, c: isinstance(a, str) and bool(a.strip()), _fill_grade),
     "code_order": QuestionType(validate_order, order_complete, grade_order),
+    "code_compare": QuestionType(validate_comparison, comparison_complete, grade_comparison),
     "python": QuestionType(_python_definition,
         lambda q, a, c: isinstance(c, str) and bool(c.strip()), None, "python"),
     "interactive": QuestionType(_interactive_definition, lambda q, a, c: isinstance(a, dict), None, "interactive"),

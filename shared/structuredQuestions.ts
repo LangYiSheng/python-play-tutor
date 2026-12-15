@@ -2,7 +2,29 @@
 export interface CodeBlock { id: string; code: string }
 export interface OrderStructure { blocks: CodeBlock[] }
 export interface OrderAnswer { order: string[] }
-export type QuestionStructure = OrderStructure;
+export interface ComparisonStructure { programs: { A: string; B: string }; min: number; max: number }
+export interface ComparisonAnswer { program: "A" | "B" | null; input: number | null }
+export type QuestionStructure = OrderStructure | ComparisonStructure;
+
+export function comparisonData(structure?: QuestionStructure | null): ComparisonStructure | undefined {
+  return structure && 'programs' in structure ? structure : undefined;
+}
+
+export function restoreComparison(value: unknown): ComparisonAnswer | null {
+  if (!value || typeof value !== 'object' || !('program' in value) || !('input' in value)) return null;
+  const program = value.program === 'A' || value.program === 'B' ? value.program : null;
+  const input = typeof value.input === 'number' && Number.isSafeInteger(value.input) ? value.input : null;
+  return { program, input };
+}
+
+export function completeComparison(structure: QuestionStructure | null | undefined, draft: unknown): boolean {
+  const data = comparisonData(structure), answer = restoreComparison(draft);
+  return !!(data && answer?.program && answer.input !== null && answer.input >= data.min && answer.input <= data.max);
+}
+
+export function programText(expression: string): string {
+  return 'def solve(x):\n    return ' + expression;
+}
 
 export function restoreOrder(value: unknown): OrderAnswer | null {
   if (!value || typeof value !== 'object' || !('order' in value)) return null;

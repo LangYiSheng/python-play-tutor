@@ -513,7 +513,7 @@ def grade(db, user, room, activity, row, item, answer, key):
         "source_page_no": _source_number(item.source_page_no),
     }
     if question.kind != "interactive":
-        sub.feedback = {**sub.feedback, "correct_answer": format_objective_answer(question, db.get(QuestionSecret, question.id))}
+        sub.feedback = {**sub.feedback, "correct_answer": format_objective_answer(question, db.get(QuestionSecret, question.id), answer)}
     item.status = "accepted" if sub.status == "accepted" else "wrong"
     item.submission_id = sub.id
     row.correct_count += int(item.status == "accepted")

@@ -12,6 +12,8 @@ import {
   type CodingType,
 } from "../../../../shared/codingQuestions";
 import type { InteractiveSource } from "../../../../shared/interactivePractice";
+import { comparisonPayload, type ComparisonDraft } from "./code-compare";
+import { CodeCompareFields } from "./code-compare-fields";
 import { orderPayload, type OrderDraft } from "./code-order";
 import { CodeOrderFields } from "./code-order-fields";
 import { InteractiveFields } from "./interactive-fields";
@@ -30,6 +32,7 @@ interface Values {
   samples: Case[];
   cases: Case[];
   editing: Question | null;
+  comparison?: ComparisonDraft;
   order?: OrderDraft;
   interactive: InteractiveSource;
 }
@@ -41,6 +44,8 @@ interface Fields extends Values {
   setReferenceSolution?: (value: string) => void;
   setSamples: (value: Case[]) => void;
   setCases: (value: Case[]) => void;
+  courseId: number;
+  setComparison: (draft: ComparisonDraft) => void;
   setOrder: (order: OrderDraft) => void;
   setInteractive: (value: InteractiveSource) => void;
   applyInteractiveExample: (id: string) => void;
@@ -389,6 +394,11 @@ export const questionEditors: Record<QuestionKind, EditorDefinition> = {
           ? value.answer.split("\n").filter(Boolean)
           : [],
     }),
+  },
+  code_compare: {
+    Fields: CodeCompareFields,
+    restore: () => "",
+    serialize: value => comparisonPayload(value.comparison),
   },
   code_order: {
     Fields: CodeOrderFields,

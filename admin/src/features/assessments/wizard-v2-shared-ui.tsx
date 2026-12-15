@@ -65,6 +65,7 @@ export const SLOT_LABELS: Record<string, string> = {
   boolean: "判断题",
   fill: "填空题",
   code_order: "代码排序题",
+  code_compare: "代码辨析题",
   interactive: "交互练习题",
   python: "Python 编程题",
   fill_code: "程序填空",
@@ -246,6 +247,7 @@ export function defaultQuotasForCategory(category: ActivityAssemblyCategory): Re
       boolean: 2,
       fill: 2,
       code_order: 0,
+      code_compare: 0,
       interactive: 0,
     };
   }
@@ -426,7 +428,7 @@ export function estimateMinutesFromQuotas(
     multiple: quotas.multiple_choice ?? 0,
     true_false: quotas.boolean ?? 0,
     fill_blank: quotas.fill ?? 0,
-    objectiveGeneric: (quotas.interactive ?? 0) + (quotas.code_order ?? 0),
+    objectiveGeneric: (quotas.interactive ?? 0) + (quotas.code_order ?? 0) + (quotas.code_compare ?? 0),
     coding: codingCount,
   });
 }

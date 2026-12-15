@@ -66,3 +66,61 @@ def test_order_practice_requires_complete_permutation_and_explains_one_solution(
     assert resp.json()["status"] == "wrong_answer"
     assert resp.json()["feedback"]["correct_answer"] == "a = 1\nb = 2\nprint(a + b)"
     assert "orders" not in resp.text
+
+
+def compare_question():
+    return {
+        "id": "compare-even", "title": "非负的偶数", "kind": "code_compare", "prompt": "若 x 为非负偶数返回 True，否则返回 False",
+        "chapter_ids": [179], "status": "ready",
+        "structure": {"min": -3, "max": 5, "programs": {"A": "x >= 0 and x % 2 == 0", "B": "x > 0 and x % 2 == 0"}},
+        "answer": {"reference": "x % 2 == 0 and x >= 0"},
+    }
+
+
+def test_comparison_derives_every_counterexample_and_checks_both_parts():
+    raw = compare_question()
+    raw["structure"]["programs"]["B"] = "x < 0"
+    raw["answer"].update(program="B", witnesses=[])
+    q = QuestionInput(**raw)
+    policy = question_type(q.kind)
+    assert q.answer["program"] == "A"
+    for n in (-3, -2, -1, 0, 2, 4):
+        assert policy.complete(q, {"program": "A", "input": n}, None)
+        assert grade_answer({"program": "A", "input": n}, q.answer, q.kind)
+    assert not grade_answer({"program": "A", "input": 3}, q.answer, q.kind)
+    assert not grade_answer({"program": "B", "input": 0}, q.answer, q.kind)
+    for n in (-4, 6, True, 0.0, "2", None):
+        assert not policy.complete(q, {"program": "A", "input": n}, None)
+
+
+@pytest.mark.parametrize("expr", ["x % 2 == 0 and x >= 0", "1 // x", "other", "abs(x)", "x.real", "x ** 999", "'x'", "(lambda: 1)()"])
+def test_comparison_rejects_unsupported_and_identical_programs(expr):
+    raw = compare_question()
+    raw["structure"]["programs"]["B"] = expr
+    with pytest.raises(ValidationError):
+        QuestionInput(**raw)
+
+
+def test_comparison_rejects_two_wrong_programs_and_unbounded_or_private_fields():
+    raw = compare_question()
+    with pytest.raises(ValidationError, match="没有程序"):
+        QuestionInput(**{**raw, "answer": {"reference": "1"}})
+    for patch in ({"min": -200}, {"max": 10001}, {"max": False}, {"reference": "x"}):
+        with pytest.raises(ValidationError):
+            QuestionInput(**{**raw, "structure": {**raw["structure"], **patch}})
+
+
+def test_comparison_preview_is_teacher_only_and_zero_works_in_practice(client, db, teacher, student, classroom):
+    raw = compare_question()
+    url = f"/api/teacher/courses/{classroom['course_id']}/questions/preview-comparison"
+    probe = {"structure": raw["structure"], "reference": raw["answer"]["reference"], "input": 0}
+    assert client.post(url, json=probe, headers=student["headers"]).status_code == 403
+    result = client.post(url, json=probe, headers=teacher["headers"])
+    assert result.status_code == 200, result.text
+    assert result.json() == {"A": True, "B": False, "expected": True, "count": 1, "is_witness": True, "program": "A"}
+    body = open_question(client, db, teacher, student, classroom, raw)
+    resp = client.post("/api/submissions", headers=student["headers"], json={**body, "answer": {"program": "A", "input": 0}})
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["status"] == "accepted"
+    assert "x = 0" in resp.json()["feedback"]["correct_answer"]
+    assert "witnesses" not in resp.text and "reference" not in resp.text

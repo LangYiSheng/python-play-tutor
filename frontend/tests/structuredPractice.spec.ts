@@ -28,3 +28,17 @@ it("moves blocks with the keyboard buttons and locks all movement after hand-in"
   expect(wrapper.find("button").exists()).toBe(false);
   expect(wrapper.get("li").attributes("draggable")).toBe("false");
 });
+
+it("keeps zero, negative values and partial comparisons in restored drafts", () => {
+  const question = {
+    ...orderQuestion, kind: "code_compare" as const,
+    structure: { programs: { A: "x >= 0", B: "x > 0" }, min: -2, max: 2 },
+  };
+  for (const input of [-2, 0, 2, -3, 3, 1.1, null]) {
+    const draft = restoreDraft(question, { program: "A", input });
+    expect(questionType(question.kind).complete(draft, question)).toBe(input === -2 || input === 0 || input === 2);
+  }
+  const partial = restoreDraft(question, { program: null, input: 0 });
+  expect(questionType(question.kind).complete(partial, question)).toBe(false);
+  expect(partial.answer).toEqual({ program: null, input: 0 });
+});

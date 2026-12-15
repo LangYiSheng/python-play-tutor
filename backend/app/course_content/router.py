@@ -2,10 +2,12 @@
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.auth import require_teacher
+from app.code_compare import CompareProbe, comparison_key
+from app.teacher_scope import own_course
 from app.course_content.activities import ActivityInput, ActivityQuestionsInput, ActivityUpdate
 from app.course_content.activities import ActivityOrderInput, reorder_activities
 from app.course_content.activities import create_activity as _create_activity
@@ -116,6 +118,19 @@ def create_question(
     body: QuestionInput, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)], course_id: int | None = None
 ):
     return _create_question(body=body, db=db, user=user, course_id=course_id)
+
+
+@router.post("/teacher/courses/{course_id}/questions/preview-comparison")
+def preview_comparison(
+    body: CompareProbe, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)], course_id: int,
+):
+    own_course(db, user, course_id)
+    try:
+        answer, preview = comparison_key(body.structure, body.reference, body.input)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {**preview, "program": answer["program"], "count": len(answer["witnesses"]),
+            "is_witness": any(row["input"] == body.input for row in answer["witnesses"])}
 
 
 @router.post("/teacher/courses/{course_id}/questions/import-coding", status_code=201)

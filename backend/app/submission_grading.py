@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.code_compare import comparison_example
 from app.code_order import order_example
 from app.auth import as_utc
 from app.integration_models import SubmissionPayload
@@ -22,13 +23,15 @@ def question_explanation(question: Any) -> str:
     return str(source.get("explanation") or "").strip()
 
 
-def format_objective_answer(question: Any, secret: Any) -> str:
+def format_objective_answer(question: Any, secret: Any, attempt: object = None) -> str:
     """Format an objective question's reference answer for locked post-hand-in review."""
     if not question or not secret:
         return ""
     if question.kind == "interactive" or question_type(question.kind).execution == "python":
         return ""
     raw = answer_value(secret.answer)
+    if question.kind == "code_compare":
+        return comparison_example(raw, attempt)
     if question.kind == "code_order":
         return order_example(question, raw)
     if question.kind == "boolean":

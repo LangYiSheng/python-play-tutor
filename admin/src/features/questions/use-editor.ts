@@ -13,6 +13,7 @@ import {
   readQuestionUsage,
   readReferenceSolution,
 } from "../../../../shared/codingQuestions";
+import { comparisonDraft } from "./code-compare";
 import { orderDraft } from "./code-order";
 import { isStructuredKind } from "../../../../shared/questions";
 import { interactiveExamples } from "../../../../shared/interactiveExamples";
@@ -51,6 +52,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     [status, setStatus] = useState<Question["status"]>("ready"),
     [options, setOptions] = useState<string[]>(() => [...DEFAULT_CHOICE_OPTIONS]),
     [answer, setAnswer] = useState<EditorAnswer>(""),
+    [comparison, setComparison] = useState(() => comparisonDraft()),
     [order, setOrder] = useState(() => orderDraft()),
     [interactive, setInteractive] = useState(emptyInteractiveSource),
     [interactiveAnswer, setInteractiveAnswer] = useState<EditorAnswer>(""),
@@ -108,6 +110,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     setStatus(q?.status ?? "ready");
     setOptions(q?.options?.length ? q.options : [...DEFAULT_CHOICE_OPTIONS]);
     setOrder(orderDraft(q));
+    setComparison(comparisonDraft(q));
     setInteractive(
       q?.kind === "interactive"
         ? (q.interactive ?? emptyInteractiveSource)
@@ -178,6 +181,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
         samples,
         cases,
         editing,
+        comparison,
         order,
         interactive,
       });
@@ -263,6 +267,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
         samples,
         cases,
         editing,
+        comparison,
         order,
         interactive,
       });
@@ -381,6 +386,9 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     setOptions,
     answer: kind === "interactive" ? interactiveAnswer : answer,
     setAnswer: kind === "interactive" ? setInteractiveAnswer : setAnswer,
+    courseId,
+    comparison,
+    setComparison,
     order,
     setOrder,
     interactive,
