@@ -1075,46 +1075,15 @@ def test_question_ai_edit_and_xuexitong_docx_endpoints(client, db, teacher, clas
     assert "难易程度：易" in doc_xml
 
 
-def test_generated_comparisons_derive_typed_examples_without_running_source(monkeypatch):
-    from app.course_studio.engine import exercises
-    from app.course_studio.exercise_store import convert_generated_to_reborn
-
-    def no_execution(*args, **kwargs):
-        raise AssertionError("Comparison examples must use the constrained function tree")
-
-    monkeypatch.setattr(exercises, "_run_pure_python", no_execution)
-    monkeypatch.setattr(exercises, "_eval_pure_python_expr", no_execution)
-    programs = {"A": "def solve(x):\n    return x == x", "B": "def solve(x):\n    return x != x"}
-    for kind, example, invalid in [
-        ("integer", 0, False),
-        ("string", "", 0),
-        ("integer_list", [], [10001]),
-        ("integer_pair", [3, -2], [3]),
-    ]:
-        structure = {"input": {"type": kind}, "programs": programs}
-        answer = {"program": "A", "example": {"input": example}}
-        raw = {
-            "type": "code_compare", "question": "请选择判断输入值是否与自身相等的程序。", "page_number": 1,
-            "structure": structure, "answer": answer, "explanation": "这里需要相等比较，不能使用不等号。",
-        }
-        normalized, error = exercises.normalize_question(raw, "code_compare", {1})
-        expected = {"program": "A", "example": {"input": example, "A": True, "B": False}}
-        assert normalized and normalized["structure"] == structure and normalized["answer"] == expected, error
-        claimed = {"program": "A", "example": {"input": example, "A": False, "B": True}}
-        payload = convert_generated_to_reborn(
-            {**normalized, "answer": claimed}, stable_id="draft", chapter_id=1, knowledge_point_ids=[], source={},
-        )
-        assert payload and payload["status"] == "draft" and payload["answer"] == expected
-        for bad in ({"program": "A"}, {"program": "B", "example": {"input": invalid}}, {"program": "C", "example": {"input": example}}):
-            rejected, reason = exercises.normalize_question({**raw, "answer": bad}, "code_compare", {1})
-            assert rejected is None and reason
-
-
-def test_generated_code_practice_validates_before_teacher_review(client, db, teacher, classroom, monkeypatch):
-    from app.course_studio import exercise_service, exercise_store
+def test_generated_code_practice_validates_before_teacher_review(client, db, teacher, classroom, monkeypatch, tmp_path):
+    from app.case_contracts import output_pair_digest
+    from app.case_evidence import prepared_answer, without_proof
+    from app.course_studio import exercise_store
+    from app.course_studio.engine.coding_exercises import GoJudgeCodingRunner
 
     monkeypatch.setenv("REBORN_AUTHORING_AI_API_KEY", "test-key")
     monkeypatch.setenv("REBORN_AUTHORING_AI_MODEL", "test-model")
+    monkeypatch.setenv("REBORN_STORAGE_ROOT", str(tmp_path))
     course_id = db.info["fixture_course_instance_id"]
     chapter = db.scalar(select(Chapter).where(Chapter.course_instance_id == course_id).order_by(Chapter.id))
     mat = _sample_material(db, course_id, chapter.id, teacher["id"])
@@ -1127,51 +1096,75 @@ def test_generated_code_practice_validates_before_teacher_review(client, db, tea
         {"point_quotas": [{"knowledge_point_id": kp.id, "code_compare": 1}], "difficulty": "challenging"},
     ]
     calls = []
+    runs = []
     programs = {
         "A": "def solve(nums):\n    return len([n for n in nums if n > 0])",
         "B": "def solve(nums):\n    return len([n for n in nums if n >= 0])",
     }
     domain = {"type": "integer_list", "min": -3, "max": 3, "min_length": 0, "max_length": 6}
+    order = ["total = sum(nums)", "bonus = len(nums)", "total = max(0, total)", "total += bonus", "return total"]
+
+    def remote(self, code, stdin_text, **kwargs):
+        source, runner, pair, inputs = json.loads(stdin_text)
+        assert source not in code and not pair and runner == "solve"
+        runs.append(source)
+        if source in programs.values():
+            outputs = [sum(n >= 0 if source == programs["B"] else n > 0 for n in x) for x in inputs]
+        else:
+            assert source == "def solve(nums):\n    " + "\n    ".join(order)
+            outputs = [max(0, sum(x)) + len(x) for x in inputs]
+        return "ok", json.dumps([{"actual": v} for v in outputs]), "", 5
 
     def reply(self, messages, **kwargs):
         user = messages[1]["content"]
         system = messages[0]["content"]
         item = {"page_number": 2, "knowledge_points": [kp.title], "difficulty": "中"}
+        sample = json.loads(next(line for line in system.splitlines() if line.startswith('{"structure":')))
+        assert sample["structure"]["version"] == 2
         if 'type 填 "code_order"' in user:
             assert "ordered_blocks" in system and "基础巩固" in user
             calls.append("code_order")
-            # The first output is ambiguous, so it cannot become a draft.
-            parts = ["a = 1", "b = 2", "print(a + b)"] if len(calls) == 1 else ["a = 1", "a += 2", "print(a)"]
+            if len(calls) == 2:
+                assert "预期 0" in messages[-1]["content"] and "实际 2" in messages[-1]["content"]
+                assert "优先修正" in messages[-1]["content"] and "total = max" in messages[-1]["content"]
             return {"questions": [{
-                **item, "type": "code_order", "question": "请将计算总数的步骤排序。", "ordered_blocks": parts,
-                "expected_output": "3", "explanation": "先初始化，再累加，最后输出结果。",
+                **item, "type": "code_order", "question": "总分最低按零计算，最后每项再奖励一分。", "ordered_blocks": order,
+                "structure": {"version": 2, "runner": "solve", "layout": "body", "parameter": "nums", "input": domain,
+                              "tests": [{"input": [], "expected": 0}, {"input": [-3, 1], "expected": 0 if len(calls) == 1 else 2},
+                                        {"input": [3], "expected": 4}]},
+                "explanation": "先求和，按下限调整，再加入奖励。",
             }]}, {}
         assert 'type 填 "code_compare"' in user
         assert "ordered_blocks" not in system and "def solve(" in system and "综合拔高" in user
-        sample = json.loads(next(line for line in system.splitlines() if line.startswith('{"structure":')))
-        assert set(sample["answer"]["example"]) == {"input"}
+        assert set(sample["answer"]["example"]) == {"input", "expected"}
         calls.append("code_compare")
         attempt = calls.count("code_compare")
         if attempt >= 2:
-            assert "结果相同" in messages[2]["content"] and "example.input" in messages[2]["content"]
+            assert "结果相同" in messages[2]["content"] and "优先修正" in messages[2]["content"]
+            assert "999" not in messages[2]["content"]
         if attempt == 2:
             return {"malformed": []}, {}
         if attempt == 3:
             assert "格式不正确" in messages[-1]["content"]
-        # Attempt one falsely claims different results on an input with no zero.
         sample_input = [1, -1] if attempt == 1 else [0, -1]
         return {"questions": [{
             **item, "type": "code_compare", "question": "选择正确统计列表中非负整数个数的程序，并找出反例。",
-            "structure": {"input": domain, "programs": programs},
-            "answer": {"program": "B", "example": {"input": sample_input, "A": 999, "B": 888}, "verified": True},
+            "structure": {"version": 2, "runner": "solve", "input": domain, "programs": programs,
+                          "tests": [{"input": [], "expected": 0}, {"input": [-2, 3], "expected": 1}]},
+            "answer": {"program": "B", "example": {"input": sample_input, "expected": 1, "A": 999, "B": 888},
+                       "checks": [{"input": [1, 0, 0], "expected": 3}], "verification": "forged"},
             "explanation": "零是非负数，必须包含等于零的情况。",
         }]}, {}
 
-    def no_judge():
-        raise AssertionError("Practice generation must not start the coding judge")
-
-    monkeypatch.setattr(exercise_service, "build_coding_runner", no_judge)
+    monkeypatch.setattr(GoJudgeCodingRunner, "run", remote)
     monkeypatch.setattr(studio_llm.LLMClient, "chat_json", reply)
+    monkeypatch.setenv("REBORN_PRACTICE_CASES", "0")
+    for target in targets:
+        assert client.post(url, json=target, headers=headers).status_code == 409
+    monkeypatch.setenv("REBORN_PRACTICE_CASES", "1")
+    monkeypatch.delenv("REBORN_GO_JUDGE_URL", raising=False)
+    assert client.post(url, json=targets[0], headers=headers).status_code == 409
+    monkeypatch.setenv("REBORN_GO_JUDGE_URL", "http://fake-judge")
     for target, kind in zip(targets, ["code_order", "code_compare"], strict=True):
         assert client.post(url, json={**target, "usage": "assessment"}, headers=headers).status_code == 422
         response = client.post(url, json={**target, "material_id": mat.id}, headers=headers)
@@ -1185,17 +1178,24 @@ def test_generated_code_practice_validates_before_teacher_review(client, db, tea
         assert q.kind == kind and q.source_type == "ai_generated" and q.status == "draft"
         assert q.source["material_id"] == mat.id and q.source["page_no"] == 2
         assert exercise_store.reborn_question_to_studio(q, secret, chapter_label="", point_titles=[]) is None
-        questions_url = f"/api/teacher/courses/{course_id}/questions"
+        assert q.structure["version"] == 2 and secret.answer["verification"] != "forged"
+        assert prepared_answer(kind, q.structure, secret.answer, course_id, ready=True) == secret.answer
         if kind == "code_order":
             blocks = {row["id"]: row["code"] for row in q.structure["blocks"]}
-            order = secret.answer["orders"][0]
-            assert list(blocks) != order and [blocks[key] for key in order] == ["a = 1", "a += 2", "print(a)"]
+            reference = secret.answer["reference_order"]
+            assert list(blocks) != reference and [blocks[key] for key in reference] == order
         else:
-            assert q.structure == {"programs": programs, "input": domain}
-            assert secret.answer == {"program": "B", "example": {"input": [0, -1], "A": 0, "B": 1}}
-            assert "编辑器" not in "".join(job["result"]["notes"])
-            assert "answer" not in public_question(q) and "example" not in json.dumps(public_question(q))
-        batch = client.post(f"{questions_url}/batch-approve", json={"question_ids": [qid]}, headers=headers).json()
+            assert q.structure["programs"] == programs and q.structure["input"] == domain
+            assert without_proof(secret.answer) == {
+                "program": "B", "example": {"input": [0, -1], "expected": 1, "A": 0, "B": 1},
+                "checks": [{"input": [1, 0, 0], "expected": 3}],
+                "check_digests": [output_pair_digest({"A": 1, "B": 3})],
+            }
+        public = public_question(q)
+        assert "answer" not in public and not any(name in json.dumps(public) for name in ("verification", "check_digests"))
+        batch = client.post(f"/api/teacher/courses/{course_id}/questions/batch-approve", json={"question_ids": [qid]}, headers=headers).json()
         assert batch == {"approved_ids": [qid], "errors": []}
-
     assert calls == ["code_order", "code_order", "code_compare", "code_compare", "code_compare"]
+    # One reference per order proposal, both sides per comparison proposal.
+    # No permutation search and no duplicate execution on save or review.
+    assert len(runs) == 6

@@ -9,9 +9,10 @@ import math
 import re
 import time
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
+from ...case_verification import CaseVerificationUnavailable
 from ...de_ai import strip_ai_crutches
 from ...question_types import STRUCTURED_KINDS
 from ...question_similarity import (
@@ -30,7 +31,7 @@ from . import knowledge as knowledge_mod
 from . import llm as llm_mod
 from . import pacing
 from . import prompts
-from .structured_exercises import normalize_structure
+from .structured_exercises import check_candidate, normalize_structure, repair_hint
 from .ooxml import build_docx_zip, build_xlsx, xml_escape
 from .text_utils import extract_json_payload, format_page_ranges, squeeze_text
 
@@ -1092,59 +1093,6 @@ class _SafeAstEvaluator:
             self.exec_stmt(stmt, env)
 
 
-class _ExampleEvaluator(_SafeAstEvaluator):
-    """Only for the additional AI comparison subset in structured_exercises."""
-
-    def _check_val(self, val: Any) -> Any:
-        super()._check_val(val)
-        if isinstance(val, (list, tuple)):
-            if any(not isinstance(item, (int, str, type(None))) for item in val):
-                raise _EvalAbort("nested")
-            if sum(len(item) for item in val if isinstance(item, str)) > _MAX_EVAL_CONTAINER:
-                raise _EvalAbort("strings")
-        elif isinstance(val, int) and abs(val) > 2**53 - 1:
-            raise _EvalAbort("integer")
-        return val
-
-    def _call_builtin(self, name: str, args: list[Any], kwargs: dict[str, Any]) -> Any:
-        # Only used directly in for clauses. Preserve iterator semantics, especially
-        # if a loop also appends to a list. Each step is charged by the loop.
-        if name == "enumerate":
-            return enumerate(*args)
-        if name == "reversed":
-            return reversed(*args)
-        if name == "zip":
-            return zip(*args, strict=False)
-        return super()._call_builtin(name, args, kwargs)
-
-    def eval_expr(self, node: ast.AST, env: dict[str, Any]) -> Any:
-        if isinstance(node, ast.GeneratorExp):
-            # A reducer's sole argument. Short-circuit any/all without evaluating
-            # later elements that could raise an exception.
-            return (self.eval_expr(node.elt, local) for local in self._iter_comp(node.generators, 0, env))
-        return super().eval_expr(node, env)
-
-    def exec_stmt(self, stmt: ast.AST, env: dict[str, Any]) -> None:
-        if isinstance(stmt, ast.AugAssign) and isinstance(stmt.target, ast.Name) and isinstance(env.get(stmt.target.id), list):
-            # The general evaluator rewrites += as +, which could lose aliasing.
-            raise _EvalAbort("list_augassign")
-        super().exec_stmt(stmt, env)
-
-
-def infer_example_return(fn: ast.FunctionDef, argument: Any) -> Any:
-    """Interpret a checked tree with a fresh budget, without executing Python source."""
-    try:
-        return _ExampleEvaluator()._call_user_fn(fn, [argument], {}, {})
-    except ZeroDivisionError as exc:
-        raise ValueError("请避免除以零或对零取余") from exc
-    except IndexError as exc:
-        raise ValueError("请检查下标范围和空序列") from exc
-    except _EvalAbort as exc:
-        raise ValueError("请简化循环和运算，避免大整数、超长序列、嵌套容器及列表原地增量赋值") from exc
-    except (ArithmeticError, LookupError, ValueError, TypeError, RecursionError) as exc:
-        raise ValueError("请检查示例的类型、边界及函数参数") from exc
-
-
 def _run_pure_python(code: str) -> tuple[bool, str]:
     """Run AST-verified pure teaching Python in memory; never spawns subprocesses or accesses OS."""
     safe, has_print = _is_safe_pure_python(code)
@@ -1549,12 +1497,10 @@ def normalize_question(
     structure = None
     if canon in STRUCTURED_KINDS:
         try:
-            structure, answer = normalize_structure(canon, raw, _run_pure_python, infer_example_return)
+            structure, answer = normalize_structure(canon, raw)
         except ValueError as exc:
             return None, str(exc)
         options = {}
-        if canon == "code_order":
-            stem += f"\n预期输出为 {raw['expected_output'].strip()}。"
     elif canon == "true_false":
         answer_raw = raw.get("answer")
         word = str(answer_raw[0] if isinstance(answer_raw, list) and answer_raw else answer_raw or "").strip().lower()
@@ -1661,6 +1607,10 @@ def normalize_question(
     }
     if structure is not None:
         out_item["structure"] = structure
+        try:
+            check_candidate(out_item)
+        except ValueError as exc:
+            return None, str(exc)
     if clean_title:
         out_item["title"] = clean_title
     return out_item, ""
@@ -1672,6 +1622,9 @@ def parse_questions(
     valid_pages: set[int],
     *,
     single_blank_only: bool = True,
+    repairs: list[str] | None = None,
+    remaining: int | None = None,
+    check_cancel: Callable[[], None] | None = None,
 ) -> tuple[list[dict[str, Any]], str, list[str]]:
     """Parse model JSON payload into validated question dicts."""
     data = extract_json_payload(text) if isinstance(text, str) else text
@@ -1681,12 +1634,20 @@ def parse_questions(
         raise ValueError("JSON 里没有 questions 列表")
     good: list[dict[str, Any]] = []
     rejected: list[str] = []
-    for raw in data["questions"]:
+    candidates = data["questions"]
+    if kind in STRUCTURED_KINDS and remaining is not None:
+        # Do not let an oversized reply multiply the sandbox budget.
+        candidates = candidates[:remaining]
+    for raw in candidates:
+        if kind in STRUCTURED_KINDS and check_cancel is not None:
+            check_cancel()
         q, reason = normalize_question(raw, kind, valid_pages, single_blank_only=single_blank_only)
         if q:
             good.append(q)
         else:
             rejected.append(reason)
+            if repairs is not None and len(repairs) < 2 and kind in STRUCTURED_KINDS:
+                repairs.append(repair_hint(raw, reason))
     return good, str(data.get("summary") or "").strip(), rejected
 
 
@@ -1802,7 +1763,7 @@ def _question_fp(q: dict[str, Any], kind: str) -> QuestionFingerprint:
 
 def _generation_messages(kind: str, blocks: str, knowledge: str, notes: str) -> list[dict[str, Any]]:
     if kind in STRUCTURED_KINDS:
-        system = prompts.PROMPT_COMPARE_SYSTEM.format() if kind == "code_compare" else prompts.PROMPT_STRUCTURE_SYSTEM
+        system = prompts.PROMPT_COMPARE_SYSTEM.format() if kind == "code_compare" else prompts.PROMPT_STRUCTURE_SYSTEM.format()
         template = prompts.PROMPT_STRUCTURE_USER
     else:
         system = prompts.PROMPT_EXERCISE_SYSTEM
@@ -1815,9 +1776,9 @@ def _generation_messages(kind: str, blocks: str, knowledge: str, notes: str) -> 
 
 def _retry_guidance(kind: str) -> str:
     if kind == "code_compare":
-        return "请提供两个完整的 solve 函数，确保示例输入符合约束、两段程序均正常返回且结果不同。answer 只填写 program 和 example.input，不提供运行结果。"
+        return "公开用例两侧均须符合预期，answer.example 须有 input 和 expected，正确程序符合预期且另一侧返回不同结果。"
     if kind == "code_order":
-        return "请核对 ordered_blocks 中各步骤的依赖关系，确保只有一种排列能输出 expected_output。"
+        return "请按题意核对每条公开用例的 expected，确保 ordered_blocks 的参考顺序全部通过，允许其他顺序也通过。"
     return (
         "务必改用概念辨析、报错诊断、写法对比、场景应用或边界条件等不同角度，"
         "禁止再重复“在Python中，执行以下代码后，输出结果是……”句式，同时确保代码/指令完整、不引用图表页码，"
@@ -1829,6 +1790,16 @@ def _format_retry(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     # Preserve any previous shortfall, existing-question hints and per-point counts.
     reminder = "上一次回复格式不正确。请仅输出包含 questions 数组的 JSON。"
     return messages if messages[-1]["content"] == reminder else [*messages, {"role": "user", "content": reminder}]
+
+
+def _replacement_instruction(repairs: list[str]) -> str:
+    if not repairs:
+        return "请生成全新、互不重复的题目。"
+    return (
+        "请优先修正下列候选题，依据题意独立核对预期，不要直接照抄错误的实际值。"
+        "每题只修一次，如无法修复则另出新题。按缺口返回完整题目，保留规定字段。\n"
+        + "\n".join(repairs) + "\n"
+    )
 
 
 def _generate_kind(
@@ -1858,17 +1829,26 @@ def _generate_kind(
     rejected_dup_stems: list[str] = []
     summary = ""
     total_attempts = max(1, int(max_attempts))
+    repairing = False
+    repair_used = False
     for attempt in range(total_attempts):
+        repairs: list[str] = []
         try:
             raw_data, _usage = llm.chat_json(messages, model=model, temperature=0.5)
-            questions, kind_summary, rejected = parse_questions(raw_data, kind, valid_pages, single_blank_only=single_blank_only)
-        except llm_mod.LLMUnavailable:
+            questions, kind_summary, rejected = parse_questions(
+                raw_data, kind, valid_pages, single_blank_only=single_blank_only,
+                repairs=None if repair_used else repairs, remaining=count - len(collected),
+                check_cancel=getattr(llm, "check_cancel", None),
+            )
+        except (llm_mod.LLMUnavailable, CaseVerificationUnavailable):
             raise
         except ValueError as exc:
             last = f"{TYPE_LABELS[kind]}：模型回复结构异常（{exc}）"
             messages = _format_retry(messages)
             continue
         except Exception as exc:
+            if type(exc).__name__ == "JobCancelled":
+                raise
             if collected:
                 break
             return [], "", f"{TYPE_LABELS[kind]}：{exc}"
@@ -1913,9 +1893,11 @@ def _generate_kind(
         need = count - len(collected)
         if need <= 0:
             break
-        if attempt >= 1 and added_this_round == 0:
+        if attempt >= 1 and added_this_round == 0 and not (repairing or repairs):
             break
         if attempt + 1 < total_attempts:
+            repairing = bool(repairs)
+            repair_used |= repairing
             reasons = "、".join(sorted(set(rejected))) if rejected else f"返回数量不足（还缺 {need} 道）"
             hint_lines: list[str] = [
                 _format_avoid_entry(
@@ -1938,13 +1920,14 @@ def _generate_kind(
                 if hint_lines
                 else ""
             )
+            request = _replacement_instruction(repairs) if repairs else f"请严格补充生成 {need} 道全新、互不重复的{TYPE_LABELS[kind]}。"
             messages = [
                 *messages[:2],
                 {
                     "role": "user",
                     "content": (
                         f"上一轮有题目未通过质检或查重（原因：{reasons}），目前还缺少 {need} 道新的{TYPE_LABELS[kind]}。"
-                        f"请严格补充生成 {need} 道全新、互不重复的{TYPE_LABELS[kind]}。"
+                        f"{request}"
                         f"{_retry_guidance(kind)}仅输出 JSON。{existing_hint}"
                     ),
                 }
@@ -2379,14 +2362,21 @@ def generate_by_point_quotas(
                 added += 1
             return added, unassigned
 
+        repairing = False
+        repair_used = False
         for attempt in range(MAX_QUOTA_ATTEMPTS):
+            repairs: list[str] = []
             try:
                 raw_data, _ = llm.chat_json(
                     messages,
                     model=model,
                     temperature=0.5,
                 )
-                batch_qs, batch_sum, rejected = parse_questions(raw_data, k, valid_pages, single_blank_only=single_blank_only)
+                batch_qs, batch_sum, rejected = parse_questions(
+                    raw_data, k, valid_pages, single_blank_only=single_blank_only,
+                    repairs=None if repair_used else repairs, remaining=sum(rem_quota.values()),
+                    check_cancel=getattr(llm, "check_cancel", None),
+                )
                 summary = summary or batch_sum
                 last_err = ""
                 fresh_qs: list[dict[str, Any]] = []
@@ -2424,9 +2414,11 @@ def generate_by_point_quotas(
                 remain_total = sum(rem_quota.values())
                 if remain_total <= 0:
                     break
-                if attempt >= 1 and added_this_round == 0:
+                if attempt >= 1 and added_this_round == 0 and not (repairing or repairs):
                     break
                 if attempt + 1 < MAX_QUOTA_ATTEMPTS:
+                    repairing = bool(repairs)
+                    repair_used |= repairing
                     reasons = "、".join(sorted(set(rejected))) if rejected else f"返回数量不足（还缺 {remain_total} 道）"
                     missing_lines: list[str] = []
                     for kp, _orig_cnt in normalized_batch:
@@ -2465,11 +2457,14 @@ def generate_by_point_quotas(
                             "role": "user",
                             "content": (
                                 f"上一轮有题目未通过质检或查重（原因：{reasons}），目前还缺少 {remain_total} 道合格的{TYPE_LABELS[k]}。"
-                                f"请严格仅为以下尚有缺口的知识点补充对应数量的全新题目：\n{missing_block}\n"
+                                f"请严格仅为以下尚有缺口的知识点补充对应数量的题目：\n{missing_block}\n"
+                                f"{_replacement_instruction(repairs)}"
                                 f"{_retry_guidance(k)}仅输出 JSON。{existing_hint}"
                             ),
                         }
                     ]
+            except CaseVerificationUnavailable:
+                raise
             except Exception as exc:
                 if type(exc).__name__ == "JobCancelled":
                     raise

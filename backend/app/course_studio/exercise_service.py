@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import config
+from ..case_evidence import creation_enabled
 from ..coding_questions import normalize_question_usage
 from ..models import (
     Chapter,
@@ -181,6 +182,11 @@ def enqueue_generate_exercises(
             if existing.payload != payload:
                 raise HTTPException(409, "补题批次已使用，请刷新后重新生成")
             return existing
+    if any(row.get(kind) for row in [counts or {}, *(point_quotas or [])] for kind in ("code_order", "code_compare")):
+        if not creation_enabled():
+            raise HTTPException(409, "多用例代码练习暂不开放新建")
+        if not os.getenv("REBORN_GO_JUDGE_URL", "").strip():
+            raise HTTPException(409, "生成多用例代码练习需要配置 go-judge 隔离验题服务")
     reason = adapter.authoring_unavailable_reason(db)
     if reason:
         raise HTTPException(409, reason)
@@ -343,6 +349,7 @@ def _run_exercises_generate(db: Session, job: CourseStudioJob) -> dict[str, Any]
     created_ids: list[str] = []
     skipped_total = 0
     batch_persisted = False
+    has_checked_questions = False
     progress_state = {"done": 0, "total": 1}
     usage = normalize_question_usage(payload.get("usage"))
 
@@ -353,7 +360,7 @@ def _run_exercises_generate(db: Session, job: CourseStudioJob) -> dict[str, Any]
         jobs.update_progress(db, job.id, done=d, total=progress_state["total"], message=f"{msg}{suffix}")
 
     def _on_batch(batch_questions: list[dict[str, Any]]) -> None:
-        nonlocal skipped_total, batch_persisted
+        nonlocal skipped_total, batch_persisted, has_checked_questions
         if not batch_questions:
             return
         jobs.check_cancel(db, job.id)
@@ -366,6 +373,8 @@ def _run_exercises_generate(db: Session, job: CourseStudioJob) -> dict[str, Any]
             usage=usage,
         )
         batch_persisted = True
+        if batch_ids and any(q.get("type") in ("code_order", "code_compare") for q in batch_questions):
+            has_checked_questions = True
         created_ids.extend(batch_ids)
         skipped_total += batch_skipped
         jobs.update_progress(
@@ -408,13 +417,19 @@ def _run_exercises_generate(db: Session, job: CourseStudioJob) -> dict[str, Any]
         )
         created_ids.extend(fallback_ids)
         skipped_total += fallback_skipped
+        has_checked_questions = bool(fallback_ids) and any(
+            q.get("type") in ("code_order", "code_compare") for q in result["questions"]
+        )
+    notes = list(result.get("notes") or [])
+    if has_checked_questions:
+        notes.append("多用例练习运行结果与预期一致，请继续审核题意、用例和参考答案。")
     return {
         "chapter_id": chapter_id,
         "requested": int(result.get("requested") or requested_total),
         "created": len(created_ids),
         "skipped": skipped_total,
         "question_ids": created_ids,
-        "notes": result.get("notes") or [],
+        "notes": notes,
     }
 
 

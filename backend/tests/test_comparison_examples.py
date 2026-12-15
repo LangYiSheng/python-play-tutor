@@ -1,51 +1,6 @@
-"""Pre-draft Lectio checks and browser receipts for older comparisons."""
+"""Browser receipts for older, unversioned comparison drafts."""
 
-import pytest
-
-from app.answer_values import same_json
-from app.course_studio.engine.exercises import normalize_question
 from app.models import CourseInstance, Question, QuestionSecret
-
-
-def _generate(a, b, kind, sample):
-    return normalize_question({
-        "type": "code_compare", "question": "请给出能区分两个程序的输入。", "page_number": 1,
-        "structure": {"programs": {"A": f"def solve(x):\n    {a}", "B": f"def solve(x):\n    {b}"}, "input": {"type": kind}},
-        "answer": {"program": "A", "example": {"input": sample, "A": "unchecked", "B": "made up"}},
-        "explanation": "两个程序对边界值采用了不同的判断。",
-    }, "code_compare", {1})
-
-
-@pytest.mark.parametrize(("a", "b", "kind", "sample", "left", "right"), [
-    ("s = 0\n    while x:\n        s += x\n        x -= 1\n    return s", "return x", "integer", 4, 10, 4),
-    ("return x.strip().lower()", "return x[::-1]", "string", " Ab", "ab", "bA "),
-    ("a,b = x\n    return b,a", "return x + (0,)", "integer_pair", [1, 3], [3, 1], [1, 3, 0]),
-    ("return [a for a in x if a >= 0]", "return [a for a in x if a > 0]", "integer_list", [0, 2, -1], [0, 2], [2]),
-    ("x.append(2)\n    return x", "return x", "integer_list", [], [2], []),
-    ("s = 0\n    for i,n in enumerate(x):\n        s += i*n\n    return s", "return sum(x)", "integer_list", [9, 5], 5, 14),
-    ("return sum(a*b for a,b in zip(x,x))", "return sum(x)", "integer_list", [3, 4], 25, 7),
-    ("return any(4//n for n in x)", "return 1", "integer_list", [1, 0], True, 1),
-    ("return None", "return False", "integer", 0, None, False),
-])
-def test_ai_examples_are_isolated_and_type_sensitive(a, b, kind, sample, left, right):
-    before = sample[:] if isinstance(sample, list) else sample
-    result, error = _generate(a, b, kind, sample)
-    assert result and not error, error
-    assert same_json(result["answer"], {"program": "A", "example": {"input": before, "A": left, "B": right}})
-    assert sample == before
-
-
-@pytest.mark.parametrize("a", [
-    "return x + 0", "return x // 0", "return x[0]", "return 4 / 2", "return x is None",
-    "return {x}", "return [[x]]", "return [1] * 101", "return [1] * 1000000000", "return 'z' * 1000000000",
-    "return list(range(1000000000))", "return 1000000000 * 1000000000", "return ('x'*1200)+('y'*1200)",
-    "while True:\n        pass\n    return x", "return (x for x in range(4))", "return zip('x', 'y')",
-    "a = []\n    b = a\n    a += [x]\n    return b", "return max([1], default=3)",
-    "import os\n    return x", "return x.__class__", "return solve(x)",
-])
-def test_unverifiable_or_equal_examples_are_rejected_despite_claimed_outputs(a):
-    result, error = _generate(a, "return x", "integer", 0)
-    assert result is None and error
 
 
 def _draft(client, path, headers, label, status="draft"):

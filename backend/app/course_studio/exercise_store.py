@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..case_evidence import mark_verified
 from ..course_content.question_contracts import QuestionInput
 from ..course_scope import lock_course_content
 from ..models import (
@@ -29,7 +30,7 @@ from ..question_types import STRUCTURED_KINDS, answer_value
 from ..teacher_scope import scoped_key
 from . import adapter
 from .engine import exercises as exercises_engine
-from .engine.structured_exercises import verified_comparison
+from .engine.structured_exercises import verified_answer
 from .engine.text_utils import squeeze_text
 
 STUDIO_TO_REBORN: dict[str, str] = {
@@ -99,15 +100,11 @@ def convert_generated_to_reborn(
         if exercises_engine.is_pseudo_choice_fill(stem, ans_list):
             return None
         answer = [str(ans_list[0]).strip()]
-    elif canon == "code_compare":
-        # Repeat the cheap bounded check at the write boundary, including for
-        # pre-normalized batches. Never accept the model's claimed outputs.
+    elif canon in STRUCTURED_KINDS:
         try:
-            _, answer = verified_comparison(raw, exercises_engine.infer_example_return)
+            answer = verified_answer(raw)
         except ValueError:
             return None
-    elif canon == "code_order":
-        answer = raw.get("answer")
 
     return {
         "id": stable_id,
@@ -250,6 +247,8 @@ def persist_generated_questions(
             skipped += 1
             continue
 
+        if payload["kind"] in STRUCTURED_KINDS:
+            payload["answer"] = mark_verified(payload["kind"], payload["structure"], payload["answer"], instance_id)
         try:
             QuestionInput.model_validate({**payload, "status": "ready"}, strict=True)
             validated = QuestionInput.model_validate(payload, strict=True)

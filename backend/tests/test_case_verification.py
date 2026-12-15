@@ -1,0 +1,264 @@
+"""V2 authoring. Only synthetic program fixtures are used in local policy tests."""
+
+from copy import deepcopy
+import json
+import runpy
+from types import SimpleNamespace
+
+import pytest
+
+from app.answer_values import same_json
+from app.case_verification import CaseVerificationUnavailable, verify_cases
+from app.code_compare import validate_module, validate_program
+from app.config import ROOT
+from app.course_studio.engine import exercises
+from app.course_studio.engine.coding_exercises import GoJudgeCodingRunner
+from app.course_studio.exercise_store import convert_generated_to_reborn
+
+_STACK = """class Stack:
+    def __init__(self):
+        self.values = []
+    def push(self, n):
+        self.values.append(n)
+    def top(self):
+        return self.values[-1] if self.values else None
+
+def helper(values):
+    stack = Stack()
+    for n in values:
+        stack.push(n)
+    return stack.top()
+
+def solve(nums):
+    return helper(nums)
+"""
+
+
+@pytest.fixture(scope="module")
+def policy():
+    return SimpleNamespace(**runpy.run_path(str(ROOT / "shared" / "compare_policy.py")))
+
+
+@pytest.mark.parametrize(("source", "inputs", "expected", "pair"), [
+    (_STACK, [[3, 4], [], [0]], [4, None, 0], False),
+    ("def solve(x):\n    x.append(2)\n    return x", [[], [], [1]], [[2], [2], [1, 2]], False),
+    ("def solve(x):\n    return x + (3,)", [[1, 2]], [[1, 2, 3]], True),
+    ("def solve(x):\n    return sorted(set(x))", [[3, 1, 3]], [[1, 3]], False),
+    ("def solve(x):\n    return {n:x.count(n) for n in x}.get(1, 0)", [[1, 2, 1], []], [2, 0], False),
+    ("def solve(x):\n    return [n * 2 for n in x if n]", [[1, 0, 3]], [[2, 6]], False),
+    ("def solve(x):\n    return any(4//n for n in x)", [[1, 0]], [True], False),
+    ("def solve(x):\n    a=[]\n    b=a\n    a += [x]\n    return b", [1], [[1]], False),
+    ("def solve(x):\n    return x.strip().upper()", [" hi"], ["HI"], False),
+    ("def solve(x):\n    return x % 2 == 0", [1, 0], [False, True], False),
+])
+def test_shared_policy_compiles_once_but_rebuilds_state_for_each_case(policy, source, inputs, expected, pair):
+    compiled = policy.compile_module(source)
+    actual = [json.loads(policy.run_module(compiled, json.dumps(x), pair)) for x in inputs]
+    assert same_json(actual, expected)
+
+
+def test_stdio_streams_are_private_and_bounded_and_v1_policy_is_unchanged(policy):
+    code = "n = int(input())\nprint(n * 2)"
+    compiled = policy.compile_module(code, "stdio")
+    assert policy.run_module(compiled, "7\n", False, "stdio") == "14\n"
+    assert policy.run_module(compiled, "2\r\n", False, "stdio") == "4\n"
+    reading = policy.compile_module("print(sum(map(int, input().split())))", "stdio")
+    assert policy.run_module(reading, "1 2 -1", False, "stdio") == "2\n"
+    with pytest.raises(EOFError):
+        policy.run_module(compiled, "", False, "stdio")
+    for source in ("print('x' * 1001)", "print(chr(0))"):
+        with pytest.raises(ValueError):
+            policy.run_module(policy.compile_module(source, "stdio"), "", False, "stdio")
+    with pytest.raises(ValueError):
+        validate_program(_STACK)
+    with pytest.raises(ValueError):
+        validate_module(code, "solve")
+    with pytest.raises(ValueError) as bad:
+        validate_module("def solve(x):\nreturn x", "solve")
+    assert bad.value.__cause__.lineno == 2
+
+
+@pytest.mark.parametrize("source", [
+    "def solve(x): return x.__class__",
+    "class X(object):\n    def get(self): return 0\n\ndef solve(x): return X().get()",
+    "class X:\n    def __repr__(self): return 'x'\n\ndef solve(x): return X()",
+    "def solve(x):\n    import sys\n    return x",
+    "def solve(x): return open('file')",
+    "def solve(x): return __build_class__",
+    "def solve(x): return getattr(x, 'count')",
+    "def solve(x=0): return x",
+    "def solve(x): return globals()",
+    "def solve(x): return x\nsolve(1)",
+    "def solve(x):\n    def helper(x): return x\n    return helper(x)",
+    "def solve(x): return x\n" + "#" * 12000,
+])
+def test_new_syntax_forbids_unsafe_features(source):
+    with pytest.raises(ValueError):
+        validate_module(source, "solve")
+
+
+@pytest.mark.parametrize("expr", [
+    "[1] * 1000000000", "'z' * 1000000000", "list(range(1000000000))", "[1] * 101", "[[1]]", "{1, 2}", "1 / 2",
+    "123456789 * 123456789", "sum(i*j for i in range(500) for j in range(500))",
+])
+def test_v2_policy_limits_work_and_output(policy, expr):
+    with pytest.raises(ValueError):
+        policy.run_module(policy.compile_module(f"def solve(x): return {expr}"), "0")
+
+
+@pytest.mark.parametrize("body", [
+    "a = [1]\n    for i in range(15):\n        a.extend(a)\n    return len(a)",
+    "return len(('x'*1000).join(['a']*100))",
+    "return len(('x'*100).replace('x', 'y'*200))",
+    "return len([list(range(1000)) for n in range(105)])",
+])
+def test_sequence_growth_is_bounded_even_for_short_return_values(policy, body):
+    with pytest.raises(ValueError):
+        policy.run_module(policy.compile_module("def solve(x):\n    " + body), "0")
+
+
+@pytest.mark.parametrize("body", [
+    "return list(set(x))", "return tuple(set(x))", "return str(set(x))",
+    "s = set(x)\n    return ','.join(s)", "return set(x).pop()",
+    "s = set(x)\n    for item in s:\n        return item",
+    "return [item for item in {c for c in x}]", "return ''.join(c for c in set(x))",
+    "return list(map(str, set(x)))", "return [i for i,c in enumerate(set(x))]",
+    "return [v for i,v in zip(x,set(x))]", "return list(set(x).union({'a'}))",
+    "a,b = set(x)\n    return a", "return str({'keys':set(x)})", "return f'{set(x)}'",
+    "a = []\n    a[:] = set(x)\n    return a",
+])
+def test_unordered_set_observations_are_rejected_in_v2(policy, body):
+    compiled = policy.compile_module("def solve(x):\n    " + body)
+    with pytest.raises(ValueError, match="固定顺序"):
+        policy.run_module(compiled, '"ba"')
+
+
+def test_v2_allows_deterministic_set_operations_and_preserves_nonset_pop(policy):
+    for source in ("print(set(input()))", "print([set(input())])", "print(f'{set(input())}')"):
+        with pytest.raises(ValueError, match="固定顺序"):
+            policy.run_module(policy.compile_module(source, "stdio"), "ba", False, "stdio")
+    source = """def solve(x):
+    s = set(x)
+    s.add('e')
+    s.update({'a', 'b'})
+    s.discard('b')
+    a = s.intersection({'a', 'd', 'e'})
+    d = {'v': 4}
+    return [len(s), 'a' in s, ''.join(sorted(a)), sorted(s.difference(a)).pop(), d.pop('v')]
+"""
+    assert json.loads(policy.run_module(policy.compile_module(source), '"bca"')) == [3, True, "ae", "c", 4]
+    validate_program("def solve(x): return list(set(x))")
+
+
+def _comparison():
+    return {
+        "version": 2, "runner": "solve", "input": {"type": "integer_list"},
+        "programs": {"A": "def solve(x): return x[0] if x else None", "B": _STACK},
+        "tests": [{"id": "empty", "input": [], "expected": None}, {"id": "one", "input": [4], "expected": 4}],
+    }, {"program": "B", "example": {"input": [2, 5], "expected": 5}, "checks": [{"input": [1, 0], "expected": 0}]}
+
+
+def _order():
+    return {
+        "version": 2, "runner": "stdio", "layout": "module", "input": {"type": "stdin"},
+        "tests": [{"id": "x", "input": "3", "expected": "6"}, {"id": "y", "input": "-2", "expected": "-4"}],
+        "blocks": [{"id": "b", "code": "print(x * 2)"}, {"id": "a", "code": "x = int(input())"}],
+    }, {"reference_order": ["a", "b"]}
+
+
+@pytest.fixture
+def remote(monkeypatch):
+    monkeypatch.setenv("REBORN_GO_JUDGE_URL", "https://judge.invalid")
+    requests = []
+
+    def run(self, code, stdin_text, **kwargs):
+        source, runner, pair, inputs = json.loads(stdin_text)
+        assert source not in code and "compile_module(source, runner)" in code
+        assert self.base_url == "https://judge.invalid" and not pair
+        requests.append((source, inputs))
+        if runner == "stdio":
+            assert source == "x = int(input())\nprint(x * 2)"
+            values = [str(int(x) * 2) + " \r\n" for x in inputs]
+        else:
+            values = [x[-1 if source == _STACK else 0] if x else None for x in inputs]
+        return "ok", json.dumps([{"actual": value} for value in values]), "", 10
+
+    monkeypatch.setattr(GoJudgeCodingRunner, "run", run)
+    return requests
+
+
+def test_verified_answers_are_independent_of_model_claims_and_mismatches_are_located(remote):
+    structure, answer = _comparison()
+    answer["example"].update(A=123, B=456)
+    rows = []
+    result = verify_cases("code_compare", structure, answer, rows=rows)
+    assert result["example"] == {"input": [2, 5], "expected": 5, "A": 2, "B": 5}
+    assert answer["example"]["A"] == 123
+    assert rows == [{"A": None, "B": None}, {"A": 4, "B": 4}, {"A": 2, "B": 5}, {"A": 1, "B": 0}]
+    assert len(remote) == 2 and remote[0][1] == remote[1][1] == [[], [4], [2, 5], [1, 0]]
+    answer["program"] = "A"
+    with pytest.raises(ValueError, match=r"区分用例.*预期 5.*实际 2"):
+        verify_cases("code_compare", structure, answer)
+    answer["program"] = "B"
+    answer["checks"][0]["expected"] = False
+    with pytest.raises(ValueError, match="教师验例 1"):
+        verify_cases("code_compare", structure, answer)
+    structure["tests"][1].update(input=[2, 4])
+    with pytest.raises(ValueError, match=r"公开用例 2.*程序 A 实际 2"):
+        verify_cases("code_compare", structure, answer)
+
+
+def test_uncertified_batch_is_reverified_but_unchanged_batch_is_not(remote):
+    structure, answer = _order()
+    raw = {"type": "code_order", "question": "将输入的整数乘以二后输出。", "page_number": 1,
+           "structure": structure, "answer": answer, "explanation": "先读整数，再将两倍的值输出。"}
+    candidate, error = exercises.normalize_question(raw, "code_order", {1})
+    assert candidate and not error
+    params = {"stable_id": "draft", "chapter_id": 1, "knowledge_point_ids": [], "source": {}}
+    assert convert_generated_to_reborn(candidate, **params)
+    assert len(remote) == 1
+    changed = deepcopy(candidate)
+    changed["structure"]["tests"][0]["expected"] = "100"
+    assert convert_generated_to_reborn(changed, **params) is None
+    assert len(remote) == 2
+
+
+def test_unavailable_service_retries_verification_only_and_never_falls_back(monkeypatch):
+    calls = []
+    structure, answer = _order()
+    item = {"type": "code_order", "question": "将输入的整数乘以二后输出。", "page_number": 1,
+            "structure": structure, "answer": answer, "explanation": "先读整数，再将两倍的值输出。"}
+
+    def incomplete(*args):
+        calls.append("sandbox")
+        return "ok", "[{}]", "", 3
+
+    def generate(*args, **kwargs):
+        calls.append("model")
+        return {"questions": [item]}, {}
+
+    monkeypatch.setenv("REBORN_GO_JUDGE_URL", "https://judge.invalid")
+    monkeypatch.setattr(GoJudgeCodingRunner, "run", incomplete)
+    with pytest.raises(CaseVerificationUnavailable):
+        exercises._generate_kind(SimpleNamespace(chat_json=generate), None, "课程内容", "code_order", 1, {1}, [], "", single_blank_only=True)
+    assert calls == ["model", "sandbox", "sandbox"]
+    monkeypatch.delenv("REBORN_GO_JUDGE_URL")
+    with pytest.raises(CaseVerificationUnavailable, match="未配置"):
+        verify_cases("code_order", structure, answer)
+    assert len(calls) == 3
+
+
+def test_runtime_and_invalid_cases_do_not_turn_into_model_answers(monkeypatch):
+    structure, answer = _order()
+    monkeypatch.setenv("REBORN_GO_JUDGE_URL", "https://judge.invalid")
+    response = [{"error": "ZeroDivisionError", "line": 2}, {"actual": "-4"}]
+    monkeypatch.setattr(GoJudgeCodingRunner, "run", lambda *args: ("ok", json.dumps(response), "private detail", 3))
+    with pytest.raises(ValueError, match=r"公开用例 1.*第 2 行.*ZeroDivisionError") as error:
+        verify_cases("code_order", structure, answer)
+    assert "private detail" not in str(error.value)
+    response[0]["error"] = "UnorderedSet"
+    with pytest.raises(ValueError, match="sorted"):
+        verify_cases("code_order", structure, answer)
+    structure["tests"][1]["input"] = "3"
+    with pytest.raises(ValueError, match="输入不能重复"):
+        verify_cases("code_order", structure, answer)
