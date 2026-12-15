@@ -262,6 +262,41 @@ def test_objective_batches_are_idempotent_and_scoped_to_activity_and_mode(client
     assert retry.status_code == 202 and retry.json()["id"] != first_id
     assert client.post(url + "/jobs", headers=headers, params=goals, json={"job_ids": [retry.json()["id"]]}).status_code == 200
 
+@pytest.mark.parametrize("mode", ["fixed", "goals"])
+def test_comparison_drafts_survive_partial_fill_poll_and_resume(client, db, teacher, paper_workspace, mode):
+    ws = paper_workspace
+    chapter = ws["ch1"]
+    params = {"chapter_id": chapter, "category": "objective_practice", "mode": mode}
+    opts = {"headers": teacher["headers"], "params": params}
+    ids = ["generated", "legacy"]
+    for qid, values in zip(ids, [{"A": False, "B": True}, {}], strict=True):
+        _seed_question(
+            db, instance_id=ws["course_id"], owner_id=teacher["id"], qid=qid, title=qid, kind="code_compare",
+            prompt="判断一个整数是否非负。", chapter_ids=[chapter], kp_ids=[ws["kp1"]], status="draft",
+            structure={"programs": {"A": "def solve(n): return n > 0", "B": "def solve(n): return n >= 0"},
+                       "input": {"type": "integer"}},
+            answer={"program": "B", "example": {"input": 0, **values}},
+        )
+    job = db.get(CourseStudioJob, "job")
+    job.payload = {"chapter_id": chapter, "paper_mode": mode, "usage": "both"}
+    job.status = "done"
+    job.result = {"question_ids": ids, "created": 2, "requested": 5, "notes": ["仍缺 3 道"]}
+    db.commit()
+    paper = {"question_ids": [], "job_ids": ["job"], "state": {"round": {"pending": True, "requested": 5}}}
+    url = ws["url"]
+    assert client.put(url, **opts, json={"revision": 0, "paper": paper}).status_code == 200
+    poll = client.post(url + "/jobs", **opts, json={"job_ids": ["job"]})
+    resume = client.get(url, **opts)
+    for response in (poll, resume):
+        assert response.status_code == 200, response.text
+        data = response.json()
+        _assert_no_secret_leak(data, response.text)
+        assert {q["id"]: q["needs_example_run"] for q in data["questions"]} == {"generated": False, "legacy": True}
+        assert all(q["status"] == "draft" for q in data["questions"])
+        assert data["jobs"][0]["result"]["question_ids"] == ids
+    assert resume.json()["paper"] == paper
+
+
 def test_chapter_lists_only_own_practice_work_and_suppresses_deleted_links(
     client, db, paper_workspace, teacher, admin_account, student,
 ):

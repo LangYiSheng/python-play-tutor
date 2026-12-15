@@ -694,7 +694,7 @@ class PaperUpdate(PaperRevision):
     paper: PaperWorkspace | None
 
 
-class PaperQuestion(ActivityPreviewQuestion):
+class PaperQuestion(ActivityDraftQuestion):
     status: Literal["draft", "ready"]
 
 
