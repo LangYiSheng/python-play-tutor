@@ -863,11 +863,15 @@ def test_mistake_details_show_structured_prompts_and_one_solution(
 ) -> None:
     from app.course_content.question_contracts import QuestionInput
     from app.models import QuestionSecret
-    from test_code_practice import compare_question, order_question
-
     c = course
-    for factory in (order_question, compare_question):
-        data = QuestionInput(**factory())
+    order = {"blocks": [{"id": "p", "code": "print(a + b)"}, {"id": "a", "code": "a = 1"}, {"id": "b", "code": "b = 2"}]}
+    compare = {"input": {"type": "integer"}, "programs": {"A": "def solve(x):\n    return x > 0", "B": "def solve(x):\n    return x >= 0"}}
+    for kind, structure, key_answer in (
+        ("code_order", order, {"orders": [["a", "b", "p"], ["b", "a", "p"]]}),
+        ("code_compare", compare, {"program": "B", "example": {"input": 0, "A": False, "B": True}}),
+    ):
+        data = QuestionInput(id=kind, title=kind, kind=kind, prompt="阅读两段代码", chapter_ids=[c.chapter],
+                             status="ready", structure=structure, answer=key_answer)
         key = f"detail-{data.id}"
         db.add(Question(id=key, course_instance_id=c.id, title=data.title, kind=data.kind,
                         prompt=data.prompt, status="ready", structure=data.structure))
@@ -881,8 +885,8 @@ def test_mistake_details_show_structured_prompts_and_one_solution(
     response = client.get(endpoint, headers=teacher["headers"])
     assert response.status_code == 200, response.text
     rows = {item["kind"]: item for item in response.json()["questions"]["items"]}
-    assert rows["code_order"]["structure"] == order_question()["structure"]
+    assert rows["code_order"]["structure"] == order
     assert rows["code_order"]["answer"] == "a = 1\nb = 2\nprint(a + b)"
-    assert rows["code_compare"]["structure"] == compare_question()["structure"]
-    assert "x = 0" in rows["code_compare"]["answer"]
-    assert all(field not in response.text for field in ('"orders"', '"reference"', '"witnesses"'))
+    assert rows["code_compare"]["structure"] == compare
+    assert rows["code_compare"]["answer"] == "程序 B。例如输入 0 时，A 返回 False，B 返回 True。"
+    assert all(field not in response.text for field in ('"orders"', '"reference"', '"example"'))

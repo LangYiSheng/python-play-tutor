@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from ...code_compare import Comparison, comparison_key
+from ...code_compare import Comparison, validate_comparison_input
 
 _CheckOutput = Callable[[str], tuple[bool, str]]
 
@@ -72,7 +72,17 @@ def _verified_order(raw: dict[str, Any], check: _CheckOutput) -> tuple[dict[str,
     return {"blocks": blocks}, {"orders": [ids]}
 
 
-def verified_structure(
+def comparison_draft_answer(raw: object) -> dict[str, Any]:
+    """Only the teacher's browser can contribute the two observed results."""
+    if not isinstance(raw, dict) or raw.get("program") not in ("A", "B"):
+        raise ValueError("请在 answer.program 指明符合题意的程序 A 或 B")
+    example = raw.get("example")
+    if not isinstance(example, dict) or "input" not in example:
+        raise ValueError("请在 answer.example.input 提供一个能区分两个程序的示例输入")
+    return {"program": raw["program"], "example": {"input": example["input"]}}
+
+
+def normalize_structure(
     kind: str, raw: dict[str, Any], check: _CheckOutput,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     if raw.get("type") != kind:
@@ -84,9 +94,10 @@ def verified_structure(
     try:
         data = Comparison.model_validate(raw.get("structure"))
     except ValidationError as exc:
-        raise ValueError("请提供两段单行表达式和有效的整数范围") from exc
-    reference = raw.get("reference")
-    if not isinstance(reference, str):
-        raise ValueError("缺少标准表达式")
-    answer, _ = comparison_key(data, reference)
-    return data.model_dump(), answer
+        # Keep retry guidance specific without copying the model's original payload.
+        issue = exc.errors(include_input=False)[0]
+        field = ".".join(map(str, issue["loc"]))
+        raise ValueError(f"请检查两个 solve 函数和输入范围（{field} {issue['msg']}）") from exc
+    answer = comparison_draft_answer(raw.get("answer"))
+    validate_comparison_input(data.input, answer["example"]["input"])
+    return data.model_dump(exclude_none=True), answer

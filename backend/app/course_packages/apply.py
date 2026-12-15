@@ -6,7 +6,9 @@ from datetime import datetime
 from uuid import uuid4
 
 from sqlalchemy import delete, select
+from sqlalchemy.orm.attributes import flag_modified
 
+from app.answer_values import same_json
 from app.content_relations import set_activity_questions
 from app.chapter_maps import reconcile_course_first_chapter_map
 from app.course_packages.snapshot import FIELDS, chapters_with_maps, content_rows, stable_id
@@ -138,7 +140,8 @@ def import_bundle(db, instance, bundle, root):
                 secret = db.get(QuestionSecret, row.id)
                 incoming_secret = secret_sources[source["id"]]
                 if any(getattr(row, k) != converted[k] for k in ("prompt", "options", "samples", "starter_code", "structure")) or (
-                    not secret or secret.answer != incoming_secret["answer"] or secret.hidden_cases != incoming_secret["hidden_cases"]
+                    not secret or not same_json(secret.answer, incoming_secret["answer"])
+                    or secret.hidden_cases != incoming_secret["hidden_cases"]
                 ):
                     modified_questions.add(row.id)
                     row.content_revision += 1
@@ -215,7 +218,10 @@ def import_bundle(db, instance, bundle, root):
         if row is None:
             row = QuestionSecret(question_id=key)
             db.add(row)
+        type_changed = row.answer == source["answer"] and not same_json(row.answer, source["answer"])
         row.answer, row.hidden_cases = deepcopy(source["answer"]), deepcopy(source["hidden_cases"])
+        if type_changed:
+            flag_modified(row, "answer")
     if not replace:
         db.flush()
         _delete_content(db, instance, incoming)

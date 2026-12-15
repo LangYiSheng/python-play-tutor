@@ -6,6 +6,7 @@ runtime can share identical similarity semantics without creating import cycles.
 
 from __future__ import annotations
 
+import ast
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 import re
@@ -277,15 +278,32 @@ class QuestionFingerprint:
     structure_key: tuple[str, ...] = ()
 
 
+def _program_key(source: str) -> str:
+    """Ignore comments and formatting, preserving whitespace in string literals."""
+    if len(source) <= 4000:
+        try:
+            return ast.dump(ast.parse(source))
+        except (SyntaxError, ValueError, OverflowError, RecursionError):
+            pass
+    return source.strip()
+
+
 def _structure_key(kind: str, structure: Any) -> tuple[str, ...]:
     """Ignore random block IDs, presentation order, and program labels."""
     if not isinstance(structure, dict):
         return ()
     if kind == "code_order" and isinstance(structure.get("blocks"), list):
         return tuple(sorted(str(row.get("code", "")).rstrip() for row in structure["blocks"] if isinstance(row, dict)))
-    if kind == "code_compare" and isinstance(structure.get("programs"), dict):
-        programs = sorted(str(expr).strip() for expr in structure["programs"].values())
-        return (str(structure.get("min")), str(structure.get("max")), *programs)
+    if kind == "code_compare" and isinstance(structure.get("programs"), dict) and isinstance(structure.get("input"), dict):
+        spec = structure["input"]
+        domain = [str(spec.get("type"))]
+        if domain[0] != "string":
+            domain.extend((str(spec.get("min", -10000)), str(spec.get("max", 10000))))
+        if domain[0] in ("string", "integer_list"):
+            limit = 100 if domain[0] == "string" else 20
+            domain.extend((str(spec.get("min_length", 0)), str(spec.get("max_length", limit))))
+        programs = sorted(_program_key(str(source)) for source in structure["programs"].values())
+        return (*domain, *programs)
     return ()
 
 

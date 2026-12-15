@@ -164,7 +164,7 @@ def chapter_selection(db: Session, instance: int, user: User, chapter_id: int, k
     """Capture every member across pages in the confirmation token."""
     title = scope_name(db, Chapter, instance, user, chapter_id)
     rows = draft_rows(db, instance, user, kind)
-    members = db.execute(select(rows.c.kind, rows.c.id, rows.c.question_kind).where(rows.c.chapter_id == chapter_id)
+    members = db.execute(select(rows.c.kind, rows.c.id, rows.c.question_kind, rows.c.eligible).where(rows.c.chapter_id == chapter_id)
                          .order_by(rows.c.kind, rows.c.id)).all()
     course_revision = str(db.scalar(select(CourseInstance.revision).where(CourseInstance.id == instance)))
     revisions = narration_revisions(db, [int(row.id) for row in members if row.kind == "narration"])
@@ -173,8 +173,9 @@ def chapter_selection(db: Session, instance: int, user: User, chapter_id: int, k
     eligible = []
     for row in members:
         revision = revisions.get(row.id, "missing") if row.kind == "narration" else course_revision
-        digest.update(json.dumps([row.kind, row.id, revision, row.question_kind]).encode())
-        eligible.append(ReviewItem(kind=row.kind, id=row.id, revision=revision))
+        digest.update(json.dumps([row.kind, row.id, revision, row.question_kind, row.eligible]).encode())
+        if row.eligible:
+            eligible.append(ReviewItem(kind=row.kind, id=row.id, revision=revision))
     narration_count = sum(item.kind == "narration" for item in eligible)
     return {"chapter_id": chapter_id, "chapter_title": title, "kind": kind, "count": len(eligible),
             "question_count": len(eligible) - narration_count, "narration_count": narration_count,

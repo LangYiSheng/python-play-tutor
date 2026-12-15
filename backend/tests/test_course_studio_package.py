@@ -250,10 +250,12 @@ def test_code_practice_package_keeps_public_structure_separate_and_revalidates_s
     chapter = db.scalar(select(Chapter).where(Chapter.course_instance_id == source.id))
     point = db.scalar(select(KnowledgePoint).where(KnowledgePoint.course_instance_id == source.id))
     blocks = [{"id": "q", "code": "print(x)"}, {"id": "p", "code": "x = 1"}]
-    programs = {"A": "x > 0", "B": "x >= 0"}
+    programs = {"A": "def solve(x):\n    return x > 0", "B": "def solve(x):\n    return x >= 0"}
+    domain = {"type": "integer", "min": -2, "max": 3}
+    example = {"program": "B", "example": {"input": 0, "A": False, "B": True}}
     for kind, structure, answer in [
         ("code_order", {"blocks": blocks}, {"orders": [["p", "q"]]}),
-        ("code_compare", {"min": -2, "max": 3, "programs": programs}, {"reference": "not x < 0"}),
+        ("code_compare", {"input": domain, "programs": programs}, example),
     ]:
         question = Question(
             id=f"source-{kind}", stable_id=kind, title="试答", prompt="给出符合要求的作答", kind=kind,
@@ -272,9 +274,9 @@ def test_code_practice_package_keeps_public_structure_separate_and_revalidates_s
     bundle = load_bundle(root)
     items = {row["id"]: row for row in bundle["data"]["question"]}
     for key in ("code_order", "code_compare"):
-        assert "structure" in items[key] and not {"answer", "reference", "orders", "witnesses", "interactive"} & items[key].keys()
+        assert "structure" in items[key] and not {"answer", "example", "orders", "interactive"} & items[key].keys()
     assert items["code_order"]["structure"] == {"blocks": blocks}
-    assert items["code_compare"]["structure"]["programs"] == programs
+    assert items["code_compare"]["structure"] == {"input": domain, "programs": programs}
     assert not preview_impact(db, target, bundle)["blockers"]
     import_bundle(db, target, bundle, root)
     db.commit()
@@ -287,22 +289,32 @@ def test_code_practice_package_keeps_public_structure_separate_and_revalidates_s
     assert order.structure == items["code_order"]["structure"]
     assert db.get(QuestionSecret, order.id).answer == {"orders": [["p", "q"]]}
     key = db.get(QuestionSecret, compare.id).answer
-    assert key == {"reference": "not x < 0", "program": "B", "witnesses": [{"input": 0, "A": False, "B": True}]}
+    assert key == example
     old_revision = compare.content_revision
     invalid = deepcopy(bundle)
     next(row for row in invalid["data"]["question"] if row["id"] == "code_order")["structure"]["blocks"].reverse()
     with pytest.raises(PackageError):
         validate_bundle(invalid, root)
 
-    # A program change is substantive, and the incoming precomputed grading key is untrusted.
-    items["code_compare"]["structure"]["programs"]["A"] = "x > 1"
+    invalid = deepcopy(bundle)
+    next(row for row in invalid["secrets"] if row["id"] == "code_compare")["answer"]["example"]["B"] = False
+    with pytest.raises(PackageError, match="示例不能区分"):
+        validate_bundle(invalid, root)
+    legacy = deepcopy(bundle)
+    legacy_row = next(row for row in legacy["data"]["question"] if row["id"] == "code_compare")
+    legacy_row["structure"] = {"min": -2, "max": 3, "programs": {"A": "x > 0", "B": "x >= 0"}}
+    with pytest.raises(PackageError, match=r"code_compare.*重新导出"):
+        validate_bundle(legacy, root)
+
+    # The browser example remains valid for the changed program. No API execution.
+    items["code_compare"]["structure"]["programs"]["A"] = "def solve(x):\n    return x > 1"
     validate_bundle(bundle, root)
     change = preview_impact(db, target, bundle)
     assert "code_compare" in change["diff"]["question"]["updated"] and not change["blockers"]
     import_bundle(db, target, bundle, root)
     db.commit()
     assert copy("code_compare").content_revision == old_revision + 1
-    assert [w["input"] for w in db.get(QuestionSecret, compare.id).answer["witnesses"]] == [0, 1]
+    assert db.get(QuestionSecret, compare.id).answer == example
     import_bundle(db, target, bundle, root)
     db.commit()
     assert copy("code_compare").content_revision == old_revision + 1

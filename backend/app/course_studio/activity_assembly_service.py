@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..code_compare import has_comparison_example
 from ..coding_questions import CODING_TYPES, normalize_question_usage
 from ..models import (
     Activity,
@@ -98,6 +99,7 @@ class _QuestionRecord:
     kp_ids: tuple[int, ...]
     kp_titles: tuple[str, ...]
     usage_fields: dict[str, Any]
+    needs_example_run: bool = False
     created_at: str = ""
     owner_id: int | None = None
 
@@ -320,6 +322,7 @@ def _load_chapter_records(
                 difficulty=difficulty,
                 usage=usage,
                 usage_fields=usage_by_id[q.id],
+                needs_example_run=q.kind == "code_compare" and not has_comparison_example(answer_by_qid.get(q.id)),
                 has_samples=has_samples,
                 prompt_preview=_prompt_preview(q.prompt),
                 stem_key=fp.stem_key,
@@ -1375,11 +1378,11 @@ def list_scoped_drafts(
         "category": body.category,
         "total": len(matched),
         "items": [
-            _serialize_question(
+            dict(_serialize_question(
                 rec,
                 slot=_coding_subtype(rec) if rec.kind == "python" else rec.kind,
                 can_approve=(user.role == "admin") or (rec.owner_id == user.id),
-            )
+            ), needs_example_run=rec.needs_example_run)
             for rec in matched[:100]
         ],
     }

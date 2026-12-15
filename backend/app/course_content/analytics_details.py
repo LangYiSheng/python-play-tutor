@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Chapter, KnowledgePoint, Question, QuestionChapter, QuestionKnowledgePoint, QuestionSecret
-from app.code_compare import comparison_example
+from app.code_compare import comparison_example, has_comparison_example
 from app.code_order import order_example
 from app.question_types import CORE_OBJECTIVE_KINDS, answer_value
 
@@ -41,7 +41,7 @@ def _teacher_objective_answer(kind: str, raw: object, structure: dict[str, objec
     """Return the standard answer for objective questions on teacher-only mistake details."""
     if kind == "code_order" and structure and isinstance(raw, dict) and raw.get("orders"):
         return order_example(SimpleNamespace(structure=structure), raw)
-    if kind == "code_compare" and isinstance(raw, dict) and raw.get("witnesses"):
+    if kind == "code_compare" and isinstance(raw, dict) and has_comparison_example(raw):
         return comparison_example(raw)
     if kind not in CORE_OBJECTIVE_KINDS or raw is None:
         return None

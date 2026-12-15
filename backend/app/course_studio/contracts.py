@@ -638,13 +638,17 @@ class ActivityAssemblyDraftsRequest(BaseModel):
         return list(dict.fromkeys(value))
 
 
+class ActivityDraftQuestion(ActivityPreviewQuestion):
+    needs_example_run: bool = False
+
+
 class ActivityAssemblyDraftsResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     chapter_id: int
     category: ActivityAssemblyCategory
     total: int
-    items: list[ActivityPreviewQuestion]
+    items: list[ActivityDraftQuestion]
 
 
 class PaperJobsRequest(BaseModel):

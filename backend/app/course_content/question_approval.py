@@ -91,7 +91,7 @@ def approve_questions(db: Session, user: User, course_id: int, body: QuestionApp
                 if "page_no" in source and (type(source["page_no"]) is not int or source["page_no"] not in pages[mid]):
                     raise ValueError("题目来源页必须属于所选资料")
             secret = secrets.get(qid)
-            validated = QuestionInput.model_validate({
+            QuestionInput.model_validate({
                 **{key: getattr(question, key) for key in QuestionInput.model_fields if hasattr(Question, key)},
                 "chapter_ids": chapters[qid],
                 "knowledge_point_ids": points[qid],
@@ -104,8 +104,6 @@ def approve_questions(db: Session, user: User, course_id: int, body: QuestionApp
         except ValueError as exc:
             errors.append({"id": qid, "detail": str(exc)})
         else:
-            if question.kind == "code_compare" and secret is not None:
-                secret.answer = validated.answer
             question.status = "ready"
             approved.append(qid)
     if approved:

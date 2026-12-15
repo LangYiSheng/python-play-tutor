@@ -4,6 +4,7 @@ from app.practice_rounds import report_items
 from collections import Counter
 import hashlib
 
+from app.answer_values import same_json
 from app.course_scope import course_class_ids
 
 from sqlalchemy import func, select
@@ -52,7 +53,7 @@ def preview_impact(db, instance, bundle):
         diff[kind] = {
             "added": sorted(new.keys() - old.keys()),
             "removed": sorted(old.keys() - new.keys()),
-            "updated": sorted(key for key in old.keys() & new.keys() if old[key] != new[key]),
+            "updated": sorted(key for key in old.keys() & new.keys() if not same_json(old[key], new[key])),
         }
 
     for kind, incoming in bundle["data"].items():

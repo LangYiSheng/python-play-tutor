@@ -6,7 +6,7 @@ from sqlalchemy import BigInteger, String, and_, case, cast, func, literal, sele
 from sqlalchemy.orm import Session
 
 from app.course_content.catalog import page_window
-from app.models import Chapter, Material, MaterialChapter, Question, QuestionChapter, User
+from app.models import Chapter, Material, MaterialChapter, Question, QuestionChapter, QuestionSecret, User
 from app.narration.models import PageNarration
 
 Kind = Literal["question", "narration"]
@@ -57,6 +57,25 @@ def first_chapter(relation, parent_id, target, instance: int, user: User):
     return func.coalesce(chapter.scalar_subquery(), 0).label("chapter_id")
 
 
+def verified_comparison_ids(db: Session):
+    # A Python None result is a JSON null. Only absent keys require a browser run.
+    if db.get_bind().dialect.name == "postgresql":
+        results = [func.json_typeof(QuestionSecret.answer["example"][key]) for key in ("A", "B")]
+    else:
+        results = [func.json_type(QuestionSecret.answer, f"$.example.{key}") for key in ("A", "B")]
+    return select(QuestionSecret.question_id).where(*(value.is_not(None) for value in results))
+
+
+def mark_unverified_comparisons(db: Session, items: list[dict]) -> None:
+    """Annotate a teacher page with one bounded ID query, never selecting the answers."""
+    drafts = [item for item in items if item["kind"] == "code_compare" and item.get("status") != "ready"]
+    if drafts:
+        ids = [item["id"] for item in drafts]
+        verified = set(db.scalars(verified_comparison_ids(db).where(QuestionSecret.question_id.in_(ids))))
+        for item in drafts:
+            item["needs_example_run"] = item["id"] not in verified
+
+
 def draft_rows(db: Session, instance: int, user: User, kind: Kind | None):
     # Some imported metadata is free-form. Only a genuine integer material ID can be a source.
     source_id = Question.source["material_id"]
@@ -66,16 +85,18 @@ def draft_rows(db: Session, instance: int, user: User, kind: Kind | None):
                            cast(text_id, BigInteger)))
     else:
         integer_id = case((func.json_type(Question.source, "$.material_id") == "integer", source_id.as_integer()))
+    verified = verified_comparison_ids(db).where(QuestionSecret.question_id == Question.id).exists()
+    eligible = ((Question.kind != "code_compare") | verified).label("eligible")
     question = (select(literal("question").label("kind"), Question.id.label("id"), Question.title,
         cast(Question.source["page_no"].as_string(), String).label("page_no"), Question.source_type.label("source"),
         Question.kind.label("question_kind"), first_chapter(QuestionChapter, QuestionChapter.question_id, Question.id, instance, user),
-        func.coalesce(Material.id, 0).label("material_id"), literal(0).label("narration_page"))
+        func.coalesce(Material.id, 0).label("material_id"), literal(0).label("narration_page"), eligible)
         .select_from(Question).outerjoin(Material, and_(Material.id == integer_id, *visible(Material, instance, user)))
         .where(*question_scope(instance, user)))
     narration = draft_narrations(instance, user, literal("narration").label("kind"), cast(PageNarration.id, String).label("id"), Material.title,
         cast(PageNarration.page_no, String).label("page_no"), PageNarration.source, literal("").label("question_kind"),
         first_chapter(MaterialChapter, MaterialChapter.material_id, Material.id, instance, user), Material.id.label("material_id"),
-        PageNarration.page_no.label("narration_page"))
+        PageNarration.page_no.label("narration_page"), literal(True).label("eligible"))
     return (question if kind == "question" else narration if kind == "narration" else union_all(question, narration)).subquery()
 
 
@@ -98,7 +119,7 @@ def grouped_page(db: Session, instance: int, user: User, kind: Kind | None, chap
     counts = (select(key.label(key_name + "_id"), func.count().label("count"),
         func.count(case((rows.c.kind == "question", 1))).label("question_count"),
         func.count(case((rows.c.kind == "narration", 1))).label("narration_count"),
-        func.count().label("eligible_count")).group_by(key))
+        func.count(case((rows.c.eligible, 1))).label("eligible_count")).group_by(key))
     extra = {}
     if chapter_id is not None:
         counts = counts.where(rows.c.chapter_id == chapter_id)

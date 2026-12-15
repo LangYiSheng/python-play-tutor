@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.code_compare import comparison_example
+from app.code_compare import comparison_complete, comparison_example, comparison_matches_example
 from app.code_order import order_example
 from app.auth import as_utc
 from app.integration_models import SubmissionPayload
@@ -83,6 +83,11 @@ def stage_submission(
     secret = secrets_by_qid.get(question.id) if secrets_by_qid is not None else db.get(QuestionSecret, question.id)
     if not secret:
         raise HTTPException(503, "题目尚未配置评分规则")
+    if question.kind == "code_compare":
+        if activity.kind != "practice" or mode != "submit" or code or not comparison_complete(question, answer, None):
+            raise HTTPException(422, "代码辨析题仅支持在练习中运行对比并提交")
+        if not isinstance(answer, dict) or not comparison_matches_example(answer, answer_value(secret.answer)):
+            raise HTTPException(422, "运行结果与题目示例不符，请刷新或联系教师")
     row = Submission(
         id=uid(),
         user_id=user.id,

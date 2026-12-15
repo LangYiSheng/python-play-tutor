@@ -10,11 +10,13 @@ from app.course_scope import course_class_ids
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
+from app.answer_values import same_json
 from app.coding_questions import CODING_TYPES, normalize_question_source_usage, normalize_question_usage
 from app.content_relations import question_chapter_ids, question_knowledge_point_ids, set_question_chapters, set_question_knowledge_points
 from app.course_content.question_contracts import CodingBatchImportInput, QuestionBatchUsageInput, QuestionInput, QuestionUpdate
-from app.course_content.review_catalog import question_scope, visible
+from app.course_content.review_catalog import mark_unverified_comparisons, question_scope, visible
 from app.material_blocks.models import MaterialExerciseAttempt, MaterialInsertedPage
 from app.question_types import PRACTICE_ONLY_KINDS
 from app.models import (
@@ -554,7 +556,7 @@ def stage_question(db, user, question, body):
         previous = db.get(QuestionSecret, question.id)
         changed = any(getattr(question, field) != getattr(body, field) for field in
                       ("prompt", "options", "samples", "starter_code", "structure"))
-        if changed or not previous or previous.answer != body.answer or previous.hidden_cases != body.hidden_cases:
+        if changed or not previous or not same_json(previous.answer, body.answer) or previous.hidden_cases != body.hidden_cases:
             modified = True
             question.content_revision += 1
     for key, value in body.model_dump(exclude={"id", "answer", "hidden_cases", "chapter_ids", "knowledge_point_ids"}).items():
@@ -565,7 +567,10 @@ def stage_question(db, user, question, body):
     if not secret:
         secret = QuestionSecret(question_id=question.id)
         db.add(secret)
+    type_changed = secret.answer == body.answer and not same_json(secret.answer, body.answer)
     secret.answer, secret.hidden_cases = body.answer, body.hidden_cases
+    if type_changed:  # Python and the ORM compare False == 0, but JSON outputs distinguish them.
+        flag_modified(secret, "answer")
     set_question_chapters(db, question.id, body.chapter_ids)
     set_question_knowledge_points(db, question.id, body.knowledge_point_ids)
 
@@ -744,10 +749,12 @@ def question_page(
         page,
         size,
     )
+    rows = [dict(row) for row in db.execute(window).mappings()]
+    mark_unverified_comparisons(db, rows)
     if approval_only:
-        return {**meta, "items": [dict(row) for row in db.execute(window).mappings()]}
+        return {**meta, "items": rows}
     items: list[dict] = []
-    for row in db.execute(window).mappings():
+    for row in rows:
         prompt_plain = _prompt_to_plain_text(str(row.get("prompt_raw") or ""))
         items.append(
             {
@@ -908,6 +915,12 @@ def updated_question_input(db, question, user, body):
     fields = {key: value for key, value in fields.items() if key in QuestionInput.model_fields}
     patch = body.model_dump(exclude_unset=True)
     patch.pop("expected_status", None)
+    if (question.kind == "code_compare" and "structure" in patch and "answer" not in patch
+            and not same_json(patch["structure"], fields["structure"])):
+        # A partial edit must never silently reuse outputs from the old programs.
+        if patch.get("status", question.status) == "ready":
+            raise HTTPException(422, "修改程序或输入范围后，请在浏览器重新验证示例反例")
+        fields["answer"] = None
     fields.update(patch)
     try:
         return QuestionInput.model_validate(fields)

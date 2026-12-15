@@ -79,58 +79,98 @@ def compare_question():
     return {
         "id": "compare-even", "title": "非负的偶数", "kind": "code_compare", "prompt": "若 x 为非负偶数返回 True，否则返回 False",
         "chapter_ids": [179], "status": "ready",
-        "structure": {"min": -3, "max": 5, "programs": {"A": "x >= 0 and x % 2 == 0", "B": "x > 0 and x % 2 == 0"}},
-        "answer": {"reference": "x % 2 == 0 and x >= 0"},
+        "structure": {
+            "input": {"type": "integer", "min": -3, "max": 5},
+            "programs": {
+                "A": "def solve(x):\n    return x >= 0 and x % 2 == 0",
+                "B": "def solve(x):\n    return x > 0 and x % 2 == 0",
+            },
+        },
+        "answer": {"program": "A", "example": {"input": 0, "A": True, "B": False}},
     }
 
 
-def test_comparison_derives_every_counterexample_and_checks_both_parts():
-    raw = compare_question()
-    raw["structure"]["programs"]["B"] = "x < 0"
-    raw["answer"].update(program="B", witnesses=[])
-    q = QuestionInput(**raw)
+def receipt(n=0, a=True, b=False, program="A"):
+    return {"program": program, "input": n, "A": a, "B": b}
+
+
+def test_comparison_accepts_other_inputs_and_checks_the_program_and_distinct_typed_outputs():
+    q = QuestionInput(**compare_question())
     policy = question_type(q.kind)
-    assert q.answer["program"] == "A"
-    for n in (-3, -2, -1, 0, 2, 4):
-        assert policy.complete(q, {"program": "A", "input": n}, None)
-        assert grade_answer({"program": "A", "input": n}, q.answer, q.kind)
-    assert not grade_answer({"program": "A", "input": 3}, q.answer, q.kind)
-    assert not grade_answer({"program": "B", "input": 0}, q.answer, q.kind)
+    for answer in (receipt(), receipt(3, 1, True), receipt(-2, [0], [False]), receipt(5, "", None)):
+        assert policy.complete(q, answer, None)
+        assert grade_answer(answer, q.answer, q.kind)
+    for answer in (receipt(3, False, False), receipt(program="B"), receipt(0, 1, 0)):
+        assert not grade_answer(answer, q.answer, q.kind)
     for n in (-4, 6, True, 0.0, "2", None):
-        assert not policy.complete(q, {"program": "A", "input": n}, None)
+        assert not policy.complete(q, receipt(n), None)
+    for value in (1.5, 2**53, [0] * 101, "y" * 1001, [[1]], {"value": True}):
+        assert not policy.complete(q, receipt(2, value), None)
 
 
-@pytest.mark.parametrize("expr", ["x % 2 == 0 and x >= 0", "1 // x", "other", "abs(x)", "x.real", "x ** 999", "'x'", "(lambda: 1)()"])
-def test_comparison_rejects_unsupported_and_identical_programs(expr):
+@pytest.mark.parametrize(("kind", "good", "bad"), [
+    ("integer_list", [[], [1, -2], [0] * 20], [[True], [0] * 21, [1.2], "[]", [10001]]),
+    ("integer_pair", [[0, 0], [1, -2]], [[], [0], [0, 1, 2], [True, 1]]),
+    ("string", ["", "零", "a" * 100], [0, ["a"], "a" * 101, "\x00"]),
+])
+def test_comparison_input_types(kind, good, bad):
     raw = compare_question()
-    raw["structure"]["programs"]["B"] = expr
+    raw["structure"]["input"] = {"type": kind}
+    raw["answer"]["example"]["input"] = good[0]
+    raw["structure"]["programs"] = {"A": "def solve(x):\n    return not any(x)", "B": "def solve(x):\n    return False"}
+    q = QuestionInput(**raw)
+    complete = question_type(q.kind).complete
+    assert all(complete(q, receipt(n), None) for n in good)
+    assert not any(complete(q, receipt(n), None) for n in bad)
+
+
+@pytest.mark.parametrize("program", [
+    "x >= 0", "def solve(x):\n    return x >= 0 and x % 2 == 0", "def solve(x):\n    return input()",
+    "def solve(x):\n    import os\n    return x", "def solve(x):\n    return x.real", "def solve(x):\n    return other",
+])
+def test_comparison_rejects_unsupported_and_identical_programs(program):
+    raw = compare_question()
+    raw["structure"]["programs"]["B"] = program
     with pytest.raises(ValidationError):
         QuestionInput(**raw)
 
 
-def test_comparison_rejects_two_wrong_programs_and_unbounded_or_private_fields():
+def test_comparison_requires_teacher_example_and_forbids_private_fields_in_public_input():
     raw = compare_question()
-    with pytest.raises(ValidationError, match="没有程序"):
-        QuestionInput(**{**raw, "answer": {"reference": "1"}})
-    for patch in ({"min": -200}, {"max": 10001}, {"max": False}, {"reference": "x"}):
+    for example in ({"input": 0}, {"input": 0, "A": 1, "B": 1}, {"input": 6, "A": 1, "B": 0}):
         with pytest.raises(ValidationError):
-            QuestionInput(**{**raw, "structure": {**raw["structure"], **patch}})
+            QuestionInput(**{**raw, "answer": {"program": "A", "example": example}})
+    for patch in ({"min": -10001}, {"max": 10001}, {"max": False}, {"reference": "x"}):
+        with pytest.raises(ValidationError):
+            QuestionInput(**{**raw, "structure": {**raw["structure"], "input": {"type": "integer", **patch}}})
+    with pytest.raises(ValidationError):
+        QuestionInput(**{**raw, "source": {"usage": "assessment"}})
 
 
-def test_comparison_preview_is_teacher_only_and_zero_works_in_practice(client, db, teacher, student, classroom):
-    raw = compare_question()
-    url = f"/api/teacher/courses/{classroom['course_id']}/questions/preview-comparison"
-    probe = {"structure": raw["structure"], "reference": raw["answer"]["reference"], "input": 0}
-    assert client.post(url, json=probe, headers=student["headers"]).status_code == 403
-    result = client.post(url, json=probe, headers=teacher["headers"])
-    assert result.status_code == 200, result.text
-    assert result.json() == {"A": True, "B": False, "expected": True, "count": 1, "is_witness": True, "program": "A"}
-    body = open_question(client, db, teacher, student, classroom, raw)
-    resp = client.post("/api/submissions", headers=student["headers"], json={**body, "answer": {"program": "A", "input": 0}})
+def test_browser_comparison_only_records_complete_consistent_attempts(client, db, teacher, student, classroom):
+    from app.integration_models import SubmissionPayload
+
+    body = open_question(client, db, teacher, student, classroom, compare_question())
+
+    def submit(answer):
+        return client.post("/api/submissions", headers=student["headers"], json={**body, "answer": answer})
+
+    for invalid in ({"program": "A", "input": 0}, receipt(a=1), receipt(a=False, b=True), {**receipt(), "correct": True}):
+        assert submit(invalid).status_code == 422
+    resp = submit(receipt())
     assert resp.status_code == 201, resp.text
     assert resp.json()["status"] == "accepted"
-    assert "x = 0" in resp.json()["feedback"]["correct_answer"]
-    assert "witnesses" not in resp.text and "reference" not in resp.text
+    assert "输入 0" in resp.json()["feedback"]["correct_answer"]
+    assert db.get(SubmissionPayload, resp.json()["id"]) is None
+    assert "example" not in resp.text and "reference" not in resp.text
+
+
+def test_equal_results_are_a_formal_incorrect_attempt(client, db, teacher, student, classroom):
+    body = open_question(client, db, teacher, student, classroom, compare_question())
+    response = client.post("/api/submissions", headers=student["headers"], json={**body, "answer": receipt(2, True, True)})
+    assert response.status_code == 201 and response.json()["status"] == "wrong_answer"
+    assert response.json()["round_settled"]
+
 
 def test_structured_dedup_ignores_block_ids_order_and_program_labels_but_respects_code():
     from app.question_similarity import format_avoid_entry, is_near_duplicate_question, question_fingerprint
@@ -149,7 +189,7 @@ def test_structured_dedup_ignores_block_ids_order_and_program_labels_but_respect
     assert is_near_duplicate_question(reference, fingerprint({
         **data, "programs": {"A": data["programs"]["B"], "B": data["programs"]["A"]},
     }, "code_compare"))
-    assert not is_near_duplicate_question(reference, fingerprint({**data, "min": -99}, "code_compare"))
+    assert not is_near_duplicate_question(reference, fingerprint({**data, "input": {**data["input"], "min": -99}}, "code_compare"))
     assert "private" not in format_avoid_entry({"stem": "已出的题", "kind": "fill", "answer": ["private"]})
 
 
@@ -208,7 +248,7 @@ def test_four_of_five_reaches_three_stars_only_once_and_replay_keeps_the_best(
 
     def play(number, last):
         opened = open_standard(client, auth, ctx["classroom_id"])
-        for index, (qid, answer) in enumerate(zip(ids, [{"order": ["r", "p", "q"]}, {"program": "A", "input": 0}, True, True, last], strict=True)):
+        for index, (qid, answer) in enumerate(zip(ids, [{"order": ["r", "p", "q"]}, receipt(), True, True, last], strict=True)):
             body = {**ctx, "activity_id": activity, "question_id": qid, "answer": answer, **position(opened, qid),
                     "idempotency_key": f"code-practice-{number}-{index}"}
             response = client.post("/api/submissions", headers=auth, json=body)
@@ -233,7 +273,7 @@ def test_four_of_five_reaches_three_stars_only_once_and_replay_keeps_the_best(
 
 @pytest.mark.parametrize(("factory", "answer", "status"), [
     (order_question, {"order": ["p", "r", "q"]}, "accepted"),
-    (compare_question, {"program": "B", "input": 0}, "wrong_answer"),
+    (compare_question, receipt(program="B"), "wrong_answer"),
 ])
 def test_arena_filters_code_practice_and_restores_only_the_learners_attempt(
     client, db, classroom, teacher, student, factory, answer, status,
@@ -287,8 +327,7 @@ def test_knowledge_quotas_consolidation_and_recovery_share_code_practice_grading
     product.update(id="product", title="求积", prompt="输出 a 和 b 的积")
     nonnegative = compare_question()
     nonnegative.update(id="nonnegative", title="判断非负", prompt="若整数 x 非负返回 True，否则返回 False")
-    nonnegative["structure"]["programs"] = {"A": "x >= 0", "B": "x > 0"}
-    nonnegative["answer"] = {"reference": "not x < 0"}
+    nonnegative["structure"]["programs"] = {"A": "def solve(x):\n    return x >= 0", "B": "def solve(x):\n    return x > 0"}
     for definition in (order_question(), product, compare_question(), nonnegative):
         response = client.post(f"{course}/questions", headers=staff, json={**definition, "knowledge_point_ids": [point]})
         assert response.status_code == 201, response.text
@@ -309,7 +348,7 @@ def test_knowledge_quotas_consolidation_and_recovery_share_code_practice_grading
         return data["round"], {q["id"]: q["kind"] for q in data["questions"]}
 
     def submit(row, slot, kind, *, wrong=False):
-        answer = {"order": ["r", "q", "p"] if wrong else ["p", "r", "q"]} if kind == "code_order" else {"program": "A", "input": 0}
+        answer = {"order": ["r", "q", "p"] if wrong else ["p", "r", "q"]} if kind == "code_order" else receipt()
         result = client.post("/api/submissions", headers=learner, json={
             **ctx, "activity_id": aid, "round_id": row["id"], "round_item_id": slot["id"],
             "question_id": slot["question_id"], "answer": answer, "idempotency_key": f"code-scope-{slot['id']}",

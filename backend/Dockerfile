@@ -21,6 +21,7 @@ COPY backend/app/ ./app/
 COPY backend/alembic/ ./alembic/
 COPY backend/alembic.ini ./alembic.ini
 COPY shared/world/ /app/shared/world/
+COPY shared/compare_policy.py /app/shared/compare_policy.py
 COPY frontend/public/assets/maps/ /app/frontend/public/assets/maps/
 RUN useradd --uid 10001 --create-home reborn && mkdir -p /app/storage /app/data/course && chown -R reborn:reborn /app
 USER reborn

@@ -218,9 +218,11 @@ def validate_bundle(bundle, root):
                         raise PackageError("已就绪演示文稿缺少转换预览PDF或可读页文本")
                 validate_upload(root / asset["path"], suffix)
         for key, row in converted["question"].items():
-            validated = QuestionInput.model_validate({**row, **{field: secret_map[key][field] for field in ("answer", "hidden_cases")}}, strict=True)
-            if row["kind"] == "code_compare":
-                secret_map[key]["answer"] = validated.answer
+            structure = row.get("structure")
+            if (row["kind"] == "code_compare" and isinstance(structure, dict)
+                    and "programs" in structure and "input" not in structure):
+                raise PackageError(f"代码辨析题「{key}」使用旧版表达式，请在来源课程完成升级后重新导出课程包")
+            QuestionInput.model_validate({**row, **{field: secret_map[key][field] for field in ("answer", "hidden_cases")}}, strict=True)
             portable = indexed["question"][key]
             for point_id in portable["knowledge_point_ids"]:
                 if indexed["knowledge_point"][point_id]["chapter_id"] not in portable["chapter_ids"]:
