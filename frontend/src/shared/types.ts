@@ -212,6 +212,7 @@ export interface PracticeRoundItemPayload {
   source_page_no: number | null;
   status: "unanswered" | "accepted" | "wrong";
   submission_id: string | null;
+  submitted_answer?: AnswerValue;
   feedback?: PracticeRoundItemFeedback | null;
   repaired?: boolean;
 }

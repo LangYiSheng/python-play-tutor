@@ -256,13 +256,13 @@ export const TUTORIAL_MODULES: readonly TutorialModuleDefinition[] = [
     id: "exercise",
     title: "客观题练习",
     version: 1,
-    body: "这里展示本节练习目标与星级进度，完成目标题数就能赢取星星，错题会自动安排巩固。",
+    body: "每题提交后就会锁定。答完整轮，正确率达到 30%、60%、80% 可分别获得一星、二星、三星。",
     variants: {
       inline: {
         body: "随堂练穿插在课件中，作答后即可继续阅读并计入进度。",
       },
       objective: {
-        body: "这里展示本节练习目标与星级进度，完成目标题数就能赢取星星，错题会自动安排巩固。",
+        body: "每题提交后就会锁定。答完整轮，正确率达到 30%、60%、80% 可分别获得一星、二星、三星。",
       },
     },
   },

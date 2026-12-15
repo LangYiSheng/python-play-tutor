@@ -607,10 +607,13 @@
   }
 }
 
-@media (max-width: 600px) {
-  .game-workspace .practice-toolbar {
+@media (max-width: 720px) {
+  .game-workspace .workspace-topbar .practice-toolbar {
     order: 3;
-    flex-basis: 100%;
+    flex: 0 0 100%;
+  }
+  .game-workspace .workspace-topbar .practice-toolbar:empty {
+    display: none;
   }
 }
 

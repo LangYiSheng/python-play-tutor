@@ -1140,9 +1140,43 @@ function draftAnswer(itemId: number, question: Question): AnswerValue {
   return questionType(question.kind).restore(null);
 }
 
+// Only keep the active round's unsent answers in this tab. Repeated questions have distinct slots.
+const draftKey = `draft:${contextUserId}:${contextClassroomId}:arena`;
+function persistDrafts() {
+  if (!currentOwner()) return;
+  try {
+    const round = arenaSession.value;
+    const pending = round?.items.flatMap(item =>
+      item.status === "unanswered" && itemDrafts.value[item.id] !== undefined
+        ? [{ id: item.id, question: item.question_id, answer: itemDrafts.value[item.id] }]
+        : [],
+    );
+    if (round && pending?.length) {
+      sessionStorage.setItem(draftKey, JSON.stringify({ round: round.id, pending }));
+    } else {
+      sessionStorage.removeItem(draftKey);
+    }
+  } catch { /* Storage is optional. Keep the in-memory answers. */ }
+}
+
+function restoreDrafts(round: ArenaSessionPayload) {
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(draftKey) ?? "null");
+    if (stored?.round !== round.id || !Array.isArray(stored.pending)) return;
+    const slots = new Map(round.items.map(item => [item.id, item]));
+    for (const draft of stored.pending) {
+      const item = slots.get(draft?.id);
+      if (!item || item.status !== "unanswered" || item.question_id !== draft.question) continue;
+      const question = questionMap.value[item.question_id];
+      if (question) itemDrafts.value[item.id] = questionType(question.kind).restore(draft.answer);
+    }
+  } catch { /* Ignore malformed or inaccessible session storage. */ }
+}
+
 function updateDraft(itemId: number, value: AnswerValue) {
   itemDrafts.value[itemId] = value;
   itemKeys.value[itemId] = randomUUID();
+  persistDrafts();
 }
 
 function itemResult(item: PracticeRoundItemPayload): Submission | undefined {
@@ -1169,6 +1203,13 @@ function registerQuestions(questions: Question[]) {
   const next = { ...questionMap.value };
   for (const q of questions) next[q.id] = q;
   questionMap.value = next;
+  for (const item of arenaSession.value?.items ?? []) {
+    const question = next[item.question_id];
+    if (question && item.status !== "unanswered" && item.submitted_answer != null) {
+      itemDrafts.value[item.id] = questionType(question.kind).restore(item.submitted_answer);
+      delete itemKeys.value[item.id];
+    }
+  }
 }
 
 function openMaterialPage(materialId: number, pageNo: number) {
@@ -1322,6 +1363,7 @@ async function loadOptions() {
       }
       if (Array.isArray(res.active_questions)) {
         registerQuestions(res.active_questions);
+        if (!sameRound) restoreDrafts(res.active_session);
       }
       const previousIndex = sessionItems.value.findIndex(item => item.id === previousItemId);
       currentIndex.value = previousIndex >= 0 ? previousIndex : pickInitialItemIndex(sessionItems.value);
@@ -1382,6 +1424,7 @@ async function startNewSession() {
     submissionMap.value = {};
     itemDrafts.value = {};
     itemKeys.value = {};
+    persistDrafts();
     registerQuestions(res.questions);
     currentIndex.value = 0;
     if (res.session.items.length === 0) {
@@ -1442,6 +1485,7 @@ async function clearSession() {
       for (const item of arenaSession.value.items) sessionStorage.removeItem(`${key}:${item.id}`);
     } catch { /* Optional local storage may be unavailable. */ }
     resetRound();
+    persistDrafts();
     resetFiltersToDefault();
   } catch (cause) {
     if (currentOwner()) {
@@ -1558,6 +1602,7 @@ async function submitCurrentItem(
         correct_count: updatedItems.filter((it) => it.status === "accepted").length,
       };
     }
+    persistDrafts();
   } catch (cause) {
     // A lost response or another tab may have already settled this exact slot.
     if (currentOwner() && request === controller && cause instanceof ApiError && [403, 404, 409, 422].includes(cause.status)) {
@@ -1576,6 +1621,7 @@ async function submitCurrentItem(
           delete itemDrafts.value[item.id];
           delete itemKeys.value[item.id];
           registerQuestions(saved.active_questions ?? []);
+          persistDrafts();
           return;
         }
       } catch { /* Keep the original submission error when reconciliation fails. */ }

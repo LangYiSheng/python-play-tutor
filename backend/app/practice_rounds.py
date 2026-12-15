@@ -230,14 +230,28 @@ def payload(db, row, *, visible_questions=None, round_items=None):
         return None
     repaired = repaired_ids(db, row.id) if row.mode == "standard" else ()
     all_items = items(db, row.id) if round_items is None else round_items
-    feedback = {}
+    submissions = {}
     if any(i.submission_id for i in all_items):
-        feedback = dict(db.execute(
-            select(Submission.id, Submission.feedback)
+        submissions = {sub.id: sub for sub in db.execute(
+            select(Submission.id, Submission.feedback, Submission.answer)
             .join(PracticeRoundItem, PracticeRoundItem.submission_id == Submission.id)
-            .where(PracticeRoundItem.round_id == row.id)
-        ).all())
-    entries = [item_payload(i, repaired, feedback.get(i.submission_id)) for i in all_items if visible_questions is None or i.question_id in visible_questions]
+            .where(
+                PracticeRoundItem.round_id == row.id,
+                Submission.user_id == row.user_id,
+                Submission.classroom_id == row.classroom_id,
+                Submission.question_id == PracticeRoundItem.question_id,
+            )
+        )}
+    entries = []
+    for item in all_items:
+        if visible_questions is not None and item.question_id not in visible_questions:
+            continue
+        attempt = submissions.get(item.submission_id) if item.status != "unanswered" else None
+        entry = item_payload(item, repaired, attempt.feedback if attempt else None)
+        if attempt is not None:
+            # Only the learner's own locked selection, never the private grading key.
+            entry["submitted_answer"] = attempt.answer
+        entries.append(entry)
     result = {
         **{
             k: getattr(row, k)

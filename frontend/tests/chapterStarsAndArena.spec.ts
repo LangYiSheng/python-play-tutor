@@ -474,6 +474,59 @@ describe("TrainingArenaWorkspace permanent free practice", () => {
     expect(reentered.get(".submission-result").text()).toContain("回答正确");
   });
 
+  it("restores the counterexample per learner and slot, then gives the locked server attempt priority", async () => {
+    const question: Question = {
+      ...qChoice, id: "compare", kind: "code_compare", title: "非负数", options: [],
+      structure: { min: -2, max: 2, programs: { A: "x > 0", B: "x >= 0" } },
+    };
+    const item = {
+      id: 501, position: 0, slot_index: 0, depth: 0, parent_item_id: null, question_id: question.id,
+      knowledge_point_id: null, source_material_id: null, source_page_no: null,
+      status: "unanswered", submission_id: null,
+    } as const;
+    const initial: ArenaOptionsResponse = {
+      chapters: [{ id: 10, title: "变量与表达式", order_index: 1 }], knowledge_points: [],
+      difficulties: ["易", "中", "难"], kinds: ["code_compare"], active_questions: [question],
+      active_session: {
+        id: "round-code", mode: "arena", round_no: 1, status: "in_progress", grants_stars: false,
+        base_round_id: null, correct_count: 0, total_count: 2, answered_count: 0, stars_earned: 0,
+        items: [item, { ...item, id: 502, position: 1, slot_index: 1 }],
+      },
+    };
+    vi.spyOn(api, "get").mockImplementation(async () => structuredClone(initial));
+    async function visit() {
+      const wrapper = mount(TrainingArenaWorkspace, { global: { plugins: [pinia] } });
+      mounted.push(wrapper);
+      await flushPromises();
+      return wrapper;
+    }
+    const first = await visit();
+    await first.findAll(".program input")[1]!.setValue();
+    await first.get('.counterexample input').setValue("0");
+    await first.findAll(".arena-item-pill")[1]!.trigger("click");
+    expect(first.get<HTMLInputElement>(".counterexample input").element.value).toBe("");
+    mounted.pop()?.unmount();
+    const next = await visit();
+    expect(next.get<HTMLInputElement>(".counterexample input").element.value).toBe("0");
+    expect(next.findAll<HTMLInputElement>(".program input")[1]!.element.checked).toBe(true);
+    mounted.pop()?.unmount();
+
+    const session = useSession();
+    session.classroomId = 6;
+    const other = await visit();
+    expect(other.get<HTMLInputElement>(".counterexample input").element.value).toBe("");
+    mounted.pop()?.unmount();
+    session.classroomId = 5;
+    initial.active_session!.items[0] = {
+      ...item, status: "wrong", submission_id: "sub-other-tab", submitted_answer: { program: "A", input: -1 },
+    };
+    const locked = await visit();
+    await locked.findAll(".arena-item-pill")[0]!.trigger("click");
+    expect(locked.get<HTMLInputElement>(".counterexample input").element.value).toBe("-1");
+    expect(locked.findAll<HTMLInputElement>(".program input")[0]!.element.checked).toBe(true);
+    expect(locked.get("fieldset.compare-answer").attributes("disabled")).toBeDefined();
+  });
+
   it("integrates professor AssistantPanel in Training Arena, avoids unsolicited calls on mount, and forwards round_id + round_item_id per question", async () => {
     const encoder = new TextEncoder();
     const sentMessages: { url: string; body: Record<string, unknown> }[] = [];

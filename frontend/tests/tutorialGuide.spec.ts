@@ -129,7 +129,7 @@ describe("tutorialGuide registry & version evolution pure logic", () => {
     expect(TUTORIAL_MODULE_MAP.market_cottage_entry.replayableInWorld).toBe(true);
     expect(TUTORIAL_MODULE_MAP.dialogue_choice.allowedPauseReasons).toEqual(["dialogue"]);
     expect(TUTORIAL_MODULE_MAP.exercise.variants?.inline?.body).toContain("随堂练");
-    expect(TUTORIAL_MODULE_MAP.exercise.variants?.objective?.body).toContain("赢取星星");
+    expect(TUTORIAL_MODULE_MAP.exercise.variants?.objective?.body).toContain("30%、60%、80%");
   });
 
   it("resolves first-time display, skips seen versions, and shows incremental changes on version upgrade", () => {
@@ -148,7 +148,7 @@ describe("tutorialGuide registry & version evolution pure logic", () => {
     const objectiveFirst = resolveTutorialDisplay("exercise", {}, false, null, {
       variant: "objective",
     });
-    expect(objectiveFirst?.body).toContain("完成目标题数就能赢取星星");
+    expect(objectiveFirst?.body).toContain("每题提交后就会锁定");
 
     // 2. Seen current version -> null
     expect(resolveTutorialDisplay("journal", { journal: 1 }, false, null)).toBeNull();

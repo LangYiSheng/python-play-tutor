@@ -1996,11 +1996,11 @@ function restoreEntryDraft(entry: DisplayEntry) {
   drafts.value[entry.draftKey] = {
     ...restoreDraft(
       entry.question,
-      old?.answer,
+      entry.roundItem?.submitted_answer ?? old?.answer,
       old?.code ?? entry.question.starter_code ?? "",
     ),
-    submission_id: old?.submission_id,
-    pending: old?.pending,
+    submission_id: entry.roundItem?.submission_id ?? old?.submission_id,
+    pending: entry.roundItem?.submission_id ? undefined : old?.pending,
   };
 }
 
