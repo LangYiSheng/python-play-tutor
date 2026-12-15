@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..coding_questions import CODING_TYPES
+from ..course_content.review_catalog import mark_unverified_comparisons
 from ..models import Activity, ActivityQuestion, KnowledgePoint, Question, QuestionChapter, QuestionKnowledgePoint, User, now
 from ..question_types import ASSESSMENT_KINDS, OBJECTIVE_PRACTICE_KINDS
 from ..question_usages import inserted_page_question_ids, question_usages
@@ -200,6 +201,7 @@ def _questions(db: Session, user: User, scope: PaperScope, ids: list[str]) -> li
             "can_approve": user.role == "admin" or q.owner_id == user.id,
             **usages[qid],
         })
+    mark_unverified_comparisons(db, items)
     return items
 
 
@@ -226,6 +228,35 @@ def refresh_jobs(
         if result and "question_ids" in result:
             snapshot["result"] = {**result, "question_ids": [qid for qid in result["question_ids"] if qid in visible]}
     return {"jobs": snapshots, "questions": questions}
+
+
+def practice_drafts(db: Session, user: User, course_id: int, chapter_id: int) -> list[dict[str, Any]]:
+    """Summarize the current teacher's two workspaces without exposing draft questions or job results."""
+    own_course(db, user, course_id)
+    adapter.authoring_chapter(db, user, chapter_id, course_id)
+    p = CourseStudioPaper
+    # Do not revive a working copy of a deleted, moved or no longer editable activity.
+    editable = select(Activity.id).where(
+        Activity.course_instance_id == course_id, Activity.chapter_id == chapter_id,
+        Activity.kind == "practice", Activity.deleted_at.is_(None),
+        (Activity.content["practice_kind"].as_string().is_(None)
+         | (Activity.content["practice_kind"].as_string() == "objective")),
+    )
+    if user.role != "admin":
+        editable = editable.where(Activity.owner_id == user.id)
+    stmt = select(p.activity_key, p.workspace, p.paper["state"].label("settings")).where(
+        p.course_instance_id == course_id, p.chapter_id == chapter_id, p.teacher_id == user.id,
+        p.workspace.in_(("fixed", "goals")), p.paper.is_not(None),
+        (p.activity_key == "") | p.activity_key.in_(editable),
+    ).order_by(p.updated_at.desc(), p.workspace, p.activity_key)
+    result = []
+    for row in db.execute(stmt):
+        state = row.settings if isinstance(row.settings, dict) else {}
+        result.append({
+            "activity_id": row.activity_key or None, "mode": row.workspace,
+            "title": str(state.get("title") or "").strip()[:200], "required": state.get("required") is not False,
+        })
+    return result
 
 
 def read_paper(db: Session, user: User, scope: PaperScope) -> dict[str, Any]:

@@ -14,6 +14,7 @@ from app.course_content.activities import update_activity as _update_activity
 from app.course_content.activities import update_activity_questions as _update_activity_questions
 from app.course_content.catalog import teacher_courses as _teacher_courses
 from app.course_content.catalog import point_detail, point_page, selected_point_labels
+from app.course_content.comparison_examples import ExampleRuns, ExampleSelection, comparison_examples
 from app.course_content.progress import progress as _progress
 from app.course_content.progress import student_record as _student_record
 from app.course_content.question_approval import approve_questions
@@ -136,6 +137,20 @@ def batch_approve_questions(
     course_id: int,
 ) -> dict[str, Any]:
     return approve_questions(db, user, course_id, body)
+
+
+@router.post("/teacher/courses/{course_id}/questions/comparison-examples")
+def pending_comparison_examples(
+    course_id: int, body: ExampleSelection, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)],
+) -> dict[str, Any]:
+    return comparison_examples(db, user, course_id, body)
+
+
+@router.post("/teacher/courses/{course_id}/questions/comparison-examples/verify")
+def verify_comparison_examples(
+    course_id: int, body: ExampleRuns, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)],
+) -> dict[str, Any]:
+    return comparison_examples(db, user, course_id, body)
 
 
 @router.post("/teacher/courses/{course_id}/questions/batch-usage")

@@ -261,3 +261,34 @@ def test_objective_batches_are_idempotent_and_scoped_to_activity_and_mode(client
     retry = client.post(f"/api/teacher/courses/{ws['course_id']}/course-studio/jobs/{first_id}/retry", headers=headers)
     assert retry.status_code == 202 and retry.json()["id"] != first_id
     assert client.post(url + "/jobs", headers=headers, params=goals, json={"job_ids": [retry.json()["id"]]}).status_code == 200
+
+def test_chapter_lists_only_own_practice_work_and_suppresses_deleted_links(
+    client, db, paper_workspace, teacher, admin_account, student,
+):
+    from app.models import now
+
+    ws = paper_workspace
+    headers, url = teacher["headers"], ws["base_url"] + "/practice-drafts"
+    lookup = {"chapter_id": ws["ch1"]}
+    query = {**lookup, "category": "objective_practice"}
+    assert client.get(url, headers=headers, params=lookup).json() == []
+    for mode, aid, title in (("fixed", None, "固定工作稿"), ("goals", None, "按点工作稿"), ("fixed", "practice", "编辑中")):
+        params = {**query, "mode": mode, **({"activity_id": aid} if aid else {})}
+        response = client.put(ws["url"], headers=headers, params=params, json={
+            "revision": 0, "paper": {"question_ids": [], "state": {"title": title, "required": False}, "job_ids": []},
+        })
+        assert response.status_code == 200, response.text
+    drafts = client.get(url, headers=headers, params=lookup).json()
+    assert len(drafts) == 3
+    assert {"mode": "fixed", "activity_id": None, "title": "固定工作稿", "required": False} in drafts
+    assert {item["title"] for item in drafts} == {"固定工作稿", "按点工作稿", "编辑中"}
+    assert client.get(url, headers=teacher["headers"], params={"chapter_id": ws["ch2"]}).json() == []
+    assert client.get(url, headers=admin_account["headers"], params=lookup).json() == []
+    assert client.get(url, headers=student["headers"], params=lookup).status_code == 403
+    db.get(Activity, "practice").deleted_at = now()
+    db.commit()
+    assert client.put(ws["url"], headers=headers, params={**query, "mode": "goals"},
+                      json={"revision": 1, "paper": None}).status_code == 200
+    assert client.get(url, headers=headers, params=lookup).json() == [
+        {"mode": "fixed", "activity_id": None, "title": "固定工作稿", "required": False},
+    ]
