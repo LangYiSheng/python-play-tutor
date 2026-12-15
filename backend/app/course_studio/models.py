@@ -87,6 +87,8 @@ class MaterialVideoExport(Base):
     """Cached server-synthesized MP4 export built from a narratable material's slides and approved audio."""
 
     __tablename__ = "material_video_exports"
+    # fd261205aa01 created both this constraint and a separate unique index.
+    __table_args__ = (UniqueConstraint("material_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     material_id: Mapped[int] = mapped_column(

@@ -22,7 +22,7 @@ def migrate(url, *arguments, check=True):
         timeout=45,
     )
     if check:
-        assert result.returncode == 0, result.stderr
+        assert result.returncode == 0, result.stderr or result.stdout
     return result
 
 
