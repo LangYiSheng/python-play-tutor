@@ -92,7 +92,7 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
   };
   const order = await create({
     id: "order", title: "累计总数", prompt: "按顺序计算总数并输出 3。", kind: "code_order",
-    structure: { blocks: [{ id: "k", code: steps[2] }, { id: "z", code: steps[0] }, { id: "n", code: steps[1] }] },
+    structure: { blocks: [{ id: "k", code: steps[2] }, { id: "z", code: "# 初始化总数\n" + steps[0] }, { id: "n", code: steps[1] }] },
     answer: { orders: [["z", "n", "k"]] },
   });
   const compare = await create({
@@ -159,7 +159,33 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
     if (await gotIt.isVisible()) await gotIt.click();
     await expect(pupil.getByText(/每题提交后就会锁定/)).toBeHidden();
     await pupil.screenshot({ path: test.info().outputPath("order.png"), animations: "disabled" });
-    await blocks.first().dragTo(blocks.nth(1));
+    const progress = pupil.locator(".practice-goal-summary .objective-progress");
+    await expect(progress.locator(".tick")).toHaveText(["30%", "60%", "80%"]);
+    await expect(progress.locator(".count")).toHaveText(["答对 0", "答错 0", "未答 2"]);
+    const first = await blocks.first().locator(".order-grab").boundingBox();
+    const second = await blocks.nth(1).locator(".order-grab").boundingBox();
+    if (!first || !second) throw new Error("没有可拖动的代码块");
+    const preview = async () => {
+      await pupil.mouse.move(second.x + 28, second.y + second.height / 2);
+      await pupil.mouse.down();
+      await pupil.mouse.move(first.x + 28, first.y + first.height / 2, { steps: 6 });
+      await expect(card.locator(".order-gap")).toHaveText("放入第 1 位");
+      await expect(blocks.first()).toContainText(steps[2]!);
+      await expect(submit).toBeDisabled();
+    };
+    await preview();
+    await pupil.screenshot({ path: test.info().outputPath("order-gap.png"), animations: "disabled" });
+    await pupil.keyboard.press("Escape");
+    await pupil.mouse.up();
+    await expect(card.locator(".order-gap")).toHaveCount(0);
+    await expect(blocks.first()).toContainText(steps[2]!);
+    await expect(submit).toBeDisabled();
+    await preview();
+    await pupil.mouse.up();
+    await expect(blocks.first()).toContainText(steps[0]!);
+    await blocks.first().locator(".order-grab").press("End");
+    await expect(blocks.last()).toContainText(steps[0]!);
+    await blocks.last().locator(".order-grab").press("Home");
     await expect(blocks.first()).toContainText(steps[0]!);
     await card.getByRole("button", { name: "下移第 2 个代码块" }).press("Enter");
     await expect(blocks.last()).toContainText(steps[2]!);
@@ -210,6 +236,8 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
     await card.getByRole("button", { name: "上一题", exact: true }).first().click();
     await expect(card.locator(".submission-result")).toHaveAttribute("data-status", "accepted");
     await expect(card.locator(".order-controls")).toHaveCount(0);
+    await expect(progress.locator(".tick.reached")).toHaveText(["30%"]);
+    await expect(progress.locator(".count")).toHaveText(["答对 1", "答错 0", "未答 1"]);
     await card.getByRole("button", { name: "下一题", exact: true }).click();
     await expect(probe).toHaveValue("0");
     await pupil.screenshot({ path: test.info().outputPath("compare.png") });
