@@ -8,8 +8,8 @@ async function author(page: Page, kind: "代码排序题" | "代码辨析题") {
   await page.getByRole("button", { name: "新建题目", exact: true }).click();
   const modal = page.getByRole("dialog", { name: /新建题目/ });
   await chooseOption(page, modal.getByLabel("题型", { exact: true }), kind);
-  await modal.getByLabel("题干", { exact: true }).fill(sorting ? "按顺序计算总数并输出 3。" : "判断 x 是否非负，并找出反例。");
-  await modal.getByLabel("题目名称").fill(sorting ? "累计总数" : "判断非负数");
+  await modal.getByLabel("题干", { exact: true }).fill(sorting ? "按顺序计算总数并输出 3。" : "删除列表中所有偶数，返回按原顺序排列的奇数列表。请找出反例。");
+  await modal.getByLabel("题目名称").fill(sorting ? "累计总数" : "删除偶数");
   const checkbox = modal.getByRole("checkbox", { name: "关联回归章节" });
   if (await checkbox.getAttribute("aria-checked") !== "true") await checkbox.click();
   await expect(modal.getByLabel("教学用途")).toHaveCount(0);
@@ -28,14 +28,19 @@ async function author(page: Page, kind: "代码排序题" | "代码辨析题") {
     await modal.getByRole("button", { name: "检查顺序" }).click();
     await expect(modal.getByText("顺序正确", { exact: true })).toBeVisible();
   } else {
-    await modal.getByLabel("最小值").fill("-3");
-    await modal.getByLabel("最大值").fill("3");
-    await modal.getByLabel("程序 A", { exact: true }).fill("x > 0");
-    await modal.getByLabel("程序 B", { exact: true }).fill("x >= 0");
-    await modal.getByLabel("标准表达式（仅教师可见）").fill("not x < 0");
-    await modal.getByLabel("试答 x").fill("0");
-    await modal.getByRole("button", { name: "验证反例与答案" }).click();
-    await expect(modal.getByText(/共有 1 个有效反例/)).toBeVisible();
+    await chooseOption(page, modal.getByLabel("输入类型"), "整数列表");
+    await modal.getByLabel("最长长度").fill("8");
+    await modal.getByLabel("程序 A", { exact: true }).fill(
+      "def solve(nums):\n    for n in nums:\n        if n % 2 == 0:\n            nums.remove(n)\n    return nums");
+    await modal.getByLabel("程序 B", { exact: true }).fill("def solve(nums):\n    return [n for n in nums if n % 2 != 0]");
+    await modal.getByLabel("程序 B 正确").check();
+    await modal.getByLabel("示例输入").fill("[1, 2]");
+    await modal.getByRole("button", { name: "运行示例" }).click();
+    await expect(modal.getByText(/两段程序都返回 \[1\]/)).toBeVisible({ timeout: 60000 });
+    await modal.getByLabel("示例输入").fill("[1, 2, 4]");
+    await modal.getByRole("button", { name: "运行示例" }).click();
+    await expect(modal.getByText(/示例有效/)).toBeVisible();
+    await expect(modal.getByRole("status").filter({ hasText: "示例有效" })).toContainText("程序 A 返回 [1, 4]");
   }
   await modal.screenshot({ path: test.info().outputPath(sorting ? "teacher-order.png" : "teacher-compare.png"), animations: "disabled" });
   const saved = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/questions"));
@@ -55,7 +60,7 @@ test("教师录入并试答两类代码题，发布固定练习，章节测验�
   await page.goto("/teacher/assessments?course=" + courseId + "&tab=bank");
   const order = await author(page, "代码排序题");
   const compare = await author(page, "代码辨析题");
-  for (const title of ["累计总数", "判断非负数"]) {
+  for (const title of ["累计总数", "删除偶数"]) {
     const row = page.getByRole("row").filter({ hasText: title });
     await expect(row.getByText("仅限练习", { exact: true })).toBeVisible();
   }
@@ -67,8 +72,10 @@ test("教师录入并试答两类代码题，发布固定练习，章节测验�
     headers, data: { ...data, id: "code-exam", kind: "assessment" },
   });
   expect(invalid.status()).toBe(422);
-  await page.getByLabel("编辑判断非负数").click();
-  await expect(page.getByLabel("标准表达式（仅教师可见）")).toHaveValue("not x < 0");
+  await page.getByLabel("编辑删除偶数").click();
+  await expect(page.getByLabel("程序 B 正确")).toBeChecked();
+  await expect(page.getByLabel("示例输入")).toHaveValue("[1, 2, 4]");
+  await expect(page.getByText(/示例有效/)).toBeVisible();
 });
 
 test("同一章节两个练习入口，支持拖动、键盘、草稿和零值反例", async ({ browser, page, request }) => {
@@ -90,8 +97,10 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
   });
   const compare = await create({
     id: "compare", title: "判断非负数", prompt: "判断 x 是否非负，并举出一个反例。", kind: "code_compare",
-    structure: { min: -3, max: 3, programs: { A: "x > 0", B: "x >= 0" } },
-    answer: { reference: "not x < 0" },
+    structure: { input: { type: "integer", min: -3, max: 3 }, programs: {
+      A: "def solve(x):\n    return x > 1", B: "def solve(x):\n    return x >= 0",
+    } },
+    answer: { program: "B", example: { input: 1, A: false, B: true } },
   });
   const activity = await json<{ id: string }>(await request.post(scoped("/teacher/activities"), {
     headers, data: { id: "code-practice", title: "代码理解练习", kind: "practice", practice_kind: "objective",
@@ -114,7 +123,7 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
   const auth = { Authorization: "Bearer " + identity.access_token };
   await json(await request.post("/api/classrooms/join", {headers: auth, data: {join_code: joinCode}}));
   const detail = await json(await request.get("/api/activities/" + activity.id + "?classroom_id=" + cid, { headers: auth }));
-  expect(JSON.stringify(detail)).not.toMatch(/"orders"|"reference"|"witnesses"|not x < 0/);
+  expect(JSON.stringify(detail)).not.toMatch(/"orders"|"reference"|"witnesses"|"example"/);
 
   const pupil = await browser.newPage({ viewport: { width: 1366, height: 860 } });
   try {
@@ -143,7 +152,7 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
 
     const card = pupil.locator(".practice-question-card");
     const blocks = card.locator(".order-answer li");
-    const submit = card.getByRole("button", { name: "提交本题", exact: true });
+    const submit = card.getByRole("button", { name: /^(提交本题|运行对比并提交)$/ });
     await expect(card).toContainText("客观题 · 代码排序题");
     await expect(submit).toBeDisabled();
     const gotIt = pupil.getByRole("button", { name: "知道了", exact: true });
@@ -157,9 +166,9 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
     await card.getByRole("button", { name: "下一题", exact: true }).first().click();
     await expect(card).toContainText("客观题 · 代码辨析题");
     await card.getByRole("radio", { name: /程序 B/ }).check();
-    const probe = card.getByRole("spinbutton");
+    const probe = card.getByRole("textbox", { name: "反例输入" });
     await probe.fill("1.5");
-    await expect(card.getByText("请输入整数。")).toBeVisible();
+    await expect(card.getByText(/请按上面的格式和范围填写/)).toBeVisible();
     await expect(submit).toBeDisabled();
     await probe.fill("4");
     await expect(submit).toBeDisabled();
@@ -175,6 +184,9 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
       return rects.length >= 4 && rects.every((r, i) => r.left >= 0 && r.right <= innerWidth &&
         rects.slice(i + 1).every(s => r.bottom <= s.top || s.bottom <= r.top || r.right <= s.left || s.right <= r.left));
     })).toBe(true);
+    await expect.poll(() => card.locator(".comparison-actions button").evaluateAll(
+      nodes => new Set(nodes.map(node => Math.round(node.getBoundingClientRect().top))).size,
+    )).toBe(1);
     await pupil.screenshot({ path: test.info().outputPath("compare-narrow.png") });
     expect(await card.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(2);
     const enlarged = await pupil.addStyleTag({ content: "html { font-size: 125% !important; }" });
@@ -201,8 +213,17 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
     await card.getByRole("button", { name: "下一题", exact: true }).click();
     await expect(probe).toHaveValue("0");
     await pupil.screenshot({ path: test.info().outputPath("compare.png") });
+    const comparisons: unknown[] = [];
+    pupil.on("request", r => {
+      if (r.method() === "POST" && /\/(submissions|submit)$/.test(r.url())) comparisons.push(r.postDataJSON().answer);
+    });
+    await expect(submit).toHaveText("运行对比并提交");
     await submit.click();
-    await expect(pupil.getByLabel("本轮结算")).toBeVisible();
+    await expect(pupil.getByLabel("本轮结算")).toBeVisible({ timeout: 60000 });
+    const receipt = { program: "B", input: 0, A: false, B: true };
+    expect(comparisons).toEqual([receipt]);
+    await expect(pupil.getByLabel("本题运行结果")).toContainText("回答正确");
+    await expect(pupil.getByLabel("运行对比结果").locator("pre")).toHaveText(["False", "True"]);
     await expect.poll(async () => {
       const result = await json<{ best_stars: number }>(await request.get(
         "/api/activities/" + activity.id + "?classroom_id=" + cid, { headers: auth },
@@ -236,6 +257,8 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
     await submit.click();
     expect(await (await response).json()).toMatchObject({ status: "accepted", grants_stars: false });
     await expect(card.locator(".submission-result")).toHaveAttribute("data-status", "accepted");
+    expect(comparisons).toEqual([receipt, receipt]);
+    await expect(card.getByLabel("运行对比结果").locator("pre")).toHaveText(["False", "True"]);
     await expect(card.getByRole("button", { name: "继续抽下一批" })).toHaveCount(1);
     await pupil.screenshot({ path: test.info().outputPath("arena.png"), animations: "disabled" });
   } finally {
