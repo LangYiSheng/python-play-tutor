@@ -194,7 +194,9 @@ describe("assessment and practice presentation", () => {
         await flushPromises();
         if (!automatic) {
           expect(w.get(".practice-question-heading h3").text()).toContain("q1");
-          await w.get(".submission-result-heading button").trigger("click");
+          const next = w.findAll(".practice-question-card button").filter(button => button.text().trim() === "下一题");
+          expect(next).toHaveLength(1);
+          await next[0]!.trigger("click");
         }
         expect(w.get(".practice-question-heading h3").text()).toContain("q2");
       } finally {

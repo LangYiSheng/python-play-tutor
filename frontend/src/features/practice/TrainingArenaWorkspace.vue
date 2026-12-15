@@ -261,7 +261,7 @@
           <GamePanelHeader
             icon="practice"
             title="训练题目"
-            :detail="sessionItems.length ? `第 ${currentIndex + 1} / ${sessionItems.length} 题` : '选择条件后开始抽题'"
+            detail="自由练习 · 不计星"
           >
             <template v-if="arenaSession" #actions>
               <div class="arena-stage-header-actions">
@@ -457,25 +457,6 @@
                       <span>{{ drawing ? "抽题中…" : "继续抽下一批" }}</span>
                     </button>
                   </template>
-                  <template #next>
-                    <button
-                      v-if="currentIndex < sessionItems.length - 1"
-                      type="button"
-                      class="town-secondary"
-                      @click="currentIndex = Math.min(sessionItems.length - 1, currentIndex + 1)"
-                    >
-                      <span>下一题</span><GameIcon name="arrowRight" />
-                    </button>
-                    <button
-                      v-else
-                      type="button"
-                      class="primary"
-                      :disabled="drawing || clearing"
-                      @click="drawNextBatch"
-                    >
-                      继续抽下一批
-                    </button>
-                  </template>
                 </PracticeQuestionCard>
               </div>
               <div v-else class="town-empty arena-empty-state">
@@ -601,6 +582,7 @@ import type { AssistantState } from "../../shared/assistantState";
 import GameIcon from "../../shared/GameIcon.vue";
 import GamePanelHeader from "../../shared/GamePanelHeader.vue";
 import { useSession } from "../../shared/session";
+import { clearStarCelebration } from "../../shared/starCelebration";
 import { useTutorialGuide } from "../../shared/tutorialGuide";
 import { useWorkspaceSidebar } from "../../shared/workspaceSidebar";
 import { randomUUID } from "../../shared/uuid";
@@ -1659,6 +1641,8 @@ const arenaAssistantState = computed<AssistantState>(() => {
 });
 
 onMounted(() => {
+  // A celebration carried over from a graded round could look like an arena reward.
+  clearStarCelebration();
   compactMedia = window.matchMedia?.("(max-width: 900px), (max-height: 540px)");
   updateCompact();
   compactMedia?.addEventListener("change", updateCompact);

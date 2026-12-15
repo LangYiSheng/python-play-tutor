@@ -71,7 +71,7 @@
       <header class="submission-result-heading">
         <GameIcon :name="result.status === 'accepted' ? 'check' : pendingSubmissionStates.includes(result.status) ? 'refresh' : 'close'" class="result-symbol" />
         <strong role="status">{{ result.mode === 'run' ? `公开样例 · ${submissionStatusName[result.status]}` : submissionStatusName[result.status] }}</strong>
-        <slot v-if="result.status === 'accepted' && result.mode === 'submit'" name="next" />
+        <slot v-if="!$slots['footer-next'] && result.status === 'accepted' && result.mode === 'submit'" name="next" />
       </header>
       <p v-if="resultDetail">{{ resultDetail }}</p>
       <section v-if="resultCorrectAnswer || resultExplanation" class="submission-explanation" aria-label="答案解析">
