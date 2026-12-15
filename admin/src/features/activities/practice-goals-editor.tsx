@@ -1,9 +1,8 @@
-import { objectivePracticeKinds } from "../../../../shared/questions";
+import { PracticeRequirements } from "./practice-requirements";
 import { useState } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { kinds } from "@/features/questions/types";
 import type {
   Point,
   PracticeGoal,
@@ -161,36 +160,15 @@ export function PracticeGoalsEditor({
                   />
                   {pool && <span className="hint">可用 {pool.length} 题</span>}
                 </label>
-                {objectivePracticeKinds.map((kind) => {
-                  const available = pool?.filter((q) => q.kind === kind).length;
-                  const required = goal.by_kind[kind] ?? 0;
-                  return (
-                    <label key={kind} className="space-y-1 text-sm">
-                      <span>{kinds[kind]}至少</span>
-                      <Input
-                        type="number"
-                        min={0}
-                        max={500}
-                        placeholder="不限"
-                        value={required || ""}
-                        onChange={(event) => {
-                          const by_kind = { ...goal.by_kind };
-                          const count = Number(event.target.value);
-                          if (count) by_kind[kind] = count;
-                          else delete by_kind[kind];
-                          updateGoal({ ...goal, by_kind });
-                        }}
-                      />
-                      {available !== undefined && (
-                        <span className={available < required ? "text-destructive" : "hint"}>
-                          可用 {available} 题
-                          {available < required && `，还缺 ${required - available} 题`}
-                        </span>
-                      )}
-                    </label>
-                  );
-                })}
               </div>
+              <PracticeRequirements
+                target={goal} disabled={disabled}
+                available={pool && pool.reduce<Record<string, number>>((counts, q) => {
+                  counts[q.kind] = (counts[q.kind] ?? 0) + 1;
+                  return counts;
+                }, {})}
+                onChange={next => updateGoal({ ...goal, ...next })}
+              />
               {!minimum && (
                 <p className="text-sm text-destructive">
                   请填写每轮出题数或至少一项题型数量。

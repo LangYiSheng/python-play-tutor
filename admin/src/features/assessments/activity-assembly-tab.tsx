@@ -1,3 +1,4 @@
+import { PracticeRequirements } from "@/features/activities/practice-requirements";
 import { objectivePracticeKinds } from "../../../../shared/questions";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -61,7 +62,6 @@ import { cn } from "cn";
 import {
   ActivityAssemblyGapTable,
   ActivityAssemblyPreviewList,
-  SHORT_KIND_LABELS,
 } from "./activity-assembly-preview-list";
 import { ActivityDraftReviewDialog } from "./activity-draft-review-dialog";
 import { ActivitySwapDialog } from "./activity-swap-dialog";
@@ -2157,39 +2157,10 @@ function ActivityAssemblyInner({
                                     />
                                   </TableCell>
                                   <TableCell>
-                                    <div className="flex flex-wrap items-center gap-2">
-                                      {objectivePracticeKinds.map((k) => {
-                                        const val = goal.by_kind[k] ?? 0;
-                                        return (
-                                          <label key={k} className="flex items-center gap-1 text-xs">
-                                            <span className="text-muted-foreground">
-                                              {SHORT_KIND_LABELS[k]}
-                                            </span>
-                                            <Input
-                                              type="number"
-                                              min={0}
-                                              max={500}
-                                              aria-label={`${pt.title}${kinds[k]}至少`}
-                                              className="h-7 w-14 text-xs"
-                                              value={val || ""}
-                                              placeholder="0"
-                                              onChange={(e) => {
-                                                const nextVal = Math.min(
-                                                  500,
-                                                  Math.max(0, Math.floor(Number(e.target.value) || 0)),
-                                                );
-                                                updateGoal(pt.id, (prev) => {
-                                                  const by_kind = { ...prev.by_kind };
-                                                  if (nextVal > 0) by_kind[k] = nextVal;
-                                                  else delete by_kind[k];
-                                                  return { ...prev, by_kind };
-                                                });
-                                              }}
-                                            />
-                                          </label>
-                                        );
-                                      })}
-                                    </div>
+                                    <PracticeRequirements
+                                      scope={pt.title} target={goal} available={pt.ready_by_slot}
+                                      onChange={next => updateGoal(pt.id, prev => ({ ...prev, ...next }))}
+                                    />
                                   </TableCell>
                                 </TableRow>
                               );

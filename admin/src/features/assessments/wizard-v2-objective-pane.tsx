@@ -1,3 +1,5 @@
+import { PracticeRequirements } from "@/features/activities/practice-requirements";
+import { minimumCount, type PracticeTarget } from "@/features/activities/practice-quotas";
 import { useMemo, useState } from "react";
 import {
   CheckSquare,
@@ -119,7 +121,8 @@ export interface ObjectiveLeftRailProps {
   onResetKpFillOverrides: () => void;
   onSubmitAiFill: () => void;
   onAutoAssembleFixed: (reroll: boolean) => void;
-  onQuotaChange: (slot: string, value: number) => void;
+  fixedTarget: PracticeTarget;
+  onTargetChange: (target: PracticeTarget) => void;
   onOpenFullAiDialog: () => void;
 }
 
@@ -160,7 +163,8 @@ export function ObjectiveLeftRail({
   onResetKpFillOverrides,
   onSubmitAiFill,
   onAutoAssembleFixed,
-  onQuotaChange,
+  fixedTarget,
+  onTargetChange,
   onOpenFullAiDialog,
 }: ObjectiveLeftRailProps) {
   const showRecipe =
@@ -301,32 +305,13 @@ export function ObjectiveLeftRail({
           <p className="text-xs text-muted-foreground">
             所有学生做相同的固定题单，可在右侧直接增删、换题或调序。
           </p>
-          <div className="grid grid-cols-2 gap-1.5">
-            {quotaRows
-              .filter((r) => r.slot !== "interactive")
-              .map((r) => (
-                <label
-                  key={r.slot}
-                  className="flex items-center justify-between gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-xs"
-                >
-                  <span className="truncate text-foreground">{r.label}</span>
-                  <Input
-                    type="number"
-                    min={0}
-                    max={500}
-                    aria-label={`${r.label}目标题数`}
-                    value={r.need}
-                    onChange={(e) =>
-                      onQuotaChange(
-                        r.slot,
-                        Math.max(0, Math.min(500, Math.floor(Number(e.target.value) || 0))),
-                      )
-                    }
-                    className="h-6 w-12 px-1 text-center text-xs tabular-nums"
-                  />
-                </label>
-              ))}
-          </div>
+          <PracticeRequirements
+            fixed disabled={locked || assembling} target={fixedTarget} onChange={onTargetChange}
+            available={Object.fromEntries(quotaRows.map(row => [row.slot, row.avail]))}
+          />
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {quotaRows.filter(row => row.need).map(row => row.label + " " + row.need).join(" · ") || "请设置题量或添加题型要求"}
+          </p>
           <Button
             type="button"
             size="sm"
@@ -539,6 +524,7 @@ export interface ObjectiveRightCanvasProps {
   onSelectTab: (tab: ObjectiveRightTab) => void;
   onToggleKp: (kpId: number, checked: boolean) => void;
   onSelectAllKps: () => void;
+  onGoalRequirements: (goal: GoalRowView["goal"], target: PracticeTarget) => void;
   onUpdateGoalField: (kpId: number, field: "total" | "reserve", value: number) => void;
   onAdjustKpFillCount: (kpId: number, delta: number) => void;
   onRetryGoalsPreview: () => void;
@@ -565,6 +551,7 @@ export function ObjectiveRightCanvas({
   onToggleKp,
   onSelectAllKps,
   onUpdateGoalField,
+  onGoalRequirements,
   onAdjustKpFillCount,
   onRetryGoalsPreview,
   onOpenCoursewarePage,
@@ -629,24 +616,27 @@ export function ObjectiveRightCanvas({
       const start = previewSeed % (pool.length || 1);
       const shuffled = pool.slice(start).concat(pool.slice(0, start));
       const ordered = shuffled.filter((q) => !shared.has(q.id)).concat(shuffled.filter((q) => shared.has(q.id)));
-      let next = 0;
+      const pending = [...row.pending];
+      const required = Object.entries(row.goal.by_kind).flatMap(([kind, count]) => Array<string>(count ?? 0).fill(kind));
       let missing = 0;
       for (let i = 0; i < row.base; i += 1) {
-        while (next < ordered.length && usedIds.has(ordered[next].id)) next++;
-        const picked = ordered[next++] ?? null;
+        const kind = required[i];
+        const picked = ordered.find(q => (!kind || q.kind === kind) && !usedIds.has(q.id)) ?? null;
         if (picked) usedIds.add(picked.id);
-        const draft = !picked ? row.pending[missing++] : undefined;
+        const draftIndex = picked ? -1 : pending.findIndex(q => !kind || q.kind === kind);
+        const draft = draftIndex < 0 ? undefined : pending.splice(draftIndex, 1)[0];
         if (draft) moreDrafts.delete(draft.id);
+        if (!picked && !draft) missing++;
         rows.push({
           draft,
-          generating: !picked && !draft && missing <= row.pending.length + row.generating,
+          generating: !picked && !draft && missing <= row.generating,
           slotKey: `${row.pt.id}-${i}`,
           kpId: row.pt.id,
           kpTitle: row.pt.title,
           question: picked,
         });
       }
-      const generating = Math.max(0, row.generating - Math.max(0, missing - row.pending.length));
+      const generating = Math.max(0, row.generating - missing);
       const empty = row.gap - row.baseGap;
       if (empty || generating) reserve.push({ id: row.pt.id, title: row.pt.title, empty, generating });
     }
@@ -886,6 +876,18 @@ export function ObjectiveRightCanvas({
                               )}
                             </div>
                           </label>
+                          {r.enabled && <details className="ml-6 mt-1 min-w-44 max-w-sm text-xs">
+                            <summary className="cursor-pointer text-muted-foreground">
+                              {minimumCount(r.goal.by_kind) ? "指定题型 · 至少 " + minimumCount(r.goal.by_kind) + " 题" : "题型 · 智能分配"}
+                            </summary>
+                            <div className="mt-2">
+                              <PracticeRequirements
+                                disabled={locked} scope={r.pt.title} target={r.goal}
+                                available={r.pt.ready_by_slot} limit={20}
+                                onChange={target => onGoalRequirements(r.goal, target)}
+                              />
+                            </div>
+                          </details>}
                         </TableCell>
                         <TableCell>
                           <div className="inline-flex items-center gap-1">

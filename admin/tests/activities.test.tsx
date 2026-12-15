@@ -67,10 +67,14 @@ it("creates a chapter-scoped practice draft and preserves goals after a rejected
   await user.click(screen.getByRole("checkbox", { name: "变量" }));
   await user.clear(screen.getByRole("spinbutton", { name: /每轮出题数/ }));
   await user.type(screen.getByRole("spinbutton", { name: /每轮出题数/ }), "3");
-  await user.type(screen.getByRole("spinbutton", { name: /填空题至少/ }), "1");
+  expect(screen.queryByRole("spinbutton", { name: /填空题至少/ })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("combobox", { name: "添加题型要求" }));
+  await user.click(await screen.findByRole("option", { name: "填空题" }));
+  expect(screen.getByRole("spinbutton", { name: /填空题至少/ })).toHaveValue(1);
+  expect(screen.getByText("剩余 2 题自动分配")).toBeVisible();
   await user.click(screen.getByRole("checkbox", { name: "表达式" }));
   expect(screen.getAllByRole("spinbutton", { name: /每轮出题数/ })).toHaveLength(1);
-  expect(screen.getByRole("spinbutton", { name: /交互练习题至少/ })).toBeVisible();
+  expect(screen.getByText("智能分配")).toBeVisible();
   expect(screen.getByRole("spinbutton", { name: /每轮出题数/ })).toHaveValue(1);
   await user.click(screen.getByRole("button", { name: "应用到已选 2 个知识点" }));
   expect(screen.getByRole("spinbutton", { name: /每轮出题数/ })).toHaveValue(2);

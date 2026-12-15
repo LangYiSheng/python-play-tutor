@@ -1,3 +1,4 @@
+import { fixedPracticeQuotas, type PracticeTarget } from "@/features/activities/practice-quotas";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -886,7 +887,7 @@ function ActivityWizardBody({
       }
       map[g.knowledge_point_id] = {
         knowledge_point_id: g.knowledge_point_id,
-        total: g.total || DEFAULT_GOAL_BASE,
+        total: g.total ?? DEFAULT_GOAL_BASE,
         reserve: DEFAULT_GOAL_RESERVE,
         by_kind: cleaned,
       };
@@ -894,6 +895,7 @@ function ActivityWizardBody({
     return map;
   });
 
+  const [fixedTarget, setFixedTarget] = useState<PracticeTarget>({ total: 10, by_kind: {} });
   const [quotas, setQuotas] = useState<Record<string, number>>(() =>
     defaultQuotasForCategory(initialCategory),
   );
@@ -977,11 +979,13 @@ function ActivityWizardBody({
       title, quotas, splitCoding, assessmentOnly, difficulty, assessmentTier,
       selectedKpIds, includeUntagged, fillDiff, fillPreset, fillRatios,
       reassembled: reassembled || reassembleOpen,
-      ...(isObjective ? { required, goalsMap, fillScale, kpFillOverrides } : {}),
+      ...(isObjective ? { required, goalsMap, fillScale, kpFillOverrides, fixedTarget } : {}),
     },
     restore: (saved, restoredMode) => {
       if (isObjective) {
         setMode(restoredMode);
+        const legacy = Object.fromEntries(Object.entries(saved.quotas).filter(([, count]) => count > 0));
+        setFixedTarget(saved.fixedTarget ?? { total: Object.values(legacy).reduce((n, count) => n + count, 0), by_kind: legacy });
         setRequired(saved.required ?? editing?.required !== false);
         if (saved.goalsMap) setGoalsMap(saved.goalsMap);
         setFillScale(saved.fillScale ?? "full");
@@ -1293,15 +1297,22 @@ function ActivityWizardBody({
     });
   }, [eligibleAll, difficulty, points.length, selectedKpSet, includeUntagged]);
 
+  const paperQuotas = useMemo(() => {
+    if (!isObjective) return quotas;
+    const available: Record<string, number> = {};
+    for (const q of eligibleScoped) available[q.kind] = (available[q.kind] ?? 0) + 1;
+    return fixedPracticeQuotas(fixedTarget, available);
+  }, [isObjective, quotas, fixedTarget, eligibleScoped]);
+
   const inventoryRows = useMemo<QuotaRowView[]>(() => {
     return activeSlots.map((slot) => {
-      const need = Math.max(0, quotas[slot] ?? 0);
+      const need = Math.max(0, paperQuotas[slot] ?? 0);
       const avail = eligibleScoped.filter((q) => slotForQuestion(q, splitCoding) === slot).length;
       const draft = inventory?.draft_by_slot[slot] ?? 0;
       const gap = Math.max(0, need - avail);
       return { slot, label: SLOT_LABELS[slot] ?? slot, need, avail, draft, gap };
     });
-  }, [activeSlots, quotas, eligibleScoped, splitCoding, inventory]);
+  }, [activeSlots, paperQuotas, eligibleScoped, splitCoding, inventory]);
 
   const quotaRows = useMemo(() => {
     if (!isAssessment && !isObjective) return inventoryRows;
@@ -1663,7 +1674,7 @@ function ActivityWizardBody({
         0,
       );
       let effectiveQuotas = activeQuotas;
-      if (matchedAvail === 0 && eligibleScoped.length > 0) {
+      if (category !== "objective_practice" && matchedAvail === 0 && eligibleScoped.length > 0) {
         const fallback: Record<string, number> = {};
         let budget = requestedTotal;
         for (const slot of activeSlots) {
@@ -1943,6 +1954,12 @@ function ActivityWizardBody({
   }
 
   function handleQuotaChange(slot: string, value: number) {
+    if (isObjective) {
+      const by_kind = { ...paperQuotas, [slot]: value };
+      const total = Object.values(by_kind).reduce((sum, n) => sum + n, 0);
+      setFixedTarget({ total, by_kind });
+      return;
+    }
     setQuotas((prev) => ({ ...prev, [slot]: value }));
     if (category === "assessment") setAssessmentTier("custom");
     if (category === "programming_practice") setProgrammingTier("custom");
@@ -2262,8 +2279,8 @@ function ActivityWizardBody({
     () =>
       selectedQuestionIds.length > 0
         ? estimateMinutesFromSelectedQuestions(selectedQuestionIds, candidateById, extraQuestionsById)
-        : estimateMinutesFromQuotas(quotas, splitCoding),
-    [selectedQuestionIds, candidateById, extraQuestionsById, quotas, splitCoding],
+        : estimateMinutesFromQuotas(paperQuotas, splitCoding),
+    [selectedQuestionIds, candidateById, extraQuestionsById, paperQuotas, splitCoding],
   );
   const practiceRoundMinutes = useMemo(
     () =>
@@ -2462,9 +2479,10 @@ function ActivityWizardBody({
                 onResetKpFillOverrides={() => setKpFillOverrides({})}
                 onSubmitAiFill={() => isGoals ? void submitGoalFill() : void handleSubmitFixedAiFill()}
                 onAutoAssembleFixed={(reroll) =>
-                  void runFixedAssemble(quotas, { reroll, markReassembled: isExistingFixedPaper })
+                  void runFixedAssemble(paperQuotas, { reroll, markReassembled: isExistingFixedPaper })
                 }
-                onQuotaChange={handleQuotaChange}
+                fixedTarget={fixedTarget}
+                onTargetChange={setFixedTarget}
                 onOpenFullAiDialog={() => setFullAiOpen(true)}
               />
             ) : (
@@ -2484,7 +2502,7 @@ function ActivityWizardBody({
                 selectedKpCount={selectedKpIds.length}
                 totalTargetCount={totalTargetCount}
                 totalGap={totalGap}
-                quotas={quotas}
+                quotas={paperQuotas}
                 quotaRows={quotaRows}
                 splitCoding={splitCoding}
                 assessmentTier={assessmentTier}
@@ -2546,6 +2564,10 @@ function ActivityWizardBody({
                 onToggleKp={handleToggleKp}
                 onSelectAllKps={handleSelectAllKps}
                 onUpdateGoalField={handleUpdateGoalField}
+                onGoalRequirements={(goal, target) => {
+                  setKpFillOverrides({});
+                  setGoalsMap(prev => ({ ...prev, [goal.knowledge_point_id]: { ...goal, ...target } }));
+                }}
                 onAdjustKpFillCount={handleAdjustKpFillCount}
                 onRetryGoalsPreview={() => void runGoalsPreview()}
                 onOpenCoursewarePage={onOpenCoursewarePage}
@@ -2571,7 +2593,7 @@ function ActivityWizardBody({
                 candidateById={candidateById}
                 extraQuestionsById={extraQuestionsById}
                 selectedQuestionIds={selectedQuestionIds}
-                quotas={quotas}
+                quotas={paperQuotas}
                 quotaRows={quotaRows}
                 fillPreset={fillPreset}
                 fillRatios={fillRatios}
@@ -2591,7 +2613,7 @@ function ActivityWizardBody({
                 onClearAllKps={() => setSelectedKpIds([])}
                 onQuotaChange={handleQuotaChange}
                 onAutoAssemble={(reroll) =>
-                  void runFixedAssemble(quotas, {
+                  void runFixedAssemble(paperQuotas, {
                     reroll,
                     markReassembled: isExistingFixedPaper,
                   })
