@@ -108,9 +108,9 @@ const STAR_RULE_CARDS: StarRuleCardSpec[] = [
     iconClass:
       "bg-violet-500/12 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300",
     tiers: [
-      { stars: "★", label: "正确率 ≥ 1/3" },
-      { stars: "★★", label: "正确率 ≥ 2/3" },
-      { stars: "★★★", label: "全对" },
+      { stars: "★", label: "正确率 ≥ 30%" },
+      { stars: "★★", label: "正确率 ≥ 60%" },
+      { stars: "★★★", label: "正确率 ≥ 80%" },
     ],
     note: "支持整轮重刷与错题补星",
   },

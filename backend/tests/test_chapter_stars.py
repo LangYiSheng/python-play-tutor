@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 from app.assistant_context import MessageInput, build_context
-from app.chapter_tasks.stars import g, reading_stars
+from app.chapter_tasks.stars import coding_score, g, objective_stars, reading_stars
 from app.material_blocks.models import MaterialInsertedPage
 from app.models import (
     Activity,
@@ -34,6 +34,16 @@ from test_narration_postgres import pg_engine  # noqa: F401 -- isolated PostgreS
 def test_exact_boundaries(p, t, stars):
     assert g(p, t) == stars
     assert reading_stars(Fraction(p, t), 0, 0, 0) == stars
+
+
+@pytest.mark.parametrize(("correct", "total", "stars"), [
+    (0, 1, 0), (299, 1000, 0), (3, 10, 1), (599, 1000, 1), (3, 5, 2),
+    (799, 1000, 2), (4, 5, 3), (5, 6, 3), (1, 1, 3),
+])
+def test_objective_thresholds_only(correct, total, stars):
+    assert objective_stars(correct, total) == stars
+    assert coding_score({"sample": (4, 5)})[0] == 2
+    assert reading_stars(Fraction(4, 5), 0, 0, 0) == 2
 
 
 @pytest.mark.parametrize(("ratio", "answered", "correct", "stars"), [
@@ -409,6 +419,20 @@ def test_recovery_rejects_last_unseen_question_without_exposing_it(db, client, s
     assert list(db.scalars(select(PracticeRound.id).filter_by(activity_id=practice.activity.id))) == [base["id"]]
     exposed = db.scalars(select(QuestionExposure.question_id).filter_by(user_id=student["id"], course_instance_id=practice.room.course_id))
     assert set(exposed) == {item["question_id"] for item in base["items"]}
+
+
+def test_recovery_awards_three_for_five_of_six_and_preserves_legacy_result(db, recovery_practice):
+    practice = recovery_practice
+    practice.zero_base(11)
+    row = practice.start("weak_recovery")
+    assert len(row["items"]) == 5
+    for item in row["items"]:
+        result = practice.answer(row, item, "A")
+    assert result["round_settled"] and result["stars_earned"] == result["best_stars"] == 3
+    assert practice.detail()["latest_round"]["stars_earned"] == 3
+    db.get(PracticeRound, row["id"]).stars_earned = 2
+    db.commit()
+    assert practice.detail()["latest_round"]["stars_earned"] == 2
 
 
 def test_recovery_earns_one_star_for_two_of_six(db, recovery_practice):

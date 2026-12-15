@@ -20,6 +20,13 @@ def g(num, den):
     return 2 if 3 * num >= 2 * den else int(3 * num >= den)
 
 
+def objective_stars(correct: int, total: int) -> int:
+    """Use exact fractions, including appended practice questions and repaired gaps."""
+    if total <= 0 or not 0 <= correct <= total:
+        raise ValueError("invalid objective practice ratio")
+    return sum(correct * 10 >= threshold * total for threshold in (3, 6, 8))
+
+
 def reading_stars(ratio, total, answered, correct):
     if not total:
         return g(ratio.numerator, ratio.denominator)

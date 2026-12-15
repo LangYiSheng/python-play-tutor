@@ -8,7 +8,7 @@ from random import SystemRandom
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from app.chapter_tasks.stars import g, save_best, sync_chapter_progress_state
+from app.chapter_tasks.stars import objective_stars, save_best, sync_chapter_progress_state
 from app.course_content.learning import learning_questions
 from app.course_content.page_references import source_pages_batch
 from app.question_similarity import is_near_duplicate_question, question_fingerprint
@@ -251,7 +251,8 @@ def payload(db, row, *, visible_questions=None, round_items=None):
         if base:
             result.update(base_effective_correct=effective, base_total_count=base.total_count)
             if row.status == "completed":
-                result["stars_earned"] = g(effective, base.total_count)
+                # Never award additional stars just by reloading a completed legacy round.
+                result["stars_earned"] = min(row.stars_earned, objective_stars(effective, base.total_count))
         elif row.status == "completed":
             result["stars_earned"] = None
     return result
@@ -376,7 +377,7 @@ def recovery_status(db, uid, cid, activity):
     allowed_materials = _accessible_material_ids(db, db.get(User, uid), db.get(Classroom, cid)) if gaps else set()
     draws = _match_recovery_draws(db, activity.course_instance_id, gaps, pool, excluded, allowed_material_ids=allowed_materials)
     max_effective = min(base.total_count, base.correct_count + len(repaired) + len(draws))
-    can_raise_stars = bool(draws) and g(max_effective, base.total_count) > current_best
+    can_raise_stars = bool(draws) and objective_stars(max_effective, base.total_count) > current_best
     reason = None
     if not can_raise_stars and current_best < 3 and gaps:
         reason = "insufficient_for_star" if draws else "no_unseen"
@@ -547,7 +548,10 @@ def grade(db, user, room, activity, row, item, answer, key):
         row.status, row.completed_at = "completed", now()
     if row.mode == "weak_recovery":
         base, effective = recovery_progress(db, row)
-        repaired_stars = g(effective, base.total_count) if base else 0
+        repaired_stars = objective_stars(effective, base.total_count) if base else 0
+        if not row.correct_count:
+            # A pre-upgrade baseline can already cross a new threshold without any repairs.
+            repaired_stars = min(repaired_stars, best_stars(db, user.id, room.id, activity))
         if base:
             result.update(base_effective_correct=effective, base_total_count=base.total_count)
             if item.status == "accepted":
@@ -555,7 +559,7 @@ def grade(db, user, room, activity, row, item, answer, key):
         if settled:
             row.stars_earned = repaired_stars
     elif settled and row.mode == "standard":
-        row.stars_earned = g(row.correct_count, row.total_count)
+        row.stars_earned = objective_stars(row.correct_count, row.total_count)
         save_best(
             db, user.id, room.id, activity.chapter_id, activity.id, "objective", row.stars_earned, row.correct_count * 100 // row.total_count, row.id
         )

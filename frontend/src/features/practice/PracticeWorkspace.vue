@@ -628,6 +628,7 @@
                 :max="Math.max(1, activeDisplayRound.total_count)"
                 aria-label="本轮进度"
               />
+              <small v-if="isObjectivePractice">正确率达到 30%、60%、80% 分别获得 1、2、3 星</small>
             </div>
           </template>
         </section>

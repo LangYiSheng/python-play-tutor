@@ -286,6 +286,9 @@ it("manages chapter material roles, reading rules, reference foldout, and chapte
   expect(within(rulesPopover).getByText("课件（含随堂小测）")).toBeVisible();
   expect(within(rulesPopover).getByText("读完且小测全对（可订正）")).toBeVisible();
   expect(within(rulesPopover).getByText("客观题练习")).toBeVisible();
+  for (const threshold of [30, 60, 80]) {
+    expect(within(rulesPopover).getByText("正确率 ≥ " + threshold + "%")).toBeVisible();
+  }
   expect(within(rulesPopover).getByText("支持整轮重刷与错题补星")).toBeVisible();
   expect(within(rulesPopover).getByText("编程题练习")).toBeVisible();
   expect(within(rulesPopover).getByText("公开样例均值 ≥ 1/3")).toBeVisible();
