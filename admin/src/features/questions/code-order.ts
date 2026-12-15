@@ -9,15 +9,24 @@ export interface OrderDraft {
 }
 
 export function shuffleOrder(ids: string[], excluded: string[][]): string[] {
-  const candidate = [...ids];
-  for (let attempt = 0; attempt < 32; attempt++) {
-    for (let i = ids.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [candidate[i], candidate[j]] = [candidate[j]!, candidate[i]!];
-    }
-    if (!excluded.some(order => order.join() === candidate.join())) return candidate;
+  const blocked = new Set(excluded.map(order => order.join()));
+  const shuffled = [...ids];
+  for (let i = ids.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
   }
-  return [...ids].reverse();
+  // At most twelve solutions are allowed. Stop at the first non-solution, even with a fixed RNG.
+  function find(prefix: string[], remaining: string[]): string[] | undefined {
+    if (!remaining.length) return blocked.has(prefix.join()) ? undefined : prefix;
+    for (const id of remaining) {
+      const result = find([...prefix, id], remaining.filter(other => other !== id));
+      if (result) return result;
+    }
+    return undefined;
+  }
+  const result = find([], shuffled);
+  if (!result) throw new Error("所有排列都已设为正确答案，请检查备选顺序");
+  return result;
 }
 
 export function readOrders(value: unknown): string[][] {
@@ -52,6 +61,8 @@ export function orderPayload(draft?: OrderDraft) {
     if (order.length !== ids.length || new Set(order).size !== ids.length || order.some(id => !id)) {
       throw new Error("每行备选顺序都要包含所有代码块编号，且不能重复");
     }
+    if (orders.some(row => row.join() === order.join())) throw new Error("不能重复设置同一种正确顺序");
+    if (orders.length >= 12) throw new Error("最多设置 12 组正确顺序（含首组）");
     orders.push(order as string[]);
   }
   const blocks = draft.initial.map(id => draft.blocks.find(block => block.id === id)!);

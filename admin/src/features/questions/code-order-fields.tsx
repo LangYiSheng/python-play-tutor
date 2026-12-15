@@ -30,9 +30,15 @@ export function CodeOrderFields({ order, setOrder, setDirty }: {
       const { answer } = orderPayload(order);
       if (action === "shuffle") {
         const next = shuffleOrder(blocks.map(b => b.id), answer.orders);
-        if (answer.orders.some(row => row.join() === next.join())) throw new Error("没有找到可用的乱序，请检查备选顺序");
         update({ blocks, alternatives, initial: next });
       } else {
+        const lines = blocks.map(block => block.code.trimEnd());
+        if (lines.some(line => !line.trim()) || new Set(lines).size !== blocks.length) {
+          throw new Error("请填写每个代码块，并把重复的语句与上下文合并");
+        }
+        if (answer.orders.some(row => row.join() === initial.join())) {
+          throw new Error("初始顺序已是正确答案，请重新打乱题面");
+        }
         setMessage(answer.orders.some(row => row.join() === current.join()) ? "顺序正确" : "与已设置的正确顺序不符");
       }
     } catch (error) { setMessage((error as Error).message); }

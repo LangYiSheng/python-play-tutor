@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import re
 from typing import Any
 
@@ -56,8 +55,8 @@ def validate_order(question: Any) -> None:
         if order == ids:
             raise ValueError("初始顺序不能与正确排列相同，请重新打乱")
         try:
-            # The parser checks indentation without evaluating the program.
-            ast.parse("\n".join(code[k] for k in order))
+            # Static compilation also rejects e.g. a return outside a function. Never execute it.
+            compile("\n".join(code[k] for k in order), "<code_order>", "exec", dont_inherit=True)
         except (ValueError, SyntaxError, RecursionError, OverflowError) as exc:
             raise ValueError(f"第 {i + 1} 组正确排列不是有效的 Python 语法，请检查缩进") from exc
 
