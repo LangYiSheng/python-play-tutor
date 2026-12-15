@@ -13,7 +13,8 @@ from sqlalchemy.orm import Session
 
 from ..coding_questions import CODING_TYPES
 from ..models import Activity, ActivityQuestion, KnowledgePoint, Question, QuestionChapter, QuestionKnowledgePoint, User, now
-from ..question_usages import OBJECTIVE_PRACTICE_KINDS, inserted_page_question_ids, question_usages
+from ..question_types import ASSESSMENT_KINDS, OBJECTIVE_PRACTICE_KINDS
+from ..question_usages import inserted_page_question_ids, question_usages
 from ..teacher_scope import own_course, require_scope
 from . import adapter, jobs
 from .contracts import ActivityAssemblyMode, PaperCategory, PaperUpdate, PaperWorkspace
@@ -150,7 +151,7 @@ def _eligible_ids(scope: PaperScope, ids: list[str]) -> Select[str]:
     if scope.practice:
         usage = Question.source["usage"].as_string()
         return query.where(Question.kind.in_(OBJECTIVE_PRACTICE_KINDS), usage.is_(None) | (usage != "assessment"))
-    return query.where(Question.kind.in_(("single_choice", "multiple_choice", "boolean", "fill", "python")))
+    return query.where(Question.kind.in_(ASSESSMENT_KINDS))
 
 
 def _questions(db: Session, user: User, scope: PaperScope, ids: list[str]) -> list[dict[str, Any]]:

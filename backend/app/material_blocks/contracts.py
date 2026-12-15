@@ -5,10 +5,10 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AliasChoices, AliasPath, BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.question_types import CORE_OBJECTIVE_KINDS, CoreObjectiveKind as Kind
 from app.question_usages import QuestionUsageFields
 
-Kind = Literal["single_choice", "multiple_choice", "boolean", "fill"]
-OBJECTIVE_KINDS = frozenset({"single_choice", "multiple_choice", "boolean", "fill"})
+OBJECTIVE_KINDS = frozenset(CORE_OBJECTIVE_KINDS)
 Answer = str | bool | list[str]
 MAX_INTEGER = 2_147_483_647
 PositiveInteger = Annotated[int, Field(ge=1, le=MAX_INTEGER)]

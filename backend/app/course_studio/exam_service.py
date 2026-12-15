@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..course_content.review_catalog import question_scope
+from ..question_types import CORE_OBJECTIVE_KINDS
 from ..question_usages import empty_usage, question_usages
 from ..auth import as_utc
 from ..models import Chapter, KnowledgePoint, Question, QuestionChapter, QuestionKnowledgePoint, QuestionSecret, User
@@ -67,7 +68,7 @@ def _objective_pool(
         Question.id.in_(chapter_links),
         Question.course_instance_id == instance_id,
         Question.status != "disabled",
-        Question.kind.in_(list(exercise_store.REBORN_TO_STUDIO)),
+        Question.kind.in_(CORE_OBJECTIVE_KINDS),
     )
     kp_stmt = select(KnowledgePoint).where(KnowledgePoint.course_instance_id == instance_id, KnowledgePoint.chapter_id.in_(ch_ids))
     owner = user.id if user is not None and user.role != "admin" else owner_filter_id

@@ -26,7 +26,7 @@ from .go_judge import GoJudgeAdapter, create_judge_http_client
 from .models import Activity, Classroom, Question, Submission, User, now
 from .browser_practice import BrowserCase, stage_browser_submission
 from .db_locks import lock_learner
-from .interactive_practice import same_json
+from .answer_values import same_json
 
 from app.submission_grading import public_submission, question_explanation, stage_submission as stage_submission, stage_submissions_batch as stage_submissions_batch
 from app.practice_rounds import assigned_questions, best_stars, payload, start

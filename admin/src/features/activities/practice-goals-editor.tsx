@@ -1,23 +1,15 @@
+import { objectivePracticeKinds } from "../../../../shared/questions";
 import { useState } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { kinds } from "@/features/questions/types";
 import type {
-  ObjectivePracticeKind,
   Point,
   PracticeGoal,
   PracticeRules,
   QuestionCandidate,
 } from "@/lib/types";
-
-const OBJECTIVE_PRACTICE_KINDS: readonly ObjectivePracticeKind[] = [
-  "single_choice",
-  "multiple_choice",
-  "boolean",
-  "fill",
-  "interactive",
-];
 
 interface Props {
   rules: PracticeRules;
@@ -169,7 +161,7 @@ export function PracticeGoalsEditor({
                   />
                   {pool && <span className="hint">可用 {pool.length} 题</span>}
                 </label>
-                {OBJECTIVE_PRACTICE_KINDS.map((kind) => {
+                {objectivePracticeKinds.map((kind) => {
                   const available = pool?.filter((q) => q.kind === kind).length;
                   const required = goal.by_kind[kind] ?? 0;
                   return (

@@ -25,6 +25,7 @@ from ..models import (
     User,
 )
 from ..practice_rules import allocate_initial
+from ..question_types import ASSESSMENT_KINDS, CORE_OBJECTIVE_KINDS, OBJECTIVE_KINDS
 from ..question_usages import chapter_question_bindings, question_usages
 from ..teacher_scope import own_course
 from . import adapter, exercise_store
@@ -38,30 +39,14 @@ from .contracts import (
 from .engine import coding_exercises as coding_exercises_engine
 from .engine import exercises as exercises_engine
 
-OBJECTIVE_SLOTS: tuple[str, ...] = (
-    "single_choice",
-    "multiple_choice",
-    "boolean",
-    "fill",
-    "interactive",
-)
+OBJECTIVE_SLOTS = OBJECTIVE_KINDS
 CODING_SUBTYPE_SLOTS: tuple[str, ...] = ("fill_code", "debug", "design", "unspecified")
 CODING_SLOTS: tuple[str, ...] = ("python", *CODING_SUBTYPE_SLOTS)
 
 SLOT_ORDER: tuple[str, ...] = (*OBJECTIVE_SLOTS, *CODING_SLOTS)
 
 CATEGORY_SLOTS: dict[ActivityAssemblyCategory, tuple[str, ...]] = {
-    "assessment": (
-        "single_choice",
-        "multiple_choice",
-        "boolean",
-        "fill",
-        "python",
-        "fill_code",
-        "debug",
-        "design",
-        "unspecified",
-    ),
+    "assessment": (*CORE_OBJECTIVE_KINDS, *CODING_SLOTS),
     "objective_practice": OBJECTIVE_SLOTS,
     "programming_practice": CODING_SLOTS,
 }
@@ -171,7 +156,7 @@ def _is_eligible_for_category(
 ) -> bool:
     if category == "assessment":
         return (
-            record.kind in {"single_choice", "multiple_choice", "boolean", "fill", "python"}
+            record.kind in ASSESSMENT_KINDS
             and (not assessment_only or record.usage == "assessment")
             and record.id not in practice_occupied
             and record.id not in inserted_page_occupied

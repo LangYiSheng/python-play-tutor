@@ -8,10 +8,22 @@ to equality grading.
 from collections.abc import Callable
 from dataclasses import dataclass
 import re
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 from .interactive_practice import validate_json_value
 
-QuestionKind = Literal["single_choice", "multiple_choice", "boolean", "fill", "python", "interactive"]
+# Literal groups also drive request validation. Practice-only types must never
+# enter courseware inserts, exams or paper exports via a general usage flag.
+CoreObjectiveKind = Literal["single_choice", "multiple_choice", "boolean", "fill"]
+ArenaKind = CoreObjectiveKind
+ObjectivePracticeKind = Literal[ArenaKind, "interactive"]
+QuestionKind = Literal[ObjectivePracticeKind, "python"]
+
+CORE_OBJECTIVE_KINDS: tuple[str, ...] = get_args(CoreObjectiveKind)
+ASSESSMENT_KINDS = (*CORE_OBJECTIVE_KINDS, "python")
+OBJECTIVE_KINDS: tuple[str, ...] = get_args(ObjectivePracticeKind)
+OBJECTIVE_PRACTICE_KINDS = frozenset(OBJECTIVE_KINDS)
+PRACTICE_ONLY_KINDS = OBJECTIVE_PRACTICE_KINDS.difference(CORE_OBJECTIVE_KINDS)
+KIND_LABELS = {"single_choice": "单选", "multiple_choice": "多选", "boolean": "判断", "fill": "填空", "interactive": "交互练习"}
 
 
 def answer_value(value: Any) -> Any:

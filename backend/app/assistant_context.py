@@ -14,6 +14,7 @@ from .models import Classroom, Material, Submission
 from .course_assistant import session_npc, decorate_context
 from .de_ai import ASSISTANT_DE_AI_PROMPT
 from .interactive_practice import validate_json_value
+from .question_types import KIND_LABELS
 
 TEMPLATE_VERSION = 6
 
@@ -366,7 +367,7 @@ def snapshot(context):
 
 
 def describe_practice_goals(goals, names):
-    kinds = {"single_choice": "单选", "multiple_choice": "多选", "boolean": "判断", "fill": "填空", "python": "编程", "interactive": "交互练习"}
+    kinds = {**KIND_LABELS, "python": "编程"}
     lines = []
     for goal in goals:
         details = [f"已通过 {goal['accepted']} 题"]

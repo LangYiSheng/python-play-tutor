@@ -5,6 +5,8 @@ import math
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .answer_values import same_json
+
 
 class InteractiveContent(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -31,17 +33,6 @@ def validate_json_value(value: object, depth: int = 0) -> None:
         raise ValueError("交互题答案必须为JSON值")
     if depth == 0 and len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()) > 16384:
         raise ValueError("交互题答案不能超过16 KiB")
-
-
-def same_json(left: object, right: object) -> bool:
-    """JSON numbers share a type, while a boolean is never equal to a number."""
-    if isinstance(left, dict) and isinstance(right, dict):
-        return left.keys() == right.keys() and all(same_json(value, right[key]) for key, value in left.items())
-    if isinstance(left, list) and isinstance(right, list):
-        return len(left) == len(right) and all(same_json(a, b) for a, b in zip(left, right, strict=True))
-    if type(left) in {int, float} and type(right) in {int, float}:
-        return left == right
-    return type(left) is type(right) and left == right
 
 
 def validate_receipt(answer: object) -> None:

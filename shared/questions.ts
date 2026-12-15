@@ -58,6 +58,11 @@ export const questionTypes = {
 
 export type QuestionKind = keyof typeof questionTypes;
 export const questionKindLabels = Object.fromEntries(Object.entries(questionTypes).map(([kind, policy]) => [kind, policy.label])) as Record<QuestionKind, string>;
+export const coreObjectiveKinds = ['single_choice', 'multiple_choice', 'boolean', 'fill'] as const satisfies readonly QuestionKind[];
+export const arenaKinds: readonly QuestionKind[] = coreObjectiveKinds;
+export const objectivePracticeKinds = [...coreObjectiveKinds, 'interactive'] as const satisfies readonly QuestionKind[];
+export const assessmentKinds: readonly QuestionKind[] = [...coreObjectiveKinds, 'python'];
+
 export function questionType(kind: QuestionKind): AnswerPolicy {
   const policy = questionTypes[kind];
   if (!policy) throw new Error(`不支持的题型：${kind}`);

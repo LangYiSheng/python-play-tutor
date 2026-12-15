@@ -1,5 +1,5 @@
 """Current classroom, round and question visibility for endless practice."""
-from typing import Literal, get_args
+from typing import get_args
 
 from fastapi import HTTPException
 from sqlalchemy import String, cast, select
@@ -7,9 +7,8 @@ from sqlalchemy import String, cast, select
 from app.course_content.access import accessible_chapter_ids, authorize_classroom
 from app.models import KnowledgePoint, Material, MaterialChapter, PracticeRound, PracticeRoundItem, Question, QuestionChapter, QuestionKnowledgePoint
 from app.practice_rules import practice_eligible_questions
+from app.question_types import ArenaKind as Kind
 
-
-Kind = Literal["single_choice", "multiple_choice", "boolean", "fill"]
 ARENA_KINDS = get_args(Kind)
 
 

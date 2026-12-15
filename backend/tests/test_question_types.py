@@ -161,3 +161,20 @@ def test_update_question_expected_status_guard(client, db, teacher, classroom):
         json={"status": "ready", "expected_status": "draft"},
     )
     assert approved.status_code == 200 and approved.json()["status"] == "ready"
+
+
+def test_idempotent_structured_answers_preserve_boolean_types_and_sequence_order():
+    from app.answer_values import same_json
+    assert same_json({"n": 0, "ids": ["x", "y"]}, {"ids": ["x", "y"], "n": 0.0})
+    assert not same_json({"n": 0}, {"n": False})
+    assert not same_json({"ids": ["x", "y"]}, {"ids": ["y", "x"]})
+
+
+def test_practice_capabilities_do_not_expand_exam_or_inserted_page_pools():
+    from app.arena_access import ARENA_KINDS
+    from app.material_blocks.contracts import OBJECTIVE_KINDS as page_kinds
+    from app.question_types import ASSESSMENT_KINDS, KIND_LABELS, OBJECTIVE_KINDS, PRACTICE_ONLY_KINDS
+    assert set(OBJECTIVE_KINDS) == set(KIND_LABELS) == QUESTION_TYPES.keys() - {"python"}
+    assert set(ARENA_KINDS) <= set(OBJECTIVE_KINDS)
+    assert set(ASSESSMENT_KINDS) == page_kinds | {"python"}
+    assert not PRACTICE_ONLY_KINDS.intersection(ASSESSMENT_KINDS)

@@ -595,6 +595,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
+  arenaKinds,
   questionKindLabels,
   questionType,
   type AnswerValue,
@@ -627,17 +628,8 @@ import "../support/supportUi.css";
 import PracticeQuestionCard from "./PracticeQuestionCard.vue";
 import "./practiceUi.css";
 
-const ALLOWED_ARENA_KINDS: readonly QuestionKind[] = [
-  "single_choice",
-  "multiple_choice",
-  "boolean",
-  "fill",
-];
-
 function sanitizeArenaKinds(kinds: readonly QuestionKind[] | undefined): QuestionKind[] {
-  return (kinds ?? []).filter(
-    (k): k is QuestionKind => k !== "python" && k !== "interactive",
-  );
+  return (kinds ?? []).filter((kind) => arenaKinds.includes(kind));
 }
 
 const props = defineProps<{
@@ -860,7 +852,7 @@ const difficultyOptions = computed<ArenaDifficulty[]>(
   () => options.value?.difficulties ?? ["易", "中", "难"],
 );
 const kindOptions = computed<QuestionKind[]>(() =>
-  sanitizeArenaKinds(options.value?.kinds ?? ALLOWED_ARENA_KINDS),
+  sanitizeArenaKinds(options.value?.kinds ?? arenaKinds),
 );
 
 const visibleKnowledgePoints = computed(() => {

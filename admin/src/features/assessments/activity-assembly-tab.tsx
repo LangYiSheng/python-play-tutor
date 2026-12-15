@@ -1,3 +1,4 @@
+import { objectivePracticeKinds } from "../../../../shared/questions";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -128,14 +129,6 @@ const SLOT_LABELS: Record<string, string> = {
   design: "程序设计",
   unspecified: "未分类编程题",
 };
-
-const OBJECTIVE_GOAL_KINDS: readonly ObjectivePracticeKind[] = [
-  "single_choice",
-  "multiple_choice",
-  "boolean",
-  "fill",
-  "interactive",
-];
 
 const MAX_KP_SELECTION = 65;
 
@@ -2161,7 +2154,7 @@ function ActivityAssemblyInner({
                                   </TableCell>
                                   <TableCell>
                                     <div className="flex flex-wrap items-center gap-2">
-                                      {OBJECTIVE_GOAL_KINDS.map((k) => {
+                                      {objectivePracticeKinds.map((k) => {
                                         const val = goal.by_kind[k] ?? 0;
                                         return (
                                           <label key={k} className="flex items-center gap-1 text-xs">

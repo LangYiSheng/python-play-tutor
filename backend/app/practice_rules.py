@@ -1,15 +1,15 @@
 """Knowledge-point practice quotas shared by authoring, package import and learner draws."""
 from collections import deque
 from random import SystemRandom
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 
 from app.models import Activity, ActivityQuestion, Question, QuestionChapter, QuestionKnowledgePoint
+from app.question_types import KIND_LABELS, OBJECTIVE_KINDS, ObjectivePracticeKind
 
 Count = Annotated[int, Field(strict=True, ge=0, le=500)]
-KIND_LABELS = {"single_choice": "单选", "multiple_choice": "多选", "boolean": "判断", "fill": "填空", "interactive": "交互练习"}
 
 
 def eligible_questions(course_id, *, exclude_question_ids=None, allow_inserted_page_usage: bool = False):
@@ -24,7 +24,7 @@ def eligible_questions(course_id, *, exclude_question_ids=None, allow_inserted_p
         Question.course_instance_id == course_id,
         Question.deleted_at.is_(None),
         Question.status == "ready",
-        Question.kind.in_(("single_choice", "multiple_choice", "boolean", "fill", "interactive")),
+        Question.kind.in_(OBJECTIVE_KINDS),
         usage.is_(None) | (usage != "assessment"),
         Question.id.not_in(bound),
     )
@@ -50,7 +50,7 @@ class PracticeGoal(BaseModel):
     model_config = ConfigDict(extra="forbid")
     knowledge_point_id: int = Field(strict=True, gt=0)
     total: Count = 0
-    by_kind: dict[Literal["single_choice", "multiple_choice", "boolean", "fill", "interactive"], Count] = Field(default_factory=dict)
+    by_kind: dict[ObjectivePracticeKind, Count] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def positive_quota(self):

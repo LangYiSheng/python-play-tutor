@@ -22,10 +22,7 @@ from app.models import (
     QuestionKnowledgePoint,
     User,
 )
-
-OBJECTIVE_PRACTICE_KINDS: frozenset[str] = frozenset(
-    {"single_choice", "multiple_choice", "boolean", "fill", "interactive"}
-)
+from app.question_types import OBJECTIVE_PRACTICE_KINDS
 
 
 class QuestionUsage(BaseModel):
