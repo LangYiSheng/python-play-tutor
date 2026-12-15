@@ -34,8 +34,9 @@ All routes use /api. JSON fields use snake_case. Bearer session authentication i
 
 - 无限训练场的 `GET /training-arena/options?classroom_id=…` 返回本人的可选章节与知识点，含教师体验的演示通行或单章直达授权。`POST /training-arena/sessions` 的 `chapter_ids` 省略或为空时使用全部已解锁章，显式选章时知识点须属于所选章节。抽题、续抽、判题与助教都会重新核对题目及来源课件的可访问范围；旧题单失效时，选项接口返回 `active_session: null` 和空题目列表。
 
-- 代码排序题 `code_order` 与代码辨析题 `code_compare` 仅用于客观练习和训练场，沿用 `POST /submissions` 或 `POST /training-arena/sessions/{round_id}/submit`。排序题面为 `{blocks:[{id,code}]}`，学生提交 `answer={"order":["z","n","k"]}`。不完整排列及原始顺序返回 422。
-- 辨析题面为 `{programs:{A,B},input:{type,min?,max?,min_length?,max_length?}}`。浏览器成功运行两段完整的 `solve` 函数后，一次提交 `answer={"program":"B","input":[2,4],"A":[4],"B":[]}`。整数对传 JSON 数组。未提交两份返回值、输入越界、结果类型不支持、字段多余或同一示例输入的输出与存档不符时返回 422，不占用机会。正常运行且返回值相同按错误作答处理。客户端不传正确性标记。详见[出题示例](content-authoring.md#代码排序题与代码辨析题)。
+- 代码排序题 `code_order` 与代码辨析题 `code_compare` 仅用于客观练习和训练场，沿用 `POST /submissions` 或 `POST /training-arena/sessions/{round_id}/submit`。新版公共题面使用 `structure.version=2`、`runner`、`input` 与 `tests:[{id,input,expected}]`。`content_revision` 是本题修订号。两题均提交 `answer`，禁止使用顶层 `browser_cases` 或 `code`。
+- 排序回执为 `{version:2,revision,order,results:[{id,status:"ok",actual}]}`，每个块恰用一次，初排也可提交。单例错误用 `{id,status:"runtime_error",error_type}`，编译失败用 `compile_error` 替换整个 `results`。辨析回执为 `{version:2,revision,program,results:[{id,A,B}],probe:{input,A,B}}`。公开例两侧须都符合预期，反例与已知输入匹配时校验已知输出。拒绝额外字段、错序、缺例、重复、类型或输入域错误、超出 64 KiB 的回执（422）和过期修订号（409）。一次正式提交的 `feedback` 包含 `runner`、`cases`、`passed_count`、`total_count`，排序另有 `order_numbers`，辨析另有 `program_correct`、`probe_valid`。重发相同题位、幂等键与回执可取回原结果。轮次恢复从 `submitted_answer` 还原逐例数据，反馈不重复携带 `cases`。
+- 无版本排序题沿用 `{"order":["z","n","k"]}`，无版本辨析题沿用 `{"program":"B","input":[2,4],"A":[4],"B":[]}`。见[出题示例](content-authoring.md#代码排序题与代码辨析题)。
 - 轮次题位提交后锁定。恢复时已答题位可含本人的 `submitted_answer` 及 `feedback.correct_answer`，后者给出可读代码或示例反例。未答题位不返回判据。助教 `state.answer` 接受对应的结构化作答，仅使用已授权的公开题面、学生作答与允许展示的反馈。私有答案对象不会随题面返回，提交后按已锁定题位展示示例解。
 - 固定和按知识点客观练习的整轮结算按实际答对数和总题数比较 30%、60%、80% 三档门槛。补星按基准轮累计修复后的比例判定。训练场的 `grants_stars` 固定为 `false`。
 
@@ -89,7 +90,7 @@ All routes use /api. JSON fields use snake_case. Bearer session authentication i
 - `GET /groups/{chapter_id}/preview` 返回该章在当前类型筛选下可通过的草稿数、题目数、讲稿页数、须单独审阅的数量和确认令牌。 `POST /groups/{chapter_id}/accept` 接收 `kind`、`expected_count`、`token`，一次事务覆盖已预览的所有页。成员或版本变化返回 409，需重新预览。
 
 - GET /teacher/courses/{course_id}/catalog -> {chapters,knowledge_points,activities,npcs}, restricted to the authorized course. Passing view=chapters returns chapter metadata alone.
-- 教师保存 `code_compare` 时，私有答案为 `{"program":"B","example":{"input":[1,2,4],"A":[1,4],"B":[1]}}`。草稿可暂缺答案或两份返回值。设为可用时，示例须在输入范围内且结果不同。手动验题由教师浏览器运行示例。AI 草稿在入库前通过受限语法树推算示例。服务端校验格式、静态规则与示例差异，未验证草稿不能通过审核。排序题合法排列保存在 `answer.orders`。两类题均禁止设置测验专用。
+- 教师通过 `POST /teacher/courses/{course_id}/questions/verify-cases` 发送 `{kind,structure,answer}`。成功返回 `{verified:true,answer,rows}`。`rows` 依次为公开用例、辨析区分验例、附加验例的 `{actual}` 或 `{A,B}`。答案携带验题凭证，可用于保存或审批。失败返回 422 和具体原因，服务不可用返回 503。请求不发布题目。保存为可用或批审时，服务端校验凭证，必要时自动补验。新版私有答案字段、旧版判据和限制见[内容规范](content-authoring.md#代码排序题与代码辨析题)。
 - 教师批审旧辨析题时，`needs_example_run` 表示需补验。`POST /teacher/courses/{course_id}/questions/comparison-examples` 接收 `{question_ids}`（1 至 100 项），返回 `{items,verified_ids,errors}`。仅对有权编辑的草稿或已停用题返回必要的程序、输入约束、私有示例与指纹。浏览器验题后向同路径下的 `/verify` 提交 `{items:[{id,fingerprint,A,B}]}`，返回 `{verified_ids,errors}`。服务端核对版本、示例和返回值，拒绝过期写入，重复提交同一结果保持幂等。补验只补写示例结果，仍需单独通过审核。
 - GET /teacher/courses/{course_id}/questions with page (or filter params including `usage`) returns {items,total,page}, ordered newest-first by `source.created_at` (then id). Items contain id, title, kind, status, source_type, chapter_ids, difficulty, coding_type, usage and created_at. Search matches title or prompt. The kind, coding_type, difficulty, status, source and usage (`both`/`assessment`, legacy `practice` and `inserted_page` normalize to `both`) filters apply before pagination. `reviewable=true` restricts results to drafts the current teacher can review in this course. GET /teacher/courses/{course_id}/questions/{id} returns one authorized teacher detail. GET /teacher/courses/{course_id}/chapters/{chapter_id}/question-candidates returns chapter-scoped selection metadata, coding_type/usage, public sample availability and same-chapter `used_in_assessment`/`used_in_practice` flags. `POST /teacher/courses/{course_id}/questions/import-coding` batch-imports 1–100 Python coding questions (`fill_code`/`debug`/`design`, orthogonal difficulty & `usage`) as reviewable `draft` records with private `reference_solution` & `hidden_cases` stored only in `QuestionSecret`.
 - GET /teacher/courses/{course_id}/knowledge-points accepts page, size, search and chapter_id and returns {items,total,page}. Both paginated lists default to 10 rows and accept up to 100. GET /teacher/courses/{course_id}/knowledge-point-labels returns id, title and chapter_id for up to 65 selected IDs passed as repeated ids query parameters.
@@ -189,7 +190,7 @@ Pausing a chapter suspends learner access. Reopening it restores access to the c
 课程接口在路径中指定 `course_id`。班级开放与学生数据另按 `classroom_id` 鉴权。包内使用稳定标识，导入后以服务端返回的标识访问课程实体。
 
 - `GET /teacher/courses/{course_id}` 返回课程名称、负责人、包标识和修订。`GET /teacher/courses/{course_id}/ids` 查询稳定标识与运行标识的映射。
-- 格式 5 导入章节、资料任务条件、知识点、题库、两类练习、测验及媒体。可选的 `content/exams.jsonl` 保存组卷草稿，预览在 `diff.exams` 展示差异。预检拒绝格式 3 及更早的包。固定地图、平台角色和答疑配置由部署提供。
+- 格式 5 或 6 导入章节、资料任务条件、知识点、题库、两类练习、测验及媒体。可选的 `content/exams.jsonl` 保存组卷草稿，预览在 `diff.exams` 展示差异。含多用例题须用格式 6。预检拒绝格式 4 及更早的包。固定地图、平台角色和答疑配置由部署提供。
 - `POST /teacher/courses/{course_id}/imports/available/preview` 接收 `package_key`，校验私有目录副本并返回差异、阻断项、学习记录影响和过期时间。
 - `POST /teacher/courses/{course_id}/imports/{preview_id}/apply` 接收 `request_id,expected_revision`，提交前复核内容指纹、课程修订与影响，重复请求返回原回执。
 - `GET /teacher/courses/{course_id}/export` 在私有交换目录生成完整课程包，返回 `directory,path`。题目答案与课件媒体只供授权教师交换。账号、成员关系、学习记录及部署密钥均属于当前平台。

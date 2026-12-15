@@ -186,7 +186,7 @@ python-play-tutor/
 
 - 📘 [产品能力与学习流程](docs/product.md) · [已确认需求](docs/requirements.md)
 - 🏗️ [系统架构与安全边界](docs/architecture.md) · [HTTP 接口契约](docs/api-contract.md)
-- 📦 [课程内容配置与格式 5 课程包](docs/content-authoring.md) · [代码排序题与代码辨析题](docs/content-authoring.md#代码排序题与代码辨析题)
+- 📦 [课程内容配置与格式 5、6 课程包](docs/content-authoring.md) · [代码排序题与代码辨析题](docs/content-authoring.md#代码排序题与代码辨析题)
 - 🎨 [界面设计规范](docs/design/README.md) · [安装部署与开发手册](docs/development.md) · [协作约定](AGENTS.md)
 
 ---

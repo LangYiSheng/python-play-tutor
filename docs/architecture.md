@@ -39,9 +39,9 @@ flowchart TD
 
 资料与题目独立保存。MaterialChapter 保存章节资料关联、阅读规则及排序。QuestionChapter 和 QuestionKnowledgePoint 保存题目归属。ActivityQuestion 保存固定题单及顺序。同题用于不同活动时，分别记录作答、进度和成绩。
 
-显式导入的格式 5 课程包更新当前课程定义。PostgreSQL 保存章节、课件元信息、教学配置和学生记录，私有存储保存上传文件。
+显式导入的格式 5 或 6 课程包更新当前课程定义。PostgreSQL 保存章节、课件元信息、教学配置和学生记录，私有存储保存上传文件。
 
-固定地图与室内场馆的权威配置为 `shared/world/world.json`，动态章节室外地图的确定性生成器、预编译位图与 2D 鸟瞰绘制位于 `shared/world/chapterMap/`，默认种子池位于 `shared/world/chapter_map_presets.json`。课程内按排序最早的未删除首章固定采用 `map_mode="fixed_hub"`（复用经典 56×44 `town_hub`），后续章节采用 `map_mode="procedural"`（保存 `map_config:{theme,scale_mode,seed}`、预编译 `map_compiled` 与单调递增 `map_revision`；迁移 `fc261203aa01` 为存量课程按章回填地图，并将切换为过程地图章节的存量位置记为 `map_revision=0` 以触发首次重定位）。创建、重排、软删除章节及导入格式 5 课程包均在同一事务内维持“非空课程首章固定主镇、后续章节过程地图”的不变量。室外 `map_key` 统一保持 `"town_hub"`，服务端按当前章 `map_compiled`（行优先 LSB-first `blocked_b64` 位图、四座核心场馆门前锚点及出入口/传送晶柱坐标）校验可达性与门禁。学生位于室内时教师重生成地图不打断阅读与答题，出门时落在新地图对应场馆门前（`outdoor_map_updated_on_exit`）；室外加载或携带旧 `map_revision`/`chapter_id` 请求移动、进门、切章时，服务端拒绝旧坐标覆写并重定位至新地图广场晶柱旁（`relocated=true`）。
+固定地图与室内场馆的权威配置为 `shared/world/world.json`，动态章节室外地图的确定性生成器、预编译位图与 2D 鸟瞰绘制位于 `shared/world/chapterMap/`，默认种子池位于 `shared/world/chapter_map_presets.json`。课程内按排序最早的未删除首章固定采用 `map_mode="fixed_hub"`（复用经典 56×44 `town_hub`），后续章节采用 `map_mode="procedural"`（保存 `map_config:{theme,scale_mode,seed}`、预编译 `map_compiled` 与单调递增 `map_revision`；迁移 `fc261203aa01` 为存量课程按章回填地图，并将切换为过程地图章节的存量位置记为 `map_revision=0` 以触发首次重定位）。创建、重排、软删除章节及导入格式 5 或 6 课程包均在同一事务内维持“非空课程首章固定主镇、后续章节过程地图”的不变量。室外 `map_key` 统一保持 `"town_hub"`，服务端按当前章 `map_compiled`（行优先 LSB-first `blocked_b64` 位图、四座核心场馆门前锚点及出入口/传送晶柱坐标）校验可达性与门禁。学生位于室内时教师重生成地图不打断阅读与答题，出门时落在新地图对应场馆门前（`outdoor_map_updated_on_exit`）；室外加载或携带旧 `map_revision`/`chapter_id` 请求移动、进门、切章时，服务端拒绝旧坐标覆写并重定位至新地图广场晶柱旁（`relocated=true`）。
 
 `MapWorkspace` 与 `TeleportWorkspace` 共用 `features/map/` 下的双视图纯 2D `<canvas>` 渲染体系（青松郡轨道地区图与无缝全出血小镇详图），与教师后台 `ChapterMapDialog` 均不创建额外 `Phaser.Game`，后台也不加载学生端样式；地区图视图下不解码小镇位图，小镇详图位图与外延缓存按用户与班级隔离并严格限制 LRU 容量为 2，切章或退出时中止过期加载并在绘制完成前禁用目标前往。`walk_bounds` 限制客户端寻路和服务端位置校验，`render_bounds` 控制外景与有界镜头范围；`centered` 相机不在小地图边缘夹紧，`bounded` 相机在外景边缘夹紧。
 
@@ -204,7 +204,9 @@ ExperienceCheckpoint 按用户和班级保存地图位置与界面状态。恢�
 
 `backend/app/question_types.py` 集中声明题型、定义校验、交卷完整性校验、客观题评分与执行方式，教师题库及课程包共用定义校验；通用提交服务保留鉴权、事务、幂等和进度，Python仍按练习浏览器/测验服务器的边界执行。未知题型明确拒绝，不回退为字符串比较。
 
-`Question.structure` 保存代码排序与辨析的公开题面。`QuestionSecret.answer` 保存合法排列，或正确程序和一个示例。教师和学生的浏览器通过 `shared/pythonRunnerContext.ts` 运行程序，浏览器和 API 共用 `shared/compare_policy.py` 的语法与结果校验规则。辨析题提交时，API 核对题位、输入范围、回传的两个值、私有选项和幂等键。若输入等于教师示例，还须与示例结果一致。其余输入的浏览器输出无法独立验证，仅用于练习，不进入测验或后台判题。Lectio 用受限语法树解释器核对排序题输出及唯一性，并分别推算两个函数在同一示例上的结果。不会将模型代码交给 Python 直接执行。结果相同或推算失败的辨析题不能进入 AI 草稿。教师通过旧草稿时，浏览器自动补验缺失的结果并按题目版本回写，审核仍是独立操作。
+代码排序和辨析共用 `Question.structure` 公开题面、`QuestionSecret.answer` 私有答案及 `Submission.answer/feedback` 学生证据。新结构以 `version=2` 分派，`content_revision` 绑定已取题面。`case_contracts.py` 只做结构校验，`case_verification.py` 将每个候选程序的输入打包送往隔离服务，新建作用域逐例运行。`case_evidence.py` 签发课程内验证凭证。API 进程不执行题目程序。Lectio 与教师编辑器共用验题逻辑，审核仍由教师决定。
+
+学生通过 `shared/structuredRuns.ts` 在浏览器逐例执行，与隔离服务共用 `shared/compare_policy.py`。`case_receipts.py` 按公开用例及已知输入复核回执，轮次服务原子记录判定与星级。服务端无法独立证明浏览器真实执行过所有输入，有限用例也不能证明程序对所有输入正确。该协议限于练习。旧题继续使用原判据。
 
 普通客观题和这两类题共用练习轮次、巩固与补星。题型能力与静态教学用途共同决定候选范围。即使 `source.usage` 为 `both`，代码排序和辨析也只能进入客观练习或训练场。插页、测验、导出和课程包校验分别执行限制。课程包随实质内容变动更新题目修订号。数据库升级及回退限制见[开发手册](development.md#练习题型迁移)。
 
