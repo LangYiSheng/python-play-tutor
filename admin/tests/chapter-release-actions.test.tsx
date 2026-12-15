@@ -210,7 +210,9 @@ it("displays identical prep percentages and missing items across 备课与章节
   const prepStrip = await screen.findByRole("region", { name: "本章备课度" });
   expect(within(prepStrip).getByText("5/6 就绪")).toBeVisible();
   expect(within(prepStrip).getByText("83%")).toBeVisible();
-  expect(within(prepStrip).getByText("还差 1 项")).toBeVisible();
+  expect(prepStrip).not.toHaveTextContent(/还差 1 项/);
+  const checks = within(prepStrip).getByRole("list", { name: "6 项备课检查清单" });
+  expect(checks.querySelector('[data-prep-segment="assessment"]')).toHaveAttribute("data-segment-done", "false");
   expect(within(prepStrip).queryByText(/已完成 5\/6 类准备/)).not.toBeInTheDocument();
   expect(within(prepStrip).getByText("本章尚未创建测验")).toBeVisible();
   const singleCallout = prepStrip.querySelector('[data-prep-todo-callout="single"]') as HTMLElement;
@@ -222,6 +224,9 @@ it("displays identical prep percentages and missing items across 备课与章节
   expect(singleCta).toHaveAttribute("data-prep-cta", "primary");
   expect(singleCta.className).toContain("bg-foreground");
   expect(singleCta.querySelectorAll("svg")).toHaveLength(1);
+  await user.click(within(checks).getByRole("button", { name: "定位待办：章末测验" }));
+  await waitFor(() => expect(singleCta).toHaveFocus());
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
   const navRail = screen.getByRole("complementary", { name: "章节目录" });
   const railBars = within(navRail).getAllByRole("progressbar");
@@ -343,7 +348,9 @@ it("clarifies units on multi-deck (50% = 3/6 类准备 · 5 项待办) & no-deck
   const studioPrep = await screen.findByRole("region", { name: "本章备课度" });
   expect(within(studioPrep).getByText("3/6 就绪")).toBeVisible();
   expect(within(studioPrep).getByText("50%")).toBeVisible();
-  expect(within(studioPrep).getByText("还差 3 项")).toBeVisible();
+  expect(studioPrep).not.toHaveTextContent(/还差 3 项/);
+  const checks = within(studioPrep).getByRole("list", { name: "6 项备课检查清单" });
+  expect(checks.querySelectorAll('[data-segment-done="false"]')).toHaveLength(3);
   expect(within(studioPrep).queryByText(/已完成 3\/6 类准备/)).not.toBeInTheDocument();
   const studioDeckGroups = studioPrep.querySelectorAll('[data-prep-group="deck"]');
   expect(studioDeckGroups).toHaveLength(2);
@@ -371,6 +378,9 @@ it("clarifies units on multi-deck (50% = 3/6 类准备 · 5 项待办) & no-deck
   expect(within(studioDeckGroups[1] as HTMLElement).getByText("2-2字典.pptx")).toBeVisible();
   expect(within(studioDeckGroups[1] as HTMLElement).getByText("有 4 页讲稿待审校")).toBeVisible();
   expect(within(studioDeckGroups[1] as HTMLElement).getByText("尚未生成配音")).toBeVisible();
+  const firstAudioCta = within(studioDeckGroups[0] as HTMLElement).getByRole("button", { name: "去生成配音" });
+  await user.click(within(checks).getByRole("button", { name: "定位待办：语音配音" }));
+  await waitFor(() => expect(firstAudioCta).toHaveFocus());
 
   // Switch to Chapter 4 (no deck): 17% separates 上传课件后可处理 group
   const navRail = screen.getByRole("complementary", { name: "章节目录" });
@@ -378,6 +388,9 @@ it("clarifies units on multi-deck (50% = 3/6 类准备 · 5 项待办) & no-deck
   await screen.findByRole("heading", { level: 2, name: "第四章：无课件章节" });
   const ch4StudioPrep = screen.getByRole("region", { name: "本章备课度" });
   expect(within(ch4StudioPrep).getByText("17%")).toBeVisible();
+  const waitingChecks = within(ch4StudioPrep).getByRole("list", { name: "6 项备课检查清单" });
+  expect(within(waitingChecks).getAllByTitle("待导入课件")).toHaveLength(3);
+  expect(within(waitingChecks).queryByRole("button", { name: /讲稿梳理|语音配音|随堂测试/ })).not.toBeInTheDocument();
   expect(within(ch4StudioPrep).queryByText(/已完成 1\/6 类准备/)).not.toBeInTheDocument();
   expect(within(ch4StudioPrep).getByText("尚未导入本章 PPT / PDF 课件")).toBeVisible();
   const waitingGroup = ch4StudioPrep.querySelector('[data-prep-group="waiting-deck"]') as HTMLElement;

@@ -181,7 +181,8 @@ describe("Teacher UX polish — ChapterStudioPage hierarchy, dedup, completed pi
     expect(polishDeckBtn.className).not.toContain("bg-secondary");
 
     // Demoted secondary/outline buttons must not use solid bg-primary; bottom auxiliary card section is removed
-    expect(screen.getByRole("button", { name: /章末测验/ }).className).not.toContain("bg-primary ");
+    const assessmentStage = screen.getByRole("region", { name: "章末测验" });
+    expect(within(assessmentStage).getByRole("button", { name: "章末测验" }).className).not.toContain("bg-primary ");
     expect(screen.getByRole("button", { name: /调整门槛/ }).className).not.toContain("bg-primary ");
     expect(screen.getByRole("button", { name: /体验本章/ }).className).not.toContain("bg-primary ");
     expect(screen.queryByRole("region", { name: "章节地图与各班安排" })).not.toBeInTheDocument();
@@ -1302,8 +1303,8 @@ describe("Teacher UX polish Round 6 — chapter studio annotations, visual star 
   });
 });
 
-describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog filter/expand, calm ready banner & hit targets", () => {
-  it("guards long classroom names from horizontal overflow, simplifies ready banner without repeating 6/6, and uses md split layout with 28-30px hit targets", async () => {
+describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog filter/expand, readiness & hit targets", () => {
+  it("fits long classroom names, shows readiness once and keeps release actions separate in the split layout", async () => {
     const longRoomName = "2026级人工智能与数据科学拔尖创新实验班（春季学期第一教学班）";
     const scheduledRoomName = "计算机科学与技术（卓越工程师班）";
     const unpublishedRoomName = "软件工程 3 班";
@@ -1413,20 +1414,21 @@ describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog 
       />,
     );
 
-    // 1. Ready banner is concise without repeating 已完成 6/6 类准备 and uses low-saturation neutral styling
+    // 1. A ready, open chapter needs only the six labeled segments and one total.
     const prepStrip = await screen.findByRole("region", { name: "本章备课度" });
-    expect(
-      await within(prepStrip).findByText("本章备课内容已全部就绪，当前参考班已配置开放安排。"),
-    ).toBeVisible();
-    expect(within(prepStrip).getByText("6/6 就绪")).toBeVisible();
-    expect(within(prepStrip).getByText("全部就绪")).toBeVisible();
-    expect(within(prepStrip).queryByText(/已完成 6\/6 类准备/)).not.toBeInTheDocument();
-    expect(prepStrip.innerHTML).toContain("bg-muted/45");
+    expect(await within(prepStrip).findByText("6/6 就绪")).toBeVisible();
+    expect(within(prepStrip).getByText("100%")).toBeVisible();
+    expect(within(prepStrip).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "6");
+    const checklist = within(prepStrip).getByRole("list", { name: "6 项备课检查清单" });
+    expect(checklist.querySelectorAll('[data-segment-done="true"]')).toHaveLength(6);
+    expect(within(checklist).queryByRole("button")).not.toBeInTheDocument();
+    expect(prepStrip).not.toHaveTextContent(/全部就绪|本章备课内容已就绪|已完成 6\/6 类准备/);
+    expect(within(prepStrip).queryByRole("button", { name: /去开放 \/ 定时/ })).not.toBeInTheDocument();
     expect(prepStrip.innerHTML).not.toContain("emerald");
 
     // 2. Bottom 章节地图与各班安排 section is completely removed; header inline classroom bar & ··· menu provide clean access
     expect(screen.queryByRole("region", { name: "章节地图与各班安排" })).not.toBeInTheDocument();
-    const headerClassSelect = screen.getByRole("combobox", { name: "切换参考班级" });
+    const headerClassSelect = within(prepStrip).getByRole("combobox", { name: "切换参考班级" });
     expect(headerClassSelect).toHaveTextContent(longRoomName);
     expect(headerClassSelect.className).toContain("max-w-60");
     const inlineReleaseBtn = await screen.findByRole("button", { name: `${longRoomName} · 已开放` });
@@ -1450,14 +1452,19 @@ describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog 
     expect(screen.getByRole("button", { name: /上传课件 \/ 资料/ }).className).toContain("h-7");
     expect(screen.getByRole("button", { name: /新章/ }).className).toContain("h-7");
 
-    // 4. Switching reference classroom to an unpublished class shows concise 本章备课内容已就绪 + release CTA without 6/6 repetition
+    // 4. Switching classrooms changes release readiness only.
     const refSelect = within(navRail).getByRole("combobox", { name: "按班级显示开放状态" });
     await user.click(refSelect);
     await user.click(await screen.findByRole("option", { name: unpublishedRoomName }));
-    expect(await within(prepStrip).findByText("本章备课内容已就绪")).toBeVisible();
-    expect(within(prepStrip).getByText("软件工程 3 班尚未开放本章")).toBeVisible();
-    expect(within(prepStrip).queryByText(/已完成 6\/6 类准备/)).not.toBeInTheDocument();
-    expect(within(prepStrip).getByRole("button", { name: /去开放 \/ 定时/ })).toBeVisible();
+    expect(await within(prepStrip).findByText("软件工程 3 班尚未开放本章")).toBeVisible();
+    expect(within(prepStrip).getByText("6/6 就绪")).toBeVisible();
+    expect(within(prepStrip).getByText("100%")).toBeVisible();
+    expect(prepStrip).not.toHaveTextContent(/全部就绪|本章备课内容已就绪|已完成 6\/6 类准备/);
+    const openRelease = within(prepStrip).getByRole("button", { name: /去开放 \/ 定时/ });
+    expect(openRelease).toBeVisible();
+    await user.click(openRelease);
+    expect(onOpenReleaseSpy).toHaveBeenCalledTimes(3);
+    expect(onOpenReleaseSpy).toHaveBeenLastCalledWith(10);
   });
 
   it("supports clickable KP filtering, empty filter recovery, lazy-loaded answer/explanation details, and cache reuse in 预览题目", async () => {
@@ -1932,7 +1939,7 @@ describe("Teacher UX polish Round 8 — concise activity rows, overflow unpublis
     expect(within(previewDialog).queryByRole("button", { name: /编辑 \/ 换题/ })).not.toBeInTheDocument();
   });
 
-  it("fuses Opus V2 6-segment nav rail, Opus V1 checklist & amber single-todo callout, and Carbon V2 timeline with unlock gate & practice filters", async () => {
+  it("pairs each persistent label with its segment and locates the action for the pending check", async () => {
     const classrooms = [
       { id: 100, course_id: 1, name: "计科 1 班", teacher_id: 1, join_code: "J1", status: "active" as const },
       { id: 101, course_id: 1, name: "软工 2 班", teacher_id: 1, join_code: "J2", status: "active" as const },
@@ -2096,18 +2103,37 @@ describe("Teacher UX polish Round 8 — concise activity rows, overflow unpublis
     );
     expect(await screen.findByRole("button", { name: "软工 2 班 · 未开放" })).toBeVisible();
 
-    // 3. Opus V1 Readiness Strip: 5/6 就绪 · 83% · 还差 1 项, 查看 6 项检查 expandable checklist, unified card single-todo callout
+    // 3. Keep actionable labels outside the progressbar so they retain their semantics.
     const prepStrip = screen.getByRole("region", { name: "本章备课度" });
     const headerBar = within(prepStrip).getByRole("progressbar");
-    expect(headerBar.querySelector('[data-segment-done="true"]')?.className).toContain("bg-[#3B7A57]");
-    expect(headerBar.querySelector('[data-segment-done="false"]')?.className).toContain(
-      "bg-muted-foreground/18",
-    );
+    expect(headerBar).toHaveAttribute("aria-valuenow", "5");
+    expect(headerBar).toHaveAccessibleName(/随堂测试/);
     expect(within(prepStrip).getByText("5/6 就绪")).toBeVisible();
     expect(within(prepStrip).getByText("83%")).toBeVisible();
-    const missingText = within(prepStrip).getByText("还差 1 项");
-    expect(missingText).toBeVisible();
-    expect(missingText.className).toContain("text-amber-700/90");
+    expect(prepStrip).not.toHaveTextContent(/还差 1 项|查看 6 项检查/);
+    const checklist = within(prepStrip).getByRole("list", { name: "6 项备课检查清单" });
+    expect(headerBar).not.toContainElement(checklist);
+    const items = within(checklist).getAllByRole("listitem");
+    expect(items).toHaveLength(6);
+    expect(items[0].querySelector("svg")).toHaveClass("text-[#3B7A57]");
+    const checks = [
+      ["deck", "课件就绪", "已就绪 1 份课件"],
+      ["script", "讲稿梳理", "已审 4/4 页"],
+      ["audio", "语音配音", "已配音 4/4 页"],
+      ["inserted", "随堂测试", "尚未配置随堂小测"],
+      ["practice", "闯关练习", "已发布 2 项（另 1 草稿）"],
+      ["assessment", "章末测验", "已发布 1 场"],
+    ];
+    checks.forEach(([key, label, detail], index) => {
+      const item = items[index];
+      expect(within(item).getByText(label)).toBeVisible();
+      expect(item).toHaveAttribute("title", detail);
+      expect(item).not.toHaveTextContent(detail);
+      const segment = item.querySelector("[data-prep-segment]");
+      expect(segment).toHaveAttribute("data-prep-segment", key);
+      expect(segment).toHaveAttribute("data-segment-done", key === "inserted" ? "false" : "true");
+      expect(segment).toHaveClass(key === "inserted" ? "bg-muted-foreground/18" : "bg-[#3B7A57]");
+    });
     const singleCallout = prepStrip.querySelector('[data-prep-todo-callout="single"]') as HTMLElement;
     expect(singleCallout).not.toBeNull();
     expect(singleCallout.className).toContain("bg-card");
@@ -2119,15 +2145,9 @@ describe("Teacher UX polish Round 8 — concise activity rows, overflow unpublis
     expect(singleBtn).toHaveAttribute("data-prep-cta", "primary");
     expect(singleBtn.className).toContain("bg-foreground");
 
-    const checklistBtn = within(prepStrip).getByRole("button", { name: "查看 6 项检查" });
-    expect(checklistBtn).toHaveAttribute("aria-expanded", "false");
-    await user.click(checklistBtn);
-    expect(checklistBtn).toHaveAttribute("aria-expanded", "true");
-    const checklist = within(prepStrip).getByRole("list", { name: "6 项备课检查清单" });
-    expect(within(checklist).getByText("已审 4/4 页")).toBeVisible();
-    expect(within(checklist).getByText("尚未配置随堂小测")).toBeVisible();
-    const doneCheckSvg = checklist.querySelector("svg");
-    expect(doneCheckSvg?.getAttribute("class")).toContain("text-[#3B7A57]");
+    const locate = within(checklist).getByRole("button", { name: "定位待办：随堂测试" });
+    await user.click(locate);
+    await waitFor(() => expect(singleBtn).toHaveFocus());
 
     // 4. Carbon V2 4-node spine DOM order: stage-1 -> stage-2 -> stage-unlock-gate -> stage-3
     const spineSections = Array.from(

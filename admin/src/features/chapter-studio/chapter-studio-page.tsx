@@ -2277,7 +2277,6 @@ function ChapterStudioInner({
   } | null>(null);
 
   const [prepShowAll, setPrepShowAll] = useState(false);
-  const [checklistOpen, setChecklistOpen] = useState(false);
   const [practiceFilter, setPracticeFilter] = useState<
     "all" | "required" | "optional" | "draft"
   >("all");
@@ -2986,7 +2985,6 @@ function ChapterStudioInner({
     setSelectedMaterialId(null);
     setSelectedChapterId(chapterId);
     setPrepShowAll(false);
-    setChecklistOpen(false);
     setPracticeFilter("all");
     setView("chapter");
     syncLocalNavigation("chapter", { chapter: String(chapterId) });
@@ -3987,6 +3985,8 @@ function ChapterStudioInner({
     : null;
 
   const groupedPrepTodos = prepSummary ? groupChapterPrepTodos(prepSummary.todos) : [];
+  const soleTodo = prepSummary?.todos.length === 1 ? prepSummary.todos[0] : null;
+  const releaseTodo = prepSummary?.todos.length === 0 ? prepSummary.releaseTodo : null;
   const visiblePrepEntries = prepShowAll
     ? groupedPrepTodos
     : groupedPrepTodos.slice(0, 4);
@@ -4013,6 +4013,22 @@ function ChapterStudioInner({
     }
   }
 
+  function prepActionId(key: string) {
+    return `chapter-${activeChapter?.id}-prep-${key}`;
+  }
+
+  function locatePrepTodo(key: string) {
+    const id = prepActionId(key);
+    const target = document.getElementById(id);
+    if (target) {
+      target.focus();
+    } else {
+      // The matching task may be past the first four visible groups.
+      setPrepShowAll(true);
+      requestAnimationFrame(() => document.getElementById(id)?.focus());
+    }
+  }
+
   function renderPrepTodoActionButton(todo: ChapterPrepTodoItem, isPrimary: boolean) {
     if (!todo.actionKind || !todo.actionLabel) return null;
     const isDanger = todo.level === "danger";
@@ -4020,6 +4036,7 @@ function ChapterStudioInner({
       <Button
         type="button"
         size="sm"
+        id={prepActionId(todo.key)}
         data-prep-cta={isDanger ? "danger" : isPrimary ? "primary" : "secondary"}
         variant={isDanger ? "destructive" : "outline"}
         className={
@@ -4402,9 +4419,8 @@ function ChapterStudioInner({
                 aria-label={formatChapterLabel(activeChapter.title, activeChapterNumber)}
                 className="min-h-0 flex-1 overflow-y-auto px-6 py-6 pb-14 lg:px-10 lg:py-8 [scrollbar-width:thin]"
               >
-                <div className="mx-auto w-full max-w-[1080px] space-y-7">
-                  {/* Opus × Neon V1 Chapter Header: Breadcrumb + Serif Title + Inline Reference Classroom */}
-                  <header className="space-y-2">
+                <div className="mx-auto w-full max-w-[1080px]">
+                  <header className="mb-2 space-y-2">
                     <nav
                       aria-label="面包屑"
                       className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-muted-foreground"
@@ -4496,7 +4512,11 @@ function ChapterStudioInner({
                         </DropdownMenu>
                       </div>
                     </div>
-
+                  </header>
+                  <section
+                    aria-label={prepSummary ? "本章备课度" : undefined}
+                    className={cn("mb-6", (releaseTodo || groupedPrepTodos.length > 0) && "border-b pb-6")}
+                  >
                     <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                       {activeClassrooms.length > 0 && refClassroom ? (
                         <>
@@ -4549,167 +4569,60 @@ function ChapterStudioInner({
                       ) : (
                         <span>尚未创建教学班，建班后可配置本章开放安排</span>
                       )}
+                      {prepSummary && (
+                        <div className="ml-auto flex items-baseline gap-2 text-[13px] whitespace-nowrap tabular-nums">
+                          <strong className="font-medium text-foreground">
+                            {prepSummary.doneCount}/{prepSummary.totalCount} 就绪
+                          </strong>
+                          <span aria-hidden="true" className="text-muted-foreground/50">·</span>
+                          <span>{prepSummary.percent}%</span>
+                        </div>
+                      )}
                     </div>
-                  </header>
-
-                  {/* Opus × Neon V1 Prep Readiness Strip: 6-Segment Thin Line + Summary + Checklist + Warm Amber Callout */}
-                  {prepSummary && (
-                    <section aria-label="本章备课度" className="space-y-3 border-b pb-6">
+                    {prepSummary && (
                       <ChapterPrepSegments
+                        className="mt-[18px]"
                         variant="header"
                         checks={prepSummary.checks}
                         doneCount={prepSummary.doneCount}
                         percent={prepSummary.percent}
+                        onLocateTodo={locatePrepTodo}
                       />
+                    )}
 
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex flex-wrap items-baseline gap-2 text-sm tabular-nums">
-                          <strong className="font-semibold text-foreground">
-                            {prepSummary.doneCount}/6 就绪
-                          </strong>
-                          <span aria-hidden="true" className="text-muted-foreground/50">
-                            ·
-                          </span>
-                          <span className="font-medium text-muted-foreground">
-                            {prepSummary.percent}%
-                          </span>
-                          {prepSummary.doneCount < prepSummary.totalCount ? (
-                            <span className="text-xs font-medium text-amber-700/90 dark:text-amber-400/90">
-                              还差 {prepSummary.totalCount - prepSummary.doneCount} 项
-                            </span>
-                          ) : (
-                            <span className="text-xs text-muted-foreground">全部就绪</span>
-                          )}
-                        </div>
-
-                        <button
-                          type="button"
-                          aria-expanded={checklistOpen}
-                          aria-controls="chapter-prep-checklist"
-                          onClick={() => setChecklistOpen((prev) => !prev)}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        >
-                          <span>查看 6 项检查</span>
-                          <ChevronDown
-                            className={cn(
-                              "size-3.5 shrink-0 transition-transform duration-150",
-                              checklistOpen && "rotate-180",
-                            )}
-                            aria-hidden="true"
-                          />
-                        </button>
+                    {releaseTodo && (
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/45 px-3.5 py-2.5 text-xs text-muted-foreground">
+                        <span>{releaseTodo.text}</span>
+                        {releaseTodo.actionKind && releaseTodo.actionLabel && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handlePrepTodoAction(releaseTodo)}
+                          >
+                            <CalendarDays /> {releaseTodo.actionLabel}
+                          </Button>
+                        )}
                       </div>
-
-                      {checklistOpen && (
-                        <ul
-                          id="chapter-prep-checklist"
-                          aria-label="6 项备课检查清单"
-                          className="grid gap-x-6 gap-y-2 rounded-lg border border-border/70 bg-muted/25 px-4 py-3 text-xs sm:grid-cols-2"
+                    )}
+                    {groupedPrepTodos.length > 0 && (
+                      soleTodo ? (
+                        <div
+                          data-prep-todo-callout="single"
+                          className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-r-lg border border-border/80 border-l-[3px] border-l-amber-600/75 bg-card px-4 py-3 focus-within:bg-amber-50 dark:border-l-amber-500/75 dark:focus-within:bg-amber-950/40"
                         >
-                          {prepSummary.checks.map((check) => (
-                            <li key={check.key} className="flex min-w-0 items-center gap-2">
-                              {check.done ? (
-                                <Check
-                                  className="size-3.5 shrink-0 text-[#3B7A57] dark:text-[#529972]"
-                                  aria-hidden="true"
-                                />
-                              ) : (
-                                <span
-                                  aria-hidden="true"
-                                  className="inline-flex size-3.5 shrink-0 items-center justify-center"
-                                >
-                                  <span className="size-2 rounded-full border border-muted-foreground/40 dark:border-muted-foreground/45" />
-                                </span>
-                              )}
-                              <span
-                                className={cn(
-                                  "shrink-0 font-medium",
-                                  check.done ? "text-muted-foreground" : "text-foreground",
-                                )}
-                              >
-                                {check.label}
-                              </span>
-                              <span
-                                className="min-w-0 truncate text-muted-foreground"
-                                title={check.detail}
-                              >
-                                {check.detail}
-                              </span>
-                              {!check.done &&
-                                check.todo?.actionKind &&
-                                check.todo?.actionLabel && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handlePrepTodoAction(check.todo!)}
-                                    className="ml-auto shrink-0 font-medium text-amber-700/90 underline decoration-amber-700/35 underline-offset-2 transition-colors hover:text-amber-800 dark:text-amber-400/90 dark:hover:text-amber-300"
-                                  >
-                                    {check.todo.actionLabel}
-                                  </button>
-                                )}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-
-                      {prepSummary.todos.length === 0 ? (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/45 px-3.5 py-2.5 text-xs font-medium text-muted-foreground">
-                          <span className="inline-flex items-center gap-2">
-                            <CheckCircle2
-                              className="size-4 shrink-0 text-[#3B7A57] dark:text-[#529972]"
-                              aria-hidden="true"
-                            />
-                            <span>
-                              {prepSummary.releaseReady
-                                ? "本章备课内容已全部就绪，当前参考班已配置开放安排。"
-                                : "本章备课内容已就绪"}
-                            </span>
-                          </span>
-                          {!prepSummary.releaseReady && prepSummary.releaseTodo && (
-                            <span className="inline-flex flex-wrap items-center gap-2 font-normal text-muted-foreground">
-                              <span>{prepSummary.releaseTodo.text}</span>
-                              {prepSummary.releaseTodo.actionKind &&
-                                prepSummary.releaseTodo.actionLabel && (
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={() =>
-                                      prepSummary.releaseTodo &&
-                                      handlePrepTodoAction(prepSummary.releaseTodo)
-                                    }
-                                  >
-                                    <CalendarDays /> {prepSummary.releaseTodo.actionLabel}
-                                  </Button>
-                                )}
-                            </span>
-                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-semibold text-foreground">{soleTodo.text}</div>
+                            {soleTodo.sub && (
+                              <div className="mt-0.5 text-xs text-muted-foreground">{soleTodo.sub}</div>
+                            )}
+                          </div>
+                          {renderPrepTodoActionButton(soleTodo, true)}
                         </div>
-                      ) : prepSummary.todos.length === 1 ? (
-                        (() => {
-                          const soleTodo = prepSummary.todos[0];
-                          return (
-                            <div
-                              data-prep-todo-callout="single"
-                              className="flex flex-wrap items-center justify-between gap-3 rounded-r-lg border border-border/80 border-l-[3px] border-l-amber-600/75 bg-card px-4 py-3 dark:border-l-amber-500/75"
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="text-sm font-semibold text-foreground">
-                                  {soleTodo.text}
-                                </div>
-                                {soleTodo.sub && (
-                                  <div className="mt-0.5 text-xs text-muted-foreground">
-                                    {soleTodo.sub}
-                                  </div>
-                                )}
-                              </div>
-                              {renderPrepTodoActionButton(soleTodo, true)}
-                            </div>
-                          );
-                        })()
                       ) : (
                         <div
                           data-prep-todo-callout="grouped"
-                          className="rounded-r-lg border border-border/80 border-l-[3px] border-l-amber-600/75 bg-card px-4 py-3 dark:border-l-amber-500/75"
+                          className="mt-3 rounded-r-lg border border-border/80 border-l-[3px] border-l-amber-600/75 bg-card px-4 py-3 dark:border-l-amber-500/75"
                         >
                           <ul className="divide-y divide-border/60">
                             {visiblePrepEntries.map((entry) => {
@@ -4758,7 +4671,7 @@ function ChapterStudioInner({
                                       {entry.items.map((todo) => (
                                         <li
                                           key={todo.key}
-                                          className="flex flex-wrap items-center justify-between gap-3 py-1"
+                                          className="flex flex-wrap items-center justify-between gap-3 py-1 focus-within:bg-amber-50 dark:focus-within:bg-amber-950/40"
                                         >
                                           <div className="min-w-0 flex-1">
                                             <div className="text-sm font-semibold text-foreground">
@@ -4821,7 +4734,7 @@ function ChapterStudioInner({
                               return (
                                 <li
                                   key={todo.key}
-                                  className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                                  className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0 focus-within:bg-amber-50 dark:focus-within:bg-amber-950/40"
                                 >
                                   <div className="min-w-0 flex-1">
                                     <div className="text-sm font-semibold text-foreground">
@@ -4862,9 +4775,9 @@ function ChapterStudioInner({
                             </div>
                           )}
                         </div>
-                      )}
-                    </section>
-                  )}
+                      )
+                    )}
+                  </section>
 
                   {/* Carbon V2 Learning Journey Spine: ① 教学资料 -> ② 闯关练习 -> ★ 达标解锁线 -> ③ 章末测验 */}
                   <div data-learning-spine="true" className="space-y-6">
