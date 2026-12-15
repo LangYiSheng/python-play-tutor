@@ -1,3 +1,4 @@
+import type { QuestionStructure } from "../../../../../shared/structuredQuestions";
 import type {
   AnalyticsChapterOption,
   AnalyticsClassroomOption,
@@ -97,6 +98,7 @@ export interface MistakeQuestionItem {
   retired?: boolean;
   prompt: string;
   options: unknown[];
+  structure?: QuestionStructure | null;
   answer?: string | boolean | string[] | null;
   difficulty: string;
   explanation: string;

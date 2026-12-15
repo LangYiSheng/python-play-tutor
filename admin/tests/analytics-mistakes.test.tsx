@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { QuestionDetailSheet } from "@/features/analytics/mistakes/question-detail-sheet";
 import { MistakesPage } from "@/features/analytics/mistakes-page";
 import type { MistakeKnowledgePoint, MistakeQuestionItem, MistakesReport } from "@/features/analytics/mistakes/types";
 
@@ -606,6 +607,28 @@ describe("MistakesPage star map & details (F-S01..F-S07, F-Q01..F-Q03)", () => {
     await user.click(screen.getByRole("combobox", { name: "关注指标" }));
     await user.click(await screen.findByRole("option", { name: "订正率最低" }));
     expect(screen.getByText(/区块面积 = 可订正首错人次/)).toBeVisible();
+  });
+
+  it("shows the public code blocks and a readable solution in mistake details", async () => {
+    const order: MistakeQuestionItem = {
+      ...makeQuestion("q-order", 101), kind: "code_order", options: [],
+      structure: { blocks: [{ id: "p", code: "    print(2)" }, { id: "q", code: "if True:" }] },
+      answer: "if True:\n    print(2)",
+    };
+    const { rerender } = render(<QuestionDetailSheet question={order} onClose={vi.fn()} />);
+    const sheet = await screen.findByRole("dialog");
+    expect(within(sheet).getByText("初始代码块")).toBeVisible();
+    expect(sheet.querySelector('[data-correct="true"] pre')?.textContent).toBe(order.answer);
+    const compare: MistakeQuestionItem = {
+      ...makeQuestion("q-compare", 101), kind: "code_compare", options: [],
+      structure: { min: -1, max: 1, programs: { A: "x >= 0", B: "x > 0" } },
+      answer: "程序 A。例如 x = 0 时，A 返回 True，B 返回 False。",
+    };
+    rerender(<QuestionDetailSheet question={compare} onClose={vi.fn()} />);
+    expect(within(sheet).getByText("程序 A")).toBeVisible();
+    expect(within(sheet).getByText("程序 B")).toBeVisible();
+    expect(sheet.querySelector('[data-correct="true"]')).toHaveTextContent("x = 0");
+    expect(within(sheet).queryByText("初始代码块")).toBeNull();
   });
 
   it("uses sticky layout with top-close initial focus, renders Markdown in QuestionDetailSheet, and highlights standard answers", async () => {

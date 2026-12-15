@@ -134,6 +134,7 @@ class WrongQuestion(AttemptCounts):
     retired: bool
     prompt: str
     options: list[object]
+    structure: dict[str, object] | None
     answer: ObjectiveAnswer
     difficulty: str
     explanation: str

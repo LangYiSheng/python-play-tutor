@@ -128,6 +128,8 @@ import type { FocusInspectorPanel } from "@/features/materials/narration/workben
 import type { MaterialPreview } from "@/features/materials/types";
 import { useMaterialEditor } from "@/features/materials/use-editor";
 import { kinds } from "@/features/questions/types";
+import { StructuredPreview } from "@/features/questions/structured-preview";
+import { isStructuredKind } from "../../../../shared/questions";
 import { api, errorMessage, scoped, updateChapterProgression } from "@/lib/api";
 import { releaseMap, type StudioSummary } from "@/lib/preparation";
 import { chapterReleaseState } from "@/lib/chapter-release";
@@ -822,7 +824,7 @@ function PreviewQuestionExpandedBody({
         ? ["正确", "错误"]
         : [];
   const formattedOptions = rawOptions.map((opt, idx) => formatPreviewOption(opt, idx));
-  const unwrappedAnswer = isPython ? null : unwrapPreviewAnswer(question.answer, question.kind);
+  const unwrappedAnswer = isPython || isStructuredKind(question.kind) ? null : unwrapPreviewAnswer(question.answer, question.kind);
   const correctOptionIndexes = resolvePreviewCorrectOptionIndexes(
     rawOptions,
     formattedOptions,
@@ -851,6 +853,7 @@ function PreviewQuestionExpandedBody({
         </div>
       </div>
 
+      <StructuredPreview question={question} showAnswer />
       {formattedOptions.length > 0 && (
         <div className="space-y-1">
           <h4 className="text-[11px] font-medium text-muted-foreground">选项与标准答案</h4>
@@ -1064,7 +1067,7 @@ function ActivityQuestionsPreviewDialog({
     api
       .get<Array<Pick<QuestionCandidate,
         "id" | "title" | "kind" | "prompt_preview" | "difficulty" | "knowledge_point_ids"
-      > & Partial<Pick<QuestionCandidate, "status" | "usage">>>>(
+      > & Partial<Pick<QuestionCandidate, "status" | "usage" | "used_in_assessment" | "used_in_inserted_page">>>>(
         scoped(
           isGoalPractice
             ? `/teacher/chapters/${chapterId}/question-candidates`
@@ -1084,6 +1087,7 @@ function ActivityQuestionsPreviewDialog({
           ? list.filter((q) =>
               q.status === "ready" && q.kind !== "python" &&
               q.usage !== "assessment" && q.usage !== "inserted_page" &&
+              !q.used_in_assessment && !q.used_in_inserted_page &&
               q.knowledge_point_ids.some((kid) => targetKpIds.has(kid)),
             ).slice(0, 30)
           : list;

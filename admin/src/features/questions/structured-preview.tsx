@@ -1,8 +1,13 @@
-import type { Question } from "@/lib/types";
-import { orderBlocks, comparisonData, programText } from "../../../../shared/structuredQuestions";
+import { orderBlocks, comparisonData, programText, type QuestionStructure } from "../../../../shared/structuredQuestions";
 import { readOrders } from "./code-order";
 
-export function StructuredPreview({ question, showAnswer }: { question: Question; showAnswer: boolean }) {
+interface PreviewQuestion {
+  kind: string;
+  structure?: QuestionStructure | null;
+  answer?: unknown;
+}
+
+export function StructuredPreview({ question, showAnswer }: { question: PreviewQuestion; showAnswer: boolean }) {
   if (question.kind === "code_compare") {
     const data = comparisonData(question.structure);
     if (!data) return null;

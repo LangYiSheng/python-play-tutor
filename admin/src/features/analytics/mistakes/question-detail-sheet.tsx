@@ -10,6 +10,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { StructuredPreview } from "@/features/questions/structured-preview";
 import { ReplyMarkdown } from "../assistant/reply-markdown";
 import { resolveSheetTopFocus } from "../shared/sheet-focus";
 import { formatRate, questionLabel } from "../types";
@@ -230,6 +231,7 @@ export function QuestionDetailSheet({
                 </div>
               </div>
 
+              <StructuredPreview question={question} showAnswer={false} />
               {formattedOptions.length > 0 && (
                 <div className="space-y-1.5">
                   <h3 className="text-xs font-medium text-muted-foreground">选项</h3>
@@ -285,7 +287,7 @@ export function QuestionDetailSheet({
 
               {showStandaloneAnswer && (
                 <div className="space-y-1.5">
-                  <h3 className="text-xs font-medium text-muted-foreground">标准答案</h3>
+                  <h3 className="text-xs font-medium text-muted-foreground">{question.structure ? "示例答案" : "标准答案"}</h3>
                   <div
                     data-correct="true"
                     className="flex flex-wrap items-center gap-2 rounded-md border border-emerald-300/80 bg-emerald-50/75 px-3 py-2 text-xs dark:border-emerald-700/70 dark:bg-emerald-950/30"
@@ -313,6 +315,8 @@ export function QuestionDetailSheet({
                             </code>
                           ))}
                         </div>
+                      ) : question.kind === "code_order" ? (
+                        <pre className="whitespace-pre-wrap break-all font-mono">{unwrappedAnswer}</pre>
                       ) : (
                         <ReplyMarkdown
                           content={unwrappedAnswer}

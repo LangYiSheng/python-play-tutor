@@ -49,7 +49,7 @@ export function CodeOrderFields({ order, setOrder, setDirty }: {
       <Button type="button" size="sm" variant="outline" disabled={blocks.length >= 12}
         onClick={() => resize([...blocks, { id: newId("b"), code: "" }])}><Plus/>添加代码块</Button>
     </div>
-    <p className="text-xs text-muted-foreground">每块可写多行，缩进保持原样。学生需要用完全部代码块。</p>
+    <p className="text-xs text-muted-foreground">每块可写多行，缩进保持原样。学生须用完全部代码块。若有多种正确排法，请在下方逐一列出。</p>
     {blocks.map((b, i) => <div key={b.id} className="flex items-start gap-2">
       <span className="pt-2 text-sm tabular-nums">{i + 1}</span>
       <Textarea rows={1} className="min-h-10 font-mono" aria-label={"代码块 " + (i + 1)} maxLength={2000} spellCheck={false}

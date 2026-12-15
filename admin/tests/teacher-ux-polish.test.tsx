@@ -1513,6 +1513,11 @@ describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog 
         used_in_practice: true,
         used_in_inserted_page: false,
       },
+      "q-order": {
+        id: "q-order", kind: "code_order", title: "赋值与输出", prompt: "输出变量 a 的值。",
+        structure: { blocks: [{ id: "p", code: "print(a)" }, { id: "a", code: "a = 10" }] },
+        answer: { orders: [["a", "p"]] }, source: { explanation: "先赋值再使用变量。" },
+      },
       "q-py": {
         id: "q-py",
         title: "输出两数之和",
@@ -1642,6 +1647,8 @@ describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog 
             used_in_practice: true,
             used_in_inserted_page: false,
           },
+          { id: "q-order", title: "赋值与输出", kind: "code_order", status: "ready", knowledge_point_ids: [101], usage: "both" },
+          { id: "q-taken", title: "测验占用题", kind: "boolean", status: "ready", knowledge_point_ids: [101], usage: "both", used_in_assessment: true },
         ]);
       }
       const qMatch = /\/questions\/([^/?]+)$/.exec(url.pathname);
@@ -1683,7 +1690,8 @@ describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog 
 
     // 2. Filter by KP button, toggle off by clicking again, and verify empty filter recovery
     const filterBar = within(dialog).getByRole("group", { name: "按知识点筛选题目" });
-    const allFilterBtn = within(filterBar).getByRole("button", { name: /全部（2）/ });
+    expect(within(dialog).queryByText("测验占用题")).not.toBeInTheDocument();
+    const allFilterBtn = within(filterBar).getByRole("button", { name: /全部（3）/ });
     const kp1Btn = within(filterBar).getByRole("button", { name: /变量与赋值/ });
     const kp3Btn = within(filterBar).getByRole("button", { name: /空题池知识点/ });
     expect(allFilterBtn).toHaveAttribute("aria-pressed", "true");
@@ -1725,12 +1733,15 @@ describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog 
     expect(within(dialog).getByText(/赋值即绑定/)).toBeVisible();
     expect(questionFetchCounts.q1).toBe(1);
 
-    // 展开全部 fetches only q2, renders standalone answer + empty explanation notice
+    // Only previously collapsed details need fetching.
     await user.click(within(dialog).getByRole("button", { name: "展开全部" }));
     expect(await within(dialog).findByText("14")).toBeVisible();
     expect(within(dialog).getByText("暂未填写题目解析")).toBeVisible();
     expect(questionFetchCounts.q1).toBe(1);
     expect(questionFetchCounts.q2).toBe(1);
+    expect(await within(dialog).findByText("正确顺序 2 → 1")).toBeVisible();
+    expect(within(dialog).getByText("print(a)")).toBeVisible();
+    expect(questionFetchCounts["q-order"]).toBe(1);
 
     const closeBtns = within(dialog).getAllByRole("button", { name: /关闭/ });
     await user.click(closeBtns[closeBtns.length - 1]);

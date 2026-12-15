@@ -80,6 +80,7 @@ import { QuestionDialog, type QuestionReviewQueue } from "./editor-dialog";
 import { ImportCodingDialog } from "./import-coding-dialog";
 import { QuestionInlineMarkdown, stripInlineMarkdown, toPlainPromptText } from "./question-markdown";
 import "./questions.css";
+import { isStructuredKind } from "../../../../shared/questions";
 import { codingTypeLabels, kinds, questionUsageLabels, statuses, questionTypeLabel, type QuestionUsage } from "./types";
 import { approveDrafts } from "./approve-drafts";
 import { useQuestionEditor } from "./use-editor";
@@ -1114,7 +1115,7 @@ export function Questions({
             <option value="all">全部用途</option>
             {Object.entries(questionUsageLabels).map(([key, value]) => (
               <option key={key} value={key}>
-                {value}
+                {key === "both" ? "通用或仅限练习" : value}
               </option>
             ))}
           </SelectField>
@@ -1560,7 +1561,7 @@ export function Questions({
                           </Badge>
                         ) : (
                           <Badge variant="outline" className="h-5 px-1.5 text-[11px] text-muted-foreground">
-                            通用
+                            {isStructuredKind(q.kind) ? "仅限练习" : "通用"}
                           </Badge>
                         )}
                         <QuestionUsageBadges source={q} showEmpty onUsageClick={onUsageClick} />

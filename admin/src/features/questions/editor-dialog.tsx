@@ -302,7 +302,9 @@ export function QuestionDialog({
         className="max-h-40 overflow-y-auto"
         value={explanation}
         maxLength={2000}
-        placeholder="填写解题思路或易错点，导出试卷解析与复核时会一并展示"
+        placeholder={isStructuredKind(kind)
+          ? "解释关键步骤或易错点，学生提交后可查看"
+          : "填写解题思路或易错点，导出试卷解析与复核时会一并展示"}
         onChange={(e) => {
           setExplanation(e.target.value);
           setDirty(true);
@@ -360,7 +362,9 @@ export function QuestionDialog({
             )}
           </div>
           <DialogDescription>
-            题干、答案、解析与章节关联同屏核对；通过审核设为「可用」后才对学生与组卷开放。
+            {isStructuredKind(kind)
+              ? "核对题意、答案和关联章节。设为「可用」后，可用于客观题练习和无限训练场。"
+              : "题干、答案、解析与章节关联同屏核对。设为「可用」后，教师可按教学用途选题。"}
           </DialogDescription>
         </DialogHeader>
         <form

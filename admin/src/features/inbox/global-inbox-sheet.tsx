@@ -1472,9 +1472,9 @@ function InboxDrawer({
                                           难度：{difficultyVal}
                                         </Badge>
                                       )}
-                                      {usageVal && (
+                                      {(usageVal || isStructuredKind(detail.kind)) && (
                                         <Badge variant="outline" className="h-4.5 px-1.5 text-[10px]">
-                                          用途：{USAGE_LABELS[usageVal] ?? "通用"}
+                                          用途：{isStructuredKind(detail.kind) ? "仅限练习" : USAGE_LABELS[usageVal ?? "both"] ?? "通用"}
                                         </Badge>
                                       )}
                                       {(q.knowledge_point_titles ?? []).map((title) => (

@@ -603,6 +603,7 @@ def test_insights_narrow_projection_mistakes_page_enrichment_and_question_bank_b
     assert (
         "questions.options" not in q_selects[0]
         and "questions.prompt" not in q_selects[0]
+        and "questions.structure" not in q_selects[0]
         and "question_secrets" not in q_selects[0]
     )
     assert "questions.options" in q_selects[1] and "questions.prompt" in q_selects[1] and "question_secrets.answer" in q_selects[1]
@@ -856,3 +857,32 @@ def test_mistakes_search_matches_prompt_only_via_sql_without_bulk_prompt_load(
     assert "questions.prompt" not in q_selects[0] and "questions.options" not in q_selects[0]
     assert q_selects[1].startswith("select questions.id from questions")
     assert "questions.prompt" in q_selects[2] and "questions.options" in q_selects[2]
+
+def test_mistake_details_show_structured_prompts_and_one_solution(
+    client: TestClient, db: Session, course: Course, teacher: Account, student: Account,
+) -> None:
+    from app.course_content.question_contracts import QuestionInput
+    from app.models import QuestionSecret
+    from test_code_practice import compare_question, order_question
+
+    c = course
+    for factory in (order_question, compare_question):
+        data = QuestionInput(**factory())
+        key = f"detail-{data.id}"
+        db.add(Question(id=key, course_instance_id=c.id, title=data.title, kind=data.kind,
+                        prompt=data.prompt, status="ready", structure=data.structure))
+        db.flush()
+        db.add_all([QuestionSecret(question_id=key, answer=data.answer, hidden_cases=[]),
+                    QuestionChapter(question_id=key, chapter_id=c.chapter),
+                    submission(c.active, c.student, "practice", data.id, "wrong_answer", f"wrong-{data.id}")])
+    db.commit()
+    endpoint = f"{c.url}/analytics/mistakes"
+    assert client.get(endpoint, headers=student["headers"]).status_code in (403, 404)
+    response = client.get(endpoint, headers=teacher["headers"])
+    assert response.status_code == 200, response.text
+    rows = {item["kind"]: item for item in response.json()["questions"]["items"]}
+    assert rows["code_order"]["structure"] == order_question()["structure"]
+    assert rows["code_order"]["answer"] == "a = 1\nb = 2\nprint(a + b)"
+    assert rows["code_compare"]["structure"] == compare_question()["structure"]
+    assert "x = 0" in rows["code_compare"]["answer"]
+    assert all(field not in response.text for field in ('"orders"', '"reference"', '"witnesses"'))
