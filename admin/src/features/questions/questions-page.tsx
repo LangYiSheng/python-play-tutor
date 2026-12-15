@@ -1,6 +1,7 @@
+import { QuestionKindSelect } from "@/components/question-kind-select";
+import { isCodingType } from "../../../../shared/codingQuestions";
 import {
   Empty,
-  ErrorNotice,
   Pager,
 } from "@/components/common";
 import { QuestionUsageBadges, type QuestionUsageEntry } from "@/components/question-usage-badges";
@@ -81,8 +82,9 @@ import { ImportCodingDialog } from "./import-coding-dialog";
 import { QuestionInlineMarkdown, stripInlineMarkdown, toPlainPromptText } from "./question-markdown";
 import "./questions.css";
 import { isStructuredKind } from "../../../../shared/questions";
-import { codingTypeLabels, kinds, questionUsageLabels, statuses, questionTypeLabel, type QuestionUsage } from "./types";
-import { approveDrafts } from "./approve-drafts";
+import { questionUsageLabels, statuses, questionTypeLabel, type QuestionUsage } from "./types";
+import { approveDraft, approveDrafts } from "./approve-drafts";
+import { ApprovalNotice, approvalIssue, type ApprovalError } from "./approval-notice";
 import { useQuestionEditor } from "./use-editor";
 
 type QuestionRow = Pick<
@@ -410,17 +412,17 @@ export function Questions({
   openEditorRef.current = openEditor;
   const onConsumeQuestionRef = useRef(onConsumeQuestion);
   onConsumeQuestionRef.current = onConsumeQuestion;
-  const [detailError, setDetailError] = useState("");
+  const [detailError, setDetailError] = useState<ApprovalError>("");
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [batchApproving, setBatchApproving] = useState(false);
+  const [verification, setVerification] = useState("");
   const [batchUpdatingUsage, setBatchUpdatingUsage] = useState(false);
   const [approveAllOpen, setApproveAllOpen] = useState(false);
   const [approveAllLoading, setApproveAllLoading] = useState(false);
   const [approveAllLoadError, setApproveAllLoadError] = useState("");
   const [approveAllTargets, setApproveAllTargets] = useState<{
     approvable: QuestionRow[];
-    unverified?: number;
     truncatedTotal: number | null;
   }>({ approvable: [], truncatedTotal: null });
   const [approveAllSubmitting, setApproveAllSubmitting] = useState(false);
@@ -428,7 +430,7 @@ export function Questions({
     done: 0,
     total: 0,
   });
-  const [approveAllResultError, setApproveAllResultError] = useState("");
+  const [approveAllResultError, setApproveAllResultError] = useState<ApprovalError>("");
 
   useEffect(
     () => () => {
@@ -532,7 +534,7 @@ export function Questions({
     }
   }, [deletion.selected.length, allFilteredSelected]);
 
-  const selectedApprovable = deletion.selected.filter((row) => row.status !== "ready" && !row.needs_example_run);
+  const selectedApprovable = deletion.selected.filter((row) => row.status !== "ready");
   const selectedAssessmentRows = deletion.selected.filter((row) => row.usage === "assessment");
   const selectedUsageTargets =
     selectedAssessmentRows.length > 0
@@ -611,47 +613,53 @@ export function Questions({
   }
 
   async function quickApprove(row: QuestionRow) {
-    if (approvingId || batchApproving || batchUpdatingUsage) return;
+    if (approvingId || batchApproving || batchUpdatingUsage || approveAllOpen) return;
+    const controller = new AbortController();
+    approveAllAbortRef.current = controller;
     setApprovingId(row.id);
     setDetailError("");
     try {
-      await api.put(scoped(`/teacher/questions/${encodeURIComponent(row.id)}`, courseId), {
-        status: "ready",
-        ...(row.status === "draft" ? { expected_status: "draft" } : {}),
-      });
+      await approveDraft(courseId, row, controller.signal);
+      if (controller.signal.aborted) return;
       toast.add({ title: `已通过审核：${row.title.slice(0, 24)}`, type: "success" });
       handleMutatedReload();
     } catch (cause) {
+      if (controller.signal.aborted) return;
       const msg = errorMessage(cause);
-      setDetailError(msg);
+      setDetailError(approvalIssue(row, msg));
       toast.add({ title: msg, type: "error" });
     } finally {
-      setApprovingId(null);
+      if (approveAllAbortRef.current === controller) {
+        approveAllAbortRef.current = null;
+        setApprovingId(null);
+      }
     }
   }
 
   async function batchApprove(rows: QuestionRow[]) {
-    if (!rows.length || batchApproving || batchUpdatingUsage || approveAllOpen) return;
+    if (!rows.length || approvingId || batchApproving || batchUpdatingUsage || approveAllOpen) return;
     const controller = new AbortController();
     approveAllAbortRef.current = controller;
     setBatchApproving(true);
     setDetailError("");
     try {
-      const { approved, failed } = await approveDrafts(courseId, rows, controller.signal);
+      const { approved, failed } = await approveDrafts(
+        courseId, rows, controller.signal, (_, message) => setVerification(message),
+      );
       if (controller.signal.aborted) return;
       const okCount = approved.length;
-      const failures = failed.map((entry) => entry.message);
       if (okCount > 0) {
         deletion.clear();
         setAllFilteredSelected(false);
         handleMutatedReload();
       }
-      if (failures.length === 0) {
+      if (failed.length === 0) {
         toast.add({ title: `已批量通过审核 ${okCount} 道题目`, type: "success" });
       } else {
-        setDetailError(`已通过 ${okCount} 道，以下 ${failures.length} 道未通过：${failures[0]}`);
+        const summary = `已通过 ${okCount} 道，${failed.length} 道失败`;
+        setDetailError({ summary, failed });
         toast.add({
-          title: `已通过 ${okCount} 道，${failures.length} 道失败`,
+          title: summary,
           type: "error",
         });
       }
@@ -726,7 +734,7 @@ export function Questions({
   }
 
   async function openApproveAllDialog() {
-    if (batchApproving || batchUpdatingUsage || approveAllSubmitting) return;
+    if (approvingId || batchApproving || batchUpdatingUsage || approveAllSubmitting) return;
     approveAllAbortRef.current?.abort();
     const controller = new AbortController();
     approveAllAbortRef.current = controller;
@@ -790,10 +798,8 @@ export function Questions({
       }
 
       if (controller.signal.aborted) return;
-      const approvable = allItems.filter((row) => !row.needs_example_run);
       setApproveAllTargets({
-        approvable,
-        unverified: allItems.length - approvable.length,
+        approvable: allItems,
         truncatedTotal: total > fetchedCount ? total : null,
       });
     } catch (cause) {
@@ -823,7 +829,10 @@ export function Questions({
 
     try {
       const { approved, failed: failureEntries } = await approveDrafts(
-        courseId, targets, controller.signal, (done) => setApproveAllProgress({ done, total: targets.length }),
+        courseId, targets, controller.signal, (done, message) => {
+          setVerification(message);
+          setApproveAllProgress({ done, total: targets.length });
+        },
       );
       const okCount = approved.length;
       if (controller.signal.aborted) return;
@@ -840,9 +849,10 @@ export function Questions({
       } else {
         const failedRows = failureEntries.map((entry) => entry.row);
         setApproveAllTargets((prev) => ({ ...prev, approvable: failedRows }));
-        setApproveAllResultError(
-          `已通过 ${okCount} 道，${failureEntries.length} 道未通过（首条失败原因：${failureEntries[0].message}）`,
-        );
+        setApproveAllResultError({
+          summary: `已通过 ${okCount} 道，${failureEntries.length} 道未通过`,
+          failed: failureEntries,
+        });
       }
     } finally {
       if (!controller.signal.aborted && approveAllAbortRef.current === controller) {
@@ -950,8 +960,9 @@ export function Questions({
 
   return (
     <div className="space-y-3">
-      <ErrorNotice
-        message={
+      <ApprovalNotice
+        courseId={courseId}
+        error={
           list.error ||
           detailError ||
           chapters.error ||
@@ -1051,43 +1062,17 @@ export function Questions({
             ))}
           </SelectField>
 
-          <SelectField
+          <QuestionKindSelect
             aria-label="题目类型"
             className="h-8 bg-background text-xs"
-            value={kindFilter}
+            value={kindFilter === "python" && codingTypeFilter !== "all" ? codingTypeFilter : kindFilter}
             onValueChange={(value) => {
-              setKindFilter(value);
-              if (value !== "python") setCodingTypeFilter("all");
+              const subtype = isCodingType(value) || value === "unset";
+              setKindFilter(subtype ? "python" : value);
+              setCodingTypeFilter(subtype ? value : "all");
               clearSelectionAndFirstPage();
             }}
-          >
-            <option value="all">全部题型</option>
-            {Object.entries(kinds).map(([key, value]) => (
-              <option key={key} value={key}>
-                {value}
-              </option>
-            ))}
-          </SelectField>
-
-          {kindFilter === "python" && (
-            <SelectField
-              aria-label="编程形式"
-              className="h-8 bg-background text-xs"
-              value={codingTypeFilter}
-              onValueChange={(value) => {
-                setCodingTypeFilter(value);
-                clearSelectionAndFirstPage();
-              }}
-            >
-              <option value="all">全部编程形式</option>
-              {Object.entries(codingTypeLabels).map(([key, value]) => (
-                <option key={key} value={key}>
-                  {value}
-                </option>
-              ))}
-              <option value="unset">未细分</option>
-            </SelectField>
-          )}
+          />
 
           <SelectField
             aria-label="题目状态"
@@ -1206,7 +1191,7 @@ export function Questions({
                   type="button"
                   size="sm"
                   className="h-8 text-xs"
-                  disabled={batchApproving || batchUpdatingUsage}
+                  disabled={Boolean(approvingId) || batchApproving || batchUpdatingUsage}
                   onClick={() => void openApproveAllDialog()}
                 >
                   <CheckCircle2 aria-hidden="true" />
@@ -1308,7 +1293,7 @@ export function Questions({
                   <Button
                     type="button"
                     size="sm"
-                    disabled={batchApproving || batchUpdatingUsage || deletion.busy}
+                    disabled={Boolean(approvingId) || batchApproving || batchUpdatingUsage || deletion.busy}
                     onClick={() => void batchApprove(selectedApprovable)}
                   >
                     {batchApproving ? (
@@ -1317,7 +1302,7 @@ export function Questions({
                       <CheckCheck aria-hidden="true" />
                     )}
                     {batchApproving
-                      ? "正在通过…"
+                      ? verification || "正在通过…"
                       : `批量通过审核（${selectedApprovable.length}）`}
                   </Button>
                 )}
@@ -1326,7 +1311,7 @@ export function Questions({
                     type="button"
                     size="sm"
                     variant="outline"
-                    disabled={batchUpdatingUsage || batchApproving || deletion.busy}
+                    disabled={Boolean(approvingId) || batchUpdatingUsage || batchApproving || deletion.busy}
                     onClick={() => void batchSetUsageToBoth(selectedUsageTargets)}
                   >
                     {batchUpdatingUsage ? (
@@ -1582,14 +1567,13 @@ export function Questions({
                     {/* Column 6: 操作 (clear icon + text buttons) */}
                     <TableCell>
                       <div className="flex items-center justify-end gap-1">
-                        {q.needs_example_run && <span className="text-xs text-muted-foreground">待验证反例</span>}
-                        {q.status !== "ready" && !q.needs_example_run && (
+                        {q.status !== "ready" && (
                           <Button
                             type="button"
                             variant="outline"
                             size="xs"
-                            title="通过审核"
-                            disabled={approvingId === q.id || batchApproving || batchUpdatingUsage}
+                            title={q.needs_example_run ? "通过时自动验题" : "通过审核"}
+                            disabled={Boolean(approvingId) || batchApproving || batchUpdatingUsage}
                             aria-label={`通过${q.title}`}
                             className="border-emerald-300 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 dark:border-emerald-800 dark:text-emerald-300"
                             onClick={() => void quickApprove(q)}
@@ -1599,7 +1583,7 @@ export function Questions({
                             ) : (
                               <Check aria-hidden="true" />
                             )}
-                            通过
+                            {q.needs_example_run ? "验证并通过" : "通过"}
                           </Button>
                         )}
                         <Button
@@ -1610,7 +1594,7 @@ export function Questions({
                           onClick={() => void edit(q)}
                         >
                           <Pencil aria-hidden="true" />
-                          {q.needs_example_run ? "编辑并验证" : "编辑"}
+                          编辑
                         </Button>
                         <Button
                           type="button"
@@ -1663,7 +1647,7 @@ export function Questions({
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
-            <ErrorNotice message={approveAllLoadError || approveAllResultError} />
+            <ApprovalNotice courseId={courseId} error={approveAllLoadError || approveAllResultError} />
             {approveAllLoading ? (
               <div
                 role="status"
@@ -1685,7 +1669,7 @@ export function Questions({
                   aria-hidden="true"
                 />
                 <span>
-                  正在通过 {approveAllProgress.done} / {approveAllProgress.total}…
+                  {verification || `正在通过 ${approveAllProgress.done} / ${approveAllProgress.total}…`}
                 </span>
               </div>
             ) : !approveAllLoadError ? (
@@ -1696,7 +1680,7 @@ export function Questions({
                     <strong className="tabular-nums text-foreground">
                       {approveAllTargets.approvable.length}
                     </strong>{" "}
-                    道待审核题目尚未通过，可重试或关闭弹窗后逐题处理。
+                    道待审核题目尚未通过，可修改后重试。
                   </p>
                 ) : approveAllTargets.approvable.length > 0 ? (
                   <p className="text-foreground">
@@ -1709,9 +1693,9 @@ export function Questions({
                     {hasScopeFilters ? "当前筛选范围" : "当前范围"}下暂无可由您审核的待审核题目。
                   </p>
                 )}
-                {!!approveAllTargets.unverified && (
+                {approveAllTargets.approvable.some(row => row.needs_example_run) && (
                   <p role="note" className="text-sm text-muted-foreground">
-                    已跳过 {approveAllTargets.unverified} 道代码辨析题，请逐题编辑并验证反例。
+                    浏览器会自动验证代码辨析题的示例。验证失败的题目仍保留为草稿。
                   </p>
                 )}
                 {approveAllTargets.truncatedTotal !== null && (

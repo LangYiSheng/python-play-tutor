@@ -71,7 +71,8 @@ import { StructuredPreview } from "@/features/questions/structured-preview";
 import { api, errorMessage } from "@/lib/api";
 import { type CourseStudioJob } from "@/lib/course-studio-api";
 import { notifyInboxRefresh } from "@/lib/inbox-events";
-import { approveDrafts } from "@/features/questions/approve-drafts";
+import { approveDraft, approveDrafts } from "@/features/questions/approve-drafts";
+import { ApprovalNotice, approvalIssue, type ApprovalError } from "@/features/questions/approval-notice";
 import { formatTimestamp } from "@/lib/time";
 import type { Question } from "@/lib/types";
 import { useDebouncedQuery } from "@/lib/use-debounced-query";
@@ -328,8 +329,9 @@ function InboxDrawer({
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [deletingQuestion, setDeletingQuestion] = useState<QuestionListRow | null>(null);
   const [batchApproving, setBatchApproving] = useState(false);
+  const [verification, setVerification] = useState("");
   const [matPageNum, setMatPageNum] = useState(1);
-  const [batchError, setBatchError] = useState("");
+  const [batchError, setBatchError] = useState<ApprovalError>("");
   const actionRef = useRef<AbortController | null>(null);
   useEffect(() => () => actionRef.current?.abort(), []);
 
@@ -437,15 +439,18 @@ function InboxDrawer({
 
   async function approveSingle(q: QuestionListRow) {
     if (!courseId || approvingId || deletingQuestion || batchApproving) return;
+    const controller = new AbortController();
+    actionRef.current = controller;
     setApprovingId(q.id);
+    setBatchError("");
     try {
-      await api.put(
-        `/teacher/courses/${courseId}/questions/${encodeURIComponent(q.id)}`,
-        { status: "ready", expected_status: "draft" },
-      );
+      await approveDraft(courseId, q, controller.signal);
+      if (controller.signal.aborted) return;
       toast.add({ title: "题目已通过并进入题池", type: "success" });
       onUpdated?.();
     } catch (err) {
+      if (controller.signal.aborted) return;
+      setBatchError(approvalIssue(q, errorMessage(err)));
       toast.add({
         title: "通过失败",
         description: errorMessage(err),
@@ -491,21 +496,15 @@ function InboxDrawer({
         toast.add({ title: "当前没有可批量通过的待审草稿", type: "info" });
         return;
       }
-      const approvable = targets.filter((row) => !row.needs_example_run);
-      const skipped = targets.length - approvable.length;
-      const notice = skipped ? `已跳过 ${skipped} 道代码辨析题，请逐题编辑并验证反例。` : "";
-      if (!approvable.length) {
-        setBatchError(notice);
-        return;
-      }
-      const { approved, failed } = await approveDrafts(courseId, approvable, controller.signal);
+      const { approved, failed } = await approveDrafts(
+        courseId, targets, controller.signal, (_, message) => setVerification(message),
+      );
       if (controller.signal.aborted) return;
-      const message = notice + (failed.length ? `${failed.length} 道未通过。${failed[0].message}` : "");
-      setBatchError(message);
+      const summary = `已通过 ${approved.length} 道，${failed.length} 道未通过`;
+      if (failed.length) setBatchError({ summary, failed });
       toast.add({
-        title: `已批量通过 ${approved.length} 道待审题目`,
-        description: message || undefined,
-        type: failed.length || skipped ? "warning" : "success",
+        title: failed.length ? summary : `已批量通过 ${approved.length} 道待审题目`,
+        type: failed.length ? "warning" : "success",
       });
       if (approved.length) onUpdated?.();
     } catch (err) {
@@ -1217,7 +1216,7 @@ function InboxDrawer({
                         ) : (
                           <CheckCircle2 aria-hidden />
                         )}
-                        {filter ? "通过全部匹配题目" : "批量全部通过"}
+                        {verification || (filter ? "通过全部匹配题目" : "批量全部通过")}
                       </Button>
                     )}
                     <Button
@@ -1250,7 +1249,7 @@ function InboxDrawer({
                   </div>
                 )}
 
-                {batchError && <Alert variant="destructive"><AlertDescription>{batchError}</AlertDescription></Alert>}
+                {courseId != null && <ApprovalNotice courseId={courseId} error={batchError} />}
                 {qError && (
                   <Alert variant="destructive">
                     <AlertTriangle />
@@ -1307,7 +1306,7 @@ function InboxDrawer({
                                   <Badge variant="outline">
                                     {questionKindLabels[q.kind] ?? q.kind}
                                   </Badge>
-                                  {q.needs_example_run && <Badge variant="outline">待验证反例</Badge>}
+                                  {q.needs_example_run && <Badge variant="outline">通过时自动验题</Badge>}
                                   {q.source_type === "ai_generated" && (
                                     <Badge variant="info">AI 生成</Badge>
                                   )}
@@ -1333,7 +1332,7 @@ function InboxDrawer({
                                 >
                                   {expanded ? <ChevronUp /> : <ChevronDown />}
                                 </Button>
-                                {!q.needs_example_run && <Button
+                                <Button
                                   size="xs"
                                   disabled={batchApproving || Boolean(approvingId || deletingQuestion)}
                                   onClick={() => void approveSingle(q)}
@@ -1347,7 +1346,7 @@ function InboxDrawer({
                                     <Check aria-hidden />
                                   )}
                                   通过
-                                </Button>}
+                                </Button>
                                 <Button
                                   variant="outline"
                                   size="xs"
@@ -1357,7 +1356,7 @@ function InboxDrawer({
                                   }}
                                 >
                                   <Pencil aria-hidden />
-                                  {q.needs_example_run ? "编辑并验证" : "编辑"}
+                                  编辑
                                 </Button>
                                 <Button
                                   variant="ghost"

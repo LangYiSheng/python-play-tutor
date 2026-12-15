@@ -333,6 +333,7 @@ export interface ActivityPreviewQuestion extends QuestionUsageFields {
   knowledge_point_ids: number[];
   knowledge_point_titles: string[];
   can_approve?: boolean;
+  needs_example_run?: boolean;
   activities?: { id: string; title: string; chapter_id: number; kind?: string }[];
 }
 

@@ -26,6 +26,30 @@ function Host({ initial = question }: { initial?: Question } = {}) {
     <QuestionDialog editor={editor} courseId={1} course={{ data: null }} materials={{ data: [] }} /></>;
 }
 
+it('快速审题通过未改动的辨析草稿时自动运行示例，只提交对应回执和状态', async () => {
+  const structure = { programs: { A: 'A', B: 'B' }, input: { type: 'integer' as const } };
+  const answer = { program: 'B', example: { input: 0 } };
+  const run = vi.fn().mockResolvedValue({ A: 0, B: false });
+  const dispose = vi.fn();
+  vi.spyOn(pythonRunner, 'createComparisonRunner').mockReturnValue({ run, ready: vi.fn(), dispose });
+  const post = vi.spyOn(api, 'post').mockResolvedValueOnce({
+    verified_ids: [], errors: [], items: [{ id: 'q', structure, answer, fingerprint: 'hash' }],
+  }).mockResolvedValueOnce({ verified_ids: ['q'], errors: [] });
+  const put = vi.spyOn(api, 'put').mockResolvedValue({});
+  const user = userEvent.setup();
+  render(<Host initial={{ ...question, kind: 'code_compare', structure, answer }} />);
+  await user.click(screen.getByText('打开'));
+  expect(post).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: '通过审核' }));
+  expect(run).toHaveBeenCalledWith(0, expect.any(AbortSignal));
+  expect(dispose).toHaveBeenCalledOnce();
+  expect(post).toHaveBeenLastCalledWith('/teacher/courses/1/questions/comparison-examples/verify', {
+    items: [{ id: 'q', fingerprint: 'hash', A: 0, B: false }],
+  }, expect.any(AbortSignal));
+  expect(put).toHaveBeenCalledWith('/teacher/courses/1/questions/q',
+    { status: 'ready', expected_status: 'draft' }, expect.any(AbortSignal));
+});
+
 it('keeps selected answers when renaming options, removes deleted answers and saves arrays', async () => {
   const put = vi.spyOn(api, 'put').mockResolvedValue({});
   const user = userEvent.setup();
@@ -156,7 +180,7 @@ it('saves python coding_type, usage, reference_solution and runs browser case ve
     />,
   );
   await user.click(screen.getByText('打开'));
-  expect(screen.getByLabelText('编程形式')).toHaveTextContent('程序填空');
+  expect(screen.getByLabelText('题型')).toHaveTextContent('程序填空');
   expect(screen.getByLabelText('教学用途')).toHaveTextContent('测验专用');
   expect(screen.getByLabelText('参考答案代码（仅教师可见，用于一键验题）')).toHaveValue(ref);
 

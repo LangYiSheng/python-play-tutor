@@ -1,4 +1,6 @@
-import { approveDrafts } from "@/features/questions/approve-drafts";
+import { matchesQuestionKind, QuestionKindSelect } from "@/components/question-kind-select";
+import { approveDraft, approveDrafts } from "@/features/questions/approve-drafts";
+import { ApprovalNotice, approvalIssue, type ApprovalError } from "@/features/questions/approval-notice";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -13,8 +15,7 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
-import { Empty, ErrorNotice } from "@/components/common";
-import { SelectField } from "@/components/select-field";
+import { Empty } from "@/components/common";
 import { DialogSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -67,9 +68,10 @@ export interface UseDraftReviewSessionResult {
   totalAvailable: number;
   statuses: Record<string, DraftReviewStatus>;
   loading: boolean;
-  error: string;
+  error: ApprovalError;
   actingId: string | null;
   batchBusy: boolean;
+  verification: string;
   summary: ReviewSessionSummary;
   approveOne: (item: ActivityPreviewQuestion, addToPaper?: boolean) => Promise<void>;
   rejectOne: (item: ActivityPreviewQuestion) => Promise<void>;
@@ -106,9 +108,10 @@ export function useDraftReviewSession({
   const [chapterTotal, setChapterTotal] = useState(0);
   const [statuses, setStatuses] = useState<Record<string, DraftReviewStatus>>({});
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ApprovalError>("");
   const [actingId, setActingId] = useState<string | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
+  const [verification, setVerification] = useState("");
   const [manualTick, setManualTick] = useState(0);
 
   // The chapter list is capped at 100. A saved paper may reference older drafts.
@@ -250,11 +253,15 @@ export function useDraftReviewSession({
       setActingId(item.id);
       setError("");
       try {
-        await api.put(
-          scoped(`/teacher/questions/${encodeURIComponent(item.id)}`, courseId),
-          { status: targetApiStatus, ...(targetApiStatus === "ready" ? { expected_status: "draft" } : {}) },
-          controller.signal,
-        );
+        if (targetApiStatus === "ready") {
+          await approveDraft(courseId, item, controller.signal);
+        } else {
+          await api.put(
+            scoped(`/teacher/questions/${encodeURIComponent(item.id)}`, courseId),
+            { status: targetApiStatus },
+            controller.signal,
+          );
+        }
         if (!mountedRef.current || controller.signal.aborted) return;
         recordChanges([item.id], nextLocalStatus);
         if (addToPaper) paper?.onAdd({ ...item, status: "ready" });
@@ -262,7 +269,7 @@ export function useDraftReviewSession({
       } catch (cause) {
         if (!mountedRef.current || controller.signal.aborted) return;
         const msg = errorMessage(cause);
-        setError(msg);
+        setError(targetApiStatus === "ready" ? approvalIssue(item, msg) : msg);
         toast.add({ title: msg, type: "error" });
       } finally {
         if (opAbortRef.current === controller) opAbortRef.current = null;
@@ -304,21 +311,23 @@ export function useDraftReviewSession({
       setBatchBusy(true);
       setError("");
       try {
-        const { approved: succeededIds, failed } = await approveDrafts(courseId, valid, controller.signal);
-        const failures = failed.map((entry) => entry.message);
+        const { approved: succeededIds, failed } = await approveDrafts(
+          courseId, valid, controller.signal, (_, message) => setVerification(message),
+        );
         if (!mountedRef.current || controller.signal.aborted) return succeededIds.length;
         if (succeededIds.length > 0) {
           recordChanges(succeededIds, "approved");
         }
-        if (failures.length === 0) {
+        if (failed.length === 0) {
           toast.add({
             title: label ?? `已通过 ${succeededIds.length} 道待审题目`,
             type: "success",
           });
         } else {
-          setError(`已通过 ${succeededIds.length} 道，${failures.length} 道失败：${failures[0]}`);
+          const summary = `已通过 ${succeededIds.length} 道，${failed.length} 道失败`;
+          setError({ summary, failed });
           toast.add({
-            title: `已通过 ${succeededIds.length} 道，${failures.length} 道失败`,
+            title: summary,
             type: "error",
           });
         }
@@ -356,6 +365,7 @@ export function useDraftReviewSession({
     error,
     actingId,
     batchBusy,
+    verification,
     summary,
     approveOne,
     rejectOne,
@@ -532,7 +542,7 @@ export function DraftReviewRightCanvas({
     () =>
       kindFilter === "all"
         ? session.items
-        : session.items.filter((item) => item.kind === kindFilter),
+        : session.items.filter((item) => matchesQuestionKind(kindFilter, item)),
     [session.items, kindFilter],
   );
 
@@ -613,19 +623,13 @@ export function DraftReviewRightCanvas({
               )}
               {allExpanded ? "全部收起" : "全部展开"}
             </Button>
-            <SelectField
+            <QuestionKindSelect
               aria-label="按题型筛选待审草稿"
               className="h-7 w-28 bg-background text-xs"
               value={kindFilter}
               onValueChange={setKindFilter}
-            >
-              <option value="all">全部题型</option>
-              {availableKinds.map((k) => (
-                <option key={k} value={k}>
-                  {kinds[k]}
-                </option>
-              ))}
-            </SelectField>
+              available={availableKinds}
+            />
             <Button
               type="button"
               size="icon-sm"
@@ -661,14 +665,14 @@ export function DraftReviewRightCanvas({
                 <CheckCheck aria-hidden="true" />
               )}
               {session.batchBusy
-                ? "正在通过…"
+                ? session.verification || "正在通过…"
                 : `${reviewingPaper ? `通过${scope}` : partialList ? "通过本批" : paper ? "通过本章" : "一键全部通过"} (${session.summary.pendingApprovable})`}
             </Button>
           </div>
         </div>
       )}
 
-      <ErrorNotice message={session.error} />
+      <ApprovalNotice courseId={courseId} error={session.error} />
 
       {session.loading ? (
         <div className="rounded-lg border border-border bg-card p-4">
@@ -779,6 +783,9 @@ export function DraftReviewRightCanvas({
                             )}
                             {onPaper && !reviewingPaper && st === "pending" && (
                               <Badge variant="warning">{scope}待审</Badge>
+                            )}
+                            {quickOk && item.needs_example_run && st === "pending" && (
+                              <Badge variant="outline">通过时自动验题</Badge>
                             )}
                             {expanded ? (
                               <ChevronUp className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />

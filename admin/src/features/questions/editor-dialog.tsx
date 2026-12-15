@@ -1,3 +1,5 @@
+import { QuestionKindSelect } from "@/components/question-kind-select";
+import { isCodingType } from "../../../../shared/codingQuestions";
 import { useCallback, useEffect } from "react";
 import { Check, ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
 import { ErrorNotice } from "@/components/common";
@@ -22,7 +24,7 @@ import { Cases } from "./cases-editor";
 import { isStructuredKind } from "../../../../shared/questions";
 import { questionEditors } from "./editor-registry";
 import "./questions.css";
-import { codingTypeLabels, kinds, questionUsageLabels, statuses, type CodingType, type QuestionUsage } from "./types";
+import { questionUsageLabels, statuses, type QuestionUsage } from "./types";
 import type { useQuestionEditor } from "./use-editor";
 
 export interface QuestionReviewQueue {
@@ -257,20 +259,17 @@ export function QuestionDialog({
   const kindSelect = (
     <div className="field !mb-0">
       <Label htmlFor="q-kind">题型</Label>
-      <SelectField
+      <QuestionKindSelect
         id="q-kind"
-        value={kind}
+        editing
+        value={kind === "python" && codingType ? codingType : kind}
         onValueChange={(value) => {
-          setKind(value as Question["kind"]);
+          const subtype = isCodingType(value) ? value : "";
+          setKind(subtype ? "python" : value as Question["kind"]);
+          if (subtype || value === "python") setCodingType(subtype);
           setDirty(true);
         }}
-      >
-        {Object.entries(kinds).map(([k, v]) => (
-          <option key={k} value={k}>
-            {v}
-          </option>
-        ))}
-      </SelectField>
+      />
     </div>
   );
 
@@ -478,34 +477,7 @@ export function QuestionDialog({
                 </div>
                 {isStructuredKind(kind) && <p className="text-sm text-muted-foreground">仅用于客观题练习和无限训练场</p>}
                 {!isStructuredKind(kind) && (
-                  <div
-                    className={
-                      kind === "python"
-                        ? "grid gap-3 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]"
-                        : undefined
-                    }
-                  >
-                    {kind === "python" && (
-                      <div className="field !mb-0 min-w-0">
-                        <Label htmlFor="q-coding-type">编程形式</Label>
-                        <SelectField
-                          id="q-coding-type"
-                          className="w-full"
-                          value={codingType || "__none__"}
-                          onValueChange={(value) => {
-                            setCodingType(value === "__none__" ? "" : (value as CodingType));
-                            setDirty(true);
-                          }}
-                        >
-                          <option value="__none__">通用编程题</option>
-                          {Object.entries(codingTypeLabels).map(([k, v]) => (
-                            <option key={k} value={k}>
-                              {v}
-                            </option>
-                          ))}
-                        </SelectField>
-                      </div>
-                    )}
+                  <div>
                     <div className="field !mb-0 min-w-0">
                       <Label htmlFor="q-coding-usage">教学用途</Label>
                       <SelectField

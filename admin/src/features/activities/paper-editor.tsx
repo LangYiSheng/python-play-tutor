@@ -1,11 +1,10 @@
-import { isAssessmentKind } from "../../../../shared/questions";
 import { ListEmpty } from "@/components/common";
 import { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Layers, Shuffle } from "lucide-react";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { SelectField } from "@/components/select-field";
+import { matchesQuestionKind, QuestionKindSelect } from "@/components/question-kind-select";
 import type { Point, QuestionCandidate } from "@/lib/types";
 import { codingTypeLabels, kinds } from "@/features/questions/types";
 import { QuestionChoice, QuestionTags } from "./question-choice";
@@ -96,10 +95,10 @@ export function PaperEditor({candidates, questions, points, selected, courseId, 
     const term = search.trim().toLowerCase();
     return pool.filter(
       (q) =>
-        (!kind || (programming ? q.coding_type : q.kind) === kind) &&
+        matchesQuestionKind(kind, q) &&
         (!term || [q.title, q.prompt_preview].join(" ").toLowerCase().includes(term)),
     );
-  }, [pool, kind, programming, search]);
+  }, [pool, kind, search]);
   const limit = assessment ? 100 : 5000;
   function toggle(ids: string[], checked: boolean) {
     const affected = new Set(ids);
@@ -201,8 +200,8 @@ export function PaperEditor({candidates, questions, points, selected, courseId, 
       </div>
     </div>
     <div className="flex gap-2"><Input aria-label="搜索题目" placeholder="搜索题目名称或题干" value={search} onChange={e=>{ e.stopPropagation(); setSearch(e.target.value); setPage(1); setDrawDraft(null); }} />
-      <SelectField aria-label="筛选题型" placeholder="全部题型" value={kind} onValueChange={value => { setKind(value); setPage(1); setDrawDraft(null); }}><option value="">全部题型</option>
-        {Object.entries(programming ? codingTypeLabels : kinds).filter(([k])=>programming || (assessment ? isAssessmentKind(k) : k !== "python")).map(([k,v])=><option key={k} value={k}>{v}</option>)}</SelectField></div>
+      <QuestionKindSelect aria-label="筛选题型" value={kind} scope={programming ? "programming" : assessment ? "assessment" : "objective"}
+        onValueChange={value => { setKind(value === "all" ? "" : value); setPage(1); setDrawDraft(null); }} /></div>
     <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
       <label className="flex items-center gap-2"><input type="checkbox" ref={el=>{ if(el) el.indeterminate = count > 0 && count < visible.length; }}
         checked={visible.length > 0 && count === visible.length} disabled={!visible.length || selected.length + visible.length-count > limit}

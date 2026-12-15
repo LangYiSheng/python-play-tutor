@@ -1,3 +1,4 @@
+import { QuestionKindSelect } from "@/components/question-kind-select";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Search, Sparkles } from "lucide-react";
 import { Empty, ErrorNotice } from "@/components/common";
@@ -458,18 +459,13 @@ export function CandidateQuestionDialog({
               ))}
             </SelectField>
           )}
-          <SelectField
+          <QuestionKindSelect
             aria-label="按题型筛选候选题目"
+            scope="inline"
             value={kindFilter}
             onValueChange={setKindFilter}
             className="h-8 w-28 text-xs"
-          >
-            <option value="all">全部题型</option>
-            <option value="single_choice">单选题</option>
-            <option value="multiple_choice">多选题</option>
-            <option value="boolean">判断题</option>
-            <option value="fill">填空题</option>
-          </SelectField>
+          />
         </div>
 
         <ErrorNotice message={error} />

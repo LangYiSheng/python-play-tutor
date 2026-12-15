@@ -7,6 +7,7 @@ import {
   useDraftReviewSession,
 } from "@/features/assessments/wizard-v2-review-pane";
 import type { ActivityPreviewQuestion } from "@/lib/course-studio-api";
+import * as pythonRunner from "../../shared/pythonRunner";
 
 function draft(id: string, canApprove = true): ActivityPreviewQuestion {
   return {
@@ -57,7 +58,58 @@ function renderReview(options: Partial<PaperDraftReview> = {}, failingId?: strin
   return { rendered, paper, updates, chapterRequests, user: userEvent.setup() };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it("通过本题单先补验旧草稿，留下示例相同或失效的题，其余按原题位审核", async () => {
+  const drafts = ["ready", "ok", "same", "changed"].map((id) => ({
+    ...draft(id), kind: "code_compare", slot: "code_compare", needs_example_run: id !== "ready",
+  }));
+  const { paper, user } = renderReview({
+    practiceMode: "fixed", assessmentOnly: false, draftIds: drafts.map(q => q.id), drafts,
+  });
+  const run = vi.fn().mockResolvedValueOnce({ A: null, B: false })
+    .mockResolvedValueOnce({ A: 0, B: 0 }).mockResolvedValueOnce({ A: 0, B: 1 });
+  const dispose = vi.fn();
+  vi.spyOn(pythonRunner, "createComparisonRunner").mockReturnValue({ run, ready: vi.fn(), dispose });
+  const calls: [string, unknown][] = [];
+  const root = "/api/teacher/courses/9/questions/";
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    if (init?.method !== "POST") return Response.json({ id: "q", kind: "code_compare" });
+    calls.push([path.slice(root.length), JSON.parse(String(init.body))]);
+    if (path === root + "comparison-examples") return Response.json({
+      items: drafts.slice(1).map(({ id }) => ({
+        id, fingerprint: id + "-hash",
+        structure: { input: { type: "integer" }, programs: { A: "A", B: "B" } },
+        answer: { program: "B", example: { input: 0 } },
+      })),
+      verified_ids: [], errors: [],
+    });
+    if (path === root + "comparison-examples/verify") return Response.json({
+      verified_ids: ["ok"], errors: [{ id: "changed", detail: "题目已修改，请刷新后重新验证" }],
+    });
+    return Response.json({ approved_ids: ["ready", "ok"], errors: [] });
+  });
+  expect(calls).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "通过本题单 (4)" }));
+  await waitFor(() => expect(paper.onStatus).toHaveBeenCalledWith(["ready", "ok"], "approved"));
+  expect(dispose).toHaveBeenCalledTimes(3);
+  expect(run).toHaveBeenCalledWith(0, expect.any(AbortSignal));
+  expect(calls).toEqual([
+    ["comparison-examples", { question_ids: ["ok", "same", "changed"] }],
+    ["comparison-examples/verify", { items: [
+      { id: "ok", fingerprint: "ok-hash", A: null, B: false },
+      { id: "changed", fingerprint: "changed-hash", A: 0, B: 1 },
+    ] }],
+    ["batch-approve", { question_ids: ["ready", "ok"], expected_status: "draft" }],
+  ]);
+  expect(screen.getByText(/变量题 same：两段程序都返回 0/)).toBeVisible();
+  expect(screen.getByText(/变量题 changed：题目已修改/)).toBeVisible();
+  expect(screen.getByRole("link", { name: "修改 变量题 same" })).toHaveAttribute("href", expect.stringContaining("question=same"));
+  expect(paper.onBack).not.toHaveBeenCalled();
+});
 
 it("批量通过仅处理本卷可审核的题，移出共享题不改变其状态", async () => {
   const { paper, updates, chapterRequests, user } = renderReview({

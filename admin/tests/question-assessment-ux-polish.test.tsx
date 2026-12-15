@@ -756,8 +756,8 @@ describe("Round 5 UX polish — Question bank 1280px widths/tooltip/time, New Qu
     await user.click(screen.getByRole("button", { name: "新建题目入口" }));
     const dialog2 = screen.getByRole("dialog");
     await user.click(within(dialog2).getByLabelText("题型"));
-    await user.click(await screen.findByRole("option", { name: "编程题" }));
-    const codingTypeCombo = within(dialog2).getByLabelText("编程形式");
+    await user.click(await screen.findByRole("option", { name: "通用编程题" }));
+    const codingTypeCombo = within(dialog2).getByLabelText("题型");
     expect(codingTypeCombo).toHaveTextContent("通用编程题");
     expect(codingTypeCombo.textContent).not.toContain("未细分（通用编程题）");
     await user.click(within(dialog2).getByRole("button", { name: "取消" }));

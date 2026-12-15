@@ -14,6 +14,7 @@ import {
   readReferenceSolution,
 } from "../../../../shared/codingQuestions";
 import { comparisonDraft } from "./code-compare";
+import { approveDraft } from "./approve-drafts";
 import { orderDraft } from "./code-order";
 import { isStructuredKind } from "../../../../shared/questions";
 
@@ -213,6 +214,17 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     setError("");
     setBusy(true);
     try {
+      // A clean quick-review action needs no full-form write. Re-read the
+      // server's current example and bind verification to its fingerprint.
+      if (kind === "code_compare" && editing?.kind === kind && editing.status !== "ready" &&
+          !dirty && overrideStatus === "ready") {
+        await approveDraft(courseId, { id, title, status: editing.status, needs_example_run: !comparison.verified }, saving.signal);
+        if (saving.signal.aborted) return false;
+        setStatus("ready");
+        if (!opts?.keepOpen) setOpen(false);
+        onSaved();
+        return true;
+      }
       const source = { ...(editing?.source ?? {}) };
       delete source.material_id;
       delete source.page_no;

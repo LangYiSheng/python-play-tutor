@@ -1,6 +1,8 @@
+import { matchesQuestionKind, QuestionKindSelect } from "@/components/question-kind-select";
 import { isStructuredKind } from "../../../../shared/questions";
 import { StructuredPreview } from "@/features/questions/structured-preview";
-import { approveDrafts } from "@/features/questions/approve-drafts";
+import { approveDraft, approveDrafts } from "@/features/questions/approve-drafts";
+import { ApprovalNotice, approvalIssue, type ApprovalError } from "@/features/questions/approval-notice";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
@@ -40,7 +42,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { codingTypeLabels, kinds, type CodingType } from "@/features/questions/types";
-import { api, errorMessage, scoped } from "@/lib/api";
+import { errorMessage, scoped } from "@/lib/api";
 import {
   courseStudioApi,
   type ActivityAssemblyCategory,
@@ -68,7 +70,6 @@ export interface ActivityDraftReviewDialogProps {
 
 type DraftPreviewItem = ActivityPreviewQuestion & {
   source_type?: string | null;
-  needs_example_run?: boolean;
 };
 
 const DRAFT_PAGE_SIZES = [5, 10, 20] as const;
@@ -327,7 +328,6 @@ function DraftReviewRow({
   onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
 }) {
   const canEdit = item.can_approve !== false;
-  const canApprove = canEdit && !item.needs_example_run;
   const isAiGenerated = item.source_type === "ai_generated";
   const kindLabel = kinds[item.kind as QuestionKind] ?? item.kind;
   const codingLabel =
@@ -343,8 +343,8 @@ function DraftReviewRow({
           <Checkbox
             className="mt-0.5"
             aria-label={`选择 ${item.title}`}
-            checked={canApprove && selected}
-            disabled={busy || !canApprove}
+            checked={canEdit && selected}
+            disabled={busy || !canEdit}
             onCheckedChange={(checked: boolean) => onToggleSelect(checked)}
           />
           <div className="min-w-0 flex-1">
@@ -355,6 +355,7 @@ function DraftReviewRow({
             >
               <div className="flex flex-wrap items-center gap-1.5">
                 <Badge variant="secondary">{kindLabel}</Badge>
+                {canEdit && item.needs_example_run && <Badge variant="outline">通过时自动验题</Badge>}
                 {codingLabel && <Badge variant="outline">{codingLabel}</Badge>}
                 {isAiGenerated && (
                   <Badge variant="info">
@@ -436,7 +437,7 @@ function DraftReviewRow({
               </ButtonLink>
             )
           )}
-          {canApprove ? (
+          {canEdit ? (
             <Button
               type="button"
               size="xs"
@@ -455,7 +456,7 @@ function DraftReviewRow({
             </Button>
           ) : (
             <Badge variant="outline" className="text-muted-foreground">
-              {canEdit ? "请先编辑并验证反例" : "需管理员审核"}
+              需管理员审核
             </Badge>
           )}
           {canEdit && (
@@ -523,9 +524,10 @@ export function ActivityDraftReviewPanel({
   const [pageSize, setPageSize] = useState<number>(5);
   const [deletingItem, setDeletingItem] = useState<DraftPreviewItem | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ApprovalError>("");
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [batchApproving, setBatchApproving] = useState(false);
+  const [verification, setVerification] = useState("");
   const [approvedCount, setApprovedCount] = useState(0);
   const [reloadTick, setReloadTick] = useState(0);
   const mountedRef = useRef(true);
@@ -591,7 +593,7 @@ export function ActivityDraftReviewPanel({
   const filteredItems = useMemo(
     () =>
       items.filter((item) => {
-        if (kindFilter !== "all" && item.kind !== kindFilter) return false;
+        if (!matchesQuestionKind(kindFilter, item)) return false;
         if (!trimmedSearch) return true;
         return [item.title, item.prompt_preview, ...item.knowledge_point_titles]
           .join(" ")
@@ -616,7 +618,7 @@ export function ActivityDraftReviewPanel({
   );
 
   const approvableItems = useMemo(
-    () => filteredItems.filter((item) => item.can_approve !== false && !item.needs_example_run),
+    () => filteredItems.filter((item) => item.can_approve !== false),
     [filteredItems],
   );
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
@@ -662,18 +664,14 @@ export function ActivityDraftReviewPanel({
   }
 
   async function approveOne(item: DraftPreviewItem) {
-    if (busyRef.current || item.can_approve === false || item.needs_example_run) return;
+    if (busyRef.current || item.can_approve === false) return;
     busyRef.current = true;
     const controller = new AbortController();
     approveAbortRef.current = controller;
     setApprovingId(item.id);
     setError("");
     try {
-      await api.put(
-        scoped(`/teacher/questions/${encodeURIComponent(item.id)}`, courseId),
-        { status: "ready", expected_status: "draft" },
-        controller.signal,
-      );
+      await approveDraft(courseId, item, controller.signal);
       if (!mountedRef.current || controller.signal.aborted) return;
       setItems((prev) => prev.filter((row) => row.id !== item.id));
       setSelectedIds((prev) => prev.filter((id) => id !== item.id));
@@ -690,7 +688,7 @@ export function ActivityDraftReviewPanel({
     } catch (cause) {
       if (!mountedRef.current || controller.signal.aborted) return;
       const msg = errorMessage(cause);
-      setError(msg);
+      setError(approvalIssue(item, msg));
       toast.add({ title: msg, type: "error" });
     } finally {
       if (approveAbortRef.current === controller) approveAbortRef.current = null;
@@ -708,8 +706,9 @@ export function ActivityDraftReviewPanel({
     setBatchApproving(true);
     setError("");
     try {
-      const { approved: succeededIds, failed } = await approveDrafts(courseId, targets, controller.signal);
-      const failures = failed.map((entry) => entry.message);
+      const { approved: succeededIds, failed } = await approveDrafts(
+        courseId, targets, controller.signal, (_, message) => setVerification(message),
+      );
       if (!mountedRef.current || controller.signal.aborted) return;
       if (succeededIds.length > 0) {
         const doneSet = new Set(succeededIds);
@@ -724,15 +723,16 @@ export function ActivityDraftReviewPanel({
         setApprovedCount((prev) => prev + succeededIds.length);
         onApproved();
       }
-      if (failures.length === 0) {
+      if (failed.length === 0) {
         toast.add({
           title: `已批量通过审核 ${succeededIds.length} 道题目`,
           type: "success",
         });
       } else {
-        setError(`已通过 ${succeededIds.length} 道，以下 ${failures.length} 道未通过：${failures[0]}`);
+        const summary = `已通过 ${succeededIds.length} 道，${failed.length} 道失败`;
+        setError({ summary, failed });
         toast.add({
-          title: `已通过 ${succeededIds.length} 道，${failures.length} 道失败`,
+          title: summary,
           type: "error",
         });
       }
@@ -760,7 +760,7 @@ export function ActivityDraftReviewPanel({
 
   return (
     <div className={embedded ? "space-y-3" : "flex min-h-0 flex-1 flex-col gap-3"}>
-      <ErrorNotice message={error} />
+      <ApprovalNotice courseId={courseId} error={error} />
       {loading ? (
         <DialogSkeleton rows={3} />
       ) : items.length === 0 ? (
@@ -833,7 +833,7 @@ export function ActivityDraftReviewPanel({
                 }}
               />
             </div>
-            <SelectField
+            <QuestionKindSelect
               aria-label="按题型筛选待审草稿"
               className="h-8 w-32 bg-background text-xs"
               value={kindFilter}
@@ -841,14 +841,8 @@ export function ActivityDraftReviewPanel({
                 setKindFilter(value);
                 setPage(1);
               }}
-            >
-              <option value="all">全部题型</option>
-              {(availableKinds.length > 0 ? availableKinds : (Object.keys(kinds) as QuestionKind[])).map((k) => (
-                <option key={k} value={k}>
-                  {kinds[k]}
-                </option>
-              ))}
-            </SelectField>
+              available={availableKinds}
+            />
             <label className="flex cursor-pointer items-center gap-2 text-xs">
               <Checkbox
                 aria-label="全选本批"
@@ -886,7 +880,7 @@ export function ActivityDraftReviewPanel({
                   ) : (
                     <CheckCheck aria-hidden="true" />
                   )}
-                  {batchApproving ? "正在通过…" : `批量通过所选（${selectedApprovable.length}）`}
+                  {batchApproving ? verification || "正在通过…" : `批量通过所选（${selectedApprovable.length}）`}
                 </Button>
               ) : (
                 <Button
@@ -900,7 +894,7 @@ export function ActivityDraftReviewPanel({
                   ) : (
                     <CheckCircle2 aria-hidden="true" />
                   )}
-                  {batchApproving ? "正在通过…" : "批量全部通过"}
+                  {batchApproving ? verification || "正在通过…" : "批量全部通过"}
                 </Button>
               )}
               {toolbarExtra}

@@ -334,6 +334,10 @@ describe("GlobalInboxSheet synchronization", () => {
       if (url.pathname.endsWith("/content-review/materials")) {
         return Response.json({ items: [], total: 0, page: 1, question_count: rows.length });
       }
+      if (url.pathname.endsWith("/questions/comparison-examples")) {
+        expect(JSON.parse(String(init?.body))).toEqual({ question_ids: ["q0"] });
+        return Response.json({ items: [], verified_ids: ["q0"], errors: [] });
+      }
       if (url.pathname.endsWith("/questions/batch-approve")) {
         const ids: string[] = JSON.parse(String(init?.body)).question_ids;
         batches.push(ids);
@@ -349,16 +353,15 @@ describe("GlobalInboxSheet synchronization", () => {
     render(<GlobalInboxSheet open onOpenChange={vi.fn()} courseId={9} initialTab="review"
       onOpenMaterial={vi.fn()} onOpenQuestionBank={vi.fn()} />);
     await screen.findByText("变量题 0");
-    expect(screen.getByText("待验证反例")).toBeVisible();
-    expect(screen.getByRole("button", { name: "编辑并验证" })).toBeEnabled();
+    expect(screen.getByText("通过时自动验题")).toBeVisible();
     await user.type(screen.getByRole("searchbox"), "变量");
     const button = await screen.findByRole("button", { name: "通过全部匹配题目" });
     await waitFor(() => expect(button).toBeEnabled());
     await user.click(button);
-    expect(await screen.findByText(/1 道未通过。变量题 101：题目状态已变更/)).toBeVisible();
-    expect(screen.getByText(/已跳过 1 道代码辨析题/)).toBeVisible();
-    expect(batches.map((ids) => ids.length)).toEqual([100, 2]);
-    expect(batches.flat()).not.toContain("q0");
+    expect(await screen.findByText("变量题 101：题目状态已变更")).toBeVisible();
+    expect(screen.getByText(/已通过 102 道，1 道未通过/)).toBeVisible();
+    expect(batches.map((ids) => ids.length)).toEqual([100, 3]);
+    expect(batches.flat()).toContain("q0");
     expect(batches.flat()).toContain("q100");
     const previews = requests.filter((path) => path.includes("projection=approval"));
     expect(previews).toHaveLength(2);

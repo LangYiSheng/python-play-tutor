@@ -266,6 +266,9 @@ it("supports one-click approve, batch approve, and hides completed AI jobs from 
     }
     if (url.pathname.endsWith("/course-studio/exams")) return json({ exams: [] });
     if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/questions/comparison-examples")) {
+      return json({ items: [], verified_ids: [], errors: [{ id: "q3", detail: "请填写示例输入" }] });
+    }
     if (url.pathname.endsWith("/questions/batch-approve") && init?.method === "POST") {
       updates.push({ path: url.pathname, body: JSON.parse(String(init.body)) });
       return json({ approved_ids: ["q2"], errors: [] });
@@ -293,9 +296,9 @@ it("supports one-click approve, batch approve, and hides completed AI jobs from 
   render(<AssessmentsPage courseId={12} />);
 
   expect(await screen.findByRole("button", { name: "通过待审第一题" })).toBeVisible();
-  expect(screen.getByText("待验证反例")).toBeVisible();
+  expect(screen.getByText("验证并通过")).toBeVisible();
   expect(screen.getByRole("button", { name: "编辑反例题" })).toBeEnabled();
-  expect(screen.queryByRole("button", { name: "通过反例题" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "通过反例题" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: /AI 出题任务/ })).not.toBeInTheDocument();
 
   // One-click row approve
@@ -309,6 +312,8 @@ it("supports one-click approve, batch approve, and hides completed AI jobs from 
   await user.click(await screen.findByRole("button", { name: /批量通过审核/ }));
   await waitFor(() => expect(updates).toHaveLength(2));
   expect(updates[1]).toEqual({ path: "/api/teacher/courses/12/questions/batch-approve", body: { question_ids: ["q2"], expected_status: "draft" } });
+  expect(await screen.findByText("反例题：请填写示例输入")).toBeVisible();
+  expect(screen.getByRole("link", { name: "修改 反例题" })).toHaveAttribute("href", expect.stringContaining("question=q3"));
 });
 
 it("shows partial created counts on interrupted and legacy exercise jobs", async () => {
@@ -423,13 +428,16 @@ it("filters Questions page by coding_type and usage, renders 通用/测验专用
   expect(screen.queryByRole("combobox", { name: "编程形式" })).not.toBeInTheDocument();
 
   await user.click(screen.getByRole("combobox", { name: "题目类型" }));
-  await user.click(await screen.findByRole("option", { name: "编程题" }));
-  const codingTypeSelect = await screen.findByRole("combobox", { name: "编程形式" });
-  expect(codingTypeSelect).toBeVisible();
-
-  await user.click(codingTypeSelect);
+  const list = await screen.findByRole("listbox");
+  expect(within(list).getByText("客观题")).toBeVisible();
+  expect(within(list).getByText("编程题")).toBeVisible();
+  expect(within(list).getAllByRole("option").map(option => option.textContent)).toEqual([
+    "全部题型", "单选题", "多选题", "判断题", "填空题", "代码排序题", "代码辨析题", "全部编程题", "程序填空", "程序改错", "程序设计", "未细分",
+  ]);
   await user.click(await screen.findByRole("option", { name: "程序填空" }));
   await waitFor(() => expect(requests.at(-1)?.get("coding_type")).toBe("fill_code"));
+  expect(requests.at(-1)?.get("kind")).toBe("python");
+  expect(screen.getByRole("combobox", { name: "题目类型" })).toHaveTextContent("程序填空");
 
   await user.click(screen.getByRole("combobox", { name: "题目类型" }));
   await user.click(await screen.findByRole("option", { name: "全部题型" }));
@@ -438,7 +446,7 @@ it("filters Questions page by coding_type and usage, renders 通用/测验专用
 
   const usageFilter = screen.getByRole("combobox", { name: "教学用途" });
   await user.click(usageFilter);
-  expect(await screen.findByRole("option", { name: "通用" })).toBeVisible();
+  expect(await screen.findByRole("option", { name: "通用或仅限练习" })).toBeVisible();
   expect(screen.getByRole("option", { name: "测验专用" })).toBeVisible();
   expect(screen.queryByRole("option", { name: "练习专用" })).not.toBeInTheDocument();
   expect(screen.queryByRole("option", { name: "随堂专用" })).not.toBeInTheDocument();
@@ -446,7 +454,7 @@ it("filters Questions page by coding_type and usage, renders 通用/测验专用
   await waitFor(() => expect(requests.at(-1)?.get("usage")).toBe("assessment"));
 
   await user.click(usageFilter);
-  await user.click(await screen.findByRole("option", { name: "通用" }));
+  await user.click(await screen.findByRole("option", { name: "通用或仅限练习" }));
   await waitFor(() => expect(requests.at(-1)?.get("usage")).toBe("both"));
 
   await user.click(screen.getByRole("button", { name: "重置筛选" }));
@@ -1840,6 +1848,9 @@ it("approves all reviewable drafts across pages including code practice question
     if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
     if (url.pathname.endsWith("/course-studio/exams")) return json({ exams: [] });
     if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/questions/comparison-examples")) {
+      return json({ items: [], errors: [], verified_ids: ["q-unverified"] });
+    }
     if (url.pathname.endsWith("/questions/batch-approve") && init?.method === "POST") {
       const body = JSON.parse(String(init.body));
       for (const id of body.question_ids) approvedIds.add(id);
@@ -1913,24 +1924,24 @@ it("approves all reviewable drafts across pages including code practice question
   expect(within(dialog).getByText("一键通过全部待审核题目")).toBeVisible();
   expect(
     await within(dialog).findByText((_, el) =>
-      el?.tagName === "P" && Boolean(el.textContent?.includes("将把当前范围下的 4 道待审核题目全部设为可用")),
+      el?.tagName === "P" && Boolean(el.textContent?.includes("将把当前范围下的 5 道待审核题目全部设为可用")),
     ),
   ).toBeVisible();
   const batchFetchParams = listQueries.filter((p) => p.get("size") === "100");
-  expect(within(dialog).getByText(/已跳过 1 道代码辨析题/)).toBeVisible();
+  expect(within(dialog).getByText(/自动验证代码辨析题的示例/)).toBeVisible();
   expect(batchFetchParams.map((p) => [p.get("page"), p.get("status"), p.get("reviewable")])).toEqual([
     ["1", "draft", "true"],
     ["2", "draft", "true"],
   ]);
 
-  // Confirming approves all four drafts and reloads the table
+  // The comparison draft was verified between opening the list and confirming.
   await user.click(within(dialog).getByRole("button", { name: "确认全部通过" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
   expect(batchFetchParams.every((p) => p.get("projection") === "approval")).toBe(true);
   expect(updates).toEqual([{
     path: "/api/teacher/courses/12/questions/batch-approve",
-    body: { question_ids: ["q-draft-1", "q-draft-2", "q-draft-3", "q-draft-order"], expected_status: "draft" },
+    body: { question_ids: ["q-draft-1", "q-draft-2", "q-draft-3", "q-draft-order", "q-unverified"], expected_status: "draft" },
   }]);
   // Table reloaded after completion
   await waitFor(() => {
@@ -2003,8 +2014,9 @@ it("disables confirm when no reviewable drafts exist and keeps dialog open on pa
   await user.click(confirmBtn);
 
   expect(
-    await within(dialog).findByText(/已通过 1 道，1 道未通过（首条失败原因：缺选项待审题：题目选项不足）/),
+    await within(dialog).findByText(/已通过 1 道，1 道未通过/),
   ).toBeVisible();
+  expect(within(dialog).getByText("缺选项待审题：题目选项不足")).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "重试未通过题目" })).toBeEnabled();
 });
 
@@ -2567,7 +2579,7 @@ it("computes largest-remainder ratios accurately and supports Mode A batch AI fi
   expect(onSaved).toHaveBeenCalledOnce();
 });
 
-it("keeps unverified programs editable and excludes them from activity batch approval", async () => {
+it("includes unverified comparisons in the activity review and offers an edit action", async () => {
   const items = [true, false].map((needsRun, i) => ({
     id: `draft-${i}`, title: needsRun ? "待运行" : "已运行", kind: "code_compare", slot: "code_compare",
     coding_type: "", difficulty: "中", usage: "both", has_samples: false, prompt_preview: "选择正确的程序",
@@ -2576,12 +2588,12 @@ it("keeps unverified programs editable and excludes them from activity batch app
   vi.stubGlobal("fetch", async () => json({ chapter_id: 17, category: "objective_practice", total: 2, items }));
   render(<ActivityDraftReviewDialog open courseId={12} chapterId={17} category="objective_practice"
     difficulty="all" knowledgePointIds={[81]} includeUntagged={false} onApproved={vi.fn()} onOpenChange={vi.fn()} />);
-  expect(await screen.findByText("请先编辑并验证反例")).toBeVisible();
-  expect(screen.getByLabelText("选择 待运行")).toHaveAttribute("aria-disabled", "true");
+  expect(await screen.findByText("通过时自动验题")).toBeVisible();
+  expect(screen.getByLabelText("选择 待运行")).not.toHaveAttribute("aria-disabled", "true");
   expect(screen.getByLabelText("编辑 待运行")).toBeVisible();
-  expect(screen.queryByLabelText("通过 待运行")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("通过 待运行")).toBeEnabled();
   expect(screen.getByLabelText("通过 已运行")).toBeEnabled();
-  expect(screen.getByText("全选本批（1）")).toBeVisible();
+  expect(screen.getByText("全选本批（2）")).toBeVisible();
 });
 
 it("supports search, kind filter, pagination, and reference page link in ActivityDraftReviewDialog", async () => {
@@ -2872,8 +2884,7 @@ it("defaults goals pool to 1+4 and supports 1+4 / 2+6 quick presets and three-ti
   const total = screen.getByRole("spinbutton", { name: "题单总题数" });
   await user.clear(total);
   await user.type(total, "1");
-  await user.click(screen.getByRole("combobox", { name: "添加题型要求" }));
-  await user.click(await screen.findByRole("option", { name: "单选题" }));
+  await user.type(screen.getByRole("spinbutton", { name: "单选题至少" }), "1");
   expect(screen.getByRole("spinbutton", { name: "单选题至少" })).toHaveValue(1);
   expect(screen.getByRole("button", { name: "创建并发布" })).toBeEnabled();
   w3.unmount();
