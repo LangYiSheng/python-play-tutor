@@ -1,4 +1,4 @@
-"""Course package v4 export/preview/import round-trip for Course Studio exams, knowledge meta, and AI questions."""
+"""Course package export/preview/import round-trip for Course Studio exams, knowledge meta, and AI questions."""
 
 from __future__ import annotations
 
@@ -238,3 +238,71 @@ def test_import_preview_blocks_an_active_course_authoring_job(db, studio_exchang
     db.flush()
     assert any("备课任务仍在处理" in issue for issue in preview_impact(db, target, bundle)["blockers"])
     assert not preview_impact(db, source, bundle)["blockers"]
+
+def test_code_practice_package_keeps_public_structure_separate_and_revalidates_secrets(
+    db, studio_exchange, tmp_path,
+):
+    from copy import deepcopy
+
+    from app.course_packages.validation import validate_bundle
+
+    source, target, _ = studio_exchange
+    chapter = db.scalar(select(Chapter).where(Chapter.course_instance_id == source.id))
+    point = db.scalar(select(KnowledgePoint).where(KnowledgePoint.course_instance_id == source.id))
+    blocks = [{"id": "q", "code": "print(x)"}, {"id": "p", "code": "x = 1"}]
+    programs = {"A": "x > 0", "B": "x >= 0"}
+    for kind, structure, answer in [
+        ("code_order", {"blocks": blocks}, {"orders": [["p", "q"]]}),
+        ("code_compare", {"min": -2, "max": 3, "programs": programs}, {"reference": "not x < 0"}),
+    ]:
+        question = Question(
+            id=f"source-{kind}", stable_id=kind, title="试答", prompt="给出符合要求的作答", kind=kind,
+            course_instance_id=source.id, owner_id=source.teacher_id, status="ready", source_type="ai_generated",
+            structure=structure, source={"difficulty": "中", "explanation": "验收解析"},
+        )
+        db.add(question)
+        db.flush()
+        db.add(QuestionSecret(question_id=question.id, answer=answer))
+        set_question_chapters(db, question.id, [chapter.id])
+        set_question_knowledge_points(db, question.id, [point.id])
+    db.commit()
+    root = tmp_path / "structured"
+    root.mkdir()
+    write_package(db, source, root)
+    bundle = load_bundle(root)
+    items = {row["id"]: row for row in bundle["data"]["question"]}
+    for key in ("code_order", "code_compare"):
+        assert "structure" in items[key] and not {"answer", "reference", "orders", "witnesses", "interactive"} & items[key].keys()
+    assert items["code_order"]["structure"] == {"blocks": blocks}
+    assert items["code_compare"]["structure"]["programs"] == programs
+    assert not preview_impact(db, target, bundle)["blockers"]
+    import_bundle(db, target, bundle, root)
+    db.commit()
+
+    def copy(kind):
+        return db.scalar(select(Question).where(Question.course_instance_id == target.id, Question.stable_id == kind))
+
+    compare = copy("code_compare")
+    order = copy("code_order")
+    assert order.structure == items["code_order"]["structure"]
+    assert db.get(QuestionSecret, order.id).answer == {"orders": [["p", "q"]]}
+    key = db.get(QuestionSecret, compare.id).answer
+    assert key == {"reference": "not x < 0", "program": "B", "witnesses": [{"input": 0, "A": False, "B": True}]}
+    old_revision = compare.content_revision
+    invalid = deepcopy(bundle)
+    next(row for row in invalid["data"]["question"] if row["id"] == "code_order")["structure"]["blocks"].reverse()
+    with pytest.raises(PackageError):
+        validate_bundle(invalid, root)
+
+    # A program change is substantive, and the incoming precomputed grading key is untrusted.
+    items["code_compare"]["structure"]["programs"]["A"] = "x > 1"
+    validate_bundle(bundle, root)
+    change = preview_impact(db, target, bundle)
+    assert "code_compare" in change["diff"]["question"]["updated"] and not change["blockers"]
+    import_bundle(db, target, bundle, root)
+    db.commit()
+    assert copy("code_compare").content_revision == old_revision + 1
+    assert [w["input"] for w in db.get(QuestionSecret, compare.id).answer["witnesses"]] == [0, 1]
+    import_bundle(db, target, bundle, root)
+    db.commit()
+    assert copy("code_compare").content_revision == old_revision + 1

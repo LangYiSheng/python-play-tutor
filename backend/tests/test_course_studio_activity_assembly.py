@@ -650,7 +650,7 @@ def test_fixed_preview_sampling_dedup_reroll_ai_hints_and_reborn_parity(
     assert res_short.status_code == 200, res_short.text
     short_data = res_short.json()
     assert short_data["ok"] is False
-    assert short_data["total_shortage"] == 8  # 4 single_choice + 2 fill + 2 code_order
+    assert short_data["total_shortage"] == 8  # 4 single_choice + 2 fill + 1 code_order + 1 code_compare
     rows_by_slot = {row["slot"]: row for row in short_data["slot_rows"]}
     assert rows_by_slot["code_order"]["ai_supported"] is True
     assert rows_by_slot["code_compare"]["ai_supported"] is True

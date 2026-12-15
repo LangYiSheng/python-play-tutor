@@ -36,7 +36,8 @@ test("completes the four NPC journey with a dedicated one-question exercise and 
   async function visit(name:string) {
     await page.locator(".hud-dock").getByRole("button",{name:/任务日志/}).click();
     await page.locator(".quest-directory .chapter-title").filter({hasText:chapter!.title}).first().click();
-    await page.getByRole("button",{name:"前往"+name,exact:true}).first().click();
+    const action = new Map([["教授", "去练习"], ["编程教练", "去编程"], ["图书管理员", "去阅读"], ["镇长", "去考试"]]);
+    await page.getByRole("button",{name:action.get(name)!,exact:true}).first().click();
     await expect(dialogue).toBeVisible({timeout:45000});
     await expect(dialogue.locator(".eyebrow")).toHaveText(name);
   }
@@ -57,7 +58,7 @@ test("completes the four NPC journey with a dedicated one-question exercise and 
     await expect(nav).toBeVisible();
     const other = nav.getByRole("button").filter({hasText:materials[1]!.title});
     await other.click();
-    await expect(nav.getByRole("button",{current:"step"})).toContainText(materials[1]!.title);
+    await expect(nav.locator('button[aria-current="step"]')).toContainText(materials[1]!.title);
     await page.getByRole("button",{name:/返回学习资料/}).click();
   }
   const read = chapter!.tasks.find(t => t.kind === "reading" && t.required)!;

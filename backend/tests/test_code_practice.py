@@ -42,6 +42,13 @@ def test_order_rejects_ambiguous_or_unusable_definitions(patch):
         QuestionInput(**{**order_question(), **patch})
 
 
+def test_order_rejects_invalid_control_flow_even_when_the_parser_accepts_it():
+    definition = order_question()
+    definition["structure"]["blocks"][0]["code"] = "return a + b"
+    with pytest.raises(ValidationError, match="有效的 Python 语法"):
+        QuestionInput(**definition)
+
+
 def open_question(client, db, teacher, student, classroom, definition):
     created = client.post(f"/api/teacher/courses/{classroom['course_id']}/questions", headers=teacher["headers"], json=definition)
     assert created.status_code == 201, created.text
@@ -149,6 +156,7 @@ def test_structured_dedup_ignores_block_ids_order_and_program_labels_but_respect
 @pytest.mark.parametrize("parts", [
     ["a = 1", "a += 2", "print(a)"],
     ["a = 1", "b = 1", "print(a + b)"],
+    ["a = 2", "a += 0", "print(a)"],
     ["a = input()", "a += 1", "print(a)"],
     ["a = 1", "while True:", "    print(2)"],
 ])
@@ -161,9 +169,171 @@ def test_order_generation_rejects_wrong_ambiguous_or_unverifiable_output(parts):
     }, "code_order", {1})
     assert not result and reason
 
+
 def test_assistant_rejects_retired_panel_state_and_nonfinite_json(client, student):
     with pytest.raises(ValidationError):
         TurnState.model_validate({"interactive_state": {"available": True, "value": {"step": 1}}})
     response = client.post("/api/assistant/sessions/invalid/messages", headers={**student["headers"], "Content-Type": "application/json"},
                            content='{"message":"help","state":{"interactive_state":{"available":true,"value":{"current":1e309}}}}')
     assert response.status_code == 422 and "current" not in response.text
+
+def test_four_of_five_reaches_three_stars_only_once_and_replay_keeps_the_best(
+    client, db, classroom, teacher, student,
+):
+    from sqlalchemy import select
+
+    from app.market.models import CurrencyLedger
+    from app.models import PracticeRound, TaskStarBest
+
+    course = classroom["course_id"]
+    activity = "ch1-practice"
+    ctx = {"classroom_id": classroom["id"]}
+    auth = student["headers"]
+    definitions = [
+        order_question(), compare_question(),
+        {"id": "bool-first", "kind": "boolean", "answer": True},
+        {"id": "bool-second", "kind": "boolean", "answer": True},
+        {"id": "bool-third", "kind": "boolean", "answer": True},
+    ]
+    ids = []
+    for definition in definitions:
+        payload = {
+            "chapter_ids": [179], "status": "ready", "title": definition["id"], "prompt": "端到端验收", **definition,
+        }
+        created = client.post(f"/api/teacher/courses/{course}/questions", json=payload, headers=teacher["headers"])
+        assert created.status_code == 201, created.text
+        ids.append(created.json()["id"])
+    set_activity_questions(db, activity, ids)
+    db.commit()
+
+    def play(number, last):
+        opened = open_standard(client, auth, ctx["classroom_id"])
+        for index, (qid, answer) in enumerate(zip(ids, [{"order": ["r", "p", "q"]}, {"program": "A", "input": 0}, True, True, last], strict=True)):
+            body = {**ctx, "activity_id": activity, "question_id": qid, "answer": answer, **position(opened, qid),
+                    "idempotency_key": f"code-practice-{number}-{index}"}
+            response = client.post("/api/submissions", headers=auth, json=body)
+            assert response.status_code == 201, response.text
+            assert response.json()["round_settled"] == (index == 4)
+        assert response.json()["stars_earned"] == response.json()["best_stars"] == 3
+        assert client.post("/api/submissions", headers=auth, json=body).status_code == 409
+        return db.get(PracticeRound, body["round_id"])
+
+    first = play(1, False)
+    assert (first.correct_count, first.total_count, first.stars_earned) == (4, 5, 3)
+    key = (student["id"], classroom["id"], 179, activity)
+    assert db.get(TaskStarBest, key).best_accuracy == 80
+    assert client.get(f"/api/activities/{activity}", params=ctx, headers=auth).json()["best_stars"] == 3
+    second = play(2, True)
+    assert second.id != first.id and second.correct_count == 5
+    assert db.get(TaskStarBest, key).best_accuracy == 100
+    rewards = list(db.scalars(select(CurrencyLedger.source_key).where(
+        CurrencyLedger.user_id == student["id"], CurrencyLedger.classroom_id == classroom["id"],
+        CurrencyLedger.source_type == "star_gain", CurrencyLedger.source_key.like(f"star:179:{activity}:%"))))
+    assert sorted(rewards) == [f"star:179:{activity}:{level}" for level in (1, 2, 3)]
+
+@pytest.mark.parametrize(("factory", "answer", "status"), [
+    (order_question, {"order": ["p", "r", "q"]}, "accepted"),
+    (compare_question, {"program": "B", "input": 0}, "wrong_answer"),
+])
+def test_arena_filters_code_practice_and_restores_only_the_learners_attempt(
+    client, db, classroom, teacher, student, factory, answer, status,
+):
+    from sqlalchemy import select
+
+    from app.models import TaskStarBest
+
+    bank = f"/api/teacher/courses/{classroom['course_id']}/questions"
+    definition = factory()
+    saved = client.post(bank, headers=teacher["headers"], json=definition)
+    assert saved.status_code == 201, saved.text
+    qid = saved.json()["id"]
+    change = client.post(f"{bank}/batch-usage", headers=teacher["headers"], json={
+        "question_ids": [qid], "usage": "assessment",
+    })
+    assert change.status_code == 200, change.text
+    assert not change.json()["updated"] and change.json()["errors"][0]["id"] == qid
+    auth = student["headers"]
+    ctx = {"classroom_id": classroom["id"]}
+    url = "/api/training-arena/sessions"
+    opened = client.post(url, headers=auth, json={**ctx, "kinds": [definition["kind"]]})
+    assert opened.status_code == 200, opened.text
+    assert [q["id"] for q in opened.json()["questions"]] == [qid]
+    assert opened.json()["questions"][0]["structure"] == definition["structure"]
+    row = opened.json()["session"]
+    assert "submitted_answer" not in row["items"][0]
+    assert not row["grants_stars"]
+    submit = f"{url}/{row['id']}/submit"
+    body = {**ctx, "round_item_id": row["items"][0]["id"], "idempotency_key": "arena-code-attempt", "answer": answer}
+    assert client.post(submit, headers=auth, json={**body, "answer": {}}).status_code == 422
+    result = client.post(submit, headers=auth, json=body)
+    assert result.status_code == 200, result.text
+    assert result.json()["status"] == status and not result.json()["grants_stars"]
+    assert client.post(submit, headers=auth, json=body).status_code == 409
+    restored = client.get("/api/training-arena/options", headers=auth, params=ctx)
+    slot = restored.json()["active_session"]["items"][0]
+    assert slot["submitted_answer"] == answer
+    assert slot["feedback"]["correct_answer"]
+    assert not db.scalar(select(TaskStarBest))
+    for response in (opened, result, restored):
+        assert all(private not in response.text for private in ('"orders"', '"witnesses"', '"reference"'))
+
+def test_knowledge_quotas_consolidation_and_recovery_share_code_practice_grading(client, teacher, student, classroom):
+    course = f"/api/teacher/courses/{classroom['course_id']}"
+    staff, learner = teacher["headers"], student["headers"]
+    ctx = {"classroom_id": classroom["id"]}
+    point = client.post(f"{course}/knowledge-points", headers=staff, json={"chapter_id": 179, "title": "代码阅读"}).json()["id"]
+    product = order_question()
+    product["structure"]["blocks"][0]["code"] = "print(a * b)"
+    product.update(id="product", title="求积", prompt="输出 a 和 b 的积")
+    nonnegative = compare_question()
+    nonnegative.update(id="nonnegative", title="判断非负", prompt="若整数 x 非负返回 True，否则返回 False")
+    nonnegative["structure"]["programs"] = {"A": "x >= 0", "B": "x > 0"}
+    nonnegative["answer"] = {"reference": "not x < 0"}
+    for definition in (order_question(), product, compare_question(), nonnegative):
+        response = client.post(f"{course}/questions", headers=staff, json={**definition, "knowledge_point_ids": [point]})
+        assert response.status_code == 201, response.text
+    goal = {"knowledge_point_id": point, "total": 2, "by_kind": {"code_order": 1, "code_compare": 1}}
+    published = client.post(f"{course}/activities", headers=staff, json={
+        "id": "code-knowledge", "chapter_id": 179, "title": "代码理解", "kind": "practice", "practice_kind": "objective",
+        "practice_rules": {"goals": [goal]},
+    })
+    assert published.status_code == 201, published.text
+    aid = published.json()["id"]
+    url = f"/api/activities/{aid}"
+
+    def start(mode):
+        opened = client.post(f"{url}/rounds", headers=learner, json={**ctx, "mode": mode})
+        assert opened.status_code == 200, opened.text
+        assert all(field not in opened.text for field in ('"reference"', '"orders"', '"witnesses"'))
+        data = opened.json()
+        return data["round"], {q["id"]: q["kind"] for q in data["questions"]}
+
+    def submit(row, slot, kind, *, wrong=False):
+        answer = {"order": ["r", "q", "p"] if wrong else ["p", "r", "q"]} if kind == "code_order" else {"program": "A", "input": 0}
+        result = client.post("/api/submissions", headers=learner, json={
+            **ctx, "activity_id": aid, "round_id": row["id"], "round_item_id": slot["id"],
+            "question_id": slot["question_id"], "answer": answer, "idempotency_key": f"code-scope-{slot['id']}",
+        })
+        assert result.status_code == 201, result.text
+        assert result.json()["status"] == ("wrong_answer" if wrong else "accepted")
+        return result.json()
+
+    standard, kinds = start("standard")
+    assert sorted(kinds.values()) == ["code_compare", "code_order"]
+    slots = {kinds[item["question_id"]]: item for item in standard["items"]}
+    submit(standard, slots["code_compare"], "code_compare")
+    wrong = submit(standard, slots["code_order"], "code_order", wrong=True)
+    extra = wrong["appended_item"]
+    assert not wrong["round_settled"] and extra["depth"] == 1
+    assert extra["question_id"] not in kinds and extra["parent_item_id"] == slots["code_order"]["id"]
+    settled = submit(standard, extra, wrong["appended_question"]["kind"])
+    assert settled["round_settled"] and settled["stars_earned"] == 2
+    detail = client.get(url, headers=learner, params=ctx).json()
+    assert detail["can_weak_recovery"] and detail["repairable_count"] == 1
+    assert detail["latest_round"]["total_count"] == 3
+    recovery, new_kinds = start("weak_recovery")
+    assert len(new_kinds) == 1 and not set(new_kinds).intersection({*kinds, extra["question_id"]})
+    repaired = submit(recovery, recovery["items"][0], next(iter(new_kinds.values())))
+    assert repaired["base_effective_correct"] == repaired["base_total_count"] == 3
+    assert repaired["stars_earned"] == repaired["best_stars"] == 3
+    assert client.post(f"{url}/rounds", headers=learner, json={**ctx, "mode": "weak_recovery"}).status_code == 409

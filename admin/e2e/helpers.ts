@@ -41,7 +41,7 @@ export async function setup(
   const headers = { Authorization: `Bearer ${identity.access_token}` },
     tag = Date.now().toString(),
     course = await json<{id:number}>(await request.post("/api/teacher/courses",{headers,data:{name:name+"课程 "+tag}})),
-    classroom = await json<{id:number}>(await request.post("/api/teacher/courses/"+course.id+"/classrooms",{headers,data:{name:name+" "+tag}}));
+    classroom = await json<{id:number; join_code:string}>(await request.post("/api/teacher/courses/"+course.id+"/classrooms",{headers,data:{name:name+" "+tag}}));
   const scoped = (p: string) => "/api" + p.replace("/teacher/","/teacher/courses/"+course.id+"/");
   const chapter = await json<{ id: number }>(
     await request.post(scoped("/teacher/chapters"), {
@@ -61,10 +61,11 @@ export async function setup(
     },
   );
   await page.goto("/teacher/courseware?course="+course.id+"&class="+classroom.id);
-  await expect(page.getByRole("complementary", { name: "章节与资料目录" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "教学资料" })).toBeVisible();
   return {
     headers,
     cid: classroom.id,
+    joinCode: classroom.join_code,
     chapterId: chapter.id,
     courseId:course.id,
     tag,
