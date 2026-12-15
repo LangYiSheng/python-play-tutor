@@ -12,7 +12,7 @@ from .answer_values import same_json
 from .config import ROOT
 
 
-def _load_policy() -> tuple[Callable[[str], None], Callable[[object], str]]:
+def _load_policy() -> tuple[Callable[[str], None], Callable[[object], str], Callable[[str, str], None]]:
     # The same trusted source is bundled into the browser worker. The repository's
     # shared/ directory is outside the backend package and its Python search path.
     spec = spec_from_file_location("compare_policy", ROOT / "shared/compare_policy.py")
@@ -20,16 +20,16 @@ def _load_policy() -> tuple[Callable[[str], None], Callable[[object], str]]:
         raise RuntimeError("缺少代码辨析题校验规则")
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.validate_program, module.encode_output
+    return module.validate_program, module.encode_output, module.validate_module
 
 
-validate_program, encode_output = _load_policy()
+validate_program, encode_output, validate_module = _load_policy()
 _OUTPUT_KEYS = {"A", "B"}
 _RECEIPT_KEYS = {"program", "input", *_OUTPUT_KEYS}
 _INPUT_TYPES = ("integer", "string", "integer_list", "integer_pair")
 
 
-def _check_domain(spec: dict[str, Any]) -> None:
+def validate_domain(spec: dict[str, Any]) -> None:
     kind = spec.get("type")
     if kind not in _INPUT_TYPES:
         raise ValueError("输入类型须为整数、字符串、整数列表或整数对")
@@ -51,7 +51,7 @@ def _check_domain(spec: dict[str, Any]) -> None:
 
 def validate_comparison_input(spec: dict[str, Any], value: object) -> None:
     """Validate the JSON value, including zero and empty inputs, with no type coercion."""
-    _check_domain(spec)
+    validate_domain(spec)
     kind = spec["type"]
     if kind == "string":
         if not isinstance(value, str) or not spec.get("min_length", 0) <= len(value) <= spec.get("max_length", 100):
@@ -98,7 +98,7 @@ class Comparison(BaseModel):
 
     @model_validator(mode="after")
     def check_input(self) -> Comparison:
-        _check_domain(self.input)
+        validate_domain(self.input)
         return self
 
 
