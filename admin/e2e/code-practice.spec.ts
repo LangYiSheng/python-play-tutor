@@ -265,3 +265,38 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
     await pupil.close();
   }
 });
+
+test("批审旧辨析草稿时浏览器补验示例，只通过有差异的题", async ({ page, request }) => {
+  test.setTimeout(150000);
+  const { headers, courseId, chapterId, scoped } = await setup(page, request, "辨析审核");
+  const path = scoped("/teacher/questions");
+  const createDraft = async (id: string, title: string, input: number) => {
+    const row = await json<{ id: string }>(await request.post(path, {
+      headers, data: {
+        id, title, kind: "code_compare", status: "draft", chapter_ids: [chapterId],
+        prompt: "判断一个分数是否达到 90 分，返回布尔值。请选择符合题意的函数，并构造反例。",
+        structure: { input: { type: "integer", min: 0, max: 100 }, programs: {
+          A: "def solve(score):\n    return score > 90", B: "def solve(score):\n    return score >= 90",
+        } },
+        answer: { program: "B", example: { input } },
+      },
+    }));
+    return row.id;
+  };
+  const valid = await createDraft("valid-case", "边界输入", 90);
+  const same = await createDraft("equal-case", "普通输入", 78);
+  await page.goto("/teacher/assessments?course=" + courseId + "&tab=bank");
+  await page.getByRole("checkbox", { name: "选择边界输入" }).click();
+  await page.getByRole("checkbox", { name: "选择普通输入" }).click();
+  await page.getByRole("button", { name: /批量通过审核/ }).click();
+  const error = page.getByRole("alert").filter({ hasText: "普通输入" });
+  await expect(error).toContainText("两段程序都返回", { timeout: 90000 });
+  await expect(error.getByRole("link", { name: "修改 普通输入" })).toHaveAttribute("href", /question=/);
+  const read = async (id: string) => json<{ status: string; answer: { example: unknown } }>(
+    await request.get(path + "/" + encodeURIComponent(id), { headers }),
+  );
+  expect(await read(valid)).toMatchObject({ status: "ready", answer: { example: { input: 90, A: false, B: true } } });
+  const unchanged = await read(same);
+  expect(unchanged.status).toBe("draft");
+  expect(unchanged.answer.example).toEqual({ input: 78 });
+});

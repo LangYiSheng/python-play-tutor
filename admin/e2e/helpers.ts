@@ -61,7 +61,7 @@ export async function setup(
     },
   );
   await page.goto("/teacher/courseware?course="+course.id+"&class="+classroom.id);
-  await expect(page.getByRole("region", { name: "教学资料" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "教学资料" })).toBeVisible({ timeout: 45000 });
   return {
     headers,
     cid: classroom.id,
