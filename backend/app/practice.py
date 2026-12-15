@@ -153,7 +153,7 @@ def create_submission(body: SubmissionInput, user: Annotated[User, Depends(curre
     if activity.kind == "practice" and activity.content.get("practice_kind", "objective") == "objective":
         from .practice_rounds import grade, validate_item
 
-        if body.browser_cases is not None or body.code:
+        if body.browser_cases is not None or body.code is not None:
             raise HTTPException(422, "客观题不接受代码或评测回执")
         row, item = validate_item(db, user, body.classroom_id, activity.id, body.round_id, body.round_item_id, body.question_id)
         result = grade(db, user, db.get(Classroom, body.classroom_id), activity, row, item, body.answer, body.idempotency_key)
@@ -200,15 +200,17 @@ def get_submission(submission_id: str, classroom_id: int, user: Annotated[User, 
     if row.practice_mode == "arena":
         from app.arena_access import arena_pool
         question = db.scalar(arena_pool(db, user, room).where(Question.id == row.question_id))
-        result = public_submission(row)
+        result = {**public_submission(row), **(row.practice_receipt or {})}
         feedback = result["feedback"] or {}
         if not question or str(question.source.get("material_id")) != str(feedback.get("source_material_id")):
-            private_fields = {"correct_answer", "explanation", "source_material_id", "source_page_no"}
+            private_fields = {"correct_answer", "explanation", "source_material_id", "source_page_no", "cases"}
             result["feedback"] = {k: v for k, v in feedback.items() if k not in private_fields}
         return result
     activity = db.get(Activity, row.activity_id, execution_options={"include_deleted": True})
     if activity is None or activity.deleted_at is None:
         authorize_activity(db, user, classroom_id, row.activity_id)
+    if row.round_item_id is not None and row.practice_receipt is not None:
+        return {**public_submission(row), **row.practice_receipt}
     return row.practice_receipt or public_submission(row)
 
 

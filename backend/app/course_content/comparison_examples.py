@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.answer_values import same_json
+from app.case_contracts import is_v2
 from app.code_compare import has_comparison_example, validate_comparison
 from app.models import Question, QuestionSecret, User
 from app.teacher_scope import commit_content, teacher_instance_id
@@ -68,7 +69,7 @@ def comparison_examples(db: Session, user: User, course_id: int, body: ExampleSe
             if qid not in rows:
                 raise ValueError("题目已变更或无权验证，请刷新后重试")
             q, secret = rows[qid]
-            if q.kind != "code_compare":
+            if q.kind != "code_compare" or is_v2(q.structure):
                 if runs:
                     raise ValueError("题型已变更，请刷新后重试")
                 continue

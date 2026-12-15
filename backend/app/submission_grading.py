@@ -6,6 +6,8 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.case_contracts import is_v2
+from app.case_receipts import grade_cases
 from app.code_compare import comparison_complete, comparison_example, comparison_matches_example
 from app.code_order import order_example
 from app.auth import as_utc
@@ -83,7 +85,11 @@ def stage_submission(
     secret = secrets_by_qid.get(question.id) if secrets_by_qid is not None else db.get(QuestionSecret, question.id)
     if not secret:
         raise HTTPException(503, "题目尚未配置评分规则")
-    if question.kind == "code_compare":
+    multiple = question.kind in ("code_compare", "code_order") and is_v2(question.structure)
+    if multiple:
+        if activity.kind != "practice" or mode != "submit" or code is not None:
+            raise HTTPException(422, "多用例题仅可在练习中提交运行结果")
+    elif question.kind == "code_compare":
         if activity.kind != "practice" or mode != "submit" or code or not comparison_complete(question, answer, None):
             raise HTTPException(422, "代码辨析题仅支持在练习中运行对比并提交")
         if not isinstance(answer, dict) or not comparison_matches_example(answer, answer_value(secret.answer)):
@@ -113,7 +119,13 @@ def stage_submission(
         row.status, row.feedback = "prepared", {"detail": "已保存，等待判题"}
         is_python = True
     else:
-        row.status = "accepted" if grade_answer(answer, secret.answer, question.kind) else "wrong_answer"
+        if multiple:
+            if not isinstance(secret.answer, dict):
+                raise HTTPException(503, "多用例题缺少参考答案")
+            accepted, details = grade_cases(question, answer, secret.answer)
+        else:
+            accepted, details = grade_answer(answer, secret.answer, question.kind), {}
+        row.status = "accepted" if accepted else "wrong_answer"
         wrong_detail = "回答错误" if activity.kind == "assessment" else "请结合课件重新思考"
         feedback = {"detail": "回答正确" if row.status == "accepted" else wrong_detail, "status": row.status}
         if row.status == "accepted" or activity.kind == "assessment":
@@ -124,7 +136,7 @@ def stage_submission(
                 correct_text = format_objective_answer(question, secret)
                 if correct_text:
                     feedback["correct_answer"] = correct_text
-        row.feedback = feedback
+        row.feedback = {**feedback, **details}
     db.add(row)
     if not defer_flush:
         db.flush()

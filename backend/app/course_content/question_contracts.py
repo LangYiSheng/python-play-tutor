@@ -1,12 +1,19 @@
 """Reusable question input contracts and pure payload validation."""
 
-import json
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, field_validator, model_validator
 
+from app.case_contracts import check_question_size
 from app.coding_questions import normalize_question_source_usage, validate_coding_metadata
-from app.question_types import STRUCTURED_KINDS, QuestionKind, question_type
+from app.question_types import STRUCTURED_KINDS, QuestionKind, StructuredKind, question_type
+
+
+class CasePreview(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    kind: StructuredKind
+    structure: dict[str, Any]
+    answer: dict[str, Any]
 
 
 class QuestionInput(BaseModel):
@@ -50,8 +57,7 @@ class QuestionInput(BaseModel):
     @field_validator("source", "options", "answer", "structure")
     @classmethod
     def bounded_json(cls, value):
-        if value is not None and len(json.dumps(value, ensure_ascii=False)) > 30000:
-            raise ValueError("题目选项、答案或来源超过30000字符")
+        check_question_size(value)
         return value
 
     @field_validator("hints")

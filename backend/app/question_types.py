@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import re
 from typing import Any, Literal, get_args
+from .case_contracts import is_v2, validate_cases
 from .code_compare import comparison_complete, grade_comparison, validate_comparison
 from .code_order import grade_order, order_complete, validate_order
 
@@ -169,6 +170,22 @@ class QuestionType:
     execution: Literal["answer", "python"] = "answer"
 
 
+def _structured(legacy: QuestionType) -> QuestionType:
+    def validate(q: Any) -> None:
+        if isinstance(q.structure, dict) and "version" in q.structure:
+            validate_cases(q.kind, q.structure, q.answer, draft=q.status != "ready")
+        else:
+            legacy.validate_definition(q)
+
+    def complete(q: Any, answer: Any, code: str | None) -> bool:
+        if is_v2(q.structure):
+            # The detailed receipt is checked once with the private key at submission.
+            return code is None and is_v2(answer)
+        return legacy.complete(q, answer, code)
+
+    return QuestionType(validate, complete, legacy.grade)
+
+
 QUESTION_TYPES: dict[QuestionKind, QuestionType] = {
     "single_choice": QuestionType(_choice_definition,
         lambda q, a, c: a is not None and (not q.options or a in q.options), _equal),
@@ -178,8 +195,8 @@ QUESTION_TYPES: dict[QuestionKind, QuestionType] = {
         lambda q, a, c: type(a) is bool, lambda a, e: type(a) is bool and type(e) is bool and a is e),
     "fill": QuestionType(_fill_definition,
         lambda q, a, c: isinstance(a, str) and bool(a.strip()), _fill_grade),
-    "code_order": QuestionType(validate_order, order_complete, grade_order),
-    "code_compare": QuestionType(validate_comparison, comparison_complete, grade_comparison),
+    "code_order": _structured(QuestionType(validate_order, order_complete, grade_order)),
+    "code_compare": _structured(QuestionType(validate_comparison, comparison_complete, grade_comparison)),
     "python": QuestionType(_python_definition,
         lambda q, a, c: isinstance(c, str) and bool(c.strip()), None, "python"),
 }

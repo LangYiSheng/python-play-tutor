@@ -18,7 +18,7 @@ from app.course_content.comparison_examples import ExampleRuns, ExampleSelection
 from app.course_content.progress import progress as _progress
 from app.course_content.progress import student_record as _student_record
 from app.course_content.question_approval import approve_questions
-from app.course_content.question_contracts import CodingBatchImportInput, QuestionApprovalInput, QuestionBatchUsageInput, QuestionInput, QuestionUpdate
+from app.course_content.question_contracts import CasePreview, CodingBatchImportInput, QuestionApprovalInput, QuestionBatchUsageInput, QuestionInput, QuestionUpdate
 from app.course_content.questions import batch_update_question_usage as _batch_update_question_usage
 from app.course_content.questions import create_question as _create_question
 from app.course_content.questions import delete_question as _delete_question
@@ -137,6 +137,19 @@ def batch_approve_questions(
     course_id: int,
 ) -> dict[str, Any]:
     return approve_questions(db, user, course_id, body)
+
+
+@router.post("/teacher/courses/{course_id}/questions/verify-cases")
+def verify_question_cases(
+    course_id: int, body: CasePreview, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)],
+) -> dict[str, Any]:
+    from app.case_evidence import prepared_answer
+    from app.teacher_scope import teacher_instance_id
+
+    instance = teacher_instance_id(db, user, course_id)
+    rows: list[dict[str, Any]] = []
+    answer = prepared_answer(body.kind, body.structure, body.answer, instance, ready=True, force=True, rows=rows)
+    return {"verified": True, "answer": answer, "rows": rows}
 
 
 @router.post("/teacher/courses/{course_id}/questions/comparison-examples")

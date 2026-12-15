@@ -72,6 +72,8 @@ def mark_unverified_comparisons(db: Session, items: list[dict]) -> None:
     if drafts:
         ids = [item["id"] for item in drafts]
         verified = set(db.scalars(verified_comparison_ids(db).where(QuestionSecret.question_id.in_(ids))))
+        # v2 runs server-side on approval, including drafts that still lack proof.
+        verified.update(db.scalars(select(Question.id).where(Question.id.in_(ids), Question.structure["version"].as_integer() == 2)))
         for item in drafts:
             item["needs_example_run"] = item["id"] not in verified
 
@@ -86,7 +88,15 @@ def draft_rows(db: Session, instance: int, user: User, kind: Kind | None):
     else:
         integer_id = case((func.json_type(Question.source, "$.material_id") == "integer", source_id.as_integer()))
     verified = verified_comparison_ids(db).where(QuestionSecret.question_id == Question.id).exists()
-    eligible = ((Question.kind != "code_compare") | verified).label("eligible")
+    server_check = func.coalesce(Question.structure["version"].as_integer() == 2, False)
+    # Empty v2 drafts have no reference to execute, so cannot participate in
+    # a transactional chapter approval. JSON null is distinct from SQL NULL.
+    reference = select(QuestionSecret.question_id).where(
+        QuestionSecret.question_id == Question.id,
+        (QuestionSecret.answer["reference_order"].as_string().is_not(None)
+         | QuestionSecret.answer["program"].as_string().is_not(None)),
+    ).exists()
+    eligible = case((server_check, reference), else_=(Question.kind != "code_compare") | verified).label("eligible")
     question = (select(literal("question").label("kind"), Question.id.label("id"), Question.title,
         cast(Question.source["page_no"].as_string(), String).label("page_no"), Question.source_type.label("source"),
         Question.kind.label("question_kind"), first_chapter(QuestionChapter, QuestionChapter.question_id, Question.id, instance, user),

@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..case_contracts import is_v2
 from ..code_compare import has_comparison_example
 from ..coding_questions import CODING_TYPES, normalize_question_usage
 from ..models import (
@@ -322,7 +323,7 @@ def _load_chapter_records(
                 difficulty=difficulty,
                 usage=usage,
                 usage_fields=usage_by_id[q.id],
-                needs_example_run=q.kind == "code_compare" and not has_comparison_example(answer_by_qid.get(q.id)),
+                needs_example_run=q.kind == "code_compare" and not is_v2(q.structure) and not has_comparison_example(answer_by_qid.get(q.id)),
                 has_samples=has_samples,
                 prompt_preview=_prompt_preview(q.prompt),
                 stem_key=fp.stem_key,

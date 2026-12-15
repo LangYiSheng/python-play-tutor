@@ -3,10 +3,13 @@
 from collections import defaultdict
 from typing import Any
 
+from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
+from app.case_contracts import is_v2
+from app.case_evidence import prepared_answer
 from app.course_content.question_contracts import QuestionApprovalInput, QuestionInput
 from app.course_content.review_catalog import visible
 from app.models import (
@@ -99,6 +102,10 @@ def approve_questions(db: Session, user: User, course_id: int, body: QuestionApp
                 "hidden_cases": secret.hidden_cases if secret else [],
                 "status": "ready",
             })
+            if is_v2(question.structure) and secret:
+                secret.answer = prepared_answer(question.kind, question.structure, secret.answer, instance, ready=True)
+        except HTTPException as exc:
+            errors.append({"id": qid, "detail": exc.detail})
         except ValidationError as exc:
             errors.append({"id": qid, "detail": "题目配置无效：" + exc.errors()[0]["msg"]})
         except ValueError as exc:

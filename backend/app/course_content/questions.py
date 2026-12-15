@@ -13,6 +13,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.answer_values import same_json
+from app.case_contracts import is_v2
+from app.case_evidence import changed_content, check_history, creation_enabled, prepared_answer
 from app.coding_questions import CODING_TYPES, normalize_question_source_usage, normalize_question_usage
 from app.content_relations import question_chapter_ids, question_knowledge_point_ids, set_question_chapters, set_question_knowledge_points
 from app.course_content.question_contracts import CodingBatchImportInput, QuestionBatchUsageInput, QuestionInput, QuestionUpdate
@@ -552,15 +554,25 @@ def stage_question(db, user, question, body):
         used_in_inserted_page=used_in_inserted_page,
     )
     modified = False
+    fields = body.model_dump(exclude={"id", "answer", "hidden_cases", "chapter_ids", "knowledge_point_ids"})
     if question.content_revision is not None:
         previous = db.get(QuestionSecret, question.id)
-        changed = any(getattr(question, field) != getattr(body, field) for field in
-                      ("prompt", "options", "samples", "starter_code", "structure"))
-        if changed or not previous or not same_json(previous.answer, body.answer) or previous.hidden_cases != body.hidden_cases:
-            modified = True
-            question.content_revision += 1
-    for key, value in body.model_dump(exclude={"id", "answer", "hidden_cases", "chapter_ids", "knowledge_point_ids"}).items():
+        modified = changed_content(question, previous, fields, body.answer, body.hidden_cases)
+        check_history(db, question, body.structure, modified)
+    if is_v2(body.structure):
+        if not is_v2(question.structure) and not creation_enabled():
+            raise HTTPException(409, "当前已暂停新建多用例题")
+        body.answer = prepared_answer(
+            body.kind, body.structure, body.answer, question.course_instance_id, ready=body.status == "ready",
+            force=question.content_revision is not None and question.prompt != body.prompt,
+        )
+    if modified:
+        question.content_revision += 1
+    structure_changed = question.structure == body.structure and not same_json(question.structure, body.structure)
+    for key, value in fields.items():
         setattr(question, key, value)
+    if structure_changed:
+        flag_modified(question, "structure")
     db.add(question)
     db.flush()
     secret = db.get(QuestionSecret, question.id)
@@ -915,7 +927,7 @@ def updated_question_input(db, question, user, body):
     fields = {key: value for key, value in fields.items() if key in QuestionInput.model_fields}
     patch = body.model_dump(exclude_unset=True)
     patch.pop("expected_status", None)
-    if (question.kind == "code_compare" and "structure" in patch and "answer" not in patch
+    if (question.kind == "code_compare" and not is_v2(question.structure) and "structure" in patch and "answer" not in patch
             and not same_json(patch["structure"], fields["structure"])):
         # A partial edit must never silently reuse outputs from the old programs.
         if patch.get("status", question.status) == "ready":

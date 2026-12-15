@@ -247,7 +247,10 @@ def payload(db, row, *, visible_questions=None, round_items=None):
         if visible_questions is not None and item.question_id not in visible_questions:
             continue
         attempt = submissions.get(item.submission_id) if item.status != "unanswered" else None
-        entry = item_payload(item, repaired, attempt.feedback if attempt else None)
+        feedback = attempt.feedback if attempt else None
+        if feedback and isinstance(attempt.answer, dict) and attempt.answer.get("version") == 2:
+            feedback = {k: v for k, v in feedback.items() if k != "cases"}
+        entry = item_payload(item, repaired, feedback)
         if attempt is not None:
             # Only the learner's own locked selection, never the private grading key.
             entry["submitted_answer"] = attempt.answer
@@ -505,14 +508,26 @@ def validate_item(db, user, cid, activity_id, rid, iid, qid=None):
         raise HTTPException(404, "题位不属于当前轮次")
     if qid is not None and qid != item.question_id:
         raise HTTPException(422, "题位与题目不匹配")
-    if row.status != "in_progress" or item.status != "unanswered":
-        raise HTTPException(409, "本题已锁定")
     return row, item
 
 
 def grade(db, user, room, activity, row, item, answer, key):
     from app.submission_grading import format_objective_answer, public_submission, question_explanation, stage_submission
 
+    from app.answer_values import same_json
+    from app.case_contracts import is_v2
+
+    if row.status != "in_progress" or item.status != "unanswered":
+        # The response may have been lost after commit. Rebuild it from immutable
+        # evidence, never run the grading, consolidation or star transitions again.
+        if is_v2(answer) and item.submission_id:
+            saved = db.get(Submission, item.submission_id)
+            if (saved and saved.practice_receipt is not None and saved.idempotency_key == key
+                    and (saved.user_id, saved.classroom_id, saved.activity_id, saved.round_id, saved.round_item_id, saved.question_id)
+                    == (user.id, room.id, activity.id, row.id, item.id, item.question_id)
+                    and same_json(saved.answer, answer)):
+                return {**public_submission(saved), **saved.practice_receipt}
+        raise HTTPException(409, "本题已锁定")
     question = db.scalar(eligible_questions(room.course_id).where(Question.id == item.question_id))
     if not question:
         raise HTTPException(409, "该题已不可用于练习")
@@ -534,6 +549,14 @@ def grade(db, user, room, activity, row, item, answer, key):
     row.correct_count += int(item.status == "accepted")
     row.revision += 1
     result = public_submission(sub)
+    base_keys = set(result)
+
+    def finish(**extra):
+        result.update(extra)
+        if is_v2(question.structure):
+            sub.practice_receipt = {k: v for k, v in result.items() if k not in base_keys}
+        return result
+
     db.flush()
     entries = items(db, row.id)
     if row.mode == "standard" and item.depth == 0 and item.status == "wrong" and activity.content.get("practice_rules"):
@@ -557,7 +580,7 @@ def grade(db, user, room, activity, row, item, answer, key):
             entries.append(extra)
             result.update(appended_item=item_payload(extra), appended_question=public_question(q))
     if row.mode == "arena":
-        return {**result, "grants_stars": False}
+        return finish(grants_stars=False)
     settled = all(i.status != "unanswered" for i in entries)
     if settled:
         row.status, row.completed_at = "completed", now()
@@ -579,10 +602,7 @@ def grade(db, user, room, activity, row, item, answer, key):
             db, user.id, room.id, activity.chapter_id, activity.id, "objective", row.stars_earned, row.correct_count * 100 // row.total_count, row.id
         )
     metrics = sync_chapter_progress_state(db, user.id, room, db.get(Chapter, activity.chapter_id))
-    return {
-        **result,
-        "round_settled": settled,
-        "stars_earned": row.stars_earned,
-        "best_stars": best_stars(db, user.id, room.id, activity),
-        "chapter_stars": metrics["earned_stars"],
-    }
+    return finish(
+        round_settled=settled, stars_earned=row.stars_earned,
+        best_stars=best_stars(db, user.id, room.id, activity), chapter_stars=metrics["earned_stars"],
+    )

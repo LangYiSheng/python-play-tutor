@@ -39,7 +39,7 @@ from .mistake_pairs import (
 
 def _teacher_objective_answer(kind: str, raw: object, structure: dict[str, object] | None) -> ObjectiveAnswer:
     """Return the standard answer for objective questions on teacher-only mistake details."""
-    if kind == "code_order" and structure and isinstance(raw, dict) and raw.get("orders"):
+    if kind == "code_order" and structure and isinstance(raw, dict) and (raw.get("orders") or raw.get("reference_order")):
         return order_example(SimpleNamespace(structure=structure), raw)
     if kind == "code_compare" and isinstance(raw, dict) and has_comparison_example(raw):
         return comparison_example(raw)

@@ -260,6 +260,13 @@ def build_context(db, user, session, activity, body):
         if row:
             submission = {"id": row.id, "status": row.status, "feedback": row.feedback, "code": row.code,
                           "answer": row.answer, "created_at": row.created_at.isoformat(), "source": "正式提交"}
+    if current and current.kind in STRUCTURED_KINDS:
+        if submission:
+            submission["answer"] = _selection(submission["answer"])
+            submission["feedback"] = {k: v for k, v in (submission["feedback"] or {}).items()
+                                      if k in ("detail", "status", "passed_count", "total_count")}
+        if isinstance(state.answer, dict):
+            state = state.model_copy(update={"answer": _selection(state.answer)})
     local = state.local_run.model_dump() if state.local_run else None
     if local:
         if current is None or current.kind != "python" or local["question_id"] != current.id or len(local["cases"]) > len(current.samples):
@@ -284,6 +291,15 @@ def build_context(db, user, session, activity, body):
     context["inline_exercise"] = inline_question
     context["snapshot"] = snapshot(context)
     return context
+
+
+def _selection(answer):
+    if not isinstance(answer, dict):
+        return None
+    if "order" in answer:
+        return {"order": answer["order"]}
+    probe = answer.get("probe")
+    return {"program": answer.get("program"), "input": (probe if isinstance(probe, dict) else answer).get("input")}
 
 
 def inline(text, reader):

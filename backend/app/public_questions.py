@@ -2,6 +2,7 @@
 
 import math
 
+from app.case_contracts import is_v2
 from app.models import Question
 from app.question_types import STRUCTURED_KINDS
 
@@ -66,5 +67,6 @@ def public_question(question: Question):
         "hints": question.hints,
         "starter_code": question.starter_code,
         **({"structure": question.structure} if question.kind in STRUCTURED_KINDS else {}),
+        **({"content_revision": question.content_revision} if question.kind in STRUCTURED_KINDS and is_v2(question.structure) else {}),
         "source": _sanitize_public_source(question.source),
     }
