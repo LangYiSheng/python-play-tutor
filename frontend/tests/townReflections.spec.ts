@@ -140,6 +140,20 @@ describe("outdoor reflection surfaces", () => {
     surface.destroy();
   });
 
+  it("mirrors a perched bird around its visible feet at the pier", () => {
+    const { surface, sky, player, frame, translate } = setupReflections();
+    const pier = town.bridges.find(b => b.id === "pier_lake")!;
+    const bird = {
+      ...player, frame: { ...frame, name: "bird_standing#6" },
+      x: (pier.x1 - 1) * 16 + 8, y: (pier.y0 + 1) * 16 + 12,
+    } as unknown as Phaser.GameObjects.Sprite;
+    bird.depth = bird.y;
+    surface.apply(sky, false);
+    surface.update(0, [bird], false, false);
+    expect(translate).toHaveBeenCalledWith(bird.x - 8, bird.y - 2 * 4);
+    surface.destroy();
+  });
+
   it("mirrors live atlas frames at the pier, throttles uploads and frees the sheet", () => {
     const { surface, sky, player, frame, drawImage, refresh, remove, image } = setupReflections();
     const pier = town.bridges.find(b => b.id === "pier_lake")!;

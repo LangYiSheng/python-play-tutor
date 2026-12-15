@@ -1,5 +1,6 @@
 import type Phaser from "phaser";
 import { SRW_TILESET_KEY } from "../config/srwAssets.config";
+import { footInset, groundOffset } from "./actorGround";
 import { shadowProjection, type VillageLighting } from "./atmosphere";
 import { resolveStaticSprite } from "./atlasRuntime";
 import type { TownMeta } from "./townMeta";
@@ -7,7 +8,7 @@ import type { MarketTownMeta, WorldSceneSurface } from "./types";
 
 type Projection = ReturnType<typeof shadowProjection>;
 type Surface = { texture: Phaser.Textures.Texture; ctx: CanvasRenderingContext2D };
-type Slot = { image: Phaser.GameObjects.Image; frame?: Phaser.Textures.Frame; flipX?: boolean };
+type Slot = { image: Phaser.GameObjects.Image; frame?: Phaser.Textures.Frame; flipX?: boolean; inset: number };
 
 // A 32×32 farmer is the largest actor. Padding keeps the longest sunrise
 // silhouette clear of adjacent frames even when filtering is enabled.
@@ -53,7 +54,7 @@ function tint(ctx: CanvasRenderingContext2D, y: number, height: number) {
   ctx.globalCompositeOperation = "source-over";
 }
 
-/** Two ground layers below the scenery, paths and existing contact shadows. */
+/** The sole outdoor shadow pass, split into scenery and moving actors. */
 export class TownShadows {
   private readonly ground?: Surface;
   private readonly scenery?: Phaser.GameObjects.Image;
@@ -82,7 +83,7 @@ export class TownShadows {
       this.sheet.texture.add(i, 0, 0, i * SLOT_H, SLOT_W, SLOT_H);
       const image = scene.add.image(0, 0, this.sheet.texture, i)
         .setOrigin(0.5, 0).setDepth(-800).setVisible(false);
-      this.slots.push({ image });
+      this.slots.push({ image, inset: 0 });
     }
   }
 
@@ -155,14 +156,15 @@ export class TownShadows {
         tint(sheet.ctx, top, SLOT_H);
         slot.frame = actor.frame;
         slot.flipX = actor.flipX;
+        slot.inset = footInset(actor);
         dirty = true;
       }
-      // Outdoors depth is ground Y. Flying birds add 40 to sort above trees;
-      // hopping pets keep their real foot depth while their sprite rises.
-      const rise = actor.depth - actor.y;
-      const altitude = rise >= 40 ? rise - 40 : Math.max(0, rise);
+      // Shift both axes of the projected frame to its foot line. Unpadded
+      // walkers overlap their shadow by one pixel to keep steps connected.
+      const offset = groundOffset(actor, slot.inset);
+      const groundY = actor.y + offset - (slot.inset ? 0 : 1);
       slot.image.setVisible(true)
-        .setPosition(actor.x + altitude * light.x, actor.y + altitude * (1 + light.y) - 1)
+        .setPosition(actor.x + offset * light.x, groundY + offset * light.y)
         .setAlpha(light.alpha * actor.alpha * 1.18);
     }
     // Moving a shadow is only a transform. Upload once when poses actually change.

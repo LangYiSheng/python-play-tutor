@@ -27,6 +27,7 @@ import { reachableFromAnchor } from "./safeSpawn";
 import { fromWorldCanvas } from "../pointerBoundary";
 import { phaseLabel, type VillageLighting } from "./atmosphere";
 import { TownShadows } from "./townShadows";
+import { BIRD_FLIGHT_DEPTH } from "./actorGround";
 import { TownReflections } from "./townReflections";
 import { Sunbeams } from "./sunbeams";
 import { drawRain } from "./rain";
@@ -149,7 +150,6 @@ interface RuntimeLampGlow {
 interface RuntimeVillager extends TownVillagerMeta {
   sprite: Phaser.GameObjects.Sprite;
   frameOf: (idx: number) => string | number;
-  shadow: Phaser.GameObjects.Ellipse;
   x: number;
   y: number;
   wpIdx: number;
@@ -160,7 +160,6 @@ interface RuntimeVillager extends TownVillagerMeta {
 interface RuntimeAnimal extends TownWildlifeMeta {
   sprite: Phaser.GameObjects.Sprite;
   frameOf: (idx: number) => string | number;
-  shadow: Phaser.GameObjects.Ellipse;
   state: string;
   colorIdx: number;
   facingLeft: boolean;
@@ -1155,41 +1154,7 @@ export class TownHubController implements TownHubSurface {
           targetCtx.fillRect(sx - 12, sy + 7, 24, 1);
         }
 
-        // Contact occlusion stays under each base. TownShadows casts the moving silhouette.
-        targetCtx.fillStyle = "rgba(42, 60, 44, 0.16)";
-        for (const b of this.meta.buildings) {
-          targetCtx.beginPath();
-          targetCtx.ellipse(
-            offX + Math.round(b.wallBox.x + b.wallBox.w / 2),
-            offY + Math.round(b.wallBox.y + b.wallBox.h + 1),
-            Math.round(b.wallBox.w * 0.54),
-            5.5,
-            0,
-            0,
-            Math.PI * 2,
-          );
-          targetCtx.fill();
-        }
-        for (const p of this.meta.props) {
-          if (p.spriteKey.startsWith("tree_") || p.spriteKey === "well_full") {
-            const pm = this.manifest.props[p.spriteKey];
-            if (!pm) continue;
-            const rx = Math.min(20, Math.round(pm.width * 0.38));
-            targetCtx.beginPath();
-            targetCtx.ellipse(
-              offX + Math.round(p.x),
-              offY + Math.round(p.y - 1),
-              rx,
-              5,
-              0,
-              0,
-              Math.PI * 2,
-            );
-            targetCtx.fill();
-          }
-        }
-
-        // 7. Horizontal bridge back rails + abutment sills & integral vertical bridge decks/rails
+        // 6. Horizontal bridge back rails + abutment sills & integral vertical bridge decks/rails
         for (const br of this.meta.bridges) {
           const isVert = br.orientation === "v" || br.style === "v";
           const isStone = br.material === "stone";
@@ -1739,7 +1704,6 @@ export class TownHubController implements TownHubSurface {
       const idleFrame = ref.frameOf(f.row * 3);
       const px = f.tileX * TILE + 8;
       const py = (f.tileY + 1) * TILE + 4;
-      this.scene.add.ellipse(px, py - 6, 11, 4, 0x26382b, 0.22).setDepth(py - 6.1);
       const sp = this.scene.add
         .sprite(px, py, ref.key, idleFrame)
         .setOrigin(0.5, 1)
@@ -1776,7 +1740,6 @@ export class TownHubController implements TownHubSurface {
       const start = v.waypoints[0]!;
       const px = start[0] * TILE + 8;
       const py = start[1] * TILE + 12;
-      const shadow = this.scene.add.ellipse(px, py - 1, 10, 3.5, 0x26382b, 0.22).setDepth(py - 0.1);
       const sprite = this.scene.add
         .sprite(px, py, ref.key, ref.frameOf(1))
         .setOrigin(0.5, 1)
@@ -1785,7 +1748,6 @@ export class TownHubController implements TownHubSurface {
         ...v,
         sprite,
         frameOf: ref.frameOf,
-        shadow,
         x: px,
         y: py,
         wpIdx: 1 % v.waypoints.length,
@@ -1876,7 +1838,6 @@ export class TownHubController implements TownHubSurface {
       this.scene.clearSpeech();
       for (const villager of this.villagers) {
         villager.sprite.destroy();
-        villager.shadow.destroy();
       }
       this.villagers = [];
       this.buildVillagers();
@@ -1888,7 +1849,6 @@ export class TownHubController implements TownHubSurface {
       if (w.species === "bird") {
         const standRef = resolveSheetSprite(this.scene, "bird_standing");
         if (!standRef) continue;
-        const shadow = this.scene.add.ellipse(w.x, w.y - 1, 9, 3, 0x26382b, 0.22).setDepth(w.y - 0.1);
         const colorIdx = w.colorIdx ?? 0;
         const facingLeft = Boolean(w.facingLeft);
         const initFrame = birdStandingFrame(colorIdx, facingLeft);
@@ -1900,7 +1860,6 @@ export class TownHubController implements TownHubSurface {
           ...w,
           sprite,
           frameOf: standRef.frameOf,
-          shadow,
           state: "perched",
           colorIdx,
           facingLeft,
@@ -1927,7 +1886,6 @@ export class TownHubController implements TownHubSurface {
       } else if (w.species === "cat_sleep") {
         const sleepRef = resolveSheetSprite(this.scene, "cat_extra");
         if (!sleepRef) continue;
-        const shadow = this.scene.add.ellipse(w.x, w.y - 1, 9, 3, 0x26382b, 0.22).setDepth(w.y - 0.1);
         const sprite = this.scene.add
           .sprite(w.x, w.y, sleepRef.key, sleepRef.frameOf(0))
           .setOrigin(0.5, 1)
@@ -1936,7 +1894,6 @@ export class TownHubController implements TownHubSurface {
           ...w,
           sprite,
           frameOf: sleepRef.frameOf,
-          shadow,
           state: "sleeping",
           colorIdx: 0,
           facingLeft: false,
@@ -1972,7 +1929,6 @@ export class TownHubController implements TownHubSurface {
       } else {
         const animalRef = resolveSheetSprite(this.scene, w.spriteKey);
         if (!animalRef) continue;
-        const shadow = this.scene.add.ellipse(w.x, w.y - 1, 9, 3, 0x26382b, 0.22).setDepth(w.y - 0.1);
         const sprite = this.scene.add
           .sprite(w.x, w.y, animalRef.key, animalRef.frameOf(1))
           .setOrigin(0.5, 1)
@@ -1981,7 +1937,6 @@ export class TownHubController implements TownHubSurface {
           ...w,
           sprite,
           frameOf: animalRef.frameOf,
-          shadow,
           state: "idle",
           colorIdx: 0,
           facingLeft: false,
@@ -2024,9 +1979,8 @@ export class TownHubController implements TownHubSurface {
     const startFrame = startRow * 3 + 1;
     const playerTex = resolvePlayerTextureKey(this.scene, this.state.appearance);
     const playerRef = resolveSheetSprite(this.scene, playerTex);
-    this.scene.playerShadow = this.scene.add
-      .ellipse(px, py - 1, 11, 4, 0x26382b, 0.25)
-      .setDepth(py - 0.1);
+    // Drop the previous indoor ellipse. TownShadows follows the outdoor sprite.
+    this.scene.playerShadow = undefined;
     this.scene.player = this.scene.add
       .sprite(
         px,
@@ -2322,7 +2276,6 @@ export class TownHubController implements TownHubSurface {
     this.scene.player.setPosition(px, py).setDepth(py);
     this.scene.player.anims.stop();
     this.setPlayerFrame(row * 3 + 1);
-    this.scene.playerShadow?.setPosition(px, py - 1).setDepth(py - 0.1);
     this.scene.playerVisuals?.resetTrail();
     this.scene.cameras.main.centerOn(px, py - 10);
     this.lastMapReportX = px;
@@ -2876,15 +2829,6 @@ export class TownHubController implements TownHubSurface {
     }
 
     setDepthIfChanged(this.scene.player, this.scene.player.y);
-    const shadow = this.scene.playerShadow;
-    if (shadow) {
-      const sx = this.scene.player.x;
-      const sy = this.scene.player.y - 1;
-      if (shadow.x !== sx || shadow.y !== sy) {
-        shadow.setPosition(sx, sy);
-      }
-      setDepthIfChanged(shadow, this.scene.player.y - 0.1);
-    }
     this.scene.playerVisuals?.update(dt * 1000);
   }
 
@@ -2987,8 +2931,6 @@ export class TownHubController implements TownHubSurface {
       }
       v.sprite.setPosition(v.x, v.y);
       setDepthIfChanged(v.sprite, v.y);
-      v.shadow.setPosition(v.x, v.y - 1);
-      setDepthIfChanged(v.shadow, v.y - 0.1);
     }
   }
 
@@ -3074,11 +3016,6 @@ export class TownHubController implements TownHubSurface {
             }
             a.sprite.setPosition(a.x, a.y);
             setDepthIfChanged(a.sprite, a.y);
-            a.shadow
-              .setPosition(a.x, a.y - 1)
-              .setScale(1)
-              .setAlpha(0.22);
-            setDepthIfChanged(a.shadow, a.y - 0.1);
           } else {
             const t = a.flyT;
             const gx = Phaser.Math.Linear(a.startX, a.endX, t);
@@ -3087,12 +3024,7 @@ export class TownHubController implements TownHubSurface {
             a.x = gx;
             a.y = gy;
             a.sprite.setPosition(gx, gy - alt);
-            setDepthIfChanged(a.sprite, gy + 40);
-            a.shadow
-              .setPosition(gx, gy - 1)
-              .setScale(Math.max(0.45, 1 - alt / 46))
-              .setAlpha(0.18);
-            setDepthIfChanged(a.shadow, gy - 0.1);
+            setDepthIfChanged(a.sprite, gy + BIRD_FLIGHT_DEPTH);
           }
         }
       } else if (a.species === "cat_sleep") {
@@ -3172,8 +3104,6 @@ export class TownHubController implements TownHubSurface {
           }
         }
         setDepthIfChanged(a.sprite, a.sprite.y);
-        a.shadow.setPosition(a.sprite.x, a.sprite.y - 1);
-        setDepthIfChanged(a.shadow, a.sprite.y - 0.1);
       }
     }
   }

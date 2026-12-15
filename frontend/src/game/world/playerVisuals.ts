@@ -550,15 +550,16 @@ export class PlayerVisualsController {
     this.petBaseY = y;
     this.hopElapsedMs = 0;
     this.hopCyclesLeft = 0;
-    this.petShadow = this.scene.add
-      .ellipse(x, y - 1, 9, 3, 0x1e3025, 0.22)
-      .setDepth(0);
+    if (this.indoor) {
+      this.petShadow = this.scene.add
+        .ellipse(x, y - 1, 9, 3, 0x1e3025, 0.22)
+        .setAlpha(0.22 * this.dimAlpha);
+    }
     this.petSprite = this.scene.add
       .sprite(x, y, petRef.key, petRef.frameOf(row * 3 + 1))
       .setOrigin(0.5, 1)
       .setDepth(0);
     this.petSprite.setAlpha(this.dimAlpha);
-    this.petShadow.setAlpha(0.22 * this.dimAlpha);
     if (typeof this.petSprite.setInteractive === "function") {
       this.petSprite.setInteractive({ useHandCursor: true });
       this.petSprite.on(
@@ -575,11 +576,11 @@ export class PlayerVisualsController {
     if (!this.petSprite || !this.petSprite.scene) return;
     const py = this.petBaseY;
     const spriteDepth = this.indoor ? (py - 12) / 16 + 2.9 : py;
-    const shadowDepth = this.indoor ? spriteDepth - 0.5 : py - 0.1;
     if (this.petSprite.depth !== spriteDepth) {
       this.petSprite.setDepth(spriteDepth);
     }
     if (this.petShadow && this.petShadow.scene) {
+      const shadowDepth = spriteDepth - 0.5;
       this.petShadow.setPosition(this.petBaseX, py - 1);
       if (this.petShadow.depth !== shadowDepth) {
         this.petShadow.setDepth(shadowDepth);

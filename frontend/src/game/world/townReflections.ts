@@ -1,4 +1,5 @@
 import type Phaser from "phaser";
+import { groundOffset } from "./actorGround";
 import type { VillageLighting } from "./atmosphere";
 import {
   bridgeBounds, reflectionLayout, waterMaskRects, WAVE_PAD, type SurfacePatch,
@@ -209,12 +210,9 @@ export class TownReflections {
     const ctx = this.texture.context;
     ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
     const scene = this.scenery.canvas;
-    const reflected = actors.filter(a => a.visible && a.alpha > 0).map(a => {
-      // Flying birds sort 40 units above their ground depth. Pets can hop.
-      const rise = a.depth - a.y;
-      const altitude = rise >= 40 ? rise - 40 : Math.max(0, rise || 0);
-      return { actor: a, base: mirroredY(a.y + altitude, a.y) };
-    });
+    const reflected = actors.filter(a => a.visible && a.alpha > 0).map(actor => ({
+      actor, base: mirroredY(actor.y + groundOffset(actor), actor.y),
+    }));
     for (const p of visible) {
       const { u, v, w, h, x, y } = p;
       ctx.globalAlpha = 1;

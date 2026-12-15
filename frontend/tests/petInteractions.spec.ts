@@ -66,6 +66,7 @@ function createMockSprite(x: number, y: number, key: string) {
 
 function createHarness(options?: {
   mapKey?: string;
+  indoor?: boolean;
   petId?: string;
   petName?: string;
   reducedMotion?: boolean;
@@ -130,7 +131,7 @@ function createHarness(options?: {
     },
   } as unknown as WorldState;
 
-  const visuals = new PlayerVisualsController(scene, state, false);
+  const visuals = new PlayerVisualsController(scene, state, options?.indoor ?? false);
   return {
     visuals,
     scene,
@@ -205,6 +206,18 @@ describe("PlayerVisualsController interactive companion behaviors", () => {
     resetPetCopyHistory();
     resetPetInteractionTimers();
     vi.restoreAllMocks();
+  });
+
+  it("only creates a separate pet shadow indoors", () => {
+    const outdoor = createHarness();
+    outdoor.visuals.attach();
+    expect(outdoor.visuals.companionSprite).toBeTruthy();
+    expect(outdoor.scene.add.ellipse).not.toHaveBeenCalled();
+    const indoor = createHarness({ mapKey: "library", indoor: true });
+    indoor.visuals.attach();
+    expect(indoor.scene.add.ellipse).toHaveBeenCalledOnce();
+    outdoor.visuals.destroy();
+    indoor.visuals.destroy();
   });
 
   it("responds to clicking the pet with a hop and speech bubble, respecting cooldown and paused guard", () => {
