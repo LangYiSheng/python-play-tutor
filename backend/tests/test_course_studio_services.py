@@ -1074,8 +1074,43 @@ def test_question_ai_edit_and_xuexitong_docx_endpoints(client, db, teacher, clas
     assert "获取列表元素个数的内置函数" in doc_xml
     assert "难易程度：易" in doc_xml
 
-def test_generated_code_practice_is_verified_before_review(client, db, teacher, classroom, monkeypatch):
-    from app.course_studio import exercise_store
+
+def test_generated_comparisons_preserve_typed_examples_without_execution(monkeypatch):
+    from app.course_studio.engine import exercises
+    from app.course_studio.exercise_store import convert_generated_to_reborn
+
+    def no_execution(*args, **kwargs):
+        raise AssertionError("Code comparisons are only run in the browser")
+
+    monkeypatch.setattr(exercises, "_run_pure_python", no_execution)
+    monkeypatch.setattr(exercises, "_eval_pure_python_expr", no_execution)
+    programs = {"A": "def solve(x):\n    return x == x", "B": "def solve(x):\n    return x != x"}
+    for kind, example, invalid in [
+        ("integer", 0, False),
+        ("string", "", 0),
+        ("integer_list", [], [10001]),
+        ("integer_pair", [3, -2], [3]),
+    ]:
+        structure = {"input": {"type": kind}, "programs": programs}
+        answer = {"program": "A", "example": {"input": example}}
+        raw = {
+            "type": "code_compare", "question": "请选择判断输入值是否与自身相等的程序。", "page_number": 1,
+            "structure": structure, "answer": answer, "explanation": "这里需要相等比较，不能使用不等号。",
+        }
+        normalized, error = exercises.normalize_question(raw, "code_compare", {1})
+        assert normalized and normalized["structure"] == structure and normalized["answer"] == answer, error
+        claimed = {"program": "A", "example": {"input": example, "A": True, "B": False}}
+        payload = convert_generated_to_reborn(
+            {**normalized, "answer": claimed}, stable_id="draft", chapter_id=1, knowledge_point_ids=[], source={},
+        )
+        assert payload and payload["status"] == "draft" and payload["answer"] == answer
+        for bad in ({"program": "A"}, {"program": "B", "example": {"input": invalid}}, {"program": "C", "example": {"input": example}}):
+            rejected, reason = exercises.normalize_question({**raw, "answer": bad}, "code_compare", {1})
+            assert rejected is None and reason
+
+
+def test_generated_code_practice_validation_and_browser_review(client, db, teacher, classroom, monkeypatch):
+    from app.course_studio import exercise_service, exercise_store
 
     monkeypatch.setenv("REBORN_AUTHORING_AI_API_KEY", "test-key")
     monkeypatch.setenv("REBORN_AUTHORING_AI_MODEL", "test-model")
@@ -1091,12 +1126,18 @@ def test_generated_code_practice_is_verified_before_review(client, db, teacher, 
         {"point_quotas": [{"knowledge_point_id": kp.id, "code_compare": 1}]},
     ]
     calls = []
+    programs = {
+        "A": "def solve(nums):\n    return len([n for n in nums if n > 0])",
+        "B": "def solve(nums):\n    return len([n for n in nums if n >= 0])",
+    }
+    domain = {"type": "integer_list", "min": -3, "max": 3, "min_length": 0, "max_length": 6}
 
     def reply(self, messages, **kwargs):
         user = messages[1]["content"]
-        assert "ordered_blocks" in messages[0]["content"]
+        system = messages[0]["content"]
         item = {"page_number": 2, "knowledge_points": [kp.title], "difficulty": "中"}
         if 'type 填 "code_order"' in user:
+            assert "ordered_blocks" in system
             calls.append("code_order")
             # The first output is ambiguous, so it cannot become a draft.
             parts = ["a = 1", "b = 2", "print(a + b)"] if len(calls) == 1 else ["a = 1", "a += 2", "print(a)"]
@@ -1105,13 +1146,29 @@ def test_generated_code_practice_is_verified_before_review(client, db, teacher, 
                 "expected_output": "3", "explanation": "先初始化，再累加，最后输出结果。",
             }]}, {}
         assert 'type 填 "code_compare"' in user
+        assert "ordered_blocks" not in system and "def solve(" in system
+        sample = json.loads(next(line for line in system.splitlines() if line.startswith('{"structure":')))
+        assert set(sample["answer"]["example"]) == {"input"}
         calls.append("code_compare")
+        if calls.count("code_compare") == 1:
+            # The legacy expression format must trigger a retry.
+            return {"questions": [{
+                **item, "type": "code_compare", "question": "判断哪个程序可以正确处理非负数。",
+                "structure": {"min": -2, "max": 2, "programs": {"A": "x > 0", "B": "x >= 0"}},
+                "reference": "not x < 0", "explanation": "零也是非负数。",
+            }]}, {}
+        assert "example.input" in messages[-1]["content"] and "reasoning" not in messages[-1]["content"]
         return {"questions": [{
-            **item, "type": "code_compare", "question": "选择正确判断 x 是否非负的程序，并找出反例。",
-            "structure": {"min": -2, "max": 2, "programs": {"A": "x > 0", "B": "x >= 0"}},
-            "reference": "not x < 0", "program": "A", "explanation": "零是非负数，必须包含等于零的情况。",
+            **item, "type": "code_compare", "question": "选择正确统计列表中非负整数个数的程序，并找出反例。",
+            "structure": {"input": domain, "programs": programs},
+            "answer": {"program": "B", "example": {"input": [0, -1], "A": 999, "B": 888}, "verified": True},
+            "explanation": "零是非负数，必须包含等于零的情况。",
         }]}, {}
 
+    def no_judge():
+        raise AssertionError("Practice generation must not start the coding judge")
+
+    monkeypatch.setattr(exercise_service, "build_coding_runner", no_judge)
     monkeypatch.setattr(studio_llm.LLMClient, "chat_json", reply)
     for target, kind in zip(targets, ["code_order", "code_compare"], strict=True):
         assert client.post(url, json={**target, "usage": "assessment"}, headers=headers).status_code == 422
@@ -1126,14 +1183,23 @@ def test_generated_code_practice_is_verified_before_review(client, db, teacher, 
         assert q.kind == kind and q.source_type == "ai_generated" and q.status == "draft"
         assert q.source["material_id"] == mat.id and q.source["page_no"] == 2
         assert exercise_store.reborn_question_to_studio(q, secret, chapter_label="", point_titles=[]) is None
+        questions_url = f"/api/teacher/courses/{course_id}/questions"
+        patch: dict[str, Any] = {"status": "ready"}
         if kind == "code_order":
             blocks = {row["id"]: row["code"] for row in q.structure["blocks"]}
             order = secret.answer["orders"][0]
             assert list(blocks) != order and [blocks[key] for key in order] == ["a = 1", "a += 2", "print(a)"]
         else:
-            assert secret.answer["program"] == "B"
-            assert secret.answer["witnesses"] == [{"input": 0, "A": False, "B": True}]
-        approved = client.put(f"/api/teacher/courses/{course_id}/questions/{qid}", json={"status": "ready"}, headers=headers)
+            assert q.structure == {"programs": programs, "input": domain}
+            assert secret.answer == {"program": "B", "example": {"input": [0, -1]}}
+            assert "编辑器" in "".join(job["result"]["notes"])
+            assert "answer" not in public_question(q) and "example" not in json.dumps(public_question(q))
+            blocked = client.put(f"{questions_url}/{qid}", json=patch, headers=headers)
+            assert blocked.status_code == 422 and "浏览器" in blocked.text, blocked.text
+            batch = client.post(f"{questions_url}/batch-approve", json={"question_ids": [qid]}, headers=headers).json()
+            assert batch["approved_ids"] == [] and "浏览器" in batch["errors"][0]["detail"], batch
+            patch["answer"] = {"program": "B", "example": {"input": [0, -1], "A": 0, "B": 1}}
+        approved = client.put(f"{questions_url}/{qid}", json=patch, headers=headers)
         assert approved.status_code == 200, approved.text
 
-    assert calls == ["code_order", "code_order", "code_compare"]
+    assert calls == ["code_order", "code_order", "code_compare", "code_compare"]

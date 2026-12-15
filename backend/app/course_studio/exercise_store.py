@@ -29,6 +29,7 @@ from ..question_types import STRUCTURED_KINDS, answer_value
 from ..teacher_scope import scoped_key
 from . import adapter
 from .engine import exercises as exercises_engine
+from .engine.structured_exercises import comparison_draft_answer
 from .engine.text_utils import squeeze_text
 
 STUDIO_TO_REBORN: dict[str, str] = {
@@ -98,7 +99,13 @@ def convert_generated_to_reborn(
         if exercises_engine.is_pseudo_choice_fill(stem, ans_list):
             return None
         answer = [str(ans_list[0]).strip()]
-    elif canon in STRUCTURED_KINDS:
+    elif canon == "code_compare":
+        # Never persist a model's claimed execution results, even for a pre-normalized batch.
+        try:
+            answer = comparison_draft_answer(raw.get("answer"))
+        except ValueError:
+            return None
+    elif canon == "code_order":
         answer = raw.get("answer")
 
     return {
@@ -243,8 +250,9 @@ def persist_generated_questions(
             continue
 
         try:
-            # Verify readiness rules before inserting as teacher-reviewable draft.
-            QuestionInput.model_validate({**payload, "status": "ready"}, strict=True)
+            # Comparisons still need a browser run by the teacher before approval.
+            if payload["kind"] != "code_compare":
+                QuestionInput.model_validate({**payload, "status": "ready"}, strict=True)
             validated = QuestionInput.model_validate(payload, strict=True)
         except ValidationError:
             skipped += 1

@@ -30,7 +30,7 @@ from . import knowledge as knowledge_mod
 from . import llm as llm_mod
 from . import pacing
 from . import prompts
-from .structured_exercises import verified_structure
+from .structured_exercises import normalize_structure
 from .ooxml import build_docx_zip, build_xlsx, xml_escape
 from .text_utils import extract_json_payload, format_page_ranges, squeeze_text
 
@@ -1496,7 +1496,7 @@ def normalize_question(
     structure = None
     if canon in STRUCTURED_KINDS:
         try:
-            structure, answer = verified_structure(canon, raw, _run_pure_python)
+            structure, answer = normalize_structure(canon, raw, _run_pure_python)
         except ValueError as exc:
             return None, str(exc)
         options = {}
@@ -1748,13 +1748,28 @@ def _question_fp(q: dict[str, Any], kind: str) -> QuestionFingerprint:
 
 
 def _generation_messages(kind: str, blocks: str, knowledge: str, notes: str) -> list[dict[str, Any]]:
-    structured = kind in STRUCTURED_KINDS
-    system = prompts.PROMPT_STRUCTURE_SYSTEM if structured else prompts.PROMPT_EXERCISE_SYSTEM
-    template = prompts.PROMPT_STRUCTURE_USER if structured else prompts.PROMPT_EXERCISE_USER
+    if kind in STRUCTURED_KINDS:
+        system = prompts.PROMPT_COMPARE_SYSTEM.format() if kind == "code_compare" else prompts.PROMPT_STRUCTURE_SYSTEM
+        template = prompts.PROMPT_STRUCTURE_USER
+    else:
+        system = prompts.PROMPT_EXERCISE_SYSTEM
+        template = prompts.PROMPT_EXERCISE_USER
     return [
         {"role": "system", "content": system},
         {"role": "user", "content": template.format(blocks=blocks, knowledge=knowledge, notes=notes)},
     ]
+
+
+def _retry_guidance(kind: str) -> str:
+    if kind == "code_compare":
+        return "请提供两个完整的 solve 函数，确保示例输入符合约束。answer 只填写 program 和 example.input，不提供运行结果。"
+    if kind == "code_order":
+        return "请核对 ordered_blocks 中各步骤的依赖关系，确保只有一种排列能输出 expected_output。"
+    return (
+        "务必改用概念辨析、报错诊断、写法对比、场景应用或边界条件等不同角度，"
+        "禁止再重复“在Python中，执行以下代码后，输出结果是……”句式，同时确保代码/指令完整、不引用图表页码，"
+        "且先在 reasoning 验算无误后再输出正式解析。"
+    )
 
 
 def _generate_kind(
@@ -1870,8 +1885,8 @@ def _generate_kind(
                     "role": "user",
                     "content": (
                         f"上一轮有题目未通过质检或查重（原因：{reasons}），目前还缺少 {need} 道新的{TYPE_LABELS[kind]}。"
-                        f"请严格补充生成 {need} 道全新、互不重复的{TYPE_LABELS[kind]}，务必改用概念辨析、报错诊断、写法对比、场景应用或边界条件等不同角度，"
-                        f"禁止再重复“在Python中，执行以下代码后，输出结果是……”句式，同时确保代码/指令完整、不引用图表页码，且先在 reasoning 验算无误后再输出正式解析。仅输出 JSON。{existing_hint}"
+                        f"请严格补充生成 {need} 道全新、互不重复的{TYPE_LABELS[kind]}。"
+                        f"{_retry_guidance(kind)}仅输出 JSON。{existing_hint}"
                     ),
                 }
             ]
@@ -2392,8 +2407,7 @@ def generate_by_point_quotas(
                             "content": (
                                 f"上一轮有题目未通过质检或查重（原因：{reasons}），目前还缺少 {remain_total} 道合格的{TYPE_LABELS[k]}。"
                                 f"请严格仅为以下尚有缺口的知识点补充对应数量的全新题目：\n{missing_block}\n"
-                                "务必改用概念辨析、报错诊断、写法对比、场景应用或边界条件等不同角度，禁止再重复“在Python中，执行以下代码后，输出结果是……”句式，"
-                                f"同时先在 reasoning 字段验算无误后再输出正式题面与解析。仅输出 JSON。{existing_hint}"
+                                f"{_retry_guidance(k)}仅输出 JSON。{existing_hint}"
                             ),
                         }
                     ]
