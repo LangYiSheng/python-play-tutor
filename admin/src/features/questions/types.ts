@@ -1,4 +1,4 @@
-export { questionKindLabels as kinds } from "../../../../shared/questions";
+export { questionKindLabels as kinds, questionTypeLabel } from "../../../../shared/questions";
 export {
   codingTypeLabels,
   codingUsageLabels,

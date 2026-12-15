@@ -391,6 +391,26 @@ it("only shows the current chapter's activities on a role visit", async () => {
   wrapper.unmount();
 });
 
+it("switches practice categories without changing chapter or stacking duplicate lists", async () => {
+  const { session, global } = setup();
+  session.open({ kind: "taskList", category: "programming", chapter_id: 2 });
+  const wrapper = mount(ChapterActivityList, { global, props: { category: "programming", chapterId: 2 } });
+  expect(greeting([session.taskChapters[1]!], "programming").open).toBe(true);
+  expect(wrapper.find(".task-row").exists()).toBe(false);
+  expect(wrapper.find(".arena-entry-banner").exists()).toBe(false);
+  await wrapper.get('[aria-label="练习类别"] button[aria-pressed="false"]').trigger("click");
+  expect(session.workspace).toEqual({ kind: "taskList", category: "objective", chapter_id: 2 });
+  expect(session.canGoBack).toBe(false);
+  await wrapper.setProps({ category: "objective" });
+  expect(wrapper.get(".task-row").text()).toContain("活动 e");
+  await wrapper.get(".task-row").trigger("click");
+  session.back();
+  expect(session.workspace).toEqual({ kind: "taskList", category: "objective", chapter_id: 2 });
+  await wrapper.setProps({ category: "assessment" });
+  expect(wrapper.find('[aria-label="练习类别"]').exists()).toBe(false);
+  wrapper.unmount();
+});
+
 it("gives progress-specific greetings and reports when Boss assessment unlocks", () => {
   const { session } = setup();
   expect(greeting([], "reading").open).toBe(false);

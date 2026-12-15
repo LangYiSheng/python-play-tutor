@@ -114,6 +114,7 @@
 </template>
 <script setup lang="ts">
 import type { AnswerValue } from "../../../../shared/questions";
+import { questionTypeLabel } from "../../../../shared/questions";
 import { codingTypeLabels, extractSlotValuesFromCode, parseFillTemplate, readCodingType, validateFillSubmission } from "../../../../shared/codingQuestions";
 import { computed, defineAsyncComponent, nextTick, ref, watch, onMounted, onBeforeUnmount } from "vue";
 import GameIcon from "../../shared/GameIcon.vue";
@@ -183,7 +184,7 @@ const resultDuration = computed(() => {
 });
 let submitClick: { started: number; previousId?: string } | undefined;
 const codingType = computed(() => readCodingType(props.question.source));
-const codingBadge = computed(() => codingType.value ? codingTypeLabels[codingType.value] : '编程题');
+const codingBadge = computed(() => questionTypeLabel('python', codingType.value));
 const difficultyLabel = computed(() => {
   const raw = props.question.source?.difficulty;
   return typeof raw === 'string' && ['易', '中', '难'].includes(raw) ? raw : '';

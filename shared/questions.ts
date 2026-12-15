@@ -1,3 +1,4 @@
+import { codingTypeLabels, isCodingType } from './codingQuestions';
 import { isInteractiveValue, type JsonValue } from './interactiveValues';
 
 export interface InteractiveDraft { interactiveDraft: JsonValue }
@@ -62,6 +63,11 @@ export const coreObjectiveKinds = ['single_choice', 'multiple_choice', 'boolean'
 export const arenaKinds: readonly QuestionKind[] = coreObjectiveKinds;
 export const objectivePracticeKinds = [...coreObjectiveKinds, 'interactive'] as const satisfies readonly QuestionKind[];
 export const assessmentKinds: readonly QuestionKind[] = [...coreObjectiveKinds, 'python'];
+
+export function questionTypeLabel(kind: QuestionKind, codingType?: unknown): string {
+  if (kind === 'python') return isCodingType(codingType) ? '编程题 · ' + codingTypeLabels[codingType] : '编程题';
+  return '客观题 · ' + questionKindLabels[kind];
+}
 
 export function questionType(kind: QuestionKind): AnswerPolicy {
   const policy = questionTypes[kind];

@@ -241,7 +241,7 @@ const titles = {
   };
 function workspaceTitle(workspace?: Workspace) {
   if (!workspace) return "";
-  if (workspace.kind === "taskList") return taskRoles[workspace.category].label;
+  if (workspace.kind === "taskList") return workspace.category === "assessment" ? taskRoles.assessment.label : "章节练习";
   if (workspace.kind === "library" && workspace.scope === "chapter") return "学习资料";
   return titles[workspace.kind];
 }

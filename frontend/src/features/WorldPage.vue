@@ -576,7 +576,7 @@ function say(
   const npc = session.world?.npcs.find(n => n.key === taskRoles[kind].key);
   const choices: { id: string; label: string }[] = [];
   if (options.offer && options.offerTasks !== false) {
-    choices.push({ id: "open", label: "查看" + taskRoles[kind].label });
+    choices.push({ id: "open", label: kind === "objective" || kind === "programming" ? "查看章节练习" : "查看" + taskRoles[kind].label });
   }
   if (options.offerArena) {
     choices.push({ id: "arena", label: "进入无限训练场" });
@@ -1026,7 +1026,7 @@ async function interact(target: string, type: "npc" | "object") {
     await session.refreshTasks();
     if (generation !== visitGeneration) return;
     const reply = greeting(chapterTasks(), kind, currentCopyContext());
-    const offerTasks = reply.open && (kind !== "objective" || reply.hasTasks);
+    const offerTasks = reply.open;
     const offerArena = kind === "objective";
     visit = offerTasks ? { kind, before: JSON.parse(JSON.stringify(chapterTasks())) } : undefined;
     activeTalk = { kind, offer: reply.open, offerTasks, offerArena, chatted: false };

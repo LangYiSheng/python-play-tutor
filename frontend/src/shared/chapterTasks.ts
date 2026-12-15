@@ -598,7 +598,7 @@ export function greeting(
   if (ctx.stage && chapters[0]) {
     const directions = stageDirections(chapters[0].title, ctx);
     const hasOpenTask =
-      kind === "objective"
+      kind === "objective" || kind === "programming"
         ? true
         : kind === "assessment"
           ? tasks.some((task) => !task.locked || task.reopened)
@@ -616,7 +616,7 @@ export function greeting(
   if (!tasks.length) {
     return {
       text: pickRoleEmptyGreeting(kind, ctx),
-      open: kind === "objective",
+      open: kind === "objective" || (kind === "programming" && chapters.length > 0),
       hasTasks: false,
     };
   }

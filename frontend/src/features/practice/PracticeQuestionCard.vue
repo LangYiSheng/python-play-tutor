@@ -26,7 +26,7 @@
   <article v-else class="practice-question-card" :data-question-id="question.id" :aria-labelledby="headingId">
     <header class="practice-question-heading">
       <div class="question-heading-badges">
-        <span class="question-kind">{{ kindName[question.kind] }}</span>
+        <span class="question-kind">{{ questionTypeLabel(question.kind) }}</span>
         <span
           v-if="amendmentTag"
           class="amendment-tag"
@@ -123,7 +123,7 @@
 <script setup lang="ts">
 import { computed, shallowRef } from "vue";
 import { questionViews } from "./questions/registry";
-import { questionType, questionKindLabels, type AnswerValue } from "../../../../shared/questions";
+import { questionType, questionTypeLabel, type AnswerValue } from "../../../../shared/questions";
 import GameIcon from "../../shared/GameIcon.vue";
 import type { RunPythonSample } from "./browserSubmission";
 import type { InteractiveResult, mountInteractivePractice } from "../../../../shared/interactivePractice";
@@ -237,7 +237,6 @@ const canReviewMaterial = computed(
     resolvedSourceMaterialId.value !== null &&
     resolvedSourcePageNo.value !== null,
 );
-const kindName = questionKindLabels;
 function publicStatusName(status: SubmissionStatus) {
   return status === "accepted"
     ? "通过"

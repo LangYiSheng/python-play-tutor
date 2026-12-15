@@ -22,7 +22,8 @@
 </template>
 <script setup lang="ts">
 import { computed } from 'vue';
-import { codingTypeLabels, extractSlotValuesFromCode, parseFillTemplate, readCodingType } from '../../../../shared/codingQuestions';
+import { questionTypeLabel } from '../../../../shared/questions';
+import { extractSlotValuesFromCode, parseFillTemplate, readCodingType } from '../../../../shared/codingQuestions';
 import GameIcon from '../../shared/GameIcon.vue';
 import type { Question, Submission } from '../../shared/types';
 import type { AssistantFeedback } from '../../shared/assistantState';
@@ -31,10 +32,7 @@ import { pendingSubmissionStates, submissionStatusName } from './practicePresent
 const props = defineProps<{ question: Question; index: number; code: string; readOnly?: boolean; amendmentTag?: "added" | "modified" | "locked" | null; result?: Submission; feedback?: AssistantFeedback }>();
 defineEmits<{ open: [] }>();
 const headingId = computed(() => `practice-question-${props.question.id}`);
-const codingKindBadge = computed(() => {
-  const subtype = readCodingType(props.question.source);
-  return subtype ? `编程题 · ${codingTypeLabels[subtype]}` : '编程题';
-});
+const codingKindBadge = computed(() => questionTypeLabel('python', readCodingType(props.question.source)));
 const edited = computed(() => Boolean(props.code.trim()) && props.code.trim() !== (props.question.starter_code ?? '').trim());
 function counts(passed: number, total: number) {
   return passed === 0 ? `全部未通过（0 / ${total}）` : `通过 ${passed} / ${total}`;

@@ -157,7 +157,7 @@ it("defaults programming practice to a fixed list and shows chapter-wide preview
   expect(screen.getByText(/按公开样例通过率计星，不涉隐藏用例/)).toBeVisible();
   expect(screen.queryByText("显示顺序")).not.toBeInTheDocument();
   await user.click(screen.getByRole("tab", {name:"选择编程题"}));
-  expect(screen.getByText("程序改错")).toBeVisible();
+  expect(screen.getByText("编程题 · 程序改错")).toBeVisible();
   expect(screen.getAllByText("难度：中")).toHaveLength(2);
   await user.click(screen.getByRole("button", {name:"展开条件判断的详情"}));
   expect(await screen.findByText("完整题干")).toBeVisible();

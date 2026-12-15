@@ -79,13 +79,17 @@ test("completes the four NPC journey with a dedicated one-question exercise and 
     }
   }
   await leave();
-  for(const [name,label] of [["教授","客观题练习"],["编程教练","编程题练习"],["镇长","章节考试"]]) {
+  for(const [name,label] of [["教授","章节练习"],["编程教练","章节练习"],["镇长","章节考试"]]) {
     await visit(name!);
     const choice=dialogue.getByRole("button",{name:new RegExp("查看"+label)});
     await expect.poll(async () => (await dialogue.locator(".dialogue-text").textContent())?.trim() === (await dialogue.locator(".dialogue-text").getAttribute("aria-label"))).toBe(true);
     if (await choice.isVisible()) {
       await choice.click();
       await expect(page.getByRole("heading",{name:label,exact:true}).first()).toBeVisible();
+      if (name !== "镇长") {
+        const choices = page.getByRole("group", { name: "练习类别" });
+        await expect(choices.getByRole("button", { name: name === "教授" ? "客观题练习" : "编程题练习" })).toHaveAttribute("aria-pressed", "true");
+      }
       const item=page.locator(".task-row:not(:disabled)").first();
       await item.click();
       await expect(page.locator(".workspace-practice .question-body")).toBeVisible({timeout:30000});

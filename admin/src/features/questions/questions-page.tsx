@@ -80,7 +80,7 @@ import { QuestionDialog, type QuestionReviewQueue } from "./editor-dialog";
 import { ImportCodingDialog } from "./import-coding-dialog";
 import { QuestionInlineMarkdown, stripInlineMarkdown, toPlainPromptText } from "./question-markdown";
 import "./questions.css";
-import { codingTypeLabels, kinds, questionUsageLabels, statuses, type CodingType, type QuestionUsage } from "./types";
+import { codingTypeLabels, kinds, questionUsageLabels, statuses, questionTypeLabel, type QuestionUsage } from "./types";
 import { approveDrafts } from "./approve-drafts";
 import { useQuestionEditor } from "./use-editor";
 
@@ -1544,13 +1544,8 @@ export function Questions({
                     <TableCell className="whitespace-normal">
                       <div className="flex flex-wrap items-center gap-1">
                         <Badge variant="secondary" className="h-5 px-1.5 text-[11px]">
-                          {kinds[q.kind]}
+                          {questionTypeLabel(q.kind, q.coding_type)}
                         </Badge>
-                        {q.kind === "python" && q.coding_type && q.coding_type in codingTypeLabels && (
-                          <Badge variant="outline" className="h-5 px-1.5 text-[11px]">
-                            {codingTypeLabels[q.coding_type as CodingType]}
-                          </Badge>
-                        )}
                       </div>
                       <div className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground">
                         <span>难度：</span>

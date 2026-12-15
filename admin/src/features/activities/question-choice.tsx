@@ -4,7 +4,7 @@ import { ErrorNotice } from "@/components/common";
 import { QuestionUsageBadges } from "@/components/question-usage-badges";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { codingTypeLabels, kinds, type CodingType } from "@/features/questions/types";
+import { questionTypeLabel } from "@/features/questions/types";
 import { scoped } from "@/lib/api";
 import type { Question, QuestionCandidate } from "@/lib/types";
 import { useResource } from "@/lib/use-resource";
@@ -33,8 +33,7 @@ function formatObjectiveAnswer(raw: unknown): string {
 
 export function QuestionTags({ question }: { question: QuestionCandidate }) {
   return <span className="inline-flex flex-wrap items-center gap-1">
-    <Badge variant="secondary">{kinds[question.kind]}</Badge>
-    {question.kind === "python" && <Badge variant="outline">{codingTypeLabels[question.coding_type as CodingType] ?? "子类未标注"}</Badge>}
+    <Badge variant="secondary">{questionTypeLabel(question.kind, question.coding_type)}</Badge>
     <Badge variant="outline">{question.difficulty ? `难度：${question.difficulty}` : "难度未标注"}</Badge>
     {question.usage === "assessment" && <Badge variant="outline" className="border-violet-300 bg-violet-50 text-violet-800">测验专用</Badge>}
     <QuestionUsageBadges source={question} prefix="已用于" compact />
