@@ -386,7 +386,7 @@ npm run test:e2e -- --project=desktop --workers=1
 | 专项 | 前置条件与命令（在 `frontend` 或 `admin`） |
 | --- | --- |
 | 章节任务主线、NPC 交互与流转 | 在 `frontend` 运行 `npx playwright test chapterTasks.spec.ts --project=desktop --workers=1` |
-| 浏览器编程练习、反馈与 Pyodide 运行时 | 在 `frontend` 运行 `npx playwright test browserPractice.spec.ts programmingFeedback.spec.ts --project=desktop --workers=1`；设置 `PYTHON_RUNNER_DEV_URL` 后追加 `pythonRunner.spec.ts` |
+| 浏览器编程练习、反馈与 Pyodide 运行时 | 在 `frontend` 运行 `npx playwright test browserPractice.spec.ts programmingFeedback.spec.ts --project=desktop --workers=1`；设置 `PYTHON_RUNNER_DEV_URL` 后追加 `pythonRunner.spec.ts pythonRunnerComparison.spec.ts` |
 | 代码排序和辨析的教师试答、固定题单、两处入口、窄屏和草稿恢复 | 在隔离环境配置 `ADMIN_E2E_URL`，同源提供 `/teacher/`、`/world` 及 `/api`。使用专用教师 `E2E_TEACHER_STUDENT_ID`、`E2E_TEACHER_PASSWORD` 和专用学生 `E2E_TASK_STUDENT_ID`、`E2E_TASK_PASSWORD`，在 `admin` 运行 `npx playwright test code-practice.spec.ts --workers=1`。测试创建课程和班级，缺少学生账号时跳过学生旅程。 |
 | 地图画布、季节风场与非 localhost HTTP UUID | 在 `frontend` 运行 `npx playwright test gameDesign.spec.ts seasonalWind.spec.ts httpUuid.spec.ts --project=desktop --workers=1` |
 | 教师后台管理、活动排序、图谱、小镇预览与 PPTX 转换 | 在 `admin` 按需运行 `npx playwright test teacher.spec.ts accounts.spec.ts content.spec.ts activity-order.spec.ts content-graph.spec.ts town-preview.spec.ts`；自制 PPTX 转换设置 `ADMIN_E2E_PPTX` 且转换服务就绪后运行 `media.spec.ts` |
@@ -444,7 +444,7 @@ python -m app.course_packages.manifest --check 'E:/course-exchange/my-course'
 
 ## Python 浏览器运行验证
 
-公开样例首次运行需要加载本地 /python-runtime/0.27.7/ 固定运行时；不可用时显示加载错误，不回退到服务端运行。标准输入输出与基础 Python 为支持范围，本机耗时不等同于正式判题耗时。运行 Vite 后，设置 PYTHON_RUNNER_DEV_URL 指向 Vite 地址，执行 frontend/e2e/pythonRunner.spec.ts；测试验证真实 WASM、超时、取消和 API 网络隔离。练习正式提交复用浏览器运行时评测公开样例，保存完成回执且不进入后台评测管理；测验评测按 go-judge 小节部署独立 Linux 隔离服务。新增迁移 c421b8e091aa 只增加提示及初始代码字段，保留提交记录。Windows 测试设置 PYTHONUTF8=1 并为 pytest 指定工作区内独立 basetemp。
+公开样例首次运行需要加载本地 /python-runtime/0.27.7/ 固定运行时；不可用时显示加载错误，不回退到服务端运行。标准输入输出与基础 Python 为支持范围，本机耗时不等同于正式判题耗时。运行 Vite 后，设置 PYTHON_RUNNER_DEV_URL 指向 Vite 地址，在 frontend 运行 `npx playwright test pythonRunner.spec.ts pythonRunnerComparison.spec.ts --project=desktop --workers=1`，验证真实 WASM、超时、取消、网络隔离、连续对比与并发排队。练习正式提交复用浏览器运行时评测公开样例，保存完成回执且不进入后台评测管理；测验评测按 go-judge 小节部署独立 Linux 隔离服务。新增迁移 c421b8e091aa 只增加提示及初始代码字段，保留提交记录。Windows 测试设置 PYTHONUTF8=1 并为 pytest 指定工作区内独立 basetemp。
 
 ## 评测管理与故障排查
 
@@ -468,9 +468,11 @@ python -m app.course_packages.manifest --check 'E:/course-exchange/my-course'
 
 `fa261215aa01` 先添加可空的 `questions.structure`。随后 `fa261215aa02` 一次性移除旧脚本题型、无引用的题目定义及附属记录，删除 `questions.interactive` 列。应用启动和请求处理均不执行清理。
 
+`fa261215aa03` 将旧版辨析题的两个表达式改为 `solve(x)` 函数，保留整数范围、正确程序和首个已核验反例，更新题目和所属课程版本。迁移只改题目定义与版本，原有作答、反馈和星级不变。若旧草稿仅含非空标准表达式且没有反例，升级会停止并列出题号。在旧版核对并补全这类题后再升级。含旧表达式的课程包须在来源课程升级后重新导出。含辨析题的数据库回退时须恢复升级前备份。
+
 升级前确认目标库并保留可恢复备份，在隔离副本执行 `alembic upgrade head` 和 `alembic check`，核对日志中的题数与受影响配置。迁移会保留每轮总量，重新检查题池能否满足剩余要求。若有必须替换的固定题位、未解决的草稿引用、历史提交、已见记录或其他学习证据，迁移在清理前停止并报告冲突。先核对报告与备份，不能靠删学习记录或跳过版本解决。无 `alembic_version` 的既有库须先确认实际结构及对应修订。
 
-降级只可恢复旧空列，已移除的数据必须从备份恢复。已有结构化题目时禁止直接降级删除 `structure`。隔离回归可在 `backend` 运行 `python -m pytest -q tests/test_retire_script_questions.py tests/test_code_practice.py`。PostgreSQL 用例需显式配置独立的 `REBORN_TEST_DATABASE_URL`，不得指向在用数据库。
+降级只可恢复旧空列，已移除的数据必须从备份恢复。已有结构化题目时禁止直接降级删除 `structure`。隔离回归可在 `backend` 运行 `python -m pytest -q tests/test_retire_script_questions.py tests/test_migrate_comparisons.py tests/test_compare_contract.py tests/test_code_practice.py`。PostgreSQL 用例需显式配置独立的 `REBORN_TEST_DATABASE_URL`，不得指向在用数据库。
 
 
 ### 语音配置示例与任务排查
