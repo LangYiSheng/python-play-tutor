@@ -14,7 +14,47 @@ export interface ComparisonAnswer {
   A?: ReturnValue;
   B?: ReturnValue;
 }
-export type QuestionStructure = OrderStructure | ComparisonStructure;
+export interface PublicTest { id: string; input: Probe; expected: ReturnValue }
+export type OrderStructureV2 = OrderStructure & { version: 2; tests: PublicTest[] } & (
+  | { runner: 'solve'; layout: 'body'; parameter: string; input: ComparisonInput }
+  | { runner: 'solve'; layout: 'module'; parameter?: never; input: ComparisonInput }
+  | { runner: 'stdio'; layout: 'module'; parameter?: never; input: { type: 'stdin' } }
+);
+export interface ComparisonStructureV2 extends ComparisonStructure {
+  version: 2;
+  runner: 'solve';
+  tests: PublicTest[];
+}
+export type StructuredV2 = OrderStructureV2 | ComparisonStructureV2;
+export type QuestionStructure = OrderStructure | ComparisonStructure | StructuredV2;
+export type OrderTestResult = { id: string; status: 'ok'; actual: ReturnValue }
+  | { id: string; status: 'runtime_error'; error_type: string };
+export type ComparisonTestResult = { id: string } & ComparisonOutputs;
+export type OrderReceiptV2 = OrderAnswer & { version: 2; revision: number } & (
+  | { results: OrderTestResult[]; compile_error?: never }
+  | { compile_error: string; results?: never }
+);
+export interface ComparisonReceiptV2 {
+  version: 2;
+  revision: number;
+  program: 'A' | 'B';
+  results: ComparisonTestResult[];
+  probe: { input: Probe } & ComparisonOutputs;
+}
+export type StructuredReceipt = OrderReceiptV2 | ComparisonReceiptV2;
+
+export function isStructuredV2(structure?: QuestionStructure | null): structure is StructuredV2 {
+  return !!structure && 'version' in structure && structure.version === 2;
+}
+
+export function needsStructuredRun(question: { kind: string; structure?: QuestionStructure | null }) {
+  return question.kind === 'code_compare' || (question.kind === 'code_order' && isStructuredV2(question.structure));
+}
+
+/** A newer wire format must never be treated as an unversioned question. */
+export function unknownStructure(structure?: QuestionStructure | null) {
+  return !!structure && 'version' in structure && !isStructuredV2(structure);
+}
 
 export const inputLabels = {
   integer: '整数', integer_list: '整数列表', integer_pair: '整数对', string: '字符串',
@@ -73,13 +113,22 @@ export function parseProbe(raw: string, spec: ComparisonInput): Probe | null {
   return validProbe(value, spec) ? value : null;
 }
 
-function isReturnValue(value: unknown): value is ReturnValue {
+export function validCaseText(value: unknown): value is string {
+  return typeof value === 'string' && !value.includes('\0') && !/[\uD800-\uDFFF]/u.test(value)
+    && Array.from(value).length <= 1000;
+}
+
+export function isReturnValue(value: unknown): value is ReturnValue {
   const scalar = (item: unknown) => item === null || typeof item === 'boolean' || Number.isSafeInteger(item)
-    || (typeof item === 'string' && Array.from(item).length <= 1000);
-  return scalar(value) || (Array.isArray(value) && value.length <= 100 && value.every(scalar));
+    || validCaseText(item);
+  return (scalar(value) || (Array.isArray(value) && value.length <= 100 && Array.from(value).every(scalar)))
+    && new TextEncoder().encode(JSON.stringify(value)).length <= 4096;
 }
 
 export function restoreComparison(value: unknown): ComparisonAnswer | null {
+  if (isStructuredReceipt(value) && 'probe' in value) {
+    return { program: value.program, ...value.probe };
+  }
   if (!value || typeof value !== 'object' || !('program' in value) || !('input' in value)) return null;
   const program = value.program === 'A' || value.program === 'B' ? value.program : null;
   const v = value.input;
@@ -116,12 +165,48 @@ export function orderBlocks(structure?: QuestionStructure | null): CodeBlock[] {
   return structure && 'blocks' in structure ? structure.blocks : [];
 }
 
-export function completeOrder(blocks: readonly CodeBlock[], draft: unknown): boolean {
+export function completeOrder(blocks: readonly CodeBlock[], draft: unknown, allowInitial = false): boolean {
   const ids = restoreOrder(draft)?.order;
   if (!ids || ids.length < 2 || ids.length !== blocks.length) return false;
   const present = new Set(ids);
   return present.size === ids.length && blocks.every(b => present.has(b.id))
-    && blocks.some((b, i) => b.id !== ids[i]);
+    && (allowInitial || blocks.some((b, i) => b.id !== ids[i]));
+}
+
+export function orderSelection(structure: OrderStructureV2, value: unknown): OrderAnswer | null {
+  const answer = value == null ? { order: structure.blocks.map(block => block.id) } : restoreOrder(value);
+  return completeOrder(structure.blocks, answer, true) ? answer : null;
+}
+
+export function orderSource(structure: OrderStructureV2, order: readonly string[]): string {
+  if (!completeOrder(structure.blocks, { order }, true)) throw new Error('请完整排列所有代码块');
+  const blocks = new Map(structure.blocks.map(block => [block.id, block.code]));
+  const source = order.map(id => blocks.get(id)!).join('\n').replace(/\r\n?/g, '\n');
+  if (structure.layout === 'module') return source;
+  if (!/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(structure.parameter) || structure.parameter === 'solve') {
+    throw new Error('函数参数无效，请联系教师');
+  }
+  return 'def solve(' + structure.parameter + '):\n' + source.split('\n').map(line => '    ' + line).join('\n');
+}
+
+/** A receipt is not an editable answer. Keep the original wire shape on a retry. */
+export function isStructuredReceipt(value: unknown): value is StructuredReceipt {
+  if (!value || typeof value !== 'object' || !('version' in value) || value.version !== 2 ||
+    !('revision' in value) || typeof value.revision !== 'number' || !Number.isSafeInteger(value.revision) || value.revision < 1) return false;
+  const errorName = (name: unknown) => typeof name === 'string' && /^[a-zA-Z][a-zA-Z0-9_]{0,79}$/.test(name);
+  if ('compile_error' in value) return !!restoreOrder(value) && errorName(value.compile_error) && !('results' in value);
+  if (!('results' in value) || !Array.isArray(value.results) || value.results.length < 2 || value.results.length > 6 ||
+    !value.results.every(r => r && typeof r.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(r.id)) ||
+    new Set(value.results.map(r => r.id)).size !== value.results.length) return false;
+  if ('order' in value) return !!restoreOrder(value) && value.results.every(r =>
+    (r.status === 'ok' && (validCaseText(r.actual) || isReturnValue(r.actual))) ||
+    (r.status === 'runtime_error' && errorName(r.error_type)));
+  const pair = (item: unknown) => !!item && typeof item === 'object' && 'A' in item && 'B' in item &&
+    isReturnValue(item.A) && isReturnValue(item.B);
+  return 'program' in value && (value.program === 'A' || value.program === 'B') && value.results.every(pair)
+    && 'probe' in value && !!value.probe && typeof value.probe === 'object' && 'input' in value.probe
+    && (validProbe(value.probe.input, { type: 'integer' }) || validProbe(value.probe.input, { type: 'integer_list' })
+      || validProbe(value.probe.input, { type: 'string' })) && pair(value.probe);
 }
 
 export function moveBlock(ids: readonly string[], from: number, to: number): string[] {

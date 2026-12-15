@@ -1,5 +1,7 @@
 import { createContext, type PythonRequest, type PythonResult } from './pythonRunnerContext';
 import { validProbe, type ComparisonOutputs, type InputType, type ReturnValue } from './comparisonValues';
+import type { ComparisonAnswer, OrderAnswer, StructuredV2 } from './structuredQuestions';
+import { executeTests, type TestProgress } from './structuredRuns';
 
 export type { PythonResult } from './pythonRunnerContext';
 export type ComparisonValue = ReturnValue;
@@ -193,4 +195,26 @@ export function createComparisonRunner(programs: { A: string; B: string }, input
 
 export function sameOutput(actual: string, expected: string): boolean {
   return actual.replace(/\r\n/g, '\n').trimEnd() === expected.replace(/\r\n/g, '\n').trimEnd();
+}
+
+/** Reuse only the checked program(s) belonging to this card and this attempt. */
+export function createStructuredRunner(structure: StructuredV2) {
+  const owner = { target: 'programs' in structure ? 2 : 1, disposed: false, comparison: true };
+  prewarm(owner);
+  return {
+    async ready() { await ready(owner); },
+    run(revision: number, selection: OrderAnswer | ComparisonAnswer, signal: AbortSignal, progress?: TestProgress) {
+      return executeTests((requests, abort) => schedule(owner, requests, abort), structure, revision, selection, signal, progress);
+    },
+    dispose: () => dispose(owner),
+  };
+}
+
+export async function runStructuredTests(
+  structure: StructuredV2, revision: number, selection: OrderAnswer | ComparisonAnswer,
+  signal: AbortSignal, progress?: TestProgress,
+) {
+  const runner = createStructuredRunner(structure);
+  try { return await runner.run(revision, selection, signal, progress); }
+  finally { runner.dispose(); }
 }

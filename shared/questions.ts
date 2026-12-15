@@ -1,7 +1,11 @@
-import { completeComparison, comparisonSelection, restoreComparison, type ComparisonAnswer, completeOrder, orderBlocks, restoreOrder, type OrderAnswer, type QuestionStructure } from './structuredQuestions';
+import {
+  completeComparison, comparisonSelection, restoreComparison, type ComparisonAnswer, completeOrder, orderBlocks,
+  restoreOrder, type OrderAnswer, type QuestionStructure, type StructuredReceipt, isStructuredReceipt,
+  isStructuredV2, unknownStructure, orderSelection,
+} from './structuredQuestions';
 import { codingTypeLabels, isCodingType } from './codingQuestions';
 
-export type AnswerValue = string | boolean | string[] | ComparisonAnswer | OrderAnswer | null;
+export type AnswerValue = string | boolean | string[] | ComparisonAnswer | OrderAnswer | StructuredReceipt | null;
 export interface QuestionDraft { answer: AnswerValue; code: string }
 export interface QuestionShape { kind: QuestionKind; options?: string[]; structure?: QuestionStructure | null }
 interface AnswerPolicy {
@@ -43,12 +47,16 @@ export const questionTypes = {
   },
   fill: textPolicy,
   code_compare: {
-    label: '代码辨析题', execution: 'answer', restore: restoreComparison, serialize: comparisonSelection,
-    complete: (draft, question) => completeComparison(question.structure, draft.answer),
+    label: '代码辨析题', execution: 'answer', serialize: comparisonSelection,
+    restore: value => isStructuredReceipt(value) && 'probe' in value ? value : restoreComparison(value),
+    complete: (draft, question) => !unknownStructure(question.structure) && completeComparison(question.structure, draft.answer),
   },
   code_order: {
-    label: '代码排序题', execution: 'answer', restore: restoreOrder, serialize: restoreOrder,
-    complete: (draft, question) => completeOrder(orderBlocks(question.structure), draft.answer),
+    label: '代码排序题', execution: 'answer', serialize: restoreOrder,
+    restore: value => isStructuredReceipt(value) && 'order' in value ? value : restoreOrder(value),
+    complete: (draft, { structure }) => isStructuredV2(structure)
+      ? 'blocks' in structure && !!orderSelection(structure, draft.answer)
+      : !unknownStructure(structure) && completeOrder(orderBlocks(structure), draft.answer),
   },
   python: {
     ...textPolicy, label: '编程题', execution: 'python',

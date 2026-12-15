@@ -2,7 +2,9 @@ import policy from './compare_policy.py?raw';
 
 /** Each context belongs to one browser-isolated Worker. */
 export interface PythonResult { stdout: string; stderr: string }
-export interface PythonRequest { code: string; input: string; side?: 'A' | 'B'; pair?: boolean }
+export interface PythonRequest {
+  code: string; input: string; side?: 'A' | 'B'; pair?: boolean; runner?: 'solve' | 'stdio';
+}
 interface RuntimeBundle {
   pyodideJs: string;
   asmJs: string;
@@ -70,6 +72,23 @@ def _compare(source, payload, pair):
         return encode_output(scope["solve"](tuple(value) if pair else value))
     finally:
         scope.clear()
+
+def _run_structured(source, payload, pair, runner):
+    key = (runner, source)
+    if key not in _compiled:
+        try:
+            _compiled[key] = compile_module(source, runner)
+        except (ValueError, SyntaxError) as exc:
+            cause = exc.__cause__ if isinstance(exc.__cause__, SyntaxError) else exc
+            return json.dumps({"status": "compile_error", "error_type": type(cause).__name__})
+    try:
+        output = run_module(_compiled[key], payload, pair, runner)
+    except (MemoryError, SystemError):
+        raise
+    except Exception as exc:
+        return json.dumps({"status": "runtime_error", "error_type": type(exc).__name__})
+    actual = output if runner == "stdio" else json.loads(output)
+    return json.dumps({"status": "ok", "actual": actual}, ensure_ascii=False)
 `;
 
 const workerMain = `
@@ -98,14 +117,16 @@ const workerMain = `
       }
       let comparing = false;
       onmessage = ({ data }) => {
-        if (data.side) {
+        if (data.side || data.runner) {
           try {
             if (!comparing) py.runPython(${JSON.stringify(comparisonHarness)});
             comparing = true;
             py.globals.set('_source', data.code);
             py.globals.set('_payload', data.input);
             py.globals.set('_pair', data.pair);
-            const stdout = py.runPython('_compare(_source, _payload, _pair)');
+            py.globals.set('_runner', data.runner);
+            const stdout = py.runPython(data.runner ?
+              '_run_structured(_source, _payload, _pair, _runner)' : '_compare(_source, _payload, _pair)');
             postMessage({ stdout, stderr: '' });
           } catch (error) {
             const message = String(error).trim().split('\\n').pop();
