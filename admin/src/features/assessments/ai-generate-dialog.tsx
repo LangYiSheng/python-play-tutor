@@ -133,7 +133,7 @@ const OBJECTIVE_TYPE_HINTS: Record<PracticeObjectiveKey, string> = {
   true_false: "对错判断",
   fill_blank: "单空填空",
   code_order: "固定缩进，按顺序排列代码块",
-  code_compare: "选出符合要求的程序，再给出整数反例",
+  code_compare: "选择正确程序，自己构造反例并在浏览器运行对比",
 };
 
 const CODING_TYPE_FIELDS: readonly {

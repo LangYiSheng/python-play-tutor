@@ -57,12 +57,13 @@
         <p class="question-hint-body">{{ hint }}</p>
       </details>
     </div>
-    <div v-if="(!readOnly && showSubmit) || $slots['footer-prev'] || $slots['footer-next']" class="question-footer-actions">
+    <div v-if="(!readOnly && showSubmit) || $slots['footer-prev'] || $slots['footer-next']" class="question-footer-actions" :class="{ 'comparison-actions': question.kind === 'code_compare' }">
       <slot name="footer-prev" />
       <div v-if="!readOnly && showSubmit" class="submission-actions">
-        <button class="primary" :disabled="busy || !canSubmit" @click="$emit('submit', 'submit')">
-          {{ busy ? "等待判定…" : pendingMode === 'submit' ? '重试提交' : "提交本题" }}
+        <button class="primary" :disabled="busy || !canSubmit" @click="submitAnswer">
+          {{ running ? "正在对比…" : busy ? "正在提交…" : pendingMode === 'submit' ? '重试提交' : question.kind === 'code_compare' ? "运行对比并提交" : "提交本题" }}
         </button>
+        <button v-if="running" type="button" class="town-secondary" @click="stop">停止运行</button>
       </div>
       <slot name="footer-next" />
     </div>
@@ -73,6 +74,7 @@
         <strong role="status">{{ result.mode === 'run' ? `公开样例 · ${submissionStatusName[result.status]}` : submissionStatusName[result.status] }}</strong>
         <slot v-if="!$slots['footer-next'] && result.status === 'accepted' && result.mode === 'submit'" name="next" />
       </header>
+      <ComparisonResult v-if="question.kind === 'code_compare'" :answer="answer" />
       <p v-if="resultDetail">{{ resultDetail }}</p>
       <section v-if="resultCorrectAnswer || resultExplanation" class="submission-explanation" aria-label="答案解析">
         <p v-if="resultCorrectAnswer" class="submission-correct-answer"><strong>正确答案：</strong><code v-if="question.kind === 'code_order'" class="solution-code">{{ resultCorrectAnswer }}</code><template v-else>{{ resultCorrectAnswer }}</template></p>
@@ -102,6 +104,8 @@
 </template>
 <script setup lang="ts">
 import { computed } from "vue";
+import ComparisonResult from "./ComparisonResult.vue";
+import { useComparisonRun, type RunComparison } from "./useComparisonRun";
 import { questionViews } from "./questions/registry";
 import { questionType, questionTypeLabel, type AnswerValue } from "../../../../shared/questions";
 import GameIcon from "../../shared/GameIcon.vue";
@@ -144,7 +148,7 @@ const props = withDefaults(
   },
 );
 
-defineEmits<{
+const emit = defineEmits<{
   openSingle: [];
   runningChange: [running: boolean];
   "update:answer": [value: AnswerValue];
@@ -152,10 +156,17 @@ defineEmits<{
   submit: [
     mode: "submit",
     runSample?: RunPythonSample,
+    runComparison?: RunComparison,
   ];
   assistantFeedback: [feedback: AssistantFeedback];
   reviewMaterial: [materialId: number, pageNo: number];
 }>();
+
+const { running, stop, run } = useComparisonRun(props);
+function submitAnswer() {
+  if (props.question.kind === "code_compare") emit("submit", "submit", undefined, run);
+  else emit("submit", "submit");
+}
 
 const headingId = computed(() => `practice-question-${props.question.id}`);
 const displayPrompt = computed(() => {

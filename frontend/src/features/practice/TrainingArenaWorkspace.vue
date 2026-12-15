@@ -423,7 +423,8 @@
                   :source-material-id="currentItem.source_material_id"
                   :source-page-no="currentItem.source_page_no"
                   @update:answer="updateDraft(currentItem.id, $event)"
-                  @submit="currentItem && currentQuestion && submitCurrentItem(currentItem, currentQuestion)"
+                  :pending-mode="pendingComparisons[currentItem.id] ? 'submit' : undefined"
+                  @submit="(_mode, _run, compare) => currentItem && currentQuestion && submitCurrentItem(currentItem, currentQuestion, compare)"
                   @review-material="openMaterialPage"
                 >
                   <template #footer-prev>
@@ -601,6 +602,7 @@ import LearningSplitLayout from "../support/LearningSplitLayout.vue";
 import TutorialSpotlight from "../tutorial/TutorialSpotlight.vue";
 import "../support/learningUi.css";
 import "../support/supportUi.css";
+import type { RunComparison } from "./useComparisonRun";
 import PracticeQuestionCard from "./PracticeQuestionCard.vue";
 import "./practiceUi.css";
 
@@ -720,6 +722,7 @@ const arenaSession = ref<ArenaSessionPayload | null>(null);
 const questionMap = ref<Record<string, Question>>({});
 const submissionMap = ref<Record<number, Submission>>({});
 const itemDrafts = ref<Record<number, AnswerValue>>({});
+const pendingComparisons = ref<Record<number, AnswerValue>>({});
 const itemKeys = ref<Record<number, string>>({});
 const currentIndex = ref(0);
 
@@ -1130,7 +1133,8 @@ function persistDrafts() {
     const round = arenaSession.value;
     const pending = round?.items.flatMap(item =>
       item.status === "unanswered" && itemDrafts.value[item.id] !== undefined
-        ? [{ id: item.id, question: item.question_id, answer: itemDrafts.value[item.id] }]
+        ? [{ id: item.id, question: item.question_id, answer: itemDrafts.value[item.id],
+            pending: pendingComparisons.value[item.id], key: itemKeys.value[item.id] }]
         : [],
     );
     if (round && pending?.length) {
@@ -1151,6 +1155,10 @@ function restoreDrafts(round: ArenaSessionPayload) {
       if (!item || item.status !== "unanswered" || item.question_id !== draft.question) continue;
       const question = questionMap.value[item.question_id];
       if (question) itemDrafts.value[item.id] = questionType(question.kind).restore(draft.answer);
+      if (question?.kind === "code_compare" && draft.pending && typeof draft.key === "string") {
+        pendingComparisons.value[item.id] = questionType(question.kind).restore(draft.pending);
+        itemKeys.value[item.id] = draft.key;
+      }
     }
   } catch { /* Ignore malformed or inaccessible session storage. */ }
 }
@@ -1405,6 +1413,7 @@ async function startNewSession() {
     questionMap.value = {};
     submissionMap.value = {};
     itemDrafts.value = {};
+    pendingComparisons.value = {};
     itemKeys.value = {};
     persistDrafts();
     registerQuestions(res.questions);
@@ -1433,6 +1442,7 @@ function resetRound() {
   questionMap.value = {};
   submissionMap.value = {};
   itemDrafts.value = {};
+  pendingComparisons.value = {};
   itemKeys.value = {};
   currentIndex.value = 0;
   exhaustedNotice.value = "";
@@ -1518,6 +1528,7 @@ async function drawNextBatch() {
 async function submitCurrentItem(
   item: PracticeRoundItemPayload,
   question: Question,
+  compare?: RunComparison,
 ) {
   if (
     !arenaSession.value ||
@@ -1534,10 +1545,18 @@ async function submitCurrentItem(
   submittingItemId.value = item.id;
   error.value = "";
   try {
-    const serializedAnswer = questionType(question.kind).serialize(draftAnswer(item.id, question));
-    if (!currentOwner() || request !== controller) return;
+    let serializedAnswer = questionType(question.kind).serialize(draftAnswer(item.id, question));
+    if (question.kind === "code_compare") {
+      if (!compare) throw new Error("请重新打开题目后运行对比");
+      serializedAnswer = pendingComparisons.value[item.id] ?? await compare(request?.signal);
+    }
+    if (!currentOwner() || request !== controller || request?.signal.aborted) return;
     const idempotencyKey = itemKeys.value[item.id] ?? randomUUID();
     itemKeys.value[item.id] = idempotencyKey;
+    if (question.kind === "code_compare") {
+      pendingComparisons.value[item.id] = serializedAnswer;
+      persistDrafts();
+    }
     const res = await api.post<ArenaSubmitResponse>(
       `/training-arena/sessions/${arenaSession.value.id}/submit`,
       {
@@ -1548,6 +1567,10 @@ async function submitCurrentItem(
       },
     );
     if (!currentOwner() || request !== controller) return;
+    if (question.kind === "code_compare") {
+      itemDrafts.value[item.id] = serializedAnswer;
+      delete pendingComparisons.value[item.id];
+    }
     const submission: Submission = res.submission ?? res;
     submissionMap.value = {
       ...submissionMap.value,
@@ -1588,6 +1611,8 @@ async function submitCurrentItem(
   } catch (cause) {
     // A lost response or another tab may have already settled this exact slot.
     if (currentOwner() && request === controller && cause instanceof ApiError && [403, 404, 409, 422].includes(cause.status)) {
+      delete pendingComparisons.value[item.id];
+      persistDrafts();
       try {
         const saved = await api.get<ArenaOptionsResponse>(`/training-arena/options?classroom_id=${contextClassroomId}`);
         if (!currentOwner() || request !== controller) return;

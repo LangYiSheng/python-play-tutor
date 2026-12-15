@@ -234,6 +234,9 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
         delete source.usage;
       }
 
+      if (kind === "code_compare" && targetStatus === "ready" && !comparison.verified) {
+        throw new Error("请先在浏览器运行示例，确认两个返回值不同，再设为可用。");
+      }
       const fields = editorPayload(kind, {
         answer,
         options,

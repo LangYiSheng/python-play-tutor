@@ -98,6 +98,7 @@ type QuestionRow = Pick<
   | "used_in_inserted_page"
   | "activities"
 > & {
+  needs_example_run?: boolean;
   usages?: QuestionUsageEntry[] | null;
   used_in_dynamic_practice?: boolean | null;
   dynamic_practice_count?: number | null;
@@ -419,6 +420,7 @@ export function Questions({
   const [approveAllLoadError, setApproveAllLoadError] = useState("");
   const [approveAllTargets, setApproveAllTargets] = useState<{
     approvable: QuestionRow[];
+    unverified?: number;
     truncatedTotal: number | null;
   }>({ approvable: [], truncatedTotal: null });
   const [approveAllSubmitting, setApproveAllSubmitting] = useState(false);
@@ -530,7 +532,7 @@ export function Questions({
     }
   }, [deletion.selected.length, allFilteredSelected]);
 
-  const selectedApprovable = deletion.selected.filter((row) => row.status !== "ready");
+  const selectedApprovable = deletion.selected.filter((row) => row.status !== "ready" && !row.needs_example_run);
   const selectedAssessmentRows = deletion.selected.filter((row) => row.usage === "assessment");
   const selectedUsageTargets =
     selectedAssessmentRows.length > 0
@@ -788,8 +790,10 @@ export function Questions({
       }
 
       if (controller.signal.aborted) return;
+      const approvable = allItems.filter((row) => !row.needs_example_run);
       setApproveAllTargets({
-        approvable: allItems,
+        approvable,
+        unverified: allItems.length - approvable.length,
         truncatedTotal: total > fetchedCount ? total : null,
       });
     } catch (cause) {
@@ -1578,7 +1582,8 @@ export function Questions({
                     {/* Column 6: 操作 (clear icon + text buttons) */}
                     <TableCell>
                       <div className="flex items-center justify-end gap-1">
-                        {q.status !== "ready" && (
+                        {q.needs_example_run && <span className="text-xs text-muted-foreground">待验证反例</span>}
+                        {q.status !== "ready" && !q.needs_example_run && (
                           <Button
                             type="button"
                             variant="outline"
@@ -1605,7 +1610,7 @@ export function Questions({
                           onClick={() => void edit(q)}
                         >
                           <Pencil aria-hidden="true" />
-                          编辑
+                          {q.needs_example_run ? "编辑并验证" : "编辑"}
                         </Button>
                         <Button
                           type="button"
@@ -1697,11 +1702,16 @@ export function Questions({
                   <p className="text-foreground">
                     将把{hasScopeFilters ? "当前筛选范围" : "当前范围"}下的{" "}
                     <strong className="tabular-nums">{approveAllTargets.approvable.length}</strong>{" "}
-                    道待审核题目全部设为可用，进入题库与组卷池。
+                    道待审核题目全部设为可用。练习专用题仅进入练习题池。
                   </p>
                 ) : (
                   <p className="text-muted-foreground">
                     {hasScopeFilters ? "当前筛选范围" : "当前范围"}下暂无可由您审核的待审核题目。
+                  </p>
+                )}
+                {!!approveAllTargets.unverified && (
+                  <p role="note" className="text-sm text-muted-foreground">
+                    已跳过 {approveAllTargets.unverified} 道代码辨析题，请逐题编辑并验证反例。
                   </p>
                 )}
                 {approveAllTargets.truncatedTotal !== null && (

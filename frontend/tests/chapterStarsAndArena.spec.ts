@@ -39,7 +39,9 @@ vi.mock("../src/features/ArrivalWelcome.vue", () => ({
 vi.mock("../src/features/OverlayHost.vue", () => ({
   default: { name: "OverlayHost", template: '<div class="overlay-host-stub" />' },
 }));
+const compareRun = vi.hoisted(() => vi.fn());
 vi.mock("../src/features/practice/pythonRunner", () => ({
+  createComparisonRunner: () => ({ run: compareRun, ready: vi.fn(), dispose: vi.fn() }),
   createPythonRunner: vi.fn(() => ({
     run: vi.fn(async () => ({ stdout: "ok\n", stderr: "" })),
     ready: vi.fn(async () => []),
@@ -477,7 +479,7 @@ describe("TrainingArenaWorkspace permanent free practice", () => {
   it("restores the counterexample per learner and slot, then gives the locked server attempt priority", async () => {
     const question: Question = {
       ...qChoice, id: "compare", kind: "code_compare", title: "非负数", options: [],
-      structure: { min: -2, max: 2, programs: { A: "x > 0", B: "x >= 0" } },
+      structure: { input: { type: "integer", min: -2, max: 2 }, programs: { A: "def solve(x):\n    return x > 0", B: "def solve(x):\n    return x >= 0" } },
     };
     const item = {
       id: 501, position: 0, slot_index: 0, depth: 0, parent_item_id: null, question_id: question.id,
@@ -509,6 +511,25 @@ describe("TrainingArenaWorkspace permanent free practice", () => {
     const next = await visit();
     expect(next.get<HTMLInputElement>(".counterexample input").element.value).toBe("0");
     expect(next.findAll<HTMLInputElement>(".program input")[1]!.element.checked).toBe(true);
+    const post = vi.spyOn(api, "post").mockRejectedValueOnce(new Error("网络超时"))
+      .mockResolvedValueOnce({ id: "sub", mode: "submit", status: "accepted", feedback: {} });
+    compareRun.mockRejectedValueOnce(new Error("程序超时")).mockResolvedValueOnce({ A: false, B: true });
+    const submit = ".submission-actions .primary";
+    await next.get(submit).trigger("click");
+    await flushPromises();
+    expect(post).not.toHaveBeenCalled();
+    expect(next.get(submit).text()).toBe("运行对比并提交");
+    await next.get(submit).trigger("click");
+    await flushPromises();
+    expect(post.mock.calls[0]?.[1]).toMatchObject({ answer: { program: "B", input: 0, A: false, B: true } });
+    mounted.pop()?.unmount();
+    const retry = await visit();
+    expect(retry.get(submit).text()).toBe("重试提交");
+    await retry.get(submit).trigger("click");
+    await flushPromises();
+    expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
+    expect(compareRun).toHaveBeenCalledTimes(2);
+    expect(retry.findAll(".comparison-result pre").map(el => el.text())).toEqual(["False", "True"]);
     mounted.pop()?.unmount();
 
     const session = useSession();

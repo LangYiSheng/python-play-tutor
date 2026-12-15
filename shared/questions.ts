@@ -1,4 +1,4 @@
-import { completeComparison, restoreComparison, type ComparisonAnswer, completeOrder, orderBlocks, restoreOrder, type OrderAnswer, type QuestionStructure } from './structuredQuestions';
+import { completeComparison, comparisonSelection, restoreComparison, type ComparisonAnswer, completeOrder, orderBlocks, restoreOrder, type OrderAnswer, type QuestionStructure } from './structuredQuestions';
 import { codingTypeLabels, isCodingType } from './codingQuestions';
 
 export type AnswerValue = string | boolean | string[] | ComparisonAnswer | OrderAnswer | null;
@@ -43,7 +43,7 @@ export const questionTypes = {
   },
   fill: textPolicy,
   code_compare: {
-    label: '代码辨析题', execution: 'answer', restore: restoreComparison, serialize: restoreComparison,
+    label: '代码辨析题', execution: 'answer', restore: restoreComparison, serialize: comparisonSelection,
     complete: (draft, question) => completeComparison(question.structure, draft.answer),
   },
   code_order: {

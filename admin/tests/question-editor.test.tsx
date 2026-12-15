@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QuestionDialog } from '../src/features/questions/editor-dialog';
 import { useQuestionEditor } from '../src/features/questions/use-editor';
@@ -7,6 +7,7 @@ import { api } from '../src/lib/api';
 import type { Question } from '../src/lib/types';
 import { editorPayload, questionEditors } from '../src/features/questions/editor-registry';
 import { questionKindLabels } from '../../shared/questions';
+import * as pythonRunner from '../../shared/pythonRunner';
 import * as pyValidation from '../src/features/questions/validate-python';
 import { ImportCodingDialog } from '../src/features/questions/import-coding-dialog';
 import { render as renderWithToasts } from './render-with-toasts';
@@ -300,6 +301,7 @@ it('shows and persists 教学用途 for non-python objective questions, normaliz
         options: ['A', 'B'],
         answer: 'A',
         source: { usage: 'assessment' },
+        status: 'ready',
       }}
     />,
   );
@@ -308,8 +310,25 @@ it('shows and persists 教学用途 for non-python objective questions, normaliz
   await user.click(screen.getByLabelText('题型'));
   await user.click(await screen.findByRole('option', { name: '代码辨析题' }));
   expect(screen.queryByLabelText('教学用途')).not.toBeInTheDocument();
+  const run = vi.fn().mockResolvedValue({ A: false, B: true });
+  vi.spyOn(pythonRunner, 'createComparisonRunner').mockReturnValue({ run, ready: vi.fn(), dispose: vi.fn() });
+  fireEvent.change(screen.getByRole('textbox', { name: '程序 A' }), { target: { value: 'def solve(x):\n    return x > 0' } });
+  fireEvent.change(screen.getByRole('textbox', { name: '程序 B' }), { target: { value: 'def solve(x):\n    return x >= 0' } });
+  await user.click(screen.getByLabelText('程序 B 正确'));
+  await user.type(screen.getByLabelText('示例输入'), '0');
+  await user.click(screen.getByText('保存题目'));
+  expect(put).not.toHaveBeenCalled();
+  await user.click(screen.getByText('运行示例'));
+  await screen.findByText(/示例有效/);
+  expect(run).toHaveBeenCalledWith(0, expect.any(AbortSignal));
+  await user.click(screen.getByLabelText('程序 A 正确'));
+  expect(screen.queryByText(/示例有效/)).not.toBeInTheDocument();
+  await user.click(screen.getByLabelText('程序 B 正确'));
+  await user.click(screen.getByText('运行示例'));
+  await screen.findByText(/示例有效/);
   await user.click(screen.getByText('保存题目'));
   expect(put).toHaveBeenCalledTimes(1);
+  expect(put.mock.calls[0][1]).toMatchObject({ answer: { program: 'B', example: { input: 0, A: false, B: true } } });
   const sentBody = put.mock.calls[0][1] as { kind: string; source: Record<string, unknown> };
   expect(sentBody.kind).toBe('code_compare');
   expect(sentBody.source).not.toHaveProperty('usage');

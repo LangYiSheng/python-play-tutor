@@ -227,6 +227,13 @@
           </div>
         </div>
 
+        <section v-if="lastComparison" aria-label="本题运行结果">
+          <h4>代码辨析题 · {{ lastComparison.correct ? "回答正确" : "回答错误" }}</h4>
+          <p>你选择了程序 {{ lastComparison.program }}，输入 <code>{{ lastComparison.input }}</code></p>
+          <ComparisonResult :answer="lastComparison.answer" />
+          <p v-if="!lastComparison.correct && lastComparison.example">{{ lastComparison.example }}</p>
+          <p v-if="lastComparison.explanation">{{ lastComparison.explanation }}</p>
+        </section>
         <section v-if="weakKnowledgePoints.length > 0" class="round-weak-kps" aria-label="薄弱知识点清单">
           <h4>薄弱知识点清单</h4>
           <ul>
@@ -395,7 +402,7 @@
             @update:code="updateCode(entry.draftKey, $event)"
             @focusin="focusedAssistantDraftKey = entry.draftKey"
             @review-material="cite"
-            @submit="(mode, runSample) => submitEntry(entry, mode, runSample)"
+            @submit="(mode, runSample, compare) => submitEntry(entry, mode, runSample, compare)"
           >
             <template v-if="entry.roundItem?.depth === 1" #metadata>
               <span class="consolidation-inline-badge">
@@ -502,7 +509,7 @@
               @update:answer="updateAnswer(inlineConsolidationEntry.draftKey, $event)"
               @update:code="updateCode(inlineConsolidationEntry.draftKey, $event)"
               @review-material="cite"
-              @submit="(mode, runSample) => submitEntry(inlineConsolidationEntry!, mode, runSample)"
+              @submit="(mode, runSample, compare) => submitEntry(inlineConsolidationEntry!, mode, runSample, compare)"
             >
               <template v-if="nextAfterConsolidationEntry" #next>
                 <button
@@ -728,6 +735,9 @@ import LearningSplitLayout from "../support/LearningSplitLayout.vue";
 import PracticeQuestionGroups, {
   type PracticeRoundGroup,
 } from "./PracticeQuestionGroups.vue";
+import ComparisonResult from "./ComparisonResult.vue";
+import type { RunComparison } from "./useComparisonRun";
+import { comparisonData, comparisonSelection, displayProbe } from "../../../../shared/structuredQuestions";
 import PracticeQuestionCard from "./PracticeQuestionCard.vue";
 import type { QuestionOutlineItem } from "../support/questionOutline";
 import "../support/learningUi.css";
@@ -914,6 +924,9 @@ const settledRound = computed<PracticeRoundPayload | null>(() => {
   if (latestRound.value?.status === "completed") return latestRound.value;
   return null;
 });
+const lastComparison = ref<{
+  answer: AnswerValue; program: string; input: string; correct: boolean; example?: string; explanation?: string;
+} | null>(null);
 const isRoundSettled = computed(() => Boolean(settledRound.value && !activeRound.value));
 
 // Deterministic option shuffling for fixed objective re-challenges (round_no > 1)
@@ -1396,7 +1409,9 @@ const assistantState = computed<AssistantState>(() => {
   };
   return {
     ...base,
-    answer: drafts.value[entry.draftKey]?.answer ?? "",
+    answer: entry.question.kind === "code_compare"
+      ? comparisonSelection(drafts.value[entry.draftKey]?.answer)
+      : drafts.value[entry.draftKey]?.answer ?? "",
     code: drafts.value[entry.draftKey]?.code ?? "",
     ...assistantFeedback.value[entry.draftKey],
   };
@@ -2245,6 +2260,7 @@ async function load() {
   readController?.abort();
   readController = new AbortController();
   requestBusy.value = false;
+  lastComparison.value = null;
   busyEntryKey.value = "";
   const ticket = ++generation;
   const signal = readController.signal;
@@ -2462,6 +2478,7 @@ async function submitEntry(
   entry: DisplayEntry,
   mode: "submit",
   runSample?: RunPythonSample,
+  compare?: RunComparison,
 ) {
   const question = entry.question;
   const draftKey = entry.draftKey;
@@ -2491,6 +2508,13 @@ async function submitEntry(
   };
 
   try {
+    if (question.kind === "code_compare" && !draft.pending) {
+      if (!compare) throw new Error("无法启动程序对比，请重新打开题目");
+      const controller = new AbortController();
+      browserSubmission = controller;
+      pending.answer = await compare(controller.signal);
+      if (!currentOwner() || ticket !== generation || controller.signal.aborted) return;
+    }
     if (questionType(question.kind).execution === "python" && !draft.pending) {
       const controller = new AbortController();
       browserSubmission = controller;
@@ -2539,6 +2563,7 @@ async function submitEntry(
     }
 
     results.value[draftKey] = received;
+    if (question.kind === "code_compare") draft.answer = pending.answer;
     draft.submission_id = received.id;
     draft.pending = undefined;
     persistLocal(draftKey);
@@ -2589,6 +2614,7 @@ async function submitEntry(
 function advanceAfterCorrect(entry: DisplayEntry, result: Submission) {
   if (
     preferences.autoAdvancePractice &&
+    entry.question.kind !== "code_compare" &&
     !isAssessment.value &&
     result.status === "accepted" &&
     result.mode === "submit" &&
@@ -2840,6 +2866,15 @@ async function handleEntryResult(
   try {
     if (settled) {
       roundSummarySyncState.value = "loading";
+      const answer = drafts.value[entry.draftKey]?.answer ?? null;
+      const spec = comparisonData(entry.question.structure)?.input;
+      const selection = comparisonSelection(answer);
+      lastComparison.value = spec && selection?.program ? {
+        answer, program: selection.program, input: displayProbe(selection.input, spec),
+        correct: result.status === "accepted",
+        example: result.feedback?.correct_answer,
+        explanation: result.feedback?.explanation,
+      } : null;
       showRoundSummary.value = true;
       await refreshActivitySummary(ticket);
       await advanceTask();

@@ -108,6 +108,7 @@ interface MaterialReviewPage {
 
 interface QuestionListRow {
   id: string;
+  needs_example_run?: boolean;
   title: string;
   kind: Question["kind"];
   status: Question["status"];
@@ -490,14 +491,21 @@ function InboxDrawer({
         toast.add({ title: "当前没有可批量通过的待审草稿", type: "info" });
         return;
       }
-      const { approved, failed } = await approveDrafts(courseId, targets, controller.signal);
+      const approvable = targets.filter((row) => !row.needs_example_run);
+      const skipped = targets.length - approvable.length;
+      const notice = skipped ? `已跳过 ${skipped} 道代码辨析题，请逐题编辑并验证反例。` : "";
+      if (!approvable.length) {
+        setBatchError(notice);
+        return;
+      }
+      const { approved, failed } = await approveDrafts(courseId, approvable, controller.signal);
       if (controller.signal.aborted) return;
-      const message = failed.length ? `${failed.length} 道未通过。${failed[0].message}` : "";
+      const message = notice + (failed.length ? `${failed.length} 道未通过。${failed[0].message}` : "");
       setBatchError(message);
       toast.add({
         title: `已批量通过 ${approved.length} 道待审题目`,
         description: message || undefined,
-        type: failed.length ? "warning" : "success",
+        type: failed.length || skipped ? "warning" : "success",
       });
       if (approved.length) onUpdated?.();
     } catch (err) {
@@ -1299,6 +1307,7 @@ function InboxDrawer({
                                   <Badge variant="outline">
                                     {questionKindLabels[q.kind] ?? q.kind}
                                   </Badge>
+                                  {q.needs_example_run && <Badge variant="outline">待验证反例</Badge>}
                                   {q.source_type === "ai_generated" && (
                                     <Badge variant="info">AI 生成</Badge>
                                   )}
@@ -1324,7 +1333,7 @@ function InboxDrawer({
                                 >
                                   {expanded ? <ChevronUp /> : <ChevronDown />}
                                 </Button>
-                                <Button
+                                {!q.needs_example_run && <Button
                                   size="xs"
                                   disabled={batchApproving || Boolean(approvingId || deletingQuestion)}
                                   onClick={() => void approveSingle(q)}
@@ -1338,7 +1347,7 @@ function InboxDrawer({
                                     <Check aria-hidden />
                                   )}
                                   通过
-                                </Button>
+                                </Button>}
                                 <Button
                                   variant="outline"
                                   size="xs"
@@ -1348,7 +1357,7 @@ function InboxDrawer({
                                   }}
                                 >
                                   <Pencil aria-hidden />
-                                  编辑
+                                  {q.needs_example_run ? "编辑并验证" : "编辑"}
                                 </Button>
                                 <Button
                                   variant="ghost"

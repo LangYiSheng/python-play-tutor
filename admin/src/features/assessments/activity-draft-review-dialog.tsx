@@ -68,6 +68,7 @@ export interface ActivityDraftReviewDialogProps {
 
 type DraftPreviewItem = ActivityPreviewQuestion & {
   source_type?: string | null;
+  needs_example_run?: boolean;
 };
 
 const DRAFT_PAGE_SIZES = [5, 10, 20] as const;
@@ -325,7 +326,8 @@ function DraftReviewRow({
   onEdit?: () => void;
   onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
 }) {
-  const canApprove = item.can_approve !== false;
+  const canEdit = item.can_approve !== false;
+  const canApprove = canEdit && !item.needs_example_run;
   const isAiGenerated = item.source_type === "ai_generated";
   const kindLabel = kinds[item.kind as QuestionKind] ?? item.kind;
   const codingLabel =
@@ -409,7 +411,7 @@ function DraftReviewRow({
             {expanded ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
             {expanded ? "收起详情" : "展开详情"}
           </Button>
-          {canApprove && (
+          {canEdit && (
             onEdit ? (
               <Button
                 type="button"
@@ -453,10 +455,10 @@ function DraftReviewRow({
             </Button>
           ) : (
             <Badge variant="outline" className="text-muted-foreground">
-              需管理员审核
+              {canEdit ? "请先编辑并验证反例" : "需管理员审核"}
             </Badge>
           )}
-          {canApprove && (
+          {canEdit && (
             <Button
               type="button"
               size="xs"
@@ -614,7 +616,7 @@ export function ActivityDraftReviewPanel({
   );
 
   const approvableItems = useMemo(
-    () => filteredItems.filter((item) => item.can_approve !== false),
+    () => filteredItems.filter((item) => item.can_approve !== false && !item.needs_example_run),
     [filteredItems],
   );
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
@@ -660,7 +662,7 @@ export function ActivityDraftReviewPanel({
   }
 
   async function approveOne(item: DraftPreviewItem) {
-    if (busyRef.current || item.can_approve === false) return;
+    if (busyRef.current || item.can_approve === false || item.needs_example_run) return;
     busyRef.current = true;
     const controller = new AbortController();
     approveAbortRef.current = controller;

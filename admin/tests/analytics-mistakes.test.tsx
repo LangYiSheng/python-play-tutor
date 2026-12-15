@@ -621,13 +621,13 @@ describe("MistakesPage star map & details (F-S01..F-S07, F-Q01..F-Q03)", () => {
     expect(sheet.querySelector('[data-correct="true"] pre')?.textContent).toBe(order.answer);
     const compare: MistakeQuestionItem = {
       ...makeQuestion("q-compare", 101), kind: "code_compare", options: [],
-      structure: { min: -1, max: 1, programs: { A: "x >= 0", B: "x > 0" } },
-      answer: "程序 A。例如 x = 0 时，A 返回 True，B 返回 False。",
+      structure: { input: { type: "integer", min: -1, max: 1 }, programs: { A: "def solve(x):\n    return x >= 0", B: "def solve(x):\n    return x > 0" } },
+      answer: "程序 A。例如输入 0 时，A 返回 True，B 返回 False。",
     };
     rerender(<QuestionDetailSheet question={compare} onClose={vi.fn()} />);
     expect(within(sheet).getByText("程序 A")).toBeVisible();
     expect(within(sheet).getByText("程序 B")).toBeVisible();
-    expect(sheet.querySelector('[data-correct="true"]')).toHaveTextContent("x = 0");
+    expect(sheet.querySelector('[data-correct="true"]')).toHaveTextContent("输入 0");
     expect(within(sheet).queryByText("初始代码块")).toBeNull();
   });
 

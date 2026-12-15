@@ -277,10 +277,11 @@ it("supports one-click approve, batch approve, and hides completed AI jobs from 
     if (url.pathname.endsWith("/questions")) {
       return json({
         page: 1,
-        total: 2,
+        total: 3,
         items: [
           { id: "q1", title: "待审第一题", kind: "single_choice", source_type: "ai_generated", status: "draft", chapter_ids: [17] },
           { id: "q2", title: "待审第二题", kind: "boolean", source_type: "ai_generated", status: "draft", chapter_ids: [17] },
+          { id: "q3", title: "反例题", kind: "code_compare", source_type: "ai_generated", status: "draft", chapter_ids: [17], needs_example_run: true },
         ],
       });
     }
@@ -292,6 +293,9 @@ it("supports one-click approve, batch approve, and hides completed AI jobs from 
   render(<AssessmentsPage courseId={12} />);
 
   expect(await screen.findByRole("button", { name: "通过待审第一题" })).toBeVisible();
+  expect(screen.getByText("待验证反例")).toBeVisible();
+  expect(screen.getByRole("button", { name: "编辑反例题" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "通过反例题" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /AI 出题任务/ })).not.toBeInTheDocument();
 
   // One-click row approve
@@ -301,6 +305,7 @@ it("supports one-click approve, batch approve, and hides completed AI jobs from 
 
   // Batch approve selected rows
   await user.click(screen.getByRole("checkbox", { name: "选择待审第二题" }));
+  await user.click(screen.getByRole("checkbox", { name: "选择反例题" }));
   await user.click(await screen.findByRole("button", { name: /批量通过审核/ }));
   await waitFor(() => expect(updates).toHaveLength(2));
   expect(updates[1]).toEqual({ path: "/api/teacher/courses/12/questions/batch-approve", body: { question_ids: ["q2"], expected_status: "draft" } });
@@ -1849,7 +1854,7 @@ it("approves all reviewable drafts across pages including code practice question
         if (page === 1) {
           return json({
             page: 1,
-            total: 4,
+            total: 5,
             items: [
               { id: "q-draft-1", title: "第一页单选草稿", kind: "single_choice", source_type: "ai_generated", status: "draft", chapter_ids: [17] },
               { id: "q-draft-2", title: "第一页编程草稿", kind: "python", source_type: "ai_generated", status: "draft", chapter_ids: [17] },
@@ -1858,16 +1863,17 @@ it("approves all reviewable drafts across pages including code practice question
         }
         return json({
           page: 2,
-          total: 4,
+          total: 5,
           items: [
             { id: "q-draft-3", title: "第二页填空草稿", kind: "fill", source_type: "ai_generated", status: "draft", chapter_ids: [17] },
             { id: "q-draft-order", title: "第二页代码排序草稿", kind: "code_order", source_type: "imported", status: "draft", chapter_ids: [17] },
+            { id: "q-unverified", title: "未验证辨析题", kind: "code_compare", source_type: "ai_generated", status: "draft", needs_example_run: true },
           ],
         });
       }
       return json({
         page: 1,
-        total: 4,
+        total: 5,
         items: [
           {
             id: "q-draft-1",
@@ -1911,6 +1917,7 @@ it("approves all reviewable drafts across pages including code practice question
     ),
   ).toBeVisible();
   const batchFetchParams = listQueries.filter((p) => p.get("size") === "100");
+  expect(within(dialog).getByText(/已跳过 1 道代码辨析题/)).toBeVisible();
   expect(batchFetchParams.map((p) => [p.get("page"), p.get("status"), p.get("reviewable")])).toEqual([
     ["1", "draft", "true"],
     ["2", "draft", "true"],
@@ -2558,6 +2565,23 @@ it("computes largest-remainder ratios accurately and supports Mode A batch AI fi
     published: true,
   });
   expect(onSaved).toHaveBeenCalledOnce();
+});
+
+it("keeps unverified programs editable and excludes them from activity batch approval", async () => {
+  const items = [true, false].map((needsRun, i) => ({
+    id: `draft-${i}`, title: needsRun ? "待运行" : "已运行", kind: "code_compare", slot: "code_compare",
+    coding_type: "", difficulty: "中", usage: "both", has_samples: false, prompt_preview: "选择正确的程序",
+    knowledge_point_ids: [81], knowledge_point_titles: ["判断分支"], can_approve: true, needs_example_run: needsRun,
+  }));
+  vi.stubGlobal("fetch", async () => json({ chapter_id: 17, category: "objective_practice", total: 2, items }));
+  render(<ActivityDraftReviewDialog open courseId={12} chapterId={17} category="objective_practice"
+    difficulty="all" knowledgePointIds={[81]} includeUntagged={false} onApproved={vi.fn()} onOpenChange={vi.fn()} />);
+  expect(await screen.findByText("请先编辑并验证反例")).toBeVisible();
+  expect(screen.getByLabelText("选择 待运行")).toHaveAttribute("aria-disabled", "true");
+  expect(screen.getByLabelText("编辑 待运行")).toBeVisible();
+  expect(screen.queryByLabelText("通过 待运行")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("通过 已运行")).toBeEnabled();
+  expect(screen.getByText("全选本批（1）")).toBeVisible();
 });
 
 it("supports search, kind filter, pagination, and reference page link in ActivityDraftReviewDialog", async () => {

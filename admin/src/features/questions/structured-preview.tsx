@@ -1,4 +1,5 @@
-import { orderBlocks, comparisonData, programText, type QuestionStructure } from "../../../../shared/structuredQuestions";
+import { orderBlocks, comparisonData, displayProbe, displayReturn, inputHint, type QuestionStructure } from "../../../../shared/structuredQuestions";
+import type { ComparisonKey } from "./code-compare";
 import { readOrders } from "./code-order";
 
 interface PreviewQuestion {
@@ -11,17 +12,20 @@ export function StructuredPreview({ question, showAnswer }: { question: PreviewQ
   if (question.kind === "code_compare") {
     const data = comparisonData(question.structure);
     if (!data) return null;
-    const key = question.answer as { program?: string; reference?: string; witnesses?: { input: number }[] } | null;
+    const key = question.answer as ComparisonKey | null;
+    const example = key?.example;
     return <div className="space-y-2">
-      <p>整数范围 {data.min} 至 {data.max}</p>
+      <p>{inputHint(data.input)}</p>
       {(["A", "B"] as const).map(id => <div key={id} className="rounded bg-muted p-2">
         <strong>程序 {id}</strong>
-        <pre className="whitespace-pre-wrap break-all font-mono">{programText(data.programs[id])}</pre>
+        <pre className="whitespace-pre-wrap break-all font-mono">{data.programs[id]}</pre>
       </div>)}
-      {showAnswer && key && <>
-        <p>标准表达式 <code>{key.reference}</code></p>
-        {key.program && key.witnesses?.length ? <p>程序 {key.program} 符合要求，反例如 x = {key.witnesses[0]?.input}（共 {key.witnesses.length} 个）。</p>
-          : <p>请在编辑器中验证程序及反例。</p>}
+      {showAnswer && <>
+        {key?.program && <p>正确程序 {key.program}</p>}
+        {example && <p className="break-all">示例输入 <code>{displayProbe(example.input, data.input)}</code></p>}
+        {example && example.A !== undefined && example.B !== undefined ?
+          <p className="break-all">A 返回 {displayReturn(example.A)}，B 返回 {displayReturn(example.B)}</p>
+          : <p>待运行示例，请打开编辑器验证后再审核。</p>}
       </>}
     </div>;
   }

@@ -16,11 +16,16 @@ it("preserves block ids, indentation, preview order and alternative solutions ac
 });
 
 it("serializes the public domain separately from the private specification", () => {
-  const draft = { ...comparisonDraft(), min: "-1", max: "0", A: "x > 0", B: "x >= 0", reference: "x > 0" };
+  const programs = { A: "def solve(x):\n    return x > 0", B: "def solve(x):\n    return x >= 0" };
+  const draft = { ...comparisonDraft(), ...programs, min: "-1", max: "0", program: "B" as const, example: "0" };
   const payload = comparisonPayload(draft);
-  expect(payload.structure).toEqual({ min: -1, max: 0, programs: { A: "x > 0", B: "x >= 0" } });
-  expect(payload.answer).toEqual({ reference: draft.reference });
-  expect(() => comparisonPayload({ ...draft, max: "201" })).toThrow("201");
+  expect(payload.structure).toEqual({ input: { type: "integer", min: -1, max: 0 }, programs });
+  expect(payload.answer).toEqual({ program: "B", example: { input: 0 } });
+  const verified = { A: false, B: true };
+  expect(comparisonDraft(comparisonPayload({ ...draft, verified }) as Question)).toEqual({ ...draft, verified });
+  expect(() => comparisonPayload({ ...draft, max: "10001" })).toThrow("10000");
+  expect(() => comparisonPayload({ ...draft, verified: { A: true, B: true } })).toThrow("不能区分");
+  expect(comparisonPayload({ ...draft, type: "integer_list", example: "[]" }).answer?.example).toEqual({ input: [] });
 });
 
 it("never shuffles a correct alternative to the front, even if only one choice remains", () => {

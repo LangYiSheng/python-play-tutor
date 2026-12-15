@@ -395,6 +395,13 @@
   .game-workspace .learning-layout .submission-actions button {
     flex: 1 1 10rem;
   }
+  .game-workspace .learning-layout .comparison-actions {
+    gap: 0.4rem;
+  }
+  .game-workspace .learning-layout .comparison-actions .question-nav-button {
+    padding-inline: 0.5rem;
+    gap: 0.25rem;
+  }
   .game-workspace .learning-layout .submission-result {
     padding: 1rem;
   }

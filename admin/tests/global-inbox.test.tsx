@@ -321,7 +321,8 @@ describe("GlobalInboxSheet synchronization", () => {
     const requests: string[] = [];
     const batches: string[][] = [];
     const rows = Array.from({ length: 103 }, (_, n) => ({
-      id: `q${n}`, title: `变量题 ${n}`, kind: n === 100 ? "code_compare" : "single_choice", status: "draft",
+      id: `q${n}`, title: `变量题 ${n}`, kind: n === 0 || n === 100 ? "code_compare" : "single_choice", status: "draft",
+      needs_example_run: n === 0,
     }));
     vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
       const url = new URL(path, location.origin);
@@ -348,12 +349,16 @@ describe("GlobalInboxSheet synchronization", () => {
     render(<GlobalInboxSheet open onOpenChange={vi.fn()} courseId={9} initialTab="review"
       onOpenMaterial={vi.fn()} onOpenQuestionBank={vi.fn()} />);
     await screen.findByText("变量题 0");
+    expect(screen.getByText("待验证反例")).toBeVisible();
+    expect(screen.getByRole("button", { name: "编辑并验证" })).toBeEnabled();
     await user.type(screen.getByRole("searchbox"), "变量");
     const button = await screen.findByRole("button", { name: "通过全部匹配题目" });
     await waitFor(() => expect(button).toBeEnabled());
     await user.click(button);
     expect(await screen.findByText(/1 道未通过。变量题 101：题目状态已变更/)).toBeVisible();
-    expect(batches.map((ids) => ids.length)).toEqual([100, 3]);
+    expect(screen.getByText(/已跳过 1 道代码辨析题/)).toBeVisible();
+    expect(batches.map((ids) => ids.length)).toEqual([100, 2]);
+    expect(batches.flat()).not.toContain("q0");
     expect(batches.flat()).toContain("q100");
     const previews = requests.filter((path) => path.includes("projection=approval"));
     expect(previews).toHaveLength(2);
