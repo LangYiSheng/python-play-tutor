@@ -1238,7 +1238,8 @@
   }
 }
 
-.practice-question-card .solution-code {
+.practice-question-card .solution-code,
+.round-settlement-card .solution-code {
   display: block;
   margin: 6px 0 0;
   white-space: pre-wrap;

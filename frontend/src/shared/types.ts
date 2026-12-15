@@ -1,5 +1,5 @@
 import type { QuestionKind, AnswerValue } from "../../../shared/questions";
-import type { QuestionStructure } from "../../../shared/structuredQuestions";
+import type { PublicTest, QuestionStructure, ReturnValue } from "../../../shared/structuredQuestions";
 import type {
   ChapterMapConfig,
   ChapterMapMode,
@@ -166,6 +166,7 @@ export interface Material {
 }
 
 export interface Question {
+  content_revision?: number;
   structure?: QuestionStructure | null;
   hints?: string[];
   starter_code?: string;
@@ -191,7 +192,7 @@ export interface WeakKnowledgePoint {
   wrong_count: number;
 }
 
-export interface PracticeRoundItemFeedback {
+export interface PracticeRoundItemFeedback extends StructuredFeedback {
   status?: SubmissionStatus;
   detail?: string;
   correct_answer?: string;
@@ -339,7 +340,19 @@ export interface PublicSampleResult {
   compile_output: string;
 }
 
-export interface SubmissionFeedback {
+export interface StructuredFeedback {
+  program_correct?: boolean;
+  probe_valid?: boolean;
+  cases?: (PublicTest & {
+    status: "accepted" | "wrong_answer" | "runtime_error" | "compile_error";
+    actual?: ReturnValue;
+    error_type?: string;
+    A?: ReturnValue;
+    B?: ReturnValue;
+  })[];
+}
+
+export interface SubmissionFeedback extends StructuredFeedback {
   source?: "browser_practice";
   passed_count?: number;
   total_count?: number;

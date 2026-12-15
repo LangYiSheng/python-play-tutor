@@ -39,12 +39,15 @@
       <h3 :id="headingId"><template v-if="!hideIndex">{{ index + 1 }}. </template>{{ question.title }}</h3>
     </header>
     <section v-if="displayPrompt" class="problem-description"><p class="question-prompt">{{ displayPrompt }}</p></section>
+    <p v-if="unknownStructure(question.structure)" role="alert">当前版本暂不支持这道题，请刷新页面后重试。</p>
+    <StructuredCases v-else-if="multi && !result" :structure="multi" />
     <component
       :is="view.input"
       :question="question"
       :answer="answer"
       :disabled="readOnly || busy || Boolean(pendingMode)"
       :heading-id="headingId"
+      @dragging="dragging = $event"
       @update:answer="$emit('update:answer', $event)"
     />
     <div v-if="question.hints?.length" class="question-hints">
@@ -57,16 +60,16 @@
         <p class="question-hint-body">{{ hint }}</p>
       </details>
     </div>
-    <div v-if="(!readOnly && showSubmit) || $slots['footer-prev'] || $slots['footer-next']" class="question-footer-actions" :class="{ 'comparison-actions': question.kind === 'code_compare' }">
+    <div v-if="(!readOnly && showSubmit) || $slots['footer-prev'] || $slots['footer-next']" class="question-footer-actions" :class="{ 'comparison-actions': runsCode }">
       <slot name="footer-prev" />
       <div v-if="!readOnly && showSubmit" class="submission-actions">
         <button class="primary" :disabled="busy || running || !canSubmit"
           :aria-busy="busy || running" @click="submitAnswer">
-          <template v-if="question.kind === 'code_compare' && (running || busy)">
+          <template v-if="runsCode && (running || busy)">
             <GameIcon name="spinner" class="is-spinning" aria-hidden="true" />
-            {{ running ? "运行中" : "提交中" }}
+            {{ running ? ("运行中 " + progress).trim() : "提交中" }}
           </template>
-          <template v-else>{{ busy ? "正在提交…" : pendingMode === 'submit' ? '重试提交' : question.kind === 'code_compare' ? "提交" : "提交本题" }}</template>
+          <template v-else>{{ busy ? "正在提交…" : pendingMode === 'submit' ? '重试提交' : runsCode ? "提交" : "提交本题" }}</template>
         </button>
         <button v-if="running" type="button" class="town-secondary" @click="stop">停止运行</button>
       </div>
@@ -79,10 +82,11 @@
         <strong role="status">{{ result.mode === 'run' ? `公开样例 · ${submissionStatusName[result.status]}` : submissionStatusName[result.status] }}</strong>
         <slot v-if="!$slots['footer-next'] && result.status === 'accepted' && result.mode === 'submit'" name="next" />
       </header>
-      <ComparisonResult v-if="question.kind === 'code_compare'" :answer="answer" />
+      <StructuredCases v-if="multi" :structure="multi" :answer="answer" :feedback="result.feedback" />
+      <ComparisonResult v-else-if="question.kind === 'code_compare'" :answer="answer" />
       <p v-if="resultDetail">{{ resultDetail }}</p>
       <section v-if="resultCorrectAnswer || resultExplanation" class="submission-explanation" aria-label="答案解析">
-        <p v-if="resultCorrectAnswer" class="submission-correct-answer"><strong>正确答案：</strong><code v-if="question.kind === 'code_order'" class="solution-code">{{ resultCorrectAnswer }}</code><template v-else>{{ resultCorrectAnswer }}</template></p>
+        <p v-if="resultCorrectAnswer" class="submission-correct-answer"><strong>{{ multi && question.kind === 'code_order' ? '一种参考解' : '正确答案' }}：</strong><code v-if="question.kind === 'code_order'" class="solution-code">{{ resultCorrectAnswer }}</code><template v-else>{{ resultCorrectAnswer }}</template></p>
         <template v-if="resultExplanation">
           <h4>答案解析</h4>
           <p>{{ resultExplanation }}</p>
@@ -108,9 +112,11 @@
   </article>
 </template>
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import ComparisonResult from "./ComparisonResult.vue";
-import { useComparisonRun, type RunComparison } from "./useComparisonRun";
+import StructuredCases from "./StructuredCases.vue";
+import { useStructuredRun, type RunStructured } from "./useStructuredRun";
+import { needsStructuredRun, isStructuredV2, unknownStructure } from "../../../../shared/structuredQuestions";
 import { questionViews } from "./questions/registry";
 import { questionType, questionTypeLabel, type AnswerValue } from "../../../../shared/questions";
 import GameIcon from "../../shared/GameIcon.vue";
@@ -161,15 +167,19 @@ const emit = defineEmits<{
   submit: [
     mode: "submit",
     runSample?: RunPythonSample,
-    runComparison?: RunComparison,
+    runStructured?: RunStructured,
   ];
   assistantFeedback: [feedback: AssistantFeedback];
   reviewMaterial: [materialId: number, pageNo: number];
 }>();
 
-const { running, stop, run } = useComparisonRun(props);
+const multi = computed(() => isStructuredV2(props.question.structure) ? props.question.structure : null);
+const runsCode = computed(() => needsStructuredRun(props.question));
+const dragging = ref(false);
+const { running, progress, stop, run } = useStructuredRun(props);
 function submitAnswer() {
-  if (props.question.kind === "code_compare") emit("submit", "submit", undefined, run);
+  if (dragging.value) return;
+  if (runsCode.value) emit("submit", "submit", undefined, run);
   else emit("submit", "submit");
 }
 
@@ -187,7 +197,7 @@ const displayPrompt = computed(() => {
   return prompt;
 });
 const view = computed(() => questionViews[props.question.kind]);
-const canSubmit = computed(() => questionType(props.question.kind).complete(props, props.question));
+const canSubmit = computed(() => !dragging.value && questionType(props.question.kind).complete(props, props.question));
 const resultDetail = computed(() => {
   const detail = props.result?.feedback.detail?.trim() ?? "";
   if (!props.result || detail === submissionStatusName[props.result.status]) return "";

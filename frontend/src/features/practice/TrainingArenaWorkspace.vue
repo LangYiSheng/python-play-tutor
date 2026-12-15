@@ -423,8 +423,8 @@
                   :source-material-id="currentItem.source_material_id"
                   :source-page-no="currentItem.source_page_no"
                   @update:answer="updateDraft(currentItem.id, $event)"
-                  :pending-mode="pendingComparisons[currentItem.id] ? 'submit' : undefined"
-                  @submit="(_mode, _run, compare) => currentItem && currentQuestion && submitCurrentItem(currentItem, currentQuestion, compare)"
+                  :pending-mode="pendingReceipts[currentItem.id] ? 'submit' : undefined"
+                  @submit="(_mode, _run, runTests) => currentItem && currentQuestion && submitCurrentItem(currentItem, currentQuestion, runTests)"
                   @review-material="openMaterialPage"
                 >
                   <template #footer-prev>
@@ -602,7 +602,8 @@ import LearningSplitLayout from "../support/LearningSplitLayout.vue";
 import TutorialSpotlight from "../tutorial/TutorialSpotlight.vue";
 import "../support/learningUi.css";
 import "../support/supportUi.css";
-import type { RunComparison } from "./useComparisonRun";
+import type { RunStructured } from "./useStructuredRun";
+import { needsStructuredRun, isStructuredV2, isStructuredReceipt } from "../../../../shared/structuredQuestions";
 import PracticeQuestionCard from "./PracticeQuestionCard.vue";
 import "./practiceUi.css";
 
@@ -722,7 +723,7 @@ const arenaSession = ref<ArenaSessionPayload | null>(null);
 const questionMap = ref<Record<string, Question>>({});
 const submissionMap = ref<Record<number, Submission>>({});
 const itemDrafts = ref<Record<number, AnswerValue>>({});
-const pendingComparisons = ref<Record<number, AnswerValue>>({});
+const pendingReceipts = ref<Record<number, AnswerValue>>({});
 const itemKeys = ref<Record<number, string>>({});
 const currentIndex = ref(0);
 
@@ -1132,9 +1133,9 @@ function persistDrafts() {
   try {
     const round = arenaSession.value;
     const pending = round?.items.flatMap(item =>
-      item.status === "unanswered" && itemDrafts.value[item.id] !== undefined
+      item.status === "unanswered" && (itemDrafts.value[item.id] !== undefined || pendingReceipts.value[item.id])
         ? [{ id: item.id, question: item.question_id, answer: itemDrafts.value[item.id],
-            pending: pendingComparisons.value[item.id], key: itemKeys.value[item.id] }]
+            revision: questionMap.value[item.question_id]?.content_revision, pending: pendingReceipts.value[item.id], key: itemKeys.value[item.id] }]
         : [],
     );
     if (round && pending?.length) {
@@ -1154,9 +1155,13 @@ function restoreDrafts(round: ArenaSessionPayload) {
       const item = slots.get(draft?.id);
       if (!item || item.status !== "unanswered" || item.question_id !== draft.question) continue;
       const question = questionMap.value[item.question_id];
-      if (question) itemDrafts.value[item.id] = questionType(question.kind).restore(draft.answer);
-      if (question?.kind === "code_compare" && draft.pending && typeof draft.key === "string") {
-        pendingComparisons.value[item.id] = questionType(question.kind).restore(draft.pending);
+      if (!question) continue;
+      const multi = isStructuredV2(question.structure);
+      if (multi && draft.revision !== question.content_revision) continue;
+      itemDrafts.value[item.id] = questionType(question.kind).restore(draft.answer);
+      if (needsStructuredRun(question) && draft.pending && typeof draft.key === "string") {
+        if (multi && (!isStructuredReceipt(draft.pending) || draft.pending.revision !== question.content_revision)) continue;
+        pendingReceipts.value[item.id] = questionType(question.kind).restore(draft.pending);
         itemKeys.value[item.id] = draft.key;
       }
     }
@@ -1179,9 +1184,7 @@ function itemResult(item: PracticeRoundItemPayload): Submission | undefined {
     mode: "submit",
     status: item.status === "accepted" ? "accepted" : (item.feedback?.status ?? "wrong_answer"),
     feedback: {
-      detail: item.feedback?.detail,
-      explanation: item.feedback?.explanation,
-      correct_answer: item.feedback?.correct_answer,
+      ...item.feedback,
       source_material_id: item.feedback?.source_material_id ?? item.source_material_id,
       source_page_no: item.feedback?.source_page_no ?? item.source_page_no,
     },
@@ -1198,6 +1201,7 @@ function registerQuestions(questions: Question[]) {
     if (question && item.status !== "unanswered" && item.submitted_answer != null) {
       itemDrafts.value[item.id] = questionType(question.kind).restore(item.submitted_answer);
       delete itemKeys.value[item.id];
+      delete pendingReceipts.value[item.id];
     }
   }
 }
@@ -1413,7 +1417,7 @@ async function startNewSession() {
     questionMap.value = {};
     submissionMap.value = {};
     itemDrafts.value = {};
-    pendingComparisons.value = {};
+    pendingReceipts.value = {};
     itemKeys.value = {};
     persistDrafts();
     registerQuestions(res.questions);
@@ -1442,7 +1446,7 @@ function resetRound() {
   questionMap.value = {};
   submissionMap.value = {};
   itemDrafts.value = {};
-  pendingComparisons.value = {};
+  pendingReceipts.value = {};
   itemKeys.value = {};
   currentIndex.value = 0;
   exhaustedNotice.value = "";
@@ -1528,7 +1532,7 @@ async function drawNextBatch() {
 async function submitCurrentItem(
   item: PracticeRoundItemPayload,
   question: Question,
-  compare?: RunComparison,
+  runTests?: RunStructured,
 ) {
   if (
     !arenaSession.value ||
@@ -1546,15 +1550,15 @@ async function submitCurrentItem(
   error.value = "";
   try {
     let serializedAnswer = questionType(question.kind).serialize(draftAnswer(item.id, question));
-    if (question.kind === "code_compare") {
-      if (!compare) throw new Error("请重新打开题目后运行对比");
-      serializedAnswer = pendingComparisons.value[item.id] ?? await compare(request?.signal);
+    if (needsStructuredRun(question)) {
+      if (!runTests) throw new Error("请重新打开题目后运行程序");
+      serializedAnswer = pendingReceipts.value[item.id] ?? await runTests(request?.signal);
     }
     if (!currentOwner() || request !== controller || request?.signal.aborted) return;
     const idempotencyKey = itemKeys.value[item.id] ?? randomUUID();
     itemKeys.value[item.id] = idempotencyKey;
-    if (question.kind === "code_compare") {
-      pendingComparisons.value[item.id] = serializedAnswer;
+    if (needsStructuredRun(question)) {
+      pendingReceipts.value[item.id] = serializedAnswer;
       persistDrafts();
     }
     const res = await api.post<ArenaSubmitResponse>(
@@ -1567,9 +1571,9 @@ async function submitCurrentItem(
       },
     );
     if (!currentOwner() || request !== controller) return;
-    if (question.kind === "code_compare") {
+    if (needsStructuredRun(question)) {
       itemDrafts.value[item.id] = serializedAnswer;
-      delete pendingComparisons.value[item.id];
+      delete pendingReceipts.value[item.id];
     }
     const submission: Submission = res.submission ?? res;
     submissionMap.value = {
@@ -1589,9 +1593,7 @@ async function submitCurrentItem(
               submission_id: submission.id,
               feedback: {
                 status: submission.status,
-                detail: submission.feedback?.detail,
-                correct_answer: submission.feedback?.correct_answer,
-                explanation: submission.feedback?.explanation,
+                ...submission.feedback,
                 source_material_id:
                   submission.feedback?.source_material_id ?? it.source_material_id,
                 source_page_no:
@@ -1611,7 +1613,7 @@ async function submitCurrentItem(
   } catch (cause) {
     // A lost response or another tab may have already settled this exact slot.
     if (currentOwner() && request === controller && cause instanceof ApiError && [403, 404, 409, 422].includes(cause.status)) {
-      delete pendingComparisons.value[item.id];
+      delete pendingReceipts.value[item.id];
       persistDrafts();
       try {
         const saved = await api.get<ArenaOptionsResponse>(`/training-arena/options?classroom_id=${contextClassroomId}`);

@@ -227,12 +227,16 @@
           </div>
         </div>
 
-        <section v-if="lastComparison" aria-label="本题运行结果">
-          <h4>代码辨析题 · {{ lastComparison.correct ? "回答正确" : "回答错误" }}</h4>
-          <p>你选择了程序 {{ lastComparison.program }}，输入 <code>{{ lastComparison.input }}</code></p>
-          <ComparisonResult :answer="lastComparison.answer" />
-          <p v-if="!lastComparison.correct && lastComparison.example">{{ lastComparison.example }}</p>
-          <p v-if="lastComparison.explanation">{{ lastComparison.explanation }}</p>
+        <section v-if="lastRun" aria-label="本题运行结果">
+          <h4>{{ lastRun.program ? "代码辨析题" : "代码排序题" }} · {{ lastRun.correct ? "回答正确" : "回答错误" }}</h4>
+          <p v-if="lastRun.program">你选择了程序 {{ lastRun.program }}，输入 <code>{{ lastRun.input }}</code></p>
+          <StructuredCases v-if="lastRun.structure" :structure="lastRun.structure" :answer="lastRun.answer" :feedback="lastRun.feedback" />
+          <ComparisonResult v-else :answer="lastRun.answer" />
+          <template v-if="lastRun.feedback.correct_answer">
+            <details v-if="!lastRun.program"><summary>一种参考解</summary><pre class="solution-code">{{ lastRun.feedback.correct_answer }}</pre></details>
+            <p v-else-if="!lastRun.correct">{{ lastRun.feedback.correct_answer }}</p>
+          </template>
+          <p v-if="lastRun.feedback.explanation">{{ lastRun.feedback.explanation }}</p>
         </section>
         <section v-if="weakKnowledgePoints.length > 0" class="round-weak-kps" aria-label="薄弱知识点清单">
           <h4>薄弱知识点清单</h4>
@@ -382,7 +386,7 @@
             :paper-mode="isAssessment && viewMode === 'paper'"
             :toolbar-target="actionTarget"
             :index="entry.index"
-            :answer="drafts[entry.draftKey]?.answer ?? ''"
+            :answer="drafts[entry.draftKey]?.answer ?? null"
             :code="drafts[entry.draftKey]?.code ?? ''"
             :read-only="isEntryReadOnly(entry)"
             :busy="entryBusy(entry)"
@@ -402,7 +406,7 @@
             @update:code="updateCode(entry.draftKey, $event)"
             @focusin="focusedAssistantDraftKey = entry.draftKey"
             @review-material="cite"
-            @submit="(mode, runSample, compare) => submitEntry(entry, mode, runSample, compare)"
+            @submit="(mode, runSample, runTests) => submitEntry(entry, mode, runSample, runTests)"
           >
             <template v-if="entry.roundItem?.depth === 1" #metadata>
               <span class="consolidation-inline-badge">
@@ -495,7 +499,7 @@
               :question="inlineConsolidationEntry.question"
               :index="inlineConsolidationEntry.index"
               :hide-index="true"
-              :answer="drafts[inlineConsolidationEntry.draftKey]?.answer ?? ''"
+              :answer="drafts[inlineConsolidationEntry.draftKey]?.answer ?? null"
               :code="drafts[inlineConsolidationEntry.draftKey]?.code ?? ''"
               :read-only="isEntryReadOnly(inlineConsolidationEntry)"
               :busy="entryBusy(inlineConsolidationEntry)"
@@ -509,7 +513,7 @@
               @update:answer="updateAnswer(inlineConsolidationEntry.draftKey, $event)"
               @update:code="updateCode(inlineConsolidationEntry.draftKey, $event)"
               @review-material="cite"
-              @submit="(mode, runSample, compare) => submitEntry(inlineConsolidationEntry!, mode, runSample, compare)"
+              @submit="(mode, runSample, runTests) => submitEntry(inlineConsolidationEntry!, mode, runSample, runTests)"
             >
               <template v-if="nextAfterConsolidationEntry" #next>
                 <button
@@ -740,8 +744,12 @@ import PracticeQuestionGroups, {
 } from "./PracticeQuestionGroups.vue";
 import ObjectiveProgressBar from "./ObjectiveProgressBar.vue";
 import ComparisonResult from "./ComparisonResult.vue";
-import type { RunComparison } from "./useComparisonRun";
-import { comparisonData, comparisonSelection, displayProbe } from "../../../../shared/structuredQuestions";
+import StructuredCases from "./StructuredCases.vue";
+import type { RunStructured } from "./useStructuredRun";
+import {
+  comparisonData, comparisonSelection, displayProbe, isStructuredV2, needsStructuredRun,
+  isStructuredReceipt, type StructuredV2,
+} from "../../../../shared/structuredQuestions";
 import PracticeQuestionCard from "./PracticeQuestionCard.vue";
 import type { QuestionOutlineItem } from "../support/questionOutline";
 import "../support/learningUi.css";
@@ -749,6 +757,9 @@ import "./practiceUi.css";
 import "./programmingUi.css";
 
 interface Draft extends QuestionDraft {
+  revision?: number;
+  question?: string;
+  round?: string;
   submission_id?: string;
   pending?: {
     key: string;
@@ -928,8 +939,9 @@ const settledRound = computed<PracticeRoundPayload | null>(() => {
   if (latestRound.value?.status === "completed") return latestRound.value;
   return null;
 });
-const lastComparison = ref<{
-  answer: AnswerValue; program: string; input: string; correct: boolean; example?: string; explanation?: string;
+const lastRun = ref<{
+  answer: AnswerValue; program?: string | null; input?: string; correct: boolean;
+  structure?: StructuredV2; feedback: Submission["feedback"];
 } | null>(null);
 const isRoundSettled = computed(() => Boolean(settledRound.value && !activeRound.value));
 
@@ -1239,9 +1251,7 @@ function entryResult(entry: DisplayEntry): Submission | undefined {
       mode: "submit",
       status: item.status === "accepted" ? "accepted" : (item.feedback?.status ?? "wrong_answer"),
       feedback: {
-        detail: item.feedback?.detail,
-        explanation: item.feedback?.explanation,
-        correct_answer: item.feedback?.correct_answer,
+        ...item.feedback,
         source_material_id: item.feedback?.source_material_id ?? item.source_material_id,
         source_page_no: item.feedback?.source_page_no ?? item.source_page_no,
       },
@@ -1413,8 +1423,8 @@ const assistantState = computed<AssistantState>(() => {
   };
   return {
     ...base,
-    answer: entry.question.kind === "code_compare"
-      ? comparisonSelection(drafts.value[entry.draftKey]?.answer)
+    answer: needsStructuredRun(entry.question)
+      ? questionType(entry.question.kind).serialize(drafts.value[entry.draftKey]?.answer ?? null)
       : drafts.value[entry.draftKey]?.answer ?? "",
     code: drafts.value[entry.draftKey]?.code ?? "",
     ...assistantFeedback.value[entry.draftKey],
@@ -1498,6 +1508,7 @@ function outlineState(entry: DisplayEntry): QuestionOutlineState {
   ) {
     return "accepted";
   }
+  if (isStructuredV2(entry.question.structure)) return "unanswered";
   return hasAnswerFor(entry) ? "answered" : "unanswered";
 }
 
@@ -2006,26 +2017,36 @@ function configureDraftQueue(saved: AssessmentAttempt, ticket: number, activityI
 }
 
 function restoreEntryDraft(entry: DisplayEntry) {
-  const old = isAssessment.value
+  const stored = isAssessment.value
     ? undefined
     : localJson(questionKey(entry.draftKey)) ??
       (isProgrammingPractice.value
         ? localJson(`draft:${contextUserId}:${contextClassroomId}:${entry.question.id}`)
         : null);
+  const scope = isStructuredV2(entry.question.structure)
+    ? { revision: entry.question.content_revision, question: entry.question.id, round: activeDisplayRound.value?.id }
+    : null;
+  const old = !scope || (stored?.revision === scope.revision && stored?.question === scope.question &&
+    stored?.round === scope.round) ? stored : null;
+  const pending = entry.roundItem?.submission_id ? undefined : old?.pending;
   drafts.value[entry.draftKey] = {
+    ...scope,
     ...restoreDraft(
       entry.question,
       entry.roundItem?.submitted_answer ?? old?.answer,
       old?.code ?? entry.question.starter_code ?? "",
     ),
     submission_id: entry.roundItem?.submission_id ?? old?.submission_id,
-    pending: entry.roundItem?.submission_id ? undefined : old?.pending,
+    pending: scope && pending && (!isStructuredReceipt(pending.answer) ||
+      pending.answer.revision !== scope.revision || typeof pending.key !== "string") ? undefined : pending,
   };
 }
 
 function ensureAllEntryDrafts() {
   for (const entry of allEntries.value) {
-    if (!drafts.value[entry.draftKey]) {
+    const draft = drafts.value[entry.draftKey];
+    if (!draft || (isStructuredV2(entry.question.structure) &&
+      (draft.revision !== entry.question.content_revision || draft.question !== entry.question.id || draft.round !== activeDisplayRound.value?.id))) {
       restoreEntryDraft(entry);
     }
   }
@@ -2264,7 +2285,7 @@ async function load() {
   readController?.abort();
   readController = new AbortController();
   requestBusy.value = false;
-  lastComparison.value = null;
+  lastRun.value = null;
   busyEntryKey.value = "";
   const ticket = ++generation;
   const signal = readController.signal;
@@ -2482,7 +2503,7 @@ async function submitEntry(
   entry: DisplayEntry,
   mode: "submit",
   runSample?: RunPythonSample,
-  compare?: RunComparison,
+  runTests?: RunStructured,
 ) {
   const question = entry.question;
   const draftKey = entry.draftKey;
@@ -2512,11 +2533,11 @@ async function submitEntry(
   };
 
   try {
-    if (question.kind === "code_compare" && !draft.pending) {
-      if (!compare) throw new Error("无法启动程序对比，请重新打开题目");
+    if (needsStructuredRun(question) && !draft.pending) {
+      if (!runTests) throw new Error("无法启动程序，请重新打开题目");
       const controller = new AbortController();
       browserSubmission = controller;
-      pending.answer = await compare(controller.signal);
+      pending.answer = await runTests(controller.signal);
       if (!currentOwner() || ticket !== generation || controller.signal.aborted) return;
     }
     if (questionType(question.kind).execution === "python" && !draft.pending) {
@@ -2567,7 +2588,7 @@ async function submitEntry(
     }
 
     results.value[draftKey] = received;
-    if (question.kind === "code_compare") draft.answer = pending.answer;
+    if (needsStructuredRun(question)) draft.answer = pending.answer;
     draft.submission_id = received.id;
     draft.pending = undefined;
     persistLocal(draftKey);
@@ -2590,6 +2611,14 @@ async function submitEntry(
         persistLocal(draftKey);
         if (isObjectivePractice.value) {
           await refreshActivitySummary(ticket);
+          // A lost response or a submission in another tab may have settled this slot.
+          const restored = allEntries.value.find(row => row.key === entry.key);
+          if (currentOwner() && ticket === generation && restored?.roundItem?.submission_id) {
+            restoreEntryDraft(restored);
+            persistLocal(restored.draftKey);
+            error.value = "";
+            return;
+          }
           if (
             currentOwner() &&
             ticket === generation &&
@@ -2618,7 +2647,7 @@ async function submitEntry(
 function advanceAfterCorrect(entry: DisplayEntry, result: Submission) {
   if (
     preferences.autoAdvancePractice &&
-    entry.question.kind !== "code_compare" &&
+    !needsStructuredRun(entry.question) &&
     !isAssessment.value &&
     result.status === "accepted" &&
     result.mode === "submit" &&
@@ -2873,11 +2902,11 @@ async function handleEntryResult(
       const answer = drafts.value[entry.draftKey]?.answer ?? null;
       const spec = comparisonData(entry.question.structure)?.input;
       const selection = comparisonSelection(answer);
-      lastComparison.value = spec && selection?.program ? {
-        answer, program: selection.program, input: displayProbe(selection.input, spec),
-        correct: result.status === "accepted",
-        example: result.feedback?.correct_answer,
-        explanation: result.feedback?.explanation,
+      lastRun.value = needsStructuredRun(entry.question) ? {
+        answer, program: selection?.program,
+        input: spec && selection ? displayProbe(selection.input, spec) : undefined,
+        structure: isStructuredV2(entry.question.structure) ? entry.question.structure : undefined,
+        correct: result.status === "accepted", feedback: result.feedback,
       } : null;
       showRoundSummary.value = true;
       await refreshActivitySummary(ticket);

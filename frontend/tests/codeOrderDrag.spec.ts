@@ -59,6 +59,7 @@ it("moves unequal-height neighbours to leave a source-sized gap, committing only
   await pointer("pointermove", 261);
   const gap = wrapper.get<HTMLElement>(".order-gap");
   expect(gap.text()).toBe("放入第 3 位");
+  expect(wrapper.emitted("dragging")).toEqual([[true]]);
   expect(gap.element.style.height).toBe("40px");
   expect(gap.element.style.top).toBe("146px");
   expect(wrapper.get(".order-ghost").text()).toContain("print(total)");
@@ -66,6 +67,7 @@ it("moves unequal-height neighbours to leave a source-sized gap, committing only
   expect(rows[2]!.attributes("style")).toContain("translateY(-48px)");
   expect(emitted()).toEqual([]);
   await pointer("pointerup", 261);
+  expect(wrapper.emitted("dragging")).toEqual([[true], [false]]);
   expect(emitted()).toEqual([[{ order: ["b", "c", "a", "d"] }]]);
   expect(wrapper.find(".order-gap").exists()).toBe(false);
   await wrapper.setProps({ answer: { order: ["b", "c", "a", "d"] } });
@@ -104,6 +106,7 @@ it.each(["pointercancel", "lostpointercapture", "escape", "blur", "outside", "or
     await pointer("pointerup", 270);
     expect(wrapper.find(".order-ghost").exists()).toBe(false);
     expect(wrapper.attributes("data-escape-layer")).toBeUndefined();
+    expect(wrapper.emitted("dragging")).toEqual([[true], [false]]);
     expect(emitted()).toHaveLength(0);
   },
 );

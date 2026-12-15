@@ -40,7 +40,9 @@ vi.mock("../src/features/OverlayHost.vue", () => ({
   default: { name: "OverlayHost", template: '<div class="overlay-host-stub" />' },
 }));
 const compareRun = vi.hoisted(() => vi.fn());
+const runBatch = vi.hoisted(() => vi.fn());
 vi.mock("../src/features/practice/pythonRunner", () => ({
+  createStructuredRunner: () => ({ run: runBatch, ready: vi.fn(), dispose: vi.fn() }),
   createComparisonRunner: () => ({ run: compareRun, ready: vi.fn(), dispose: vi.fn() }),
   createPythonRunner: vi.fn(() => ({
     run: vi.fn(async () => ({ stdout: "ok\n", stderr: "" })),
@@ -103,6 +105,185 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.innerHTML = "";
+});
+
+describe("multi-case objective submissions", () => {
+  const order: Question = {
+    ...qChoice, id: "sort", title: "双倍", kind: "code_order", options: [], content_revision: 7,
+    structure: {
+      version: 2, runner: "solve", layout: "body", parameter: "n", input: { type: "integer" },
+      blocks: [{ id: "x", code: "m = n + n" }, { id: "y", code: "return m" }],
+      tests: [{ id: "a", input: 0, expected: 0 }, { id: "b", input: -1, expected: -2 }],
+    },
+  };
+  const compare: Question = {
+    ...qChoice, id: "pair", title: "非负数", kind: "code_compare", options: [], content_revision: 4,
+    structure: {
+      version: 2, runner: "solve", input: { type: "integer" },
+      programs: { A: "def solve(x): return x > 0", B: "def solve(x): return x >= 0" },
+      tests: [{ id: "a", input: 1, expected: true }, { id: "b", input: -1, expected: false }],
+    },
+  };
+  const orderResult = {
+    version: 2, revision: 7, order: ["x", "y"],
+    results: [{ id: "a", status: "ok", actual: 0 }, { id: "b", status: "ok", actual: -2 }],
+  } as const;
+  const pairResult = {
+    version: 2, revision: 4, program: "B", probe: { input: 0, A: false, B: true },
+    results: [{ id: "a", A: true, B: true }, { id: "b", A: false, B: false }],
+  };
+  const item = {
+    id: 301, position: 0, slot_index: 0, depth: 0, parent_item_id: null, question_id: "sort",
+    knowledge_point_id: 7, source_material_id: null, source_page_no: null, status: "unanswered", submission_id: null,
+  } as const;
+  const round = {
+    id: "r1", mode: "standard" as const, round_no: 1, status: "in_progress" as const, grants_stars: true,
+    base_round_id: null, correct_count: 0, total_count: 1, answered_count: 0, stars_earned: 0, items: [item],
+  };
+  const activity = {
+    id: "practice", title: "练习", chapter_id: 10, kind: "practice" as const, npc_key: "professor", role: null,
+    assistant_allowed: true, practice_mode: "fixed" as const, questions: [order], active_round: round,
+  };
+  const button = ".submission-actions .primary";
+  async function visit(arena = false) {
+    const global = { plugins: [pinia], stubs: { AssistantPanel: true } };
+    const wrapper = arena ? mount(TrainingArenaWorkspace, { global }) :
+      mount(PracticeWorkspace, { props: { activityId: activity.id }, global });
+    mounted.push(wrapper);
+    await flushPromises();
+    return wrapper;
+  }
+
+  it("freezes submission during a drag and releases it on cancel, drop and stopped execution", async () => {
+    vi.spyOn(useSession(), "activity").mockResolvedValue(activity);
+    const post = vi.spyOn(api, "post");
+    const wrapper = await visit();
+    const down = () => wrapper.get(".order-grab").element.dispatchEvent(new MouseEvent("pointerdown", { button: 0 }));
+    down();
+    await flushPromises();
+    expect(wrapper.get(button).attributes("disabled")).toBeDefined();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await flushPromises();
+    expect(wrapper.get(button).attributes("disabled")).toBeUndefined();
+    down();
+    window.dispatchEvent(new MouseEvent("pointerup"));
+    await flushPromises();
+    expect(wrapper.get(button).attributes("disabled")).toBeUndefined();
+    runBatch.mockImplementationOnce((_revision, _selection, signal: AbortSignal, progress) => {
+      progress(2, 3);
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("已停止")), { once: true });
+      });
+    });
+    await wrapper.get(button).trigger("click");
+    expect(wrapper.get(button).text()).toBe("运行中 2/3");
+    expect(wrapper.get(button).attributes("disabled")).toBeDefined();
+    await wrapper.get(".submission-actions .town-secondary").trigger("click");
+    await flushPromises();
+    expect(wrapper.get(button).attributes("disabled")).toBeUndefined();
+    expect(post).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain("已停止运行，本题未提交");
+  });
+
+  it("discards a pending batch and its stale order when the question revision changes", async () => {
+    const current = { ...activity, questions: [{ ...order, content_revision: 8 }] };
+    vi.spyOn(useSession(), "activity").mockResolvedValueOnce(activity).mockResolvedValueOnce(current);
+    runBatch.mockResolvedValueOnce({ ...orderResult, order: ["y", "x"] });
+    vi.spyOn(api, "post").mockRejectedValueOnce(new Error("网络中断"));
+    const first = await visit();
+    await first.get('[aria-label="下移第 1 个代码块"]').trigger("click");
+    await first.get(button).trigger("click");
+    await flushPromises();
+    expect(first.get(button).text()).toBe("重试提交");
+    mounted.pop()?.unmount();
+    const refreshed = await visit();
+    expect(refreshed.get(button).text()).toBe("提交");
+    expect(refreshed.get(".order-grab code").text()).toBe("m = n + n");
+  });
+
+  it.each([false, true])("accepts an untouched order and resends the exact receipt after reopening (arena=%s)", async arena => {
+    vi.spyOn(useSession(), "activity").mockResolvedValue(activity);
+    vi.spyOn(api, "get").mockResolvedValue({
+      chapters: [{ id: 10, title: "变量与表达式", order_index: 1 }], knowledge_points: [],
+      difficulties: ["易", "中", "难"], kinds: ["code_order"], active_questions: [order],
+      active_session: { ...round, mode: "arena", grants_stars: false },
+    });
+    const post = vi.spyOn(api, "post").mockRejectedValueOnce(new Error("网络超时"))
+      .mockResolvedValueOnce({ id: "saved", mode: "submit", status: "accepted", feedback: {} });
+    runBatch.mockResolvedValueOnce(orderResult);
+    const first = await visit(arena);
+    expect(first.get(".order-signature").text()).toBe("def solve(n):");
+    expect(first.get(".casebook").text()).toContain("公开示例");
+    expect(first.get(button).attributes("disabled")).toBeUndefined();
+    expect(runBatch).not.toHaveBeenCalled();
+    await first.get(button).trigger("click");
+    await flushPromises();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0]?.[1]).toMatchObject({ round_item_id: 301, answer: orderResult });
+    expect(post.mock.calls[0]?.[1]).not.toHaveProperty("browser_cases");
+    mounted.pop()?.unmount();
+    const retry = await visit(arena);
+    expect(retry.get(button).text()).toBe("重试提交");
+    await retry.get(button).trigger("click");
+    await flushPromises();
+    expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
+    expect(runBatch).toHaveBeenCalledTimes(1);
+    expect(retry.get(".casebook").text()).toContain("通过 2 / 2 个用例");
+    if (!arena) {
+      expect(retry.getComponent({ name: "LearningSupportPanel" }).props("assistantState").answer)
+        .toEqual({ order: ["x", "y"] });
+    }
+  });
+
+  it("refuses a public example conflict and settles an inline probe with one submission", async () => {
+    const parent = { ...item, status: "wrong" as const, submission_id: "parent" };
+    const extra = { ...item, id: 302, question_id: "pair", position: 1, depth: 1 as const, parent_item_id: 301 };
+    const active = { ...round, items: [parent, extra], answered_count: 1, total_count: 2 };
+    const loaded = { ...activity, questions: [order, compare], practice_mode: "knowledge" as const,
+      knowledge_points: [{ id: 7, title: "条件判断" }], active_round: active };
+    vi.spyOn(useSession(), "activity").mockResolvedValueOnce(loaded).mockResolvedValueOnce({
+      ...loaded, active_round: null, latest_round: { ...active, status: "completed", answered_count: 2, correct_count: 1 },
+    });
+    vi.spyOn(useSession(), "refreshTasks").mockResolvedValue(undefined);
+    const post = vi.spyOn(api, "post").mockResolvedValue({
+      id: "new", mode: "submit", status: "accepted", feedback: { program_correct: true, probe_valid: true }, round_settled: true,
+    });
+    runBatch.mockResolvedValueOnce({ ...pairResult, results: [{ id: "a", A: true, B: false }, pairResult.results[1]] })
+      .mockResolvedValueOnce(pairResult);
+    const wrapper = await visit();
+    const child = wrapper.get(".consolidation-followup-card");
+    await child.findAll(".program input")[1]!.setValue();
+    await child.get(".counterexample input").setValue("0");
+    await child.get(button).trigger("click");
+    await flushPromises();
+    expect(post).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain("公开示例与题目要求不一致");
+    expect(child.get<HTMLInputElement>(".counterexample input").element.value).toBe("0");
+    await child.get(button).trigger("click");
+    await flushPromises();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0]?.[1]).toMatchObject({ round_item_id: 302, answer: pairResult });
+    expect(wrapper.get(".round-settlement-card").text()).toContain("程序选择正确 · 反例有效");
+    expect(wrapper.get(".case-probe").text()).toContain("输入 0");
+    expect(wrapper.get(".casebook").text()).toContain("False");
+  });
+
+  it("uses the server's submitted attempt on a conflict and never forwards test outputs to the tutor", async () => {
+    vi.spyOn(useSession(), "activity").mockResolvedValueOnce(activity).mockResolvedValueOnce({
+      ...activity, active_round: { ...round, items: [{
+        ...item, status: "wrong", submission_id: "another-tab",
+        submitted_answer: { version: 2, revision: 7, order: ["y", "x"], compile_error: "SyntaxError" },
+      }] },
+    });
+    runBatch.mockResolvedValueOnce(orderResult);
+    vi.spyOn(api, "post").mockRejectedValueOnce(new ApiError(409, "本题已锁定"));
+    const wrapper = await visit();
+    await wrapper.get(button).trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".casebook").text()).toContain("编译失败（SyntaxError）");
+    expect(wrapper.get(".order-grab code").text()).toBe("return m");
+    expect(wrapper.getComponent({ name: "LearningSupportPanel" }).props("assistantState").answer).toEqual({ order: ["y", "x"] });
+  });
 });
 
 describe("TrainingArenaWorkspace permanent free practice", () => {

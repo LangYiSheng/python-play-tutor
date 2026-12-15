@@ -1,6 +1,10 @@
 import { mount } from "@vue/test-utils";
-import { expect, it } from "vitest";
-import { parseProbe, differentOutputs, restoreComparison, completeComparison, comparisonSelection } from "../../shared/structuredQuestions";
+import { expect, it, vi } from "vitest";
+import {
+  parseProbe, differentOutputs, restoreComparison, completeComparison, comparisonSelection, isReturnValue,
+  isStructuredReceipt, orderSource, type ComparisonStructureV2, type OrderStructureV2,
+} from "../../shared/structuredQuestions";
+import { executeTests } from "../../shared/structuredRuns";
 import { questionType, restoreDraft, submissionAnswer } from "../../shared/questions";
 import CodeOrderAnswer from "../src/features/practice/questions/CodeOrderAnswer.vue";
 import type { Question } from "../src/shared/types";
@@ -62,4 +66,61 @@ it("parses typed data without evaluating student code or losing empty values", (
   const saved = { program: "A", input: [], A: null, B: [false, ""] };
   expect(restoreComparison(saved)).toEqual(saved);
   expect(comparisonSelection(saved)).toEqual({ program: "A", input: [] });
+});
+
+const order: OrderStructureV2 = {
+  version: 2, runner: "solve", input: { type: "integer" }, layout: "body", parameter: "x",
+  blocks: [{ id: "a", code: "if x:\r\n    return x" }, { id: "b", code: "return 0" }],
+  tests: [{ id: "pos", input: 1, expected: 1 }, { id: "zero", input: 0, expected: 0 }],
+};
+
+it("accepts the initial order only on v2, indents blocks once and rejects unknown versions", () => {
+  const question = { ...orderQuestion, structure: order };
+  const policy = questionType("code_order");
+  const untouched = restoreDraft(question, null);
+  expect(untouched.answer).toBeNull();
+  expect(policy.complete(untouched, question)).toBe(true);
+  expect(policy.complete(restoreDraft(question, { order: ["a", "a"] }), question)).toBe(false);
+  expect(orderSource(order, ["a", "b"])).toBe("def solve(x):\n    if x:\n        return x\n    return 0");
+  const unsupported = { ...question, structure: { ...order, version: 3 } } as unknown as Question;
+  expect(policy.complete(restoreDraft(unsupported, { order: ["b", "a"] }), unsupported)).toBe(false);
+  expect(isReturnValue(["x".repeat(1000), "🐍".repeat(1000)])).toBe(false);
+  expect(isReturnValue([null, false, 0, ""])).toBe(true);
+  expect(isReturnValue([["nested"]])).toBe(false);
+});
+
+it("preserves complete typed receipts on reload, while sending only the learner's selection to the assistant", () => {
+  const receipt = {
+    version: 2, revision: 4, program: "A", probe: { input: [], A: false, B: 0 },
+    results: [{ id: "a", A: null, B: null }, { id: "b", A: "", B: "" }],
+  };
+  expect(isStructuredReceipt(receipt)).toBe(true);
+  expect(isStructuredReceipt({ ...receipt, results: [receipt.results[0], receipt.results[0]] })).toBe(false);
+  const comparison = questionType("code_compare");
+  expect(comparison.restore(receipt)).toEqual(receipt);
+  expect(comparison.serialize(comparison.restore(receipt))).toEqual({ program: "A", input: [] });
+  const syntax = { version: 2, revision: 2, order: ["b", "a"], compile_error: "IndentationError" };
+  const sorting = questionType("code_order");
+  expect(sorting.restore(syntax)).toEqual(syntax);
+  expect(sorting.serialize(sorting.restore(syntax))).toEqual({ order: ["b", "a"] });
+  expect(isStructuredReceipt({ ...syntax, results: [] })).toBe(false);
+});
+
+it("rejects missing or duplicate cases before execution and does not score an exception in a candidate", async () => {
+  const signal = new AbortController().signal;
+  const schedule = vi.fn();
+  for (const tests of [[], [order.tests[0]!, order.tests[0]!]]) {
+    await expect(executeTests(schedule, { ...order, tests }, 1, { order: ["a", "b"] }, signal)).rejects.toThrow("测试用例");
+  }
+  expect(schedule).not.toHaveBeenCalled();
+  const compare: ComparisonStructureV2 = {
+    version: 2, runner: "solve", programs: { A: "A", B: "B" }, input: order.input, tests: order.tests,
+  };
+  schedule.mockResolvedValueOnce([
+    { stdout: '{"status":"ok","actual":0}' },
+    { stdout: '{"status":"runtime_error","error_type":"ValueError"}' },
+  ]);
+  await expect(executeTests(schedule, compare, 1, { program: "A", input: 2 }, signal))
+    .rejects.toThrow("公开示例 1，程序 B 运行失败（ValueError）");
+  expect(schedule).toHaveBeenCalledOnce();
 });

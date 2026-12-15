@@ -4,6 +4,7 @@
     <p class="question-answer-hint">
       {{ disabled ? "已提交的代码顺序" : "把代码块拖到留出的空位，或用上下按钮调整。缩进随代码块一起移动。" }}
     </p>
+    <code v-if="signature" class="order-signature">{{ signature }}</code>
     <div ref="stack" class="order-stack" :class="{ 'is-dragging': preview }">
       <ol>
         <li
@@ -59,24 +60,29 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { AnswerValue } from "../../../../../shared/questions";
-import { completeOrder, moveBlock, orderBlocks, restoreOrder } from "../../../../../shared/structuredQuestions";
+import { completeOrder, isStructuredV2, moveBlock, orderBlocks, restoreOrder } from "../../../../../shared/structuredQuestions";
 import type { Question } from "../../../shared/types";
 import GameIcon from "../../../shared/GameIcon.vue";
 import { useOrderDrag } from "./useOrderDrag";
 
 const props = defineProps<{ question: Question; answer: AnswerValue; disabled: boolean; headingId: string }>();
-const emit = defineEmits<{ "update:answer": [answer: AnswerValue] }>();
+const emit = defineEmits<{ "update:answer": [answer: AnswerValue]; dragging: [active: boolean] }>();
 const steps = [-1, 1];
 const stack = ref<HTMLElement>();
 const picked = ref<number | null>(null);
 const notice = ref("");
+const signature = computed(() => {
+  const data = props.question.structure;
+  return isStructuredV2(data) && "blocks" in data && data.layout === "body" ? `def solve(${data.parameter}):` : "";
+});
 const ordered = computed(() => {
   const blocks = orderBlocks(props.question.structure);
   const draft = restoreOrder(props.answer);
-  if (!draft || !completeOrder(blocks, draft)) return blocks;
+  if (!draft || !completeOrder(blocks, draft, true)) return blocks;
   return draft.order.map(id => blocks.find(block => block.id === id)!);
 });
 const { preview, armed, begin, cancel } = useOrderDrag(stack, shift, select);
+watch(armed, active => emit("dragging", active), { flush: "sync" });
 const firstLine = computed(() => ordered.value[preview.value?.from ?? 0]?.code.trim().split("\n", 1)[0]);
 const status = computed(() => {
   const drag = preview.value;
