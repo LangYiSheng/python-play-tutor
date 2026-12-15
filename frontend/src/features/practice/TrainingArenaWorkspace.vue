@@ -411,7 +411,6 @@
 
               <div v-if="currentItem && currentQuestion" class="arena-question-wrap">
                 <PracticeQuestionCard
-                  ref="questionCardRef"
                   :key="`${arenaSession.id}:${currentItem.id}`"
                   :question="currentQuestion"
                   :index="currentIndex"
@@ -423,11 +422,8 @@
                   :result="itemResult(currentItem)"
                   :source-material-id="currentItem.source_material_id"
                   :source-page-no="currentItem.source_page_no"
-                  :interactive-reset-key="interactiveResetKey"
-                  :can-reset-interactive="currentItem.status === 'unanswered' && !submitting"
-                  @reset-interactive="resetInteractiveDraft(currentItem.id)"
                   @update:answer="updateDraft(currentItem.id, $event)"
-                  @submit="(_, __, checkInteractive) => currentItem && currentQuestion && submitCurrentItem(currentItem, currentQuestion, checkInteractive)"
+                  @submit="currentItem && currentQuestion && submitCurrentItem(currentItem, currentQuestion)"
                   @review-material="openMaterialPage"
                 >
                   <template #footer-prev>
@@ -584,7 +580,6 @@
           :portrait-url="professorNpc?.portrait"
           :sprite="professorNpc?.sprite"
           :state="arenaAssistantState"
-          :read-interactive-state="currentQuestion?.kind === 'interactive' ? readInteractiveState : undefined"
           @cite="openMaterialPage"
         />
       </section>
@@ -601,7 +596,6 @@ import {
   type AnswerValue,
   type QuestionKind,
 } from "../../../../shared/questions";
-import type { InteractiveResult } from "../../../../shared/interactivePractice";
 import { api, ApiError, isAbortError, withGetSignal } from "../../shared/api";
 import type { AssistantState } from "../../shared/assistantState";
 import GameIcon from "../../shared/GameIcon.vue";
@@ -654,7 +648,6 @@ const showAllPills = ref(false);
 const kpSearch = ref("");
 const expandedChapterIds = ref<Set<number>>(new Set());
 const workspaceRef = ref<HTMLElement>();
-const questionCardRef = ref<InstanceType<typeof PracticeQuestionCard>>();
 const pillStripRef = ref<HTMLElement>();
 let compactMedia: MediaQueryList | undefined;
 let layoutObserver: ResizeObserver | undefined;
@@ -717,14 +710,6 @@ function closeAssistant() {
   showAssistant.value = false;
 }
 
-function readInteractiveState(id: string) {
-  const card = questionCardRef.value;
-  if (!currentOwner() || !card || card.$props.question.id !== id) {
-    throw new Error("当前交互练习已关闭");
-  }
-  return card.getInteractiveState();
-}
-
 const options = ref<ArenaOptionsResponse | null>(null);
 const loadingOptions = ref(true);
 const drawing = ref(false);
@@ -755,7 +740,6 @@ const submissionMap = ref<Record<number, Submission>>({});
 const itemDrafts = ref<Record<number, AnswerValue>>({});
 const itemKeys = ref<Record<number, string>>({});
 const currentIndex = ref(0);
-const interactiveResetKey = ref(0);
 
 let controller: AbortController | undefined;
 let disposed = false;
@@ -1134,7 +1118,7 @@ function toggleAllKpsInChapter(chapterId: number) {
 }
 
 function toggleKind(kind: QuestionKind) {
-  if (kind === "python" || kind === "interactive") return;
+  if (kind === "python") return;
   if (selectedKinds.value.includes(kind)) {
     selectedKinds.value = selectedKinds.value.filter((v) => v !== kind);
   } else {
@@ -1159,12 +1143,6 @@ function draftAnswer(itemId: number, question: Question): AnswerValue {
 function updateDraft(itemId: number, value: AnswerValue) {
   itemDrafts.value[itemId] = value;
   itemKeys.value[itemId] = randomUUID();
-}
-
-function resetInteractiveDraft(itemId: number) {
-  itemDrafts.value[itemId] = null;
-  itemKeys.value[itemId] = randomUUID();
-  interactiveResetKey.value += 1;
 }
 
 function itemResult(item: PracticeRoundItemPayload): Submission | undefined {
@@ -1514,7 +1492,6 @@ async function drawNextBatch() {
 async function submitCurrentItem(
   item: PracticeRoundItemPayload,
   question: Question,
-  checkInteractive?: () => Promise<InteractiveResult>,
 ) {
   if (
     !arenaSession.value ||
@@ -1531,10 +1508,7 @@ async function submitCurrentItem(
   submittingItemId.value = item.id;
   error.value = "";
   try {
-    const serializedAnswer =
-      question.kind === "interactive" && checkInteractive
-        ? await checkInteractive()
-        : questionType(question.kind).serialize(draftAnswer(item.id, question));
+    const serializedAnswer = questionType(question.kind).serialize(draftAnswer(item.id, question));
     if (!currentOwner() || request !== controller) return;
     const idempotencyKey = itemKeys.value[item.id] ?? randomUUID();
     itemKeys.value[item.id] = idempotencyKey;
@@ -1627,7 +1601,6 @@ const arenaAssistantState = computed<AssistantState>(() => {
     round_id: sessionPayload.id,
     round_item_id: item.id,
   };
-  if (question.kind === "interactive") return base;
   const serialized = questionType(question.kind).serialize(
     draftAnswer(item.id, question),
   );

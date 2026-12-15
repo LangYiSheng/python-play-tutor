@@ -81,8 +81,6 @@ def approve_questions(db: Session, user: User, course_id: int, body: QuestionApp
                 raise ValueError("题目不可用或无权审核")
             if question.status != body.expected_status:
                 raise ValueError("题目状态已变更，请刷新后重试")
-            if question.kind == "interactive":
-                raise ValueError("交互练习题须在编辑器完成试答校验后通过")
             if qid in invalid or qid in bound:
                 raise ValueError("请在编辑器核对章节、知识点和活动引用")
             source = question.source

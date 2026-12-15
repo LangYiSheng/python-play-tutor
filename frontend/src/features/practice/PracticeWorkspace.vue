@@ -366,7 +366,6 @@
 
         <template v-for="entry in visibleEntries" :key="entry.key">
           <PracticeQuestionCard
-            ref="questionCards"
             :data-tutorial-target="
               isObjectivePractice && viewMode === 'single' && entry.key === currentEntry?.key
                 ? 'objective-practice'
@@ -382,8 +381,6 @@
             :busy="entryBusy(entry)"
             :show-submit="!isAssessment && !isEntrySubmissionBlocked(entry)"
             :pending-mode="drafts[entry.draftKey]?.pending?.mode"
-            :interactive-reset-key="interactiveResetKey"
-            :can-reset-interactive="canResetInteractiveFor(entry)"
             :result="entryResult(entry)"
             :assistant-feedback="assistantFeedback[entry.draftKey]"
             :is-assessment="isAssessment"
@@ -392,14 +389,13 @@
             :source-material-id="entry.roundItem?.source_material_id ?? null"
             :source-page-no="entry.roundItem?.source_page_no ?? null"
             @open-single="openSingleEntry(entry.key)"
-            @reset-interactive="resetInteractive(entry.draftKey)"
             @assistant-feedback="assistantFeedback[entry.draftKey] = $event"
             @running-change="localRunning[entry.draftKey] = $event"
             @update:answer="updateAnswer(entry.draftKey, $event)"
             @update:code="updateCode(entry.draftKey, $event)"
             @focusin="focusedAssistantDraftKey = entry.draftKey"
             @review-material="cite"
-            @submit="(mode, runSample, checkInteractive) => submitEntry(entry, mode, runSample, checkInteractive)"
+            @submit="(mode, runSample) => submitEntry(entry, mode, runSample)"
           >
             <template v-if="entry.roundItem?.depth === 1" #metadata>
               <span class="consolidation-inline-badge">
@@ -489,7 +485,6 @@
               </button>
             </header>
             <PracticeQuestionCard
-              ref="questionCards"
               :question="inlineConsolidationEntry.question"
               :index="inlineConsolidationEntry.index"
               :hide-index="true"
@@ -499,18 +494,15 @@
               :busy="entryBusy(inlineConsolidationEntry)"
               :show-submit="!isEntrySubmissionBlocked(inlineConsolidationEntry)"
               :pending-mode="drafts[inlineConsolidationEntry.draftKey]?.pending?.mode"
-              :interactive-reset-key="interactiveResetKey"
-              :can-reset-interactive="canResetInteractiveFor(inlineConsolidationEntry)"
               :result="entryResult(inlineConsolidationEntry)"
               :assistant-feedback="assistantFeedback[inlineConsolidationEntry.draftKey]"
               :source-material-id="inlineConsolidationEntry.roundItem?.source_material_id ?? null"
               :source-page-no="inlineConsolidationEntry.roundItem?.source_page_no ?? null"
-              @reset-interactive="resetInteractive(inlineConsolidationEntry.draftKey)"
               @assistant-feedback="assistantFeedback[inlineConsolidationEntry.draftKey] = $event"
               @update:answer="updateAnswer(inlineConsolidationEntry.draftKey, $event)"
               @update:code="updateCode(inlineConsolidationEntry.draftKey, $event)"
               @review-material="cite"
-              @submit="(mode, runSample, checkInteractive) => submitEntry(inlineConsolidationEntry!, mode, runSample, checkInteractive)"
+              @submit="(mode, runSample) => submitEntry(inlineConsolidationEntry!, mode, runSample)"
             >
               <template v-if="nextAfterConsolidationEntry" #next>
                 <button
@@ -588,7 +580,6 @@
       :show-assistant="activity.assistant_allowed && !isAssessment"
       :code="assistantState.code ?? ''"
       :assistant-state="assistantState"
-      :read-interactive-state="activeAssistantEntry?.question.kind === 'interactive' ? readInteractiveState : undefined"
       :role-name="roleName"
       :portrait-url="rolePortrait"
       :sprite="role?.sprite"
@@ -689,7 +680,6 @@ import {
   readCodingType,
   validateFillSubmission,
 } from "../../../../shared/codingQuestions";
-import type { InteractiveResult } from "../../../../shared/interactivePractice";
 import { randomUUID } from "../../shared/uuid";
 import type { AssistantFeedback, AssistantState } from "../../shared/assistantState";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
@@ -749,7 +739,7 @@ interface Draft extends QuestionDraft {
   pending?: {
     key: string;
     mode: "submit";
-    answer: AnswerValue | InteractiveResult;
+    answer: AnswerValue;
     code: string;
     browser_cases?: BrowserCase[];
   };
@@ -840,7 +830,6 @@ const showAssistant = ref(false);
 const paperSubmissionPending = ref(false);
 const paperHydrated = ref(false);
 const localRunning = ref<Record<string, boolean>>({});
-const interactiveResetKey = ref(0);
 
 const contextUserId = session.user?.id;
 const contextClassroomId = session.classroomId;
@@ -1380,13 +1369,6 @@ const objectiveTutorialPlacement = computed<"left" | "right">(() =>
   sidebarCollapsed.value || compact.value ? "right" : "left",
 );
 
-const questionCards = ref<InstanceType<typeof PracticeQuestionCard>[]>([]);
-function readInteractiveState(id: string) {
-  const card = questionCards.value.find((instance) => instance.$props.question.id === id);
-  if (!currentOwner() || !card) throw new Error("当前交互练习已关闭");
-  return card.getInteractiveState();
-}
-
 const activeAssistantEntry = computed<DisplayEntry | undefined>(() => {
   const primary = currentEntry.value;
   if (!primary) return undefined;
@@ -1412,7 +1394,6 @@ const assistantState = computed<AssistantState>(() => {
     ...(activeDisplayRound.value ? { round_id: activeDisplayRound.value.id } : {}),
     ...(entry.roundItem ? { round_item_id: entry.roundItem.id } : {}),
   };
-  if (entry.question.kind === "interactive") return base;
   return {
     ...base,
     answer: drafts.value[entry.draftKey]?.answer ?? "",
@@ -1644,31 +1625,6 @@ const learningGoals = computed(() => {
     },
   ];
 });
-
-function canResetInteractiveFor(entry: DisplayEntry): boolean {
-  if (
-    entry.question.kind !== "interactive" ||
-    activity.value?.kind !== "practice" ||
-    !currentOwner()
-  ) {
-    return false;
-  }
-  const draft = drafts.value[entry.draftKey];
-  return (
-    Boolean(draft) &&
-    !draft?.pending &&
-    !entryBusy(entry) &&
-    !isEntrySubmissionBlocked(entry) &&
-    results.value[entry.draftKey]?.status !== "submission_unknown"
-  );
-}
-
-function resetInteractive(draftKey: string) {
-  if (!drafts.value[draftKey]) return;
-  drafts.value[draftKey]!.answer = null;
-  persistLocal(draftKey);
-  interactiveResetKey.value++;
-}
 
 function normalizeAnswer(entry: DisplayEntry): AssessmentAnswer {
   const draft = drafts.value[entry.draftKey] ?? restoreDraft(entry.question, null);
@@ -2506,7 +2462,6 @@ async function submitEntry(
   entry: DisplayEntry,
   mode: "submit",
   runSample?: RunPythonSample,
-  checkInteractive?: () => Promise<InteractiveResult>,
 ) {
   const question = entry.question;
   const draftKey = entry.draftKey;
@@ -2522,13 +2477,7 @@ async function submitEntry(
   ) {
     return;
   }
-  if (
-    question.kind === "interactive"
-      ? activity.value.kind !== "practice" || (!draft.pending && !checkInteractive)
-      : !hasAnswerFor(entry)
-  ) {
-    return;
-  }
+  if (!hasAnswerFor(entry)) return;
   const ticket = generation;
   focusedAssistantDraftKey.value = draftKey;
   requestBusy.value = true;
@@ -2536,7 +2485,7 @@ async function submitEntry(
   error.value = "";
   const pending: NonNullable<Draft["pending"]> = draft.pending ?? {
     answer: questionType(question.kind).serialize(draft.answer),
-    code: question.kind === "interactive" ? "" : draft.code,
+    code: draft.code,
     mode,
     key: randomUUID(),
   };
@@ -2551,11 +2500,6 @@ async function submitEntry(
         controller.signal,
         runSample,
       );
-      if (!currentOwner() || ticket !== generation || controller.signal.aborted) return;
-    } else if (question.kind === "interactive" && !draft.pending && checkInteractive) {
-      const controller = new AbortController();
-      browserSubmission = controller;
-      pending.answer = await checkInteractive();
       if (!currentOwner() || ticket !== generation || controller.signal.aborted) return;
     }
 

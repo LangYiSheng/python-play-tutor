@@ -553,7 +553,7 @@ def stage_question(db, user, question, body):
     if question.content_revision is not None:
         previous = db.get(QuestionSecret, question.id)
         changed = any(getattr(question, field) != getattr(body, field) for field in
-                      ("prompt", "options", "samples", "starter_code", "structure", "interactive"))
+                      ("prompt", "options", "samples", "starter_code", "structure"))
         if changed or not previous or previous.answer != body.answer or previous.hidden_cases != body.hidden_cases:
             modified = True
             question.content_revision += 1
@@ -1095,7 +1095,6 @@ def _normalize_coding_import_item(
         "samples": _normalize_imported_cases(raw.get("samples", []), expected_key="output", field_name="samples"),
         "hints": raw_hints or [],
         "starter_code": raw_starter or "",
-        "interactive": None,
         "answer": answer,
         "hidden_cases": _normalize_imported_cases(
             raw.get("hidden_cases", []), expected_key="expected_output", field_name="hidden_cases"

@@ -1,3 +1,4 @@
+import { isStructuredKind } from "../../../../shared/questions";
 import { StructuredPreview } from "@/features/questions/structured-preview";
 import { approveDrafts } from "@/features/questions/approve-drafts";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -157,7 +158,7 @@ export function DraftQuestionDetail({
   );
   const q = detail.data;
   const objectiveAnswer =
-    q && q.kind !== "python" && q.kind !== "interactive" ? formatObjectiveAnswer(q.answer) : "";
+    q && q.kind !== "python" && !isStructuredKind(q.kind) ? formatObjectiveAnswer(q.answer) : "";
   const referenceSolution = q && q.kind === "python" ? readReferenceSolution(q.answer) : "";
   const explanation =
     q && typeof q.source?.explanation === "string" ? q.source.explanation.trim() : "";
@@ -325,8 +326,6 @@ function DraftReviewRow({
   onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
 }) {
   const canApprove = item.can_approve !== false;
-  const isInteractive = item.kind === "interactive";
-  const canQuickApprove = canApprove && !isInteractive;
   const isAiGenerated = item.source_type === "ai_generated";
   const kindLabel = kinds[item.kind as QuestionKind] ?? item.kind;
   const codingLabel =
@@ -342,8 +341,8 @@ function DraftReviewRow({
           <Checkbox
             className="mt-0.5"
             aria-label={`选择 ${item.title}`}
-            checked={canQuickApprove && selected}
-            disabled={busy || !canQuickApprove}
+            checked={canApprove && selected}
+            disabled={busy || !canApprove}
             onCheckedChange={(checked: boolean) => onToggleSelect(checked)}
           />
           <div className="min-w-0 flex-1">
@@ -435,7 +434,7 @@ function DraftReviewRow({
               </ButtonLink>
             )
           )}
-          {canQuickApprove ? (
+          {canApprove ? (
             <Button
               type="button"
               size="xs"
@@ -452,8 +451,6 @@ function DraftReviewRow({
               )}
               {approving ? "处理中" : "通过审核"}
             </Button>
-          ) : canApprove && isInteractive ? (
-            <Badge variant="warning">需编辑器校验</Badge>
           ) : (
             <Badge variant="outline" className="text-muted-foreground">
               需管理员审核
@@ -617,11 +614,7 @@ export function ActivityDraftReviewPanel({
   );
 
   const approvableItems = useMemo(
-    () => filteredItems.filter((item) => item.can_approve !== false && item.kind !== "interactive"),
-    [filteredItems],
-  );
-  const interactiveDraftCount = useMemo(
-    () => filteredItems.filter((item) => item.can_approve !== false && item.kind === "interactive").length,
+    () => filteredItems.filter((item) => item.can_approve !== false),
     [filteredItems],
   );
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
@@ -667,7 +660,7 @@ export function ActivityDraftReviewPanel({
   }
 
   async function approveOne(item: DraftPreviewItem) {
-    if (busyRef.current || item.can_approve === false || item.kind === "interactive") return;
+    if (busyRef.current || item.can_approve === false) return;
     busyRef.current = true;
     const controller = new AbortController();
     approveAbortRef.current = controller;
@@ -732,10 +725,6 @@ export function ActivityDraftReviewPanel({
       if (failures.length === 0) {
         toast.add({
           title: `已批量通过审核 ${succeededIds.length} 道题目`,
-          description:
-            interactiveDraftCount > 0 && selectedApprovable.length === 0
-              ? `另有 ${interactiveDraftCount} 道需在编辑器中试答校验后通过`
-              : undefined,
           type: "success",
         });
       } else {

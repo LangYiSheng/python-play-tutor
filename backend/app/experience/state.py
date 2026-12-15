@@ -37,7 +37,6 @@ def _compute_definition_hash(db, classroom_id):
                 {
                     c.name: getattr(row, c.name)
                     for c in model.__table__.columns
-                    if not (model is Question and c.name == "interactive" and row.interactive is None)
                 }
                 for row in model_rows
             ],

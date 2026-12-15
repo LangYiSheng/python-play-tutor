@@ -115,7 +115,6 @@ def convert_generated_to_reborn(
         "hints": [],
         "starter_code": "",
         "structure": raw.get("structure"),
-        "interactive": None,
         "answer": answer,
         "hidden_cases": [],
         "source": source,
@@ -268,7 +267,6 @@ def persist_generated_questions(
                 hints=[],
                 starter_code="",
                 structure=validated.structure,
-                interactive=None,
                 source=validated.source,
             )
         )
@@ -426,7 +424,6 @@ def persist_generated_coding_questions(
             "samples": samples,
             "hints": hints,
             "starter_code": starter_code,
-            "interactive": None,
             "answer": {"reference_solution": ref_solution} if ref_solution.strip() else None,
             "hidden_cases": hidden_cases,
             "source": source,
@@ -455,7 +452,6 @@ def persist_generated_coding_questions(
                 samples=validated.samples,
                 hints=validated.hints,
                 starter_code=validated.starter_code,
-                interactive=None,
                 source=validated.source,
             )
         )

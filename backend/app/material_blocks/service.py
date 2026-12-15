@@ -56,7 +56,7 @@ def validate[T: c.Request](model: type[T], data: dict[str, object]) -> T:
 
 def public(q: Question) -> c.PublicQuestion:
     # Whitelist objective fields. Old imported source metadata can contain arbitrary JSON.
-    return c.PublicQuestion.model_validate(public_question(q, include_interactive=False))
+    return c.PublicQuestion.model_validate(public_question(q))
 
 
 class Catalog:
@@ -106,7 +106,7 @@ class Catalog:
 
     def public_question(self, q: Question) -> c.PublicQuestion:
         return c.PublicQuestion.model_validate(
-            {**public_question(q, include_interactive=False), "source_page_no": self.question_page_no(q)}
+            {**public_question(q), "source_page_no": self.question_page_no(q)}
         )
 
     @cached_property

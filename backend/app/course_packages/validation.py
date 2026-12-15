@@ -43,6 +43,27 @@ def _bounded(value, depth=0, budget=None):
             raise PackageError("配置不能包含非有限数字")
 
 
+def _read_legacy_fields(kind, row):
+    """Format 5 previously emitted a null field and zero minima for unused kinds."""
+    if kind == "question":
+        if row.get("kind") == "interactive" or row.get("interactive") is not None:
+            raise PackageError(f"题目 {row.get('id')} 含已下线的交互练习，请先在来源课程中替换")
+        row.pop("interactive", None)
+        row.setdefault("structure", None)
+    if kind != "activity" or not isinstance(row.get("content"), dict):
+        return
+    rules = row["content"].get("practice_rules")
+    if not isinstance(rules, dict) or not isinstance(rules.get("goals"), list):
+        return
+    for goal in rules["goals"]:
+        minima = goal.get("by_kind") if isinstance(goal, dict) else None
+        if not isinstance(minima, dict) or "interactive" not in minima:
+            continue
+        if type(minima["interactive"]) is not int or minima["interactive"] != 0:
+            raise PackageError(f"活动 {row.get('id')} 的知识点 {goal.get('knowledge_point_id')} 含已下线的交互练习配额")
+        del minima["interactive"]
+
+
 def validate_practice(row, converted, maps, *, inserted_qids=()):
     from app.practice_rules import PracticeRules, allocate_initial, practice_question_available
 
@@ -104,8 +125,8 @@ def validate_bundle(bundle, root):
             indexed[kind] = {}
             for row in items:
                 keys = {"id", *fields, *EXTRAS.get(model, set())}
-                if kind == "question" and isinstance(row, dict):
-                    row.setdefault("structure", None)
+                if isinstance(row, dict):
+                    _read_legacy_fields(kind, row)
                 _object(row, keys | ({"boss_star_threshold"} if model is Chapter else set()), keys - set(MAP_FIELDS) if model is Chapter else keys)
                 if model is Chapter and set(row).intersection(MAP_FIELDS):
                     if row.get("map_mode") == "procedural":

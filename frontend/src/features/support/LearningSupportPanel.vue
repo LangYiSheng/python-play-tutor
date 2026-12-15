@@ -197,7 +197,6 @@
         :code="code"
         :state="assistantState"
         :context-label="assistantContextLabel"
-        :read-interactive-state="readInteractiveState"
         @cite="(materialId, page) => $emit('cite', materialId, page)"
         @clear-context="$emit('clearAssistantContext')"
       />
@@ -213,7 +212,7 @@ import { questionKindLabel, questionStateLabel, type QuestionOutlineItem } from 
 import QuestionOutlineList from "./QuestionOutlineList.vue";
 import { useCharacterImage } from "../../shared/characterImage";
 import type { Npc } from "../../shared/types";
-import type { AssistantState, ReadInteractiveState } from "../../shared/assistantState";
+import type { AssistantState } from "../../shared/assistantState";
 import type {
   ExerciseOutlineState,
   StructuredOutlineGroup,
@@ -280,7 +279,6 @@ const props = withDefaults(
     code?: string;
     assistantState?: AssistantState;
     assistantContextLabel?: string;
-    readInteractiveState?: ReadInteractiveState;
   }>(),
   { showAssistant: true },
 );

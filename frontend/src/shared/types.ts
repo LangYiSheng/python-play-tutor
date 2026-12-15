@@ -1,6 +1,5 @@
 import type { QuestionKind, AnswerValue } from "../../../shared/questions";
 import type { QuestionStructure } from "../../../shared/structuredQuestions";
-import type { InteractiveSource } from "../../../shared/interactivePractice";
 import type {
   ChapterMapConfig,
   ChapterMapMode,
@@ -168,7 +167,6 @@ export interface Material {
 
 export interface Question {
   structure?: QuestionStructure | null;
-  interactive?: InteractiveSource;
   hints?: string[];
   starter_code?: string;
   source?: Record<string, unknown>;

@@ -5,7 +5,6 @@ import CodeOrderAnswer from './CodeOrderAnswer.vue';
 import ChoiceAnswer from './ChoiceAnswer.vue';
 import MultipleChoiceAnswer from './MultipleChoiceAnswer.vue';
 import FillAnswer from './FillAnswer.vue';
-import InteractiveAnswer from './InteractiveAnswer.vue';
 import ProgrammingQuestion from '../ProgrammingQuestion.vue';
 import ProgrammingPaperSummary from '../ProgrammingPaperSummary.vue';
 
@@ -17,6 +16,5 @@ export const questionViews: Record<QuestionKind, QuestionView> = {
   fill: { input: FillAnswer },
   code_order: { input: CodeOrderAnswer },
   code_compare: { input: CodeCompareAnswer },
-  interactive: { input: InteractiveAnswer },
   python: { input: ProgrammingQuestion, standalone: true, paper: ProgrammingPaperSummary },
 };

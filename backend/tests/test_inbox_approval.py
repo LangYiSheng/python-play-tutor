@@ -23,12 +23,12 @@ def test_batch_approval_partial_failures_and_scope(client, db, classroom, teache
     _draft(db, teacher, "foreign").owner_id = student["id"]
     _draft(db, teacher, "invalid").source = {"material_id": 999999}
     _draft(db, teacher, "stale").status = "disabled"
-    _draft(db, teacher, "interactive").kind = "interactive"
+    _draft(db, teacher, "code_order").kind = "code_order"
     _draft(db, teacher, "wrong-answer").kind = "single_choice"
     db.commit()
     preview = client.get(path + "?reviewable=true&projection=approval&search=mine", headers=headers).json()
     assert preview["items"] == [{"id": own.id, "title": own.title, "status": "draft", "kind": "fill"}]
-    ids = ["mine", "mine", "shared", "foreign", "invalid", "stale", "interactive", "wrong-answer", "absent"]
+    ids = ["mine", "mine", "shared", "foreign", "invalid", "stale", "code_order", "wrong-answer", "absent"]
     body = {"question_ids": ids}
     endpoint = path + "/batch-approve"
     assert client.post(endpoint, json=body, headers=student["headers"]).status_code == 403

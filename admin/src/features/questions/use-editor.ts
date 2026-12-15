@@ -16,11 +16,7 @@ import {
 import { comparisonDraft } from "./code-compare";
 import { orderDraft } from "./code-order";
 import { isStructuredKind } from "../../../../shared/questions";
-import { interactiveExamples } from "../../../../shared/interactiveExamples";
-import { isInteractiveValue } from "../../../../shared/interactiveValues";
-import { validateInteractiveSource } from "./validate-interactive";
 
-const emptyInteractiveSource = { html: "", css: "", js: "" };
 const AI_EDITABLE_KINDS = new Set<Question["kind"]>([
   "single_choice",
   "multiple_choice",
@@ -54,8 +50,6 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     [answer, setAnswer] = useState<EditorAnswer>(""),
     [comparison, setComparison] = useState(() => comparisonDraft()),
     [order, setOrder] = useState(() => orderDraft()),
-    [interactive, setInteractive] = useState(emptyInteractiveSource),
-    [interactiveAnswer, setInteractiveAnswer] = useState<EditorAnswer>(""),
     [chapterIds, setChapterIds] = useState<number[]>([]),
     [pointIds, setPointIds] = useState<number[]>([]),
     [referenceMaterial, setReferenceMaterial] = useState<number | null>(null),
@@ -63,7 +57,6 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     [cases, setCases] = useState<Case[]>([]),
     [samples, setSamples] = useState<Case[]>([]),
     [error, setError] = useState(""),
-    [savedWarning, setSavedWarning] = useState(""),
     [busy, setBusy] = useState(false),
     [aiInstruction, setAiInstruction] = useState(""),
     [aiBusy, setAiBusy] = useState(false),
@@ -98,11 +91,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
         : "",
     );
     setCodingType(q?.kind === "python" ? readCodingType(q.source) : "");
-    setUsage(
-      q?.kind === "interactive"
-        ? "both"
-        : readQuestionUsage(q?.source),
-    );
+    setUsage(readQuestionUsage(q?.source));
     setHints(q?.hints?.join("\n") ?? "");
     setStarterCode(q?.starter_code ?? "");
     setReferenceSolution(q?.kind === "python" ? readReferenceSolution(q.answer) : "");
@@ -111,16 +100,6 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     setOptions(q?.options?.length ? q.options : [...DEFAULT_CHOICE_OPTIONS]);
     setOrder(orderDraft(q));
     setComparison(comparisonDraft(q));
-    setInteractive(
-      q?.kind === "interactive"
-        ? (q.interactive ?? emptyInteractiveSource)
-        : emptyInteractiveSource,
-    );
-    setInteractiveAnswer(
-      q?.kind === "interactive"
-        ? questionEditors.interactive.restore(q.answer)
-        : "",
-    );
     const value =
       q?.answer &&
       typeof q.answer === "object" &&
@@ -150,7 +129,6 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
       })) ?? [],
     );
     setError("");
-    setSavedWarning("");
     setAiInstruction("");
     setAiBusy(false);
     aiEpoch.current += 1;
@@ -183,7 +161,6 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
         editing,
         comparison,
         order,
-        interactive,
       });
       const res = await courseStudioApi.aiEditQuestion(courseId, editing.id, {
         instruction,
@@ -250,7 +227,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
       else delete source.difficulty;
       if (kind === "python" && codingType) source.coding_type = codingType;
       else delete source.coding_type;
-      if (!isStructuredKind(kind) && kind !== "interactive") {
+      if (!isStructuredKind(kind)) {
         if (usage === "assessment") source.usage = "assessment";
         else delete source.usage;
       } else {
@@ -258,7 +235,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
       }
 
       const fields = editorPayload(kind, {
-        answer: kind === "interactive" ? interactiveAnswer : answer,
+        answer,
         options,
         hints,
         starterCode,
@@ -269,24 +246,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
         editing,
         comparison,
         order,
-        interactive,
       });
-      if (kind === "interactive" && targetStatus === "ready" && fields.answer === null) {
-        throw new Error("设为可用前，请填写非 null 的私有正确提交值。");
-      }
-      let warning = "";
-      if (kind === "interactive") {
-        if (!isInteractiveValue(fields.answer)) {
-          throw new Error("私有正确提交值须为有效 JSON。");
-        }
-        try {
-          await validateInteractiveSource(interactive, fields.answer, saving.signal);
-        } catch (issue) {
-          if (saving.signal.aborted || targetStatus === "ready") throw issue;
-          const state = targetStatus === "draft" ? "草稿" : "停用题目";
-          warning = `“${resolvedTitle}”已保存为${state}。设为可用前请修复：${errorMessage(issue)}`;
-        }
-      }
       if (saving.signal.aborted) return false;
       const body = {
         title: resolvedTitle,
@@ -307,7 +267,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
         const notice = formatAmendmentSummary(result?.amendment_summary);
         if (notice) {
           toast.add({ title: notice, type: "success" });
-        } else if (!opts?.keepOpen && !warning) {
+        } else if (!opts?.keepOpen) {
           toast.add({ title: "题目已保存", type: "success" });
         }
       } else {
@@ -319,7 +279,6 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
       if (saving.signal.aborted) return false;
       setTitle(resolvedTitle);
       setStatus(targetStatus);
-      setSavedWarning(warning);
       setDirty(false);
       if (!opts?.keepOpen) setOpen(false);
       onSaved();
@@ -374,40 +333,19 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
       if (value === kind) return;
       setKind(value);
       if (isStructuredKind(value)) setUsage("both");
-      if (value === "interactive") {
-        setUsage("both");
-      } else {
-        setAnswer(questionEditors[value].restore(null));
-      }
+      setAnswer(questionEditors[value].restore(null));
     },
     status,
     setStatus,
     options,
     setOptions,
-    answer: kind === "interactive" ? interactiveAnswer : answer,
-    setAnswer: kind === "interactive" ? setInteractiveAnswer : setAnswer,
+    answer,
+    setAnswer,
     courseId,
     comparison,
     setComparison,
     order,
     setOrder,
-    interactive,
-    setInteractive,
-    applyInteractiveExample: (exampleId: string) => {
-      const example = interactiveExamples.find((item) => item.id === exampleId);
-      if (
-        !example ||
-        !window.confirm(`使用“${example.title}”替换当前题名、题干、源码和正确提交值？`)
-      ) {
-        return;
-      }
-      setTitle(example.title);
-      setTitleTouched(true);
-      setPrompt(example.prompt);
-      setInteractive(example.source);
-      setInteractiveAnswer(JSON.stringify(example.target));
-      setDirty(true);
-    },
     chapterIds,
     setChapterIds,
     pointIds,
@@ -421,7 +359,6 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     samples,
     setSamples,
     error,
-    savedWarning,
     setError,
     busy,
     setBusy,

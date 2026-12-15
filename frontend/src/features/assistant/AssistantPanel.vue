@@ -125,7 +125,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { ApiError, notify, withGetSignal } from "../../shared/api";
 import "./assistantUi.css";
 import { randomUUID } from "../../shared/uuid";
-import type { AssistantState, ReadInteractiveState } from "../../shared/assistantState";
+import type { AssistantState } from "../../shared/assistantState";
 import { useSession } from "../../shared/session";
 const props = withDefaults(
   defineProps<{
@@ -140,7 +140,6 @@ const props = withDefaults(
     code?: string;
     state?: AssistantState;
     contextLabel?: string;
-    readInteractiveState?: ReadInteractiveState;
     roleName: string;
     portraitUrl?: string;
     sprite?: Npc["sprite"];
@@ -568,16 +567,6 @@ async function send() {
     }
   };
   try {
-    if (props.readInteractiveState && state.question_id) {
-      try {
-        const value = await props.readInteractiveState(state.question_id);
-        state.interactive_state = { available: true, value: structuredClone(value) };
-      } catch {
-        state.interactive_state = { available: false };
-      }
-      if (current !== generation) return;
-      activeController.signal.throwIfAborted();
-    }
     if (!sessionId) {
       const s = await api.post<{ id: string }>("/assistant/sessions", createSessionPayload());
       if (current !== generation || activeController.signal.aborted) return;

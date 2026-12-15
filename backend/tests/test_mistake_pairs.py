@@ -1291,7 +1291,7 @@ def test_p2_5_p2_6_b_m14_b_m16_b_i06_sorts_retired_appended_and_exact_top_keys(
 def test_mistakes_teacher_objective_answer_enrichment_and_privacy_isolation(
     client: TestClient, db: Session, fx: FixtureCourse, teacher: Account, student: Account
 ) -> None:
-    """Teacher mistakes returns standard answers for objective questions only; never leaks python/interactive secrets or to students."""
+    """Teacher mistakes returns standard answers for objective questions only; never leaks Python secrets or to students."""
     t0 = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
     q_multi = Question(
         id="mp-q-multi",

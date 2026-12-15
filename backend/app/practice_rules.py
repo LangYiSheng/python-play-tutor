@@ -34,7 +34,7 @@ def eligible_questions(course_id, *, exclude_question_ids=None, allow_inserted_p
 
 
 def practice_eligible_questions(db, course_id):
-    """Eligible objective/interactive questions for chapter practice and training arena (excludes assessments and inline exercises)."""
+    """Eligible objective questions for chapter practice and training arena (excludes assessments and inline exercises)."""
     from app.question_usages import inserted_page_question_ids
 
     return eligible_questions(course_id, exclude_question_ids=inserted_page_question_ids(db, course_id))

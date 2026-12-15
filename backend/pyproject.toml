@@ -17,7 +17,6 @@ files = [
   "app/course_studio",
   "app/config.py",
   "app/answer_values.py",
-  "app/interactive_practice.py",
   "app/coding_questions.py",
   "app/code_order.py",
   "app/code_compare.py",

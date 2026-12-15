@@ -418,9 +418,8 @@ export function Questions({
   const [approveAllLoadError, setApproveAllLoadError] = useState("");
   const [approveAllTargets, setApproveAllTargets] = useState<{
     approvable: QuestionRow[];
-    interactiveSkipped: QuestionRow[];
     truncatedTotal: number | null;
-  }>({ approvable: [], interactiveSkipped: [], truncatedTotal: null });
+  }>({ approvable: [], truncatedTotal: null });
   const [approveAllSubmitting, setApproveAllSubmitting] = useState(false);
   const [approveAllProgress, setApproveAllProgress] = useState<{ done: number; total: number }>({
     done: 0,
@@ -530,7 +529,7 @@ export function Questions({
     }
   }, [deletion.selected.length, allFilteredSelected]);
 
-  const selectedApprovable = deletion.selected.filter((row) => row.status !== "ready" && row.kind !== "interactive");
+  const selectedApprovable = deletion.selected.filter((row) => row.status !== "ready");
   const selectedAssessmentRows = deletion.selected.filter((row) => row.usage === "assessment");
   const selectedUsageTargets =
     selectedAssessmentRows.length > 0
@@ -718,7 +717,7 @@ export function Questions({
       setApproveAllLoading(false);
       setApproveAllLoadError("");
       setApproveAllResultError("");
-      setApproveAllTargets({ approvable: [], interactiveSkipped: [], truncatedTotal: null });
+      setApproveAllTargets({ approvable: [], truncatedTotal: null });
       setApproveAllProgress({ done: 0, total: 0 });
     }
   }
@@ -733,7 +732,7 @@ export function Questions({
     setApproveAllLoading(true);
     setApproveAllLoadError("");
     setApproveAllResultError("");
-    setApproveAllTargets({ approvable: [], interactiveSkipped: [], truncatedTotal: null });
+    setApproveAllTargets({ approvable: [], truncatedTotal: null });
     setApproveAllProgress({ done: 0, total: 0 });
 
     try {
@@ -788,11 +787,8 @@ export function Questions({
       }
 
       if (controller.signal.aborted) return;
-      const approvable = allItems.filter((item) => item.kind !== "interactive");
-      const interactiveSkipped = allItems.filter((item) => item.kind === "interactive");
       setApproveAllTargets({
-        approvable,
-        interactiveSkipped,
+        approvable: allItems,
         truncatedTotal: total > fetchedCount ? total : null,
       });
     } catch (cause) {
@@ -833,7 +829,7 @@ export function Questions({
 
       if (failureEntries.length === 0) {
         setApproveAllOpen(false);
-        setApproveAllTargets({ approvable: [], interactiveSkipped: [], truncatedTotal: null });
+        setApproveAllTargets({ approvable: [], truncatedTotal: null });
         setApproveAllProgress({ done: 0, total: 0 });
         toast.add({ title: `已批量通过 ${okCount} 道待审核题目`, type: "success" });
       } else {
@@ -959,13 +955,6 @@ export function Questions({
           (!open ? error : "")
         }
       />
-
-      {!open && editor.savedWarning && (
-        <Alert variant="warning" role="status">
-          <AlertTriangle aria-hidden="true" />
-          <AlertDescription>{editor.savedWarning}</AlertDescription>
-        </Alert>
-      )}
 
       {/* Inline failed / interrupted AI exercise jobs retry banners */}
       {failedJobs.map((job) => {
@@ -1711,21 +1700,7 @@ export function Questions({
                   </p>
                 ) : (
                   <p className="text-muted-foreground">
-                    {approveAllTargets.interactiveSkipped.length > 0
-                      ? `${hasScopeFilters ? "当前筛选范围" : "当前范围"}下没有可直接一键通过的待审核题目。`
-                      : `${hasScopeFilters ? "当前筛选范围" : "当前范围"}下暂无可由您审核的待审核题目。`}
-                  </p>
-                )}
-                {approveAllTargets.interactiveSkipped.length > 0 && (
-                  <p
-                    role="note"
-                    className="rounded-md border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900"
-                  >
-                    其中{" "}
-                    <strong className="tabular-nums">
-                      {approveAllTargets.interactiveSkipped.length}
-                    </strong>{" "}
-                    道交互练习题需在题目编辑器中试答校验后单独通过，本次将自动跳过。
+                    {hasScopeFilters ? "当前筛选范围" : "当前范围"}下暂无可由您审核的待审核题目。
                   </p>
                 )}
                 {approveAllTargets.truncatedTotal !== null && (

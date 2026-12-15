@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QuestionDialog } from '../src/features/questions/editor-dialog';
 import { useQuestionEditor } from '../src/features/questions/use-editor';
@@ -7,16 +7,11 @@ import { api } from '../src/lib/api';
 import type { Question } from '../src/lib/types';
 import { editorPayload, questionEditors } from '../src/features/questions/editor-registry';
 import { questionKindLabels } from '../../shared/questions';
-import { interactiveExamples } from '../../shared/interactiveExamples';
-import * as validation from '../src/features/questions/validate-interactive';
 import * as pyValidation from '../src/features/questions/validate-python';
 import { ImportCodingDialog } from '../src/features/questions/import-coding-dialog';
 import { render as renderWithToasts } from './render-with-toasts';
 
-const exampleSource = { html: '<p>示例</p>', css: '', js: 'practice.onCheck(() => practice.correct("正确", 1));' };
-
 afterEach(() => vi.restoreAllMocks());
-beforeEach(() => { vi.spyOn(validation, 'validateInteractiveSource').mockResolvedValue(undefined); });
 
 const question: Question = {
   usages: [], used_in_assessment: false, used_in_practice: false, used_in_inserted_page: false,
@@ -26,7 +21,7 @@ const question: Question = {
 };
 function Host({ initial = question }: { initial?: Question } = {}) {
   const editor = useQuestionEditor(1, () => {});
-  return <><button onClick={() => editor.edit(initial)}>打开</button><p>{editor.savedWarning}</p>
+  return <><button onClick={() => editor.edit(initial)}>打开</button>
     <QuestionDialog editor={editor} courseId={1} course={{ data: null }} materials={{ data: [] }} /></>;
 }
 
@@ -104,89 +99,11 @@ it('preserves public and private cases independently in the shared editor', asyn
 it('registers every public kind and preserves existing editor answer formats', () => {
   expect(Object.keys(questionEditors).sort()).toEqual(Object.keys(questionKindLabels).sort());
   const values = { answer: 'false', options: ['A', 'B'], hints: 'Read\nPrint', starterCode: 'print(input())',
-    cases: [{ input: 'private', expected_output: 'private' }], samples: [{ input: 'hi', expected_output: 'hi' }], editing: question, interactive: exampleSource };
+    cases: [{ input: 'private', expected_output: 'private' }], samples: [{ input: 'hi', expected_output: 'hi' }], editing: question };
   expect(editorPayload('boolean', values).answer).toBe(false);
   expect(editorPayload('fill', { ...values, answer: 'Python\npy' }).answer).toEqual(['Python', 'py']);
   expect(editorPayload('single_choice', { ...values, answer: 'A' })).toMatchObject({ answer: 'A', options: ['A', 'B'] });
   expect(editorPayload('python', values)).toMatchObject({ starter_code: 'print(input())', samples: [{ input: 'hi', output: 'hi' }], hidden_cases: values.cases });
-});
-
-it('restores structured private targets intact, rejects malformed JSON and saves the edited source', async () => {
-  const put = vi.spyOn(api, 'put').mockResolvedValue({});
-  const user = userEvent.setup();
-  const target = { value: [2, false] };
-  render(<Host initial={{ ...question, kind: 'interactive', interactive: exampleSource, answer: target }} />);
-  await user.click(screen.getByText('打开'));
-  const html = screen.getByRole('textbox', { name: 'HTML 源码' });
-  await user.clear(html);
-  await user.type(html, '<p>新题面</p>');
-  await user.click(screen.getByRole('tab',{name:'私有判定'}));
-  const answer = screen.getByLabelText('私有正确提交值（JSON）');
-  expect(answer).toHaveValue(JSON.stringify(target,null,2));
-  await user.clear(answer);
-  await user.type(answer, 'bad');
-  await user.click(screen.getByText('保存题目'));
-  expect(await screen.findByText(/须为有效 JSON/)).toBeVisible();
-  expect(put).not.toHaveBeenCalled();
-  await user.clear(answer);
-  await user.type(answer, '0');
-  await user.click(screen.getByText('保存题目'));
-  expect(put).toHaveBeenCalledWith(expect.stringContaining('/teacher/courses/1/questions/q'), expect.objectContaining({
-    kind: 'interactive', answer: 0, interactive: { ...exampleSource, html: '<p>新题面</p>' },
-  }));
-});
-
-it('applies a template only after confirmation and keeps source editable', async () => {
-  const user = userEvent.setup();
-  const put = vi.spyOn(api, 'put').mockResolvedValue({});
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
-  render(<Host initial={{ ...question, kind: 'interactive', interactive: exampleSource, answer: 1 }} />);
-  await user.click(screen.getByText('打开'));
-  await user.click(screen.getByText('从示例开始'));
-  const template = interactiveExamples[1];
-  await user.click(screen.getByRole('combobox', { name: '教学示例' }));
-  await user.click(await screen.findByRole('option', { name: template.title }));
-  await user.click(screen.getByRole('button', { name: '用此示例编写' }));
-  expect(screen.getByLabelText('HTML 源码')).toHaveValue(exampleSource.html);
-  await user.click(screen.getByRole('button', { name: '用此示例编写' }));
-  expect(confirm).toHaveBeenCalledTimes(2);
-  expect(screen.getByLabelText('HTML 源码')).toHaveValue(template.source.html);
-  await user.click(screen.getByText('保存题目'));
-  expect(put).toHaveBeenCalledWith(expect.stringContaining('/teacher/courses/1/questions/q'), expect.objectContaining({
-    kind: 'interactive', prompt: template.prompt, answer: template.target, interactive: template.source,
-  }));
-});
-
-it('blocks a broken ready question, then retains its draft with a visible diagnostic', async () => {
-  const put = vi.spyOn(api, 'put').mockResolvedValue({});
-  vi.mocked(validation.validateInteractiveSource).mockRejectedValue(new Error('题目未注册 practice.onGetState'));
-  const user = userEvent.setup();
-  render(<Host initial={{ ...question, kind: 'interactive', status: 'ready', interactive: exampleSource, answer: 1 }} />);
-  await user.click(screen.getByText('打开'));
-  await user.click(screen.getByText('保存题目'));
-  expect(await screen.findByRole('alert')).toHaveTextContent('onGetState');
-  expect(put).not.toHaveBeenCalled();
-  await user.click(screen.getByRole('combobox', { name: '状态' }));
-  await user.click(await screen.findByRole('option', { name: '待审核' }));
-  await user.click(screen.getByText('保存题目'));
-  expect(put).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ status: 'draft' }));
-  expect(await screen.findByText(/已保存为草稿.*onGetState/)).toBeVisible();
-});
-
-it('cancels an in-flight save validation when leaving the class before the API write', async () => {
-  let finish!: () => void;
-  const pending = new Promise<void>(resolve => { finish = resolve; });
-  const validate = vi.mocked(validation.validateInteractiveSource).mockReturnValue(pending);
-  const put = vi.spyOn(api, 'put').mockResolvedValue({});
-  const user = userEvent.setup();
-  const { unmount } = render(<Host initial={{ ...question, kind: 'interactive', interactive: exampleSource, answer: 1 }} />);
-  await user.click(screen.getByText('打开'));
-  await user.click(screen.getByText('保存题目'));
-  const signal = validate.mock.calls[0][2];
-  unmount();
-  expect(signal.aborted).toBe(true);
-  await act(async () => { finish(); });
-  expect(put).not.toHaveBeenCalled();
 });
 
 it('loads and saves question difficulty in source metadata', async () => {
@@ -320,7 +237,7 @@ it('batch imports coding dataset JSON and multi-line JSONL via ImportCodingDialo
   expect(await screen.findByText(/新增草稿 2 道/)).toBeVisible();
 });
 
-it('shows and persists 教学用途 for non-python objective questions, normalizes legacy usage to 通用, and hides/strips it for interactive', async () => {
+it('shows and persists 教学用途 for non-python objective questions, normalizes legacy usage to 通用, and hides/strips it for code comparison', async () => {
   const put = vi.spyOn(api, 'put').mockResolvedValue({});
   const user = userEvent.setup();
   const { unmount } = render(
@@ -373,7 +290,7 @@ it('shows and persists 教学用途 for non-python objective questions, normaliz
   expect((put.mock.calls[0][1] as { source: Record<string, unknown> }).source).not.toHaveProperty('usage');
   legacyHost.unmount();
 
-  // Switching to interactive hides 教学用途 and omits source.usage on save
+  // Switching to code comparison hides 教学用途 and omits source.usage on save
   put.mockClear();
   render(
     <Host
@@ -389,15 +306,12 @@ it('shows and persists 教学用途 for non-python objective questions, normaliz
   await user.click(screen.getByText('打开'));
   expect(screen.getByLabelText('教学用途')).toHaveTextContent('测验专用');
   await user.click(screen.getByLabelText('题型'));
-  await user.click(await screen.findByRole('option', { name: '交互练习题' }));
+  await user.click(await screen.findByRole('option', { name: '代码辨析题' }));
   expect(screen.queryByLabelText('教学用途')).not.toBeInTheDocument();
-  await user.type(screen.getByRole('textbox', { name: 'HTML 源码' }), '<p>t</p>');
-  await user.click(screen.getByRole('tab', { name: '私有判定' }));
-  await user.type(screen.getByLabelText('私有正确提交值（JSON）'), '1');
   await user.click(screen.getByText('保存题目'));
   expect(put).toHaveBeenCalledTimes(1);
   const sentBody = put.mock.calls[0][1] as { kind: string; source: Record<string, unknown> };
-  expect(sentBody.kind).toBe('interactive');
+  expect(sentBody.kind).toBe('code_compare');
   expect(sentBody.source).not.toHaveProperty('usage');
 });
 

@@ -98,7 +98,7 @@ def grouped_page(db: Session, instance: int, user: User, kind: Kind | None, chap
     counts = (select(key.label(key_name + "_id"), func.count().label("count"),
         func.count(case((rows.c.kind == "question", 1))).label("question_count"),
         func.count(case((rows.c.kind == "narration", 1))).label("narration_count"),
-        func.count(case((rows.c.question_kind != "interactive", 1))).label("eligible_count")).group_by(key))
+        func.count().label("eligible_count")).group_by(key))
     extra = {}
     if chapter_id is not None:
         counts = counts.where(rows.c.chapter_id == chapter_id)

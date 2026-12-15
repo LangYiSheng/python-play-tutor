@@ -39,7 +39,7 @@ def _seed_question(
     options: list[str] | None = None,
     samples: list[dict[str, str]] | None = None,
     starter_code: str = "",
-    interactive: dict[str, str] | None = None,
+    structure: dict | None = None,
     source: dict[str, Any] | None = None,
     answer: Any = None,
     hidden_cases: list[dict[str, str]] | None = None,
@@ -58,7 +58,7 @@ def _seed_question(
         options=options or [],
         samples=samples or [],
         starter_code=starter_code,
-        interactive=interactive,
+        structure=structure,
         source=source or {},
         deleted_at=now() if deleted else None,
     )
@@ -220,20 +220,20 @@ def test_inventory_eligibility_difficulty_and_existing_activities(client: Any, d
         answer="A",
         deleted=True,
     )
-    # 5) interactive ready on kp2 (eligible ONLY for objective_practice)
+    # 5) code_order ready on kp2 (eligible ONLY for objective_practice)
     _seed_question(
         db,
         instance_id=cid,
         owner_id=owner,
-        qid=f"c{cid}-q-interactive",
-        title="交互练习",
-        kind="interactive",
+        qid=f"c{cid}-q-code_order",
+        title="代码排序练习",
+        kind="code_order",
         prompt="拖拽完成变量赋值",
         chapter_ids=[ch1],
         kp_ids=[kp2],
-        interactive={"html": "<div/>", "js": "console.log(1)"},
+        structure={"blocks": [{"id": "a", "code": "print(x)"}, {"id": "b", "code": "x = 1"}]},
         source={"difficulty": "中"},
-        answer={"ok": True},
+        answer={"orders": [["b", "a"]]},
     )
     # 6) python fill_code ready WITH samples (eligible for assessment AND programming_practice)
     q_py_fill = _seed_question(
@@ -367,7 +367,7 @@ def test_inventory_eligibility_difficulty_and_existing_activities(client: Any, d
     assert inv_a["chapter_id"] == ch1
     assert inv_a["chapter_title"] == "第一章 变量"
     # Ready eligible for assessment: sc_exam_only, py_fill, py_nosamples, py_exam, py_unspec (Plan A: legacy usage=practice is general) = 5
-    # (excludes interactive, draft, disabled, deleted, and sc_shared[occupied by act_fixed])
+    # (excludes code_order, draft, disabled, deleted, and sc_shared[occupied by act_fixed])
     assert inv_a["total_ready"] == 5
     assert inv_a["excluded_conflict_count"] == 1
     assert inv_a["total_draft"] == 2
@@ -396,7 +396,7 @@ def test_inventory_eligibility_difficulty_and_existing_activities(client: Any, d
     assert pts[kp1]["ready_total"] == 2  # py_fill + py_nosamples (sc_shared occupied by practice)
     assert pts[kp1]["draft_total"] == 1  # sc_draft
     assert pts[kp2]["section"] == "1.2"
-    assert pts[kp2]["ready_total"] == 1  # py_exam (interactive & sc_shared excluded)
+    assert pts[kp2]["ready_total"] == 1  # py_exam (code_order & sc_shared excluded)
     assert pts[kp2]["draft_total"] == 1  # py_draft
 
     # Existing activities
@@ -415,7 +415,7 @@ def test_inventory_eligibility_difficulty_and_existing_activities(client: Any, d
     )
     assert res_obj.status_code == 200, res_obj.text
     inv_o = res_obj.json()
-    assert inv_o["total_ready"] == 2  # sc_shared + interactive (sc_exam_only excluded by usage=assessment, not conflict)
+    assert inv_o["total_ready"] == 2  # sc_shared + code_order (sc_exam_only excluded by usage=assessment, not conflict)
     assert inv_o["excluded_conflict_count"] == 0
     assert inv_o["total_draft"] == 1  # sc_draft
     assert inv_o["untagged_ready"] == 0
@@ -424,7 +424,8 @@ def test_inventory_eligibility_difficulty_and_existing_activities(client: Any, d
         "multiple_choice": 0,
         "boolean": 0,
         "fill": 0,
-        "interactive": 1,
+        "code_order": 1,
+        "code_compare": 0,
     }
 
     # Check programming_practice inventory
@@ -633,7 +634,7 @@ def test_fixed_preview_sampling_dedup_reroll_ai_hints_and_reborn_parity(
     )
     assert create_prog.status_code == 201, create_prog.text
 
-    # 4) Shortages & AI gap-fill hints (objective + interactive non-AI + coding scaling)
+    # 4) Shortages & AI gap-fill hints (objective + structured + coding scaling)
     # Note: assembled-exam-1 occupied 1 single_choice on kp1, leaving 1 ready single_choice on kp1.
     res_short = client.post(
         f"{ws['base_url']}/preview",
@@ -642,18 +643,19 @@ def test_fixed_preview_sampling_dedup_reroll_ai_hints_and_reborn_parity(
             "category": "objective_practice",
             "mode": "fixed",
             "knowledge_point_ids": [kp1],
-            "quotas": {"single_choice": 5, "fill": 2, "interactive": 2},
+            "quotas": {"single_choice": 5, "fill": 2, "code_order": 1, "code_compare": 1},
         },
         headers=teacher["headers"],
     )
     assert res_short.status_code == 200, res_short.text
     short_data = res_short.json()
     assert short_data["ok"] is False
-    assert short_data["total_shortage"] == 8  # 4 single_choice + 2 fill + 2 interactive
+    assert short_data["total_shortage"] == 8  # 4 single_choice + 2 fill + 2 code_order
     rows_by_slot = {row["slot"]: row for row in short_data["slot_rows"]}
-    assert rows_by_slot["interactive"]["ai_supported"] is False
+    assert rows_by_slot["code_order"]["ai_supported"] is True
+    assert rows_by_slot["code_compare"]["ai_supported"] is True
     assert rows_by_slot["single_choice"]["ai_supported"] is True
-    assert short_data["ai_objective_counts"] == {"single": 4, "fill_blank": 2}
+    assert short_data["ai_objective_counts"] == {"single": 4, "fill_blank": 2, "code_order": 1, "code_compare": 1}
     assert short_data["ai_knowledge_point_ids"] == [kp1]
     # Validate AI hints directly against ExerciseGenerateRequest contract
     ExerciseGenerateRequest.model_validate({"counts": short_data["ai_objective_counts"]})
@@ -1197,7 +1199,7 @@ def test_validation_rules_and_multi_teacher_isolation(
                 "chapter_id": ch1,
                 "category": "assessment",
                 "knowledge_point_ids": [kp1],
-                "quotas": {"interactive": 1},
+                "quotas": {"code_order": 1},
             },
             headers=teacher["headers"],
         ).status_code
@@ -1329,9 +1331,9 @@ def test_activity_assembly_drafts_endpoint_filtering_sorting_admin_parity_and_pr
         source={"difficulty": "易", "created_at": "2026-11-04T10:00:00.000000Z"},
     )
     _seed_question(
-        db, instance_id=cid, owner_id=owner, qid=f"c{cid}-d-inter", title="交互草稿", kind="interactive",
-        prompt="交互草稿", chapter_ids=[ch1], kp_ids=[kp2], status="draft",
-        interactive={"html": "<div/>", "js": "console.log(1)"},
+        db, instance_id=cid, owner_id=owner, qid=f"c{cid}-d-order", title="代码排序草稿", kind="code_order",
+        prompt="代码排序草稿", chapter_ids=[ch1], kp_ids=[kp2], status="draft",
+        structure={"blocks": [{"id": "a", "code": "print(x)"}, {"id": "b", "code": "x = 1"}]},
         source={"difficulty": "易", "created_at": "2026-11-05T10:00:00.000000Z"},
     )
     # Ready, disabled, deleted, and other-teacher private drafts must never appear
@@ -1346,7 +1348,7 @@ def test_activity_assembly_drafts_endpoint_filtering_sorting_admin_parity_and_pr
     )
     db.commit()
 
-    # 1) Assessment drafts scoped to kp1 (Plan A: includes legacy usage=practice as general; excludes interactive, ready, untagged, other-teacher)
+    # 1) Assessment drafts scoped to kp1 (Plan A: includes legacy usage=practice as general; excludes code_order, ready, untagged, other-teacher)
     res_a = client.post(
         f"{ws['base_url']}/drafts",
         json={"chapter_id": ch1, "category": "assessment", "knowledge_point_ids": [kp1], "include_untagged": False},
@@ -1409,7 +1411,7 @@ def test_activity_assembly_drafts_endpoint_filtering_sorting_admin_parity_and_pr
     )
     assert res_obj.status_code == 200, res_obj.text
     assert [it["id"] for it in res_obj.json()["items"]] == [
-        f"c{cid}-d-inter",
+        f"c{cid}-d-order",
         f"c{cid}-d-untagged",
         f"c{cid}-d-old",
         f"c{cid}-d-a",

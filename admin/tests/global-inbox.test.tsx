@@ -321,7 +321,7 @@ describe("GlobalInboxSheet synchronization", () => {
     const requests: string[] = [];
     const batches: string[][] = [];
     const rows = Array.from({ length: 103 }, (_, n) => ({
-      id: `q${n}`, title: `变量题 ${n}`, kind: n === 100 ? "interactive" : "single_choice", status: "draft",
+      id: `q${n}`, title: `变量题 ${n}`, kind: n === 100 ? "code_compare" : "single_choice", status: "draft",
     }));
     vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
       const url = new URL(path, location.origin);
@@ -353,8 +353,8 @@ describe("GlobalInboxSheet synchronization", () => {
     await waitFor(() => expect(button).toBeEnabled());
     await user.click(button);
     expect(await screen.findByText(/1 道未通过。变量题 101：题目状态已变更/)).toBeVisible();
-    expect(batches.map((ids) => ids.length)).toEqual([100, 2]);
-    expect(batches.flat()).not.toContain("q100");
+    expect(batches.map((ids) => ids.length)).toEqual([100, 3]);
+    expect(batches.flat()).toContain("q100");
     const previews = requests.filter((path) => path.includes("projection=approval"));
     expect(previews).toHaveLength(2);
     expect(previews.every((path) => new URL(path, location.origin).searchParams.get("search") === "变量")).toBe(true);

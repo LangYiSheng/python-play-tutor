@@ -105,7 +105,7 @@ const CATEGORY_CARDS: {
     key: "objective_practice",
     title: "客观题练习",
     shortLabel: "客观题练习",
-    description: "支持知识点练习（动态抽题与巩固补星）或固定题单（整轮重刷取最高星），可选客观题与交互题",
+    description: "支持知识点练习（动态抽题与巩固补星）或固定题单（整轮重刷取最高星），支持代码排序题和代码辨析题",
     icon: ClipboardList,
   },
   {
@@ -124,7 +124,6 @@ const SLOT_LABELS: Record<string, string> = {
   fill: "填空题",
   code_order: "代码排序题",
   code_compare: "代码辨析题",
-  interactive: "交互练习题",
   python: "Python 编程题",
   fill_code: "程序填空",
   debug: "程序改错",
@@ -167,7 +166,6 @@ function defaultQuotasFor(category: ActivityAssemblyCategory): Record<string, nu
       fill: 2,
       code_order: 0,
       code_compare: 0,
-      interactive: 0,
     };
   }
   return {
@@ -1320,10 +1318,7 @@ function ActivityAssemblyInner({
     if (preview.mode === "fixed") {
       return preview.slot_rows.filter((r) => r.shortage > 0 && !r.ai_supported).map((r) => r.label);
     }
-    const hasInteractiveGoalShort = preview.goal_rows.some(
-      (r) => (r.by_kind_shortages.interactive ?? 0) > 0,
-    );
-    return hasInteractiveGoalShort ? ["交互练习题"] : [];
+    return [];
   }, [preview]);
   const validGoalsReady =
     goalsList.length > 0

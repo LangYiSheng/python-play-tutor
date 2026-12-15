@@ -160,3 +160,10 @@ def test_order_generation_rejects_wrong_ambiguous_or_unverifiable_output(parts):
         "expected_output": "2", "page_number": 1, "explanation": "按顺序计算。",
     }, "code_order", {1})
     assert not result and reason
+
+def test_assistant_rejects_retired_panel_state_and_nonfinite_json(client, student):
+    with pytest.raises(ValidationError):
+        TurnState.model_validate({"interactive_state": {"available": True, "value": {"step": 1}}})
+    response = client.post("/api/assistant/sessions/invalid/messages", headers={**student["headers"], "Content-Type": "application/json"},
+                           content='{"message":"help","state":{"interactive_state":{"available":true,"value":{"current":1e309}}}}')
+    assert response.status_code == 422 and "current" not in response.text

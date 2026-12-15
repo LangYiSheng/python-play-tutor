@@ -84,7 +84,7 @@ def test_groups_count_shared_materials_once_and_include_orphans(client, db, clas
     set_question_chapters(db, qid, [180, 179])
     make_question(db, chapter_ids=[], id="review-orphan", title="无出处题", kind="fill", prompt="x",
                   owner_id=teacher["id"], source={"material_id": str(material.id)}).status = "draft"
-    make_question(db, chapter_ids=[180], id="review-second", title="需试答", kind="interactive", prompt="x",
+    make_question(db, chapter_ids=[180], id="review-second", title="代码排序草稿", kind="code_order", prompt="x",
                   owner_id=teacher["id"]).status = "draft"
     make_question(db, chapter_ids=[], id="review-foreign", title="其他所有者的草稿", kind="fill", prompt="x",
                   owner_id=student["id"]).status = "draft"
@@ -96,7 +96,7 @@ def test_groups_count_shared_materials_once_and_include_orphans(client, db, clas
     assert first["total"] == 3 and first["item_total"] == 4
     assert [(g["chapter_id"], g["count"], g["eligible_count"]) for g in first["items"]] == [(179, 2, 2)]
     second = client.get(base + "/groups?page=2&size=1", headers=h).json()["items"][0]
-    assert (second["chapter_id"], second["eligible_count"]) == (180, 0)
+    assert (second["chapter_id"], second["eligible_count"]) == (180, 1)
     orphan = client.get(base + "/groups?page=3&size=1", headers=h).json()["items"][0]
     assert (orphan["chapter_id"], orphan["chapter_title"], orphan["count"]) == (0, "未归章", 1)
     materials = client.get(base + "/groups/179/materials", headers=h).json()
@@ -174,17 +174,15 @@ def test_reviewable_question_filter_matches_counter_but_normal_catalog_shows_sha
     assert admin_page["total"] == client.get(base + "/summary", headers=h).json()["question_count"] == 3
 
 
-def test_chapter_accept_verifies_full_scope_and_skips_interactive(client, db, classroom, teacher):
+def test_chapter_accept_verifies_full_scope_and_accepts_all_drafts(client, db, classroom, teacher):
     from app.models import Question
 
     base, material, row, qid = drafts(client, db, classroom, teacher)
     h = teacher["headers"]
-    make_question(db, chapter_ids=[179], id="review-interactive", title="需试答", kind="interactive", prompt="x",
-                  owner_id=teacher["id"]).status = "draft"
     db.commit()
     path = base + "/groups/179"
     preview = client.get(path + "/preview", headers=h).json()
-    assert [preview[k] for k in ("count", "question_count", "narration_count", "excluded_count")] == [2, 1, 1, 1]
+    assert [preview[k] for k in ("count", "question_count", "narration_count", "excluded_count")] == [2, 1, 1, 0]
     body = {"expected_count": 2, "token": preview["token"]}
     assert client.post(path + "/accept", json={**body, "kind": "question"}, headers=h).status_code == 409
     assert client.post(path + "/accept", json={**body, "expected_count": 1}, headers=h).status_code == 409
@@ -198,8 +196,7 @@ def test_chapter_accept_verifies_full_scope_and_skips_interactive(client, db, cl
     assert result.status_code == 200, result.text
     assert result.json()["count"] == 2 and row.status == "accepted" and db.get(Question, qid).status == "ready"
     assert client.post(path + "/accept", json=body, headers=h).status_code == 409
-    remaining = client.get(base + "/groups?kind=question", headers=h).json()["items"][0]
-    assert remaining["count"] == 1 and remaining["eligible_count"] == 0
+    assert not client.get(base + "/groups?kind=question", headers=h).json()["items"]
 
 
 def test_chapter_accept_uses_every_page_and_never_accepts_new_arrivals(client, db, classroom, teacher):

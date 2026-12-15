@@ -186,57 +186,13 @@ def test_full_question_usage_bidirectional_enforcement_and_filters(client, autho
     q_url = f"/api/teacher/courses/{course_id}/questions"
     a_url = f"/api/teacher/courses/{course_id}/activities"
 
-    # 1) Interactive cannot be set to usage="assessment", while practice/both are accepted.
-    bad_interactive = client.post(
-        q_url,
-        headers=headers,
-        json={
-            "id": "inter-bad-usage",
-            "title": "交互不可测验专用",
-            "kind": "interactive",
-            "prompt": "交互题干",
-            "chapter_ids": [ch1],
-            "status": "ready",
-            "interactive": {"html": "<div/>", "js": "console.log(1)"},
-            "answer": {"ok": True},
-            "source": {"usage": "assessment"},
-        },
-    )
-    assert bad_interactive.status_code == 422
-    assert "交互练习题" in bad_interactive.text
-
-    good_interactive = client.post(
-        q_url,
-        headers=headers,
-        json={
-            "id": "inter-practice-ok",
-            "title": "交互练习专用",
-            "kind": "interactive",
-            "prompt": "交互题干",
-            "chapter_ids": [ch1],
-            "status": "ready",
-            "interactive": {"html": "<div/>", "js": "console.log(1)"},
-            "answer": {"ok": True},
-            "source": {"usage": "practice"},
-        },
-    )
-    assert good_interactive.status_code == 201, good_interactive.text
-
-    unset_interactive = client.post(
-        q_url,
-        headers=headers,
-        json={
-            "id": "inter-unset-usage",
-            "title": "交互默认练习专用",
-            "kind": "interactive",
-            "prompt": "交互题干2",
-            "chapter_ids": [ch1],
-            "status": "ready",
-            "interactive": {"html": "<div/>", "js": "console.log(2)"},
-            "answer": {"ok": True},
-        },
-    )
-    assert unset_interactive.status_code == 201, unset_interactive.text
+    # Retired scripts cannot be authored or smuggled into a regular question.
+    for kind in ("interactive", "boolean"):
+        result = client.post(q_url, headers=headers, json={
+            "id": "retired", "title": "旧脚本", "kind": kind, "prompt": "旧题干",
+            "chapter_ids": [ch1], "interactive": {"html": "<div/>", "js": "void 0"}, "answer": False,
+        })
+        assert result.status_code == 422
 
     # 2) Objective questions support both / practice / assessment and reject invalid usage.
     bad_obj_usage = client.post(
@@ -321,8 +277,6 @@ def test_full_question_usage_bidirectional_enforcement_and_filters(client, autho
         q_both_unset,
         q_both_explicit,
         q_practice,
-        good_interactive.json()["id"],
-        unset_interactive.json()["id"],
     }
 
     res_assess = client.get(q_url, params={"usage": "assessment"}, headers=headers)
@@ -367,6 +321,17 @@ def test_full_question_usage_bidirectional_enforcement_and_filters(client, autho
     instance = db.get(CourseInstance, course_id)
     write_package(db, instance, tmp_path)
     bundle = load_bundle(tmp_path)
+
+    old_bundle = deepcopy(bundle)
+    for old_question in old_bundle["data"]["question"]:
+        assert "interactive" not in old_question
+        old_question.pop("structure", None)
+        old_question["interactive"] = None
+    validate_bundle(old_bundle, tmp_path)
+    legacy_question = old_bundle["data"]["question"][0]
+    legacy_question["kind"] = "interactive"
+    with pytest.raises(PackageError, match=legacy_question["id"]):
+        validate_bundle(old_bundle, tmp_path)
 
     bad_usage_pkg = deepcopy(bundle)
     next(row for row in bad_usage_pkg["data"]["question"] if row["id"] == "obj-both-unset")["source"]["usage"] = "assessment"

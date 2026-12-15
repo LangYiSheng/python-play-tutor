@@ -41,17 +41,6 @@
     <section v-if="displayPrompt" class="problem-description"><p class="question-prompt">{{ displayPrompt }}</p></section>
     <component
       :is="view.input"
-      v-if="question.kind === 'interactive'"
-      :key="interactiveResetKey"
-      :question="question"
-      :answer="answer"
-      :disabled="readOnly || busy || Boolean(pendingMode) || !showSubmit"
-      @runtime-change="interactiveRuntime = $event"
-      @update:answer="$emit('update:answer', $event)"
-    />
-    <component
-      :is="view.input"
-      v-else
       :question="question"
       :answer="answer"
       :disabled="readOnly || busy || Boolean(pendingMode)"
@@ -71,17 +60,8 @@
     <div v-if="(!readOnly && showSubmit) || $slots['footer-prev'] || $slots['footer-next']" class="question-footer-actions">
       <slot name="footer-prev" />
       <div v-if="!readOnly && showSubmit" class="submission-actions">
-        <button class="primary" :disabled="busy || !canSubmit" @click="$emit('submit', 'submit', undefined, interactiveRuntime?.check)">
+        <button class="primary" :disabled="busy || !canSubmit" @click="$emit('submit', 'submit')">
           {{ busy ? "等待判定…" : pendingMode === 'submit' ? '重试提交' : "提交本题" }}
-        </button>
-        <button
-          v-if="question.kind === 'interactive'"
-          type="button"
-          :disabled="!canResetInteractive"
-          title="恢复本题的初始状态，保留提交记录"
-          @click="$emit('resetInteractive')"
-        >
-          重置本题
         </button>
       </div>
       <slot name="footer-next" />
@@ -121,12 +101,11 @@
   </article>
 </template>
 <script setup lang="ts">
-import { computed, shallowRef } from "vue";
+import { computed } from "vue";
 import { questionViews } from "./questions/registry";
 import { questionType, questionTypeLabel, type AnswerValue } from "../../../../shared/questions";
 import GameIcon from "../../shared/GameIcon.vue";
 import type { RunPythonSample } from "./browserSubmission";
-import type { InteractiveResult, mountInteractivePractice } from "../../../../shared/interactivePractice";
 import type { AssistantFeedback } from "../../shared/assistantState";
 import type { Question, Submission, SubmissionStatus } from "../../shared/types";
 import { pendingSubmissionStates, submissionStatusName } from "./practicePresentation";
@@ -146,8 +125,6 @@ const props = withDefaults(
     toolbarTarget?: string;
     result?: Submission;
     assistantFeedback?: AssistantFeedback;
-    interactiveResetKey?: number;
-    canResetInteractive?: boolean;
     isAssessment?: boolean;
     showTrialStarHint?: boolean;
     amendmentTag?: "added" | "modified" | "locked" | null;
@@ -169,14 +146,12 @@ const props = withDefaults(
 
 defineEmits<{
   openSingle: [];
-  resetInteractive: [];
   runningChange: [running: boolean];
   "update:answer": [value: AnswerValue];
   "update:code": [value: string];
   submit: [
     mode: "submit",
     runSample?: RunPythonSample,
-    checkInteractive?: () => Promise<InteractiveResult>,
   ];
   assistantFeedback: [feedback: AssistantFeedback];
   reviewMaterial: [materialId: number, pageNo: number];
@@ -196,17 +171,7 @@ const displayPrompt = computed(() => {
   return prompt;
 });
 const view = computed(() => questionViews[props.question.kind]);
-const interactiveRuntime = shallowRef<ReturnType<typeof mountInteractivePractice>>();
-function getInteractiveState() {
-  if (!interactiveRuntime.value) throw new Error("交互练习尚未就绪");
-  return interactiveRuntime.value.getState();
-}
-defineExpose({ getInteractiveState });
-const canSubmit = computed(() =>
-  props.question.kind === "interactive"
-    ? Boolean(props.pendingMode || interactiveRuntime.value)
-    : questionType(props.question.kind).complete(props, props.question),
-);
+const canSubmit = computed(() => questionType(props.question.kind).complete(props, props.question));
 const resultDetail = computed(() => {
   const detail = props.result?.feedback.detail?.trim() ?? "";
   if (!props.result || detail === submissionStatusName[props.result.status]) return "";
@@ -218,7 +183,7 @@ const resultExplanation = computed(() => {
   return props.result?.feedback.explanation?.trim() ?? "";
 });
 const resultCorrectAnswer = computed(() => {
-  if (props.isAssessment || props.question.kind === "interactive") return "";
+  if (props.isAssessment) return "";
   return props.result?.feedback.correct_answer?.trim() ?? "";
 });
 const resolvedSourceMaterialId = computed(() => {

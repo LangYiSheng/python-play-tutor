@@ -109,7 +109,7 @@ describe("TrainingArenaWorkspace permanent free practice", () => {
       chapters: [{ id: 10, title: "变量与表达式", order_index: 1 }],
       knowledge_points: [{ id: 101, chapter_id: 10, title: "列表切片" }],
       difficulties: ["易", "中", "难"],
-      kinds: ["single_choice", "boolean", "interactive"],
+      kinds: ["single_choice", "boolean", "code_order", "code_compare"],
       active_session: null,
     };
     const getSpy = vi.spyOn(api, "get").mockResolvedValue(optionsPayload as never);
@@ -216,7 +216,7 @@ describe("TrainingArenaWorkspace permanent free practice", () => {
     await flushPromises();
 
     expect(getSpy).toHaveBeenCalledWith("/training-arena/options?classroom_id=5");
-    // Top arena-banner is removed and "interactive" is never shown in kind filters
+    // Both code practice kinds can be filtered, without a legacy script option.
     expect(wrapper.find(".arena-banner").exists()).toBe(false);
     expect(wrapper.text()).not.toContain("交互练习题");
     // Current chapter 10 is pre-selected by default
@@ -674,7 +674,7 @@ describe("TrainingArenaWorkspace permanent free practice", () => {
         { id: 304, chapter_id: 30, title: "默认参数" },
       ],
       difficulties: ["易", "中", "难"],
-      kinds: ["single_choice", "multiple_choice", "boolean", "fill", "interactive"],
+      kinds: ["single_choice", "multiple_choice", "boolean", "fill", "code_order", "code_compare"],
       active_session: null,
     } as never);
 

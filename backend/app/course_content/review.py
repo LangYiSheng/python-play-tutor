@@ -136,8 +136,6 @@ def apply_decision(db: Session, instance: int, user: User, items: list[ReviewIte
                                  .with_for_update().execution_options(populate_existing=True))
             if question is None or item.revision != course_revision:
                 raise HTTPException(409, "课程或题目已变更，请刷新后重新确认")
-            if accepting and question.kind == "interactive":
-                raise HTTPException(422, "交互练习题须在题目编辑器完成试答校验后设为可用")
             update = QuestionUpdate(status="ready" if accepting else "disabled")
             try:
                 stage_question(db, user, question, updated_question_input(db, question, user, update))
@@ -163,7 +161,7 @@ def decide(course_id: int, body: Decision, db: Db, user: Teacher):
 
 
 def chapter_selection(db: Session, instance: int, user: User, chapter_id: int, kind: Kind | None):
-    """Capture every member across pages, including excluded interactive drafts in the confirmation token."""
+    """Capture every member across pages in the confirmation token."""
     title = scope_name(db, Chapter, instance, user, chapter_id)
     rows = draft_rows(db, instance, user, kind)
     members = db.execute(select(rows.c.kind, rows.c.id, rows.c.question_kind).where(rows.c.chapter_id == chapter_id)
@@ -176,8 +174,7 @@ def chapter_selection(db: Session, instance: int, user: User, chapter_id: int, k
     for row in members:
         revision = revisions.get(row.id, "missing") if row.kind == "narration" else course_revision
         digest.update(json.dumps([row.kind, row.id, revision, row.question_kind]).encode())
-        if row.question_kind != "interactive":
-            eligible.append(ReviewItem(kind=row.kind, id=row.id, revision=revision))
+        eligible.append(ReviewItem(kind=row.kind, id=row.id, revision=revision))
     narration_count = sum(item.kind == "narration" for item in eligible)
     return {"chapter_id": chapter_id, "chapter_title": title, "kind": kind, "count": len(eligible),
             "question_count": len(eligible) - narration_count, "narration_count": narration_count,

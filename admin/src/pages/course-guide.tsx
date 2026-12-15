@@ -401,7 +401,7 @@ export function CourseGuide({
         },
         {
           title: "生成或录入课程题目",
-          description: "按章节知识点 AI 生成客观题草稿并审校入库，或手动添加单选、多选、判断、填空、Python 编程题与交互练习题。",
+          description: "按章节知识点 AI 生成客观题草稿并审校入库，或手动添加单选、多选、判断、填空、代码排序、代码辨析与 Python 编程题。",
           icon: FileQuestionMark,
           state: stepStates[4],
           summary: (

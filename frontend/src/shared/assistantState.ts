@@ -1,5 +1,4 @@
 import type { AnswerValue } from "../../../shared/questions";
-import type { JsonValue } from "../../../shared/interactiveValues";
 import type { SubmissionStatus } from './types';
 
 export interface AssistantLocalRun {
@@ -33,6 +32,4 @@ export interface AssistantState extends AssistantFeedback {
   inline_exercise?: InlineExerciseState;
   answer?: AnswerValue;
   code?: string;
-  interactive_state?: { available: true; value: JsonValue } | { available: false };
 }
-export type ReadInteractiveState = (questionId: string) => Promise<JsonValue>;

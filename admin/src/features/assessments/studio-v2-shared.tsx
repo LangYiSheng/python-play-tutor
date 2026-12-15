@@ -300,14 +300,6 @@ export function questionKindMeta(kind: string): {
   if (kind === "code_compare" || kind === "code_order") {
     return { ...STUDIO_OBJ_META[kind], isCoding: false };
   }
-  if (kind === "interactive") {
-    return {
-      label: "交互练习题",
-      shortLabel: "交互",
-      colorVar: "var(--muted-foreground)",
-      isCoding: false,
-    };
-  }
   if (kind === "single_choice" || kind === "single") {
     return {
       label: "单选题",

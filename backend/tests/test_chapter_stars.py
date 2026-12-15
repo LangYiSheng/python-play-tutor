@@ -667,13 +667,12 @@ def test_arena_excludes_bound_questions_even_unpublished(db, client, student, te
     db.flush()
     db.add(MaterialChapter(material_id=future_source.id, chapter_id=180))
     usable.source = {**usable.source, "material_id": future_source.id}
-    interactive = question("arena-interactive", kind="interactive")
-    for q in (usable, interactive, bound, question("arena-exam", usage="assessment")):
+    for q in (usable, bound, question("arena-exam", usage="assessment")):
         db.add(QuestionKnowledgePoint(question_id=q.id, knowledge_point_id=point.id))
     db.commit()
     from app.practice_rules import candidate_pool
     rules = {"goals": [{"knowledge_point_id": point.id, "total": 1}]}
-    assert set(candidate_pool(db, exam, rules=rules)[point.id]) == {usable.id, interactive.id}
+    assert set(candidate_pool(db, exam, rules=rules)[point.id]) == {usable.id}
     url = "/api/training-arena/sessions"
     h = student["headers"]
     filters = {"classroom_id": room.id, "difficulty": "中", "knowledge_point_ids": [point.id]}

@@ -66,6 +66,8 @@ import {
 } from "@/features/content-workspace/task-presentation";
 import { codingTypeLabels, type CodingType } from "@/features/questions/types";
 import type { StudioTaskRow } from "@/features/synthesis/studio-task-detail";
+import { isStructuredKind } from "../../../../shared/questions";
+import { StructuredPreview } from "@/features/questions/structured-preview";
 import { api, errorMessage } from "@/lib/api";
 import { type CourseStudioJob } from "@/lib/course-studio-api";
 import { notifyInboxRefresh } from "@/lib/inbox-events";
@@ -479,7 +481,7 @@ function InboxDrawer({
         );
         const before = seen.size;
         for (const q of list.items) {
-          if (!seen.has(q.id) && q.kind !== "interactive") targets.push(q);
+          if (!seen.has(q.id)) targets.push(q);
           seen.add(q.id);
         }
         if (seen.size >= list.total || seen.size === before) break;
@@ -1322,21 +1324,19 @@ function InboxDrawer({
                                 >
                                   {expanded ? <ChevronUp /> : <ChevronDown />}
                                 </Button>
-                                {q.kind !== "interactive" && (
-                                  <Button
-                                    size="xs"
-                                    disabled={batchApproving || Boolean(approvingId || deletingQuestion)}
-                                    onClick={() => void approveSingle(q)}
-                                  >
-                                    {approvingId === q.id ? (
-                                      <LoaderCircle
-                                        className="animate-spin motion-reduce:animate-none"
-                                        aria-hidden
-                                      />
-                                    ) : (
-                                      <Check aria-hidden />
-                                    )}
-                                    通过
+                                <Button
+                                  size="xs"
+                                  disabled={batchApproving || Boolean(approvingId || deletingQuestion)}
+                                  onClick={() => void approveSingle(q)}
+                                >
+                                  {approvingId === q.id ? (
+                                    <LoaderCircle
+                                      className="animate-spin motion-reduce:animate-none"
+                                      aria-hidden
+                                    />
+                                  ) : (
+                                    <Check aria-hidden />
+                                      通过
                                   </Button>
                                 )}
                                 <Button
@@ -1377,6 +1377,7 @@ function InboxDrawer({
                                       {detail.prompt || "（无题干内容）"}
                                     </div>
 
+                                    <StructuredPreview question={detail} showAnswer />
                                     {detail.options && detail.options.length > 0 && (
                                       <ul className="space-y-1">
                                         {detail.options.map((opt, idx) => {
@@ -1408,7 +1409,7 @@ function InboxDrawer({
                                       </ul>
                                     )}
 
-                                    {detail.kind !== "python" &&
+                                    {detail.kind !== "python" && !isStructuredKind(detail.kind) &&
                                       (!detail.options || detail.options.length === 0) && (
                                         <div className="flex flex-wrap items-center gap-1.5">
                                           <Badge variant="success">

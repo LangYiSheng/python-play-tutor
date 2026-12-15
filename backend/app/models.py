@@ -355,7 +355,6 @@ class Question(RetirableContent, CourseContent, Base):
     hints: Mapped[list] = mapped_column(JSON, default=list, server_default=text("'[]'"))
     starter_code: Mapped[str] = mapped_column(Text, default="", server_default=text("''"))
     structure: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
-    interactive: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     source: Mapped[dict] = mapped_column(JSON, default=dict)
 
 

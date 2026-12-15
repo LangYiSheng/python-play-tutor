@@ -27,7 +27,7 @@ FIELDS = {
     Chapter: ("title", "order_index", *MAP_FIELDS),
     KnowledgePoint: ("chapter_id", "title", "content"),
     Material: ("title", "kind", "content", "status", "error"),
-    Question: ("title", "kind", "prompt", "options", "samples", "hints", "starter_code", "source", "source_type", "status", "structure", "interactive"),
+    Question: ("title", "kind", "prompt", "options", "samples", "hints", "starter_code", "source", "source_type", "status", "structure"),
     Activity: ("chapter_id", "title", "kind", "content"),
     CourseExample: ("content",),
 }

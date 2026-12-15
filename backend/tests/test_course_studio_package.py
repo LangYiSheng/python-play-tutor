@@ -88,7 +88,6 @@ def studio_exchange(db, teacher, monkeypatch, tmp_path):
         samples=[],
         hints=[],
         starter_code="",
-        interactive=None,
         source={"material_id": material.id, "page_no": 1, "explanation": "使用 = 进行赋值。"},
     )
     db.add(q)

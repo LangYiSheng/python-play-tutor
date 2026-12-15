@@ -80,7 +80,7 @@ export interface UseDraftReviewSessionResult {
 }
 
 function isQuickApprovable(item: ActivityPreviewQuestion): boolean {
-  return item.can_approve !== false && item.kind !== "interactive";
+  return item.can_approve !== false;
 }
 
 export function useDraftReviewSession({
@@ -850,12 +850,11 @@ export function DraftReviewRightCanvas({
                                     )}
                                     通过
                                   </Button>
-                                ) : item.can_approve === false ? (
+                                ) : (
                                   <Badge variant="outline" className="text-muted-foreground">
                                     需管理员审核
                                   </Badge>
-                                ) : (
-                                  <Badge variant="warning">需编辑器校验</Badge>
+
                                 )}
                                 {onPaper && paper ? (
                                   <Button

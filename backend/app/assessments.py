@@ -144,7 +144,6 @@ def assessment_payload(db, user, classroom_id, activity, *, attempt=_UNSET, teac
             qid
             for qid in wrong_missing_ans_ids
             if (q := q_map.get(qid)) is not None
-            and q.kind != "interactive"
             and question_type(q.kind).execution != "python"
         ]
         secret_map: dict[str, SimpleNamespace] = {}

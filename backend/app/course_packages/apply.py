@@ -137,7 +137,7 @@ def import_bundle(db, instance, bundle, root):
             if model is Question and source["id"] in existing[Question]:
                 secret = db.get(QuestionSecret, row.id)
                 incoming_secret = secret_sources[source["id"]]
-                if any(getattr(row, k) != converted[k] for k in ("prompt", "options", "samples", "starter_code", "structure", "interactive")) or (
+                if any(getattr(row, k) != converted[k] for k in ("prompt", "options", "samples", "starter_code", "structure")) or (
                     not secret or secret.answer != incoming_secret["answer"] or secret.hidden_cases != incoming_secret["hidden_cases"]
                 ):
                     modified_questions.add(row.id)

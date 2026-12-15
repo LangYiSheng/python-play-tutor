@@ -46,7 +46,7 @@ it("creates a chapter-scoped practice draft and preserves goals after a rejected
     if (url.includes("/question-candidates")) return json([{
       id: "private-cases", title: "仅私有用例", kind: "python", owner_id: 9,
       status: "ready", chapter_ids: [1], knowledge_point_ids: [11], samples: [],
-    }, { id: "fruits", title: "水果索引", kind: "interactive", owner_id: 9,
+    }, { id: "fruits", title: "水果索引", kind: "code_order", owner_id: 9,
       status: "ready", chapter_ids: [1], knowledge_point_ids: [12] }]);
     return json(url.includes("/catalog") ? course : []);
   }));

@@ -480,7 +480,6 @@ def to_reborn_question_payload(
         "samples": samples,
         "hints": [str(h).strip() for h in (item.get("hints") or []) if str(h).strip()],
         "starter_code": item.get("starter_code", ""),
-        "interactive": None,
         "answer": {"reference_solution": item["reference_solution"]},
         "hidden_cases": hidden_cases,
         "source": source,

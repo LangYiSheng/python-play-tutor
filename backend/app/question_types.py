@@ -11,7 +11,6 @@ import re
 from typing import Any, Literal, get_args
 from .code_compare import comparison_complete, grade_comparison, validate_comparison
 from .code_order import grade_order, order_complete, validate_order
-from .interactive_practice import validate_json_value
 
 # Literal groups also drive request validation. Practice-only types must never
 # enter courseware inserts, exams or paper exports via a general usage flag.
@@ -19,7 +18,7 @@ CoreObjectiveKind = Literal["single_choice", "multiple_choice", "boolean", "fill
 StructuredKind = Literal["code_order", "code_compare"]
 STRUCTURED_KINDS: tuple[str, ...] = get_args(StructuredKind)
 ArenaKind = Literal[CoreObjectiveKind, StructuredKind]
-ObjectivePracticeKind = Literal[ArenaKind, "interactive"]
+ObjectivePracticeKind = ArenaKind
 QuestionKind = Literal[ObjectivePracticeKind, "python"]
 
 CORE_OBJECTIVE_KINDS: tuple[str, ...] = get_args(CoreObjectiveKind)
@@ -27,7 +26,7 @@ ASSESSMENT_KINDS = (*CORE_OBJECTIVE_KINDS, "python")
 OBJECTIVE_KINDS: tuple[str, ...] = get_args(ObjectivePracticeKind)
 OBJECTIVE_PRACTICE_KINDS = frozenset(OBJECTIVE_KINDS)
 PRACTICE_ONLY_KINDS = OBJECTIVE_PRACTICE_KINDS.difference(CORE_OBJECTIVE_KINDS)
-KIND_LABELS = {"single_choice": "单选", "multiple_choice": "多选", "boolean": "判断", "fill": "填空", "code_order": "代码排序", "code_compare": "代码辨析", "interactive": "交互练习"}
+KIND_LABELS = {"single_choice": "单选", "multiple_choice": "多选", "boolean": "判断", "fill": "填空", "code_order": "代码排序", "code_compare": "代码辨析"}
 
 
 def answer_value(value: Any) -> Any:
@@ -75,13 +74,6 @@ def _python_definition(question: Any) -> None:
         raise ValueError("编程题公开样例与隐藏用例合计不能超过20个")
     if question.status == "ready" and not question.hidden_cases:
         raise ValueError("就绪编程题必须设置私有用例")
-
-
-def _interactive_definition(question: Any) -> None:
-    if question.status == "ready" and (not question.interactive or not question.interactive.html.strip()
-                                      or not question.interactive.js.strip() or question.answer is None):
-        raise ValueError("就绪交互练习题必须设置 HTML、JavaScript 和私有目标答案")
-    validate_json_value(question.answer)
 
 
 def _equal(answer: Any, expected: Any) -> bool:
@@ -174,7 +166,7 @@ class QuestionType:
     validate_definition: Callable[[Any], None]
     complete: Callable[[Any, Any, str | None], bool]
     grade: Callable[[Any, Any], bool] | None
-    execution: Literal["answer", "python", "interactive"] = "answer"
+    execution: Literal["answer", "python"] = "answer"
 
 
 QUESTION_TYPES: dict[QuestionKind, QuestionType] = {
@@ -190,7 +182,6 @@ QUESTION_TYPES: dict[QuestionKind, QuestionType] = {
     "code_compare": QuestionType(validate_comparison, comparison_complete, grade_comparison),
     "python": QuestionType(_python_definition,
         lambda q, a, c: isinstance(c, str) and bool(c.strip()), None, "python"),
-    "interactive": QuestionType(_interactive_definition, lambda q, a, c: isinstance(a, dict), None, "interactive"),
 }
 
 

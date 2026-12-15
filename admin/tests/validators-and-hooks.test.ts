@@ -1,12 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import type * as PythonRunnerModule from "../../shared/pythonRunner";
-import type * as InteractivePracticeModule from "../../shared/interactivePractice";
 import {
   generateOutputsFromReference,
   verifyPythonQuestion,
 } from "../src/features/questions/validate-python";
-import { validateInteractiveSource } from "../src/features/questions/validate-interactive";
 import { useVisibilityPoll } from "../src/lib/use-visibility-poll";
 import { useDebouncedQuery } from "../src/lib/use-debounced-query";
 import {
@@ -57,38 +55,6 @@ vi.mock("../../shared/pythonRunner", async (importOriginal) => {
   };
 });
 
-type MockInteractiveMountFn = (
-  frame: HTMLIFrameElement,
-  source: InteractivePracticeModule.InteractiveSource,
-  options?: {
-    onReady?: () => void;
-    onError?: (message: string) => void;
-  },
-) => {
-  check: () => Promise<InteractivePracticeModule.InteractiveResult>;
-  getState: () => Promise<InteractivePracticeModule.JsonValue>;
-  dispose: () => void;
-};
-
-const interactiveMocks = vi.hoisted(() => ({
-  mount: vi.fn<MockInteractiveMountFn>(),
-}));
-
-vi.mock("../../shared/interactivePractice", async (importOriginal) => {
-  const actual = await importOriginal<typeof InteractivePracticeModule>();
-  return {
-    ...actual,
-    mountInteractivePractice: (
-      frame: HTMLIFrameElement,
-      source: InteractivePracticeModule.InteractiveSource,
-      options?: {
-        onReady?: () => void;
-        onError?: (message: string) => void;
-      },
-    ) => interactiveMocks.mount(frame, source, options),
-  };
-});
-
 function setDocumentVisibility(state: DocumentVisibilityState) {
   Object.defineProperty(document, "visibilityState", {
     value: state,
@@ -100,7 +66,6 @@ beforeEach(() => {
   pythonMocks.run.mockReset();
   pythonMocks.dispose.mockReset();
   pythonMocks.createCalls.length = 0;
-  interactiveMocks.mount.mockReset();
   setDocumentVisibility("visible");
 });
 
@@ -322,99 +287,6 @@ describe("validate-python", () => {
       }),
     ).rejects.toThrow("私有用例 1 执行出错：ValueError: bad");
     expect(pythonMocks.dispose).toHaveBeenCalledTimes(2);
-  });
-});
-
-describe("validate-interactive", () => {
-  const sampleSource = { html: "<div></div>", css: "", js: "practice.onCheck(() => {});" };
-
-  it("rejects immediately on pre-aborted signal without mounting iframe", async () => {
-    const controller = new AbortController();
-    controller.abort(new DOMException("cancelled", "AbortError"));
-    await expect(validateInteractiveSource(sampleSource, 1, controller.signal)).rejects.toMatchObject({
-      name: "AbortError",
-    });
-    expect(interactiveMocks.mount).not.toHaveBeenCalled();
-    expect(document.querySelector(".interactive-validation-frame")).toBeNull();
-  });
-
-  it("validates matching check result, removes iframe, and disposes session", async () => {
-    const dispose = vi.fn();
-    interactiveMocks.mount.mockImplementation((frame, _source, options) => {
-      expect(frame.className).toBe("interactive-validation-frame");
-      expect(frame.inert).toBe(true);
-      queueMicrotask(() => options?.onReady?.());
-      return {
-        getState: vi.fn().mockResolvedValue({ lamps: [0, 2] }),
-        check: vi.fn().mockResolvedValue({ correct: true, value: [0, 2], message: "ok" }),
-        dispose,
-      };
-    });
-
-    await validateInteractiveSource(sampleSource, [0, 2], new AbortController().signal);
-    expect(dispose).toHaveBeenCalledTimes(1);
-    expect(document.querySelector(".interactive-validation-frame")).toBeNull();
-  });
-
-  it("throws when script judgement conflicts with private target and cleans up", async () => {
-    const dispose = vi.fn();
-    interactiveMocks.mount.mockImplementation((_frame, _source, options) => {
-      queueMicrotask(() => options?.onReady?.());
-      return {
-        getState: vi.fn().mockResolvedValue({}),
-        check: vi.fn().mockResolvedValue({ correct: true, value: [0, 1], message: "" }),
-        dispose,
-      };
-    });
-
-    await expect(
-      validateInteractiveSource(sampleSource, [0, 2], new AbortController().signal),
-    ).rejects.toThrow("检查初始作答（onCheck）失败：脚本判定与私有正确提交值不一致。");
-    expect(dispose).toHaveBeenCalledTimes(1);
-    expect(document.querySelector(".interactive-validation-frame")).toBeNull();
-  });
-
-  it("wraps load/state errors with stage names and aborts cleanly mid-flight", async () => {
-    const disposeLoad = vi.fn();
-    interactiveMocks.mount.mockImplementationOnce((_frame, _source, options) => {
-      queueMicrotask(() => options?.onError?.("语法错误"));
-      return {
-        getState: vi.fn(),
-        check: vi.fn(),
-        dispose: disposeLoad,
-      };
-    });
-    await expect(
-      validateInteractiveSource(sampleSource, null, new AbortController().signal),
-    ).rejects.toThrow("加载题目失败：语法错误");
-    expect(disposeLoad).toHaveBeenCalledTimes(1);
-
-    const disposeState = vi.fn();
-    interactiveMocks.mount.mockImplementationOnce((_frame, _source, options) => {
-      queueMicrotask(() => options?.onReady?.());
-      return {
-        getState: vi.fn().mockRejectedValue(new Error("未注册 onGetState")),
-        check: vi.fn(),
-        dispose: disposeState,
-      };
-    });
-    await expect(
-      validateInteractiveSource(sampleSource, null, new AbortController().signal),
-    ).rejects.toThrow("读取助教初始状态（onGetState）失败：未注册 onGetState");
-    expect(disposeState).toHaveBeenCalledTimes(1);
-
-    const disposeAbort = vi.fn();
-    interactiveMocks.mount.mockImplementationOnce(() => ({
-      getState: vi.fn(),
-      check: vi.fn(),
-      dispose: disposeAbort,
-    }));
-    const controller = new AbortController();
-    const pending = validateInteractiveSource(sampleSource, 1, controller.signal);
-    controller.abort(new DOMException("aborted", "AbortError"));
-    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
-    expect(disposeAbort).toHaveBeenCalled();
-    expect(document.querySelector(".interactive-validation-frame")).toBeNull();
   });
 });
 

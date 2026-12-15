@@ -11,13 +11,10 @@ import {
   validateFillSubmission,
   type CodingType,
 } from "../../../../shared/codingQuestions";
-import type { InteractiveSource } from "../../../../shared/interactivePractice";
 import { comparisonPayload, type ComparisonDraft } from "./code-compare";
 import { CodeCompareFields } from "./code-compare-fields";
 import { orderPayload, type OrderDraft } from "./code-order";
 import { CodeOrderFields } from "./code-order-fields";
-import { InteractiveFields } from "./interactive-fields";
-import { parseInteractiveTarget } from "./interactive-target";
 import type { Question } from "@/lib/types";
 import type { Case } from "./types";
 
@@ -34,7 +31,6 @@ interface Values {
   editing: Question | null;
   comparison?: ComparisonDraft;
   order?: OrderDraft;
-  interactive: InteractiveSource;
 }
 interface Fields extends Values {
   setAnswer: Dispatch<SetStateAction<EditorAnswer>>;
@@ -47,13 +43,11 @@ interface Fields extends Values {
   courseId: number;
   setComparison: (draft: ComparisonDraft) => void;
   setOrder: (order: OrderDraft) => void;
-  setInteractive: (value: InteractiveSource) => void;
-  applyInteractiveExample: (id: string) => void;
   setDirty: (value: boolean) => void;
 }
 type Payload = Pick<
   Question,
-  "answer" | "options" | "hints" | "starter_code" | "samples" | "hidden_cases" | "structure" | "interactive"
+  "answer" | "options" | "hints" | "starter_code" | "samples" | "hidden_cases" | "structure"
 >;
 interface EditorDefinition {
   Fields: ComponentType<Fields>;
@@ -69,7 +63,6 @@ const emptyPayload: Payload = {
   samples: [],
   hidden_cases: [],
   structure: null,
-  interactive: null,
 };
 
 function ChoiceFields(props: Fields & { multiple?: boolean }) {
@@ -404,14 +397,6 @@ export const questionEditors: Record<QuestionKind, EditorDefinition> = {
     Fields: CodeOrderFields,
     restore: () => "",
     serialize: value => orderPayload(value.order),
-  },
-  interactive: {
-    Fields: InteractiveFields,
-    restore: (value) => (value == null ? "" : JSON.stringify(value, null, 2)),
-    serialize: (value) => ({
-      interactive: value.interactive,
-      answer: parseInteractiveTarget(text(value.answer)),
-    }),
   },
   python: {
     Fields: PythonFields,

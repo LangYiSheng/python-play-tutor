@@ -1,9 +1,7 @@
 import { completeComparison, restoreComparison, type ComparisonAnswer, completeOrder, orderBlocks, restoreOrder, type OrderAnswer, type QuestionStructure } from './structuredQuestions';
 import { codingTypeLabels, isCodingType } from './codingQuestions';
-import { isInteractiveValue, type JsonValue } from './interactiveValues';
 
-export interface InteractiveDraft { interactiveDraft: JsonValue }
-export type AnswerValue = string | boolean | string[] | ComparisonAnswer | OrderAnswer | InteractiveDraft | null;
+export type AnswerValue = string | boolean | string[] | ComparisonAnswer | OrderAnswer | null;
 export interface QuestionDraft { answer: AnswerValue; code: string }
 export interface QuestionShape { kind: QuestionKind; options?: string[]; structure?: QuestionStructure | null }
 interface AnswerPolicy {
@@ -52,14 +50,6 @@ export const questionTypes = {
     label: '代码排序题', execution: 'answer', restore: restoreOrder, serialize: restoreOrder,
     complete: (draft, question) => completeOrder(orderBlocks(question.structure), draft.answer),
   },
-  interactive: {
-    label: '交互练习题', execution: 'answer',
-    restore: value => value && typeof value === 'object' && 'interactiveDraft' in value && isInteractiveValue(value.interactiveDraft)
-      ? { interactiveDraft: value.interactiveDraft } : null,
-    // The host obtains grading evidence from check() only on an explicit practice submission.
-    serialize: () => null,
-    complete: draft => draft.answer !== null && typeof draft.answer === 'object' && 'interactiveDraft' in draft.answer,
-  },
   python: {
     ...textPolicy, label: '编程题', execution: 'python',
     complete: draft => Boolean(draft.code.trim()),
@@ -74,7 +64,7 @@ export const arenaKinds = [...coreObjectiveKinds, ...structuredKinds] as const;
 export function isStructuredKind(kind: string): kind is typeof structuredKinds[number] {
   return structuredKinds.some(value => kind === value);
 }
-export const objectivePracticeKinds = [...arenaKinds, 'interactive'] as const satisfies readonly QuestionKind[];
+export const objectivePracticeKinds = arenaKinds;
 export const assessmentKinds: readonly QuestionKind[] = [...coreObjectiveKinds, 'python'];
 
 export function isAssessmentKind(kind: string): boolean {

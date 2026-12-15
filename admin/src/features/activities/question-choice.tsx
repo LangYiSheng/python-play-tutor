@@ -1,3 +1,4 @@
+import { isStructuredKind } from "../../../../shared/questions";
 import { StructuredPreview } from "@/features/questions/structured-preview";
 import { useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
@@ -65,7 +66,7 @@ export function QuestionChoice({question, courseId, checked, disabled, onChange}
 export function QuestionDetail({courseId, questionId, showAnswer = false}: {courseId: number; questionId: string; showAnswer?: boolean}) {
   const detail = useResource<Question>(scoped(`/teacher/questions/${encodeURIComponent(questionId)}`, courseId));
   const q = detail.data;
-  const objectiveAnswer = q && showAnswer && q.kind !== "python" && q.kind !== "interactive" ? formatObjectiveAnswer(q.answer) : "";
+  const objectiveAnswer = q && showAnswer && q.kind !== "python" && !isStructuredKind(q.kind) ? formatObjectiveAnswer(q.answer) : "";
   const referenceSolution = q && showAnswer && q.kind === "python" ? readReferenceSolution(q.answer) : "";
   const explanation = q && showAnswer && typeof q.source?.explanation === "string" ? q.source.explanation.trim() : "";
   return <div className="space-y-2 border-l pl-3 text-sm">

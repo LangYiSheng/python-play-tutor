@@ -473,7 +473,7 @@ export function QuestionDialog({
                   <p className="hint">用于列表简短展示，留空时自动取题干首行。</p>
                 </div>
                 {isStructuredKind(kind) && <p className="text-sm text-muted-foreground">仅用于客观题练习和无限训练场</p>}
-                {kind !== "interactive" && !isStructuredKind(kind) && (
+                {!isStructuredKind(kind) && (
                   <div
                     className={
                       kind === "python"

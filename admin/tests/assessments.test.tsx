@@ -1824,7 +1824,7 @@ it("enforces three-tier publish gate (blocked / degraded / full) in ActivityAsse
   expect(await screen.findByRole("button", { name: "创建并发布" })).toBeEnabled();
 });
 
-it("approves all reviewable drafts across pages while skipping interactive questions", async () => {
+it("approves all reviewable drafts across pages including code practice questions", async () => {
   const listQueries: URLSearchParams[] = [];
   const updates: { path: string; body: Record<string, unknown> }[] = [];
   let approvedIds = new Set<string>();
@@ -1861,7 +1861,7 @@ it("approves all reviewable drafts across pages while skipping interactive quest
           total: 4,
           items: [
             { id: "q-draft-3", title: "第二页填空草稿", kind: "fill", source_type: "ai_generated", status: "draft", chapter_ids: [17] },
-            { id: "q-draft-int", title: "第二页交互练习草稿", kind: "interactive", source_type: "imported", status: "draft", chapter_ids: [17] },
+            { id: "q-draft-order", title: "第二页代码排序草稿", kind: "code_order", source_type: "imported", status: "draft", chapter_ids: [17] },
           ],
         });
       }
@@ -1907,29 +1907,23 @@ it("approves all reviewable drafts across pages while skipping interactive quest
   expect(within(dialog).getByText("一键通过全部待审核题目")).toBeVisible();
   expect(
     await within(dialog).findByText((_, el) =>
-      el?.tagName === "P" && Boolean(el.textContent?.includes("将把当前范围下的 3 道待审核题目全部设为可用")),
+      el?.tagName === "P" && Boolean(el.textContent?.includes("将把当前范围下的 4 道待审核题目全部设为可用")),
     ),
   ).toBeVisible();
-  expect(
-    within(dialog).getByText((_, el) =>
-      el?.tagName === "P" && Boolean(el.textContent?.includes("其中 1 道交互练习题需在题目编辑器中试答校验后单独通过，本次将自动跳过。")),
-    ),
-  ).toBeVisible();
-
   const batchFetchParams = listQueries.filter((p) => p.get("size") === "100");
   expect(batchFetchParams.map((p) => [p.get("page"), p.get("status"), p.get("reviewable")])).toEqual([
     ["1", "draft", "true"],
     ["2", "draft", "true"],
   ]);
 
-  // Confirming approves only the 3 non-interactive drafts and reloads the table
+  // Confirming approves all four drafts and reloads the table
   await user.click(within(dialog).getByRole("button", { name: "确认全部通过" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
   expect(batchFetchParams.every((p) => p.get("projection") === "approval")).toBe(true);
   expect(updates).toEqual([{
     path: "/api/teacher/courses/12/questions/batch-approve",
-    body: { question_ids: ["q-draft-1", "q-draft-2", "q-draft-3"], expected_status: "draft" },
+    body: { question_ids: ["q-draft-1", "q-draft-2", "q-draft-3", "q-draft-order"], expected_status: "draft" },
   }]);
   // Table reloaded after completion
   await waitFor(() => {
@@ -1939,7 +1933,7 @@ it("approves all reviewable drafts across pages while skipping interactive quest
   approvedIds = new Set();
 });
 
-it("disables confirm when only interactive drafts exist and keeps dialog open on partial failure", async () => {
+it("disables confirm when no reviewable drafts exist and keeps dialog open on partial failure", async () => {
   let failSecond = false;
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     const url = new URL(path, location.origin);
@@ -1955,10 +1949,8 @@ it("disables confirm when only interactive drafts exist and keeps dialog open on
       if (size === 100 && !failSecond) {
         return json({
           page: 1,
-          total: 1,
-          items: [
-            { id: "q-only-int", title: "仅交互题", kind: "interactive", source_type: "imported", status: "draft", chapter_ids: [17] },
-          ],
+          total: 0,
+          items: [],
         });
       }
       if (size === 100 && failSecond) {
@@ -1975,7 +1967,7 @@ it("disables confirm when only interactive drafts exist and keeps dialog open on
         page: 1,
         total: 1,
         items: [
-          { id: "q-only-int", title: "仅交互题", kind: "interactive", source_type: "imported", status: "draft", chapter_ids: [17] },
+          { id: "q-order", title: "排序题", kind: "code_order", source_type: "imported", status: "draft", chapter_ids: [17] },
         ],
       });
     }
@@ -1989,7 +1981,7 @@ it("disables confirm when only interactive drafts exist and keeps dialog open on
   await user.click(await screen.findByRole("button", { name: "批量通过全部待审" }));
   let dialog = await screen.findByRole("dialog");
   expect(
-    await within(dialog).findByText("当前范围下没有可直接一键通过的待审核题目。"),
+    await within(dialog).findByText("当前范围下暂无可由您审核的待审核题目。"),
   ).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "确认全部通过" })).toBeDisabled();
   await user.click(within(dialog).getByRole("button", { name: "取消" }));

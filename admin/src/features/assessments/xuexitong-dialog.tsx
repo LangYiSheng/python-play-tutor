@@ -131,7 +131,7 @@ function XuexitongBody({ courseId, onClose }: { courseId: number; onClose: () =>
             格式说明：<strong className="text-foreground">学习通批量导入 (.xlsx)</strong> 适配超星模板批量上传；
             <strong className="text-foreground">学习通 Word 智能导入 (.docx)</strong> 适配超星 Word 文档导入；
             <strong className="text-foreground">学习通智能导入 (.txt)</strong> 适合文本粘贴快速识别；
-            <strong className="text-foreground">客观题汇总表 (.xlsx)</strong> 用于教研归档与核对（均自动跳过编程与交互题）。
+            <strong className="text-foreground">客观题汇总表 (.xlsx)</strong> 用于教研归档与核对（仅含单选、多选、判断和填空题）。
           </p>
 
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 px-3 py-2">

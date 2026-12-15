@@ -11,7 +11,6 @@ from app.code_order import order_example
 from app.auth import as_utc
 from app.integration_models import SubmissionPayload
 from app.models import Activity, Question, QuestionSecret, Submission, User, uid
-from app.interactive_practice import interactive_feedback, validate_receipt
 from app.question_types import answer_value, grade_answer, question_type
 
 
@@ -27,7 +26,7 @@ def format_objective_answer(question: Any, secret: Any, attempt: object = None) 
     """Format an objective question's reference answer for locked post-hand-in review."""
     if not question or not secret:
         return ""
-    if question.kind == "interactive" or question_type(question.kind).execution == "python":
+    if question_type(question.kind).execution == "python":
         return ""
     raw = answer_value(secret.answer)
     if question.kind == "code_compare":
@@ -98,22 +97,7 @@ def stage_submission(
     is_python = False
     cases: list[dict[str, Any]] = []
     public_count = 0
-    if question.kind == "interactive":
-        if activity.kind != "practice":
-            raise HTTPException(409, "交互练习题只能用于练习活动")
-        if code:
-            raise HTTPException(422, "交互练习题不接收代码提交")
-        try:
-            validate_receipt(answer)
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        if not isinstance(answer, dict):
-            raise HTTPException(422, "交互练习回执格式无效")
-        if secret.answer is None:
-            raise HTTPException(503, "交互练习题尚未配置私有目标")
-        row.status, detail = interactive_feedback(answer, secret.answer)
-        row.feedback = {"source": "interactive_practice", "status": row.status, "detail": detail}
-    elif question_type(question.kind).execution == "python":
+    if question_type(question.kind).execution == "python":
         if not code or not code.strip():
             raise HTTPException(422, "请填写代码")
         cases = list(question.samples)

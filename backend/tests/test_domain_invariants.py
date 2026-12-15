@@ -64,7 +64,6 @@ def test_question_type_definition_validation_matrix() -> None:
             "answer": None,
             "samples": [],
             "hidden_cases": [],
-            "interactive": None,
         }
         defaults.update(kw)
         return SimpleNamespace(**defaults)
@@ -100,11 +99,8 @@ def test_question_type_definition_validation_matrix() -> None:
     with pytest.raises(ValueError, match="私有用例"):
         question_type("python").validate_definition(q(samples=[{}], hidden_cases=[]))
 
-    # interactive
-    valid_inter = SimpleNamespace(html="<div></div>", js="function check(){}")
-    question_type("interactive").validate_definition(q(interactive=valid_inter, answer={"n": 1}))
-    with pytest.raises(ValueError, match="交互练习题"):
-        question_type("interactive").validate_definition(q(interactive=SimpleNamespace(html="", js="x"), answer=1))
+    with pytest.raises(ValueError, match="不支持的题型"):
+        question_type("interactive")
 
     # unknown kind rejected
     with pytest.raises(ValueError, match="不支持的题型"):
@@ -114,10 +110,9 @@ def test_question_type_definition_validation_matrix() -> None:
 def test_grade_answer_strict_types_and_execution_guard() -> None:
     assert grade_answer(1, {"value": True}, "boolean") is False
     assert grade_answer(["A", "A"], {"value": ["A", "B"]}, "multiple_choice") is False
-    for non_objective in ("python", "interactive"):
-        assert QUESTION_TYPES[non_objective].grade is None
-        with pytest.raises(ValueError, match="代码评测服务"):
-            grade_answer("x", "x", non_objective)
+    assert QUESTION_TYPES["python"].grade is None
+    with pytest.raises(ValueError, match="代码评测服务"):
+        grade_answer("x", "x", "python")
 
 
 # ---------------------------------------------------------------------------
@@ -256,9 +251,8 @@ def test_assessment_summary_and_signature_invariants() -> None:
     assert practice_completed(rules, items_missing_kind, (), ()) is False
 
 
-def test_submission_grading_public_answer_formatting_never_leaks_code_or_interactive() -> None:
+def test_submission_grading_public_answer_formatting_never_leaks_code() -> None:
     assert format_objective_answer(SimpleNamespace(kind="python"), SimpleNamespace(answer={"reference_solution": "secret"})) == ""
-    assert format_objective_answer(SimpleNamespace(kind="interactive"), SimpleNamespace(answer={"secret": 42})) == ""
     assert format_objective_answer(SimpleNamespace(kind="boolean"), SimpleNamespace(answer={"value": True})) == "正确"
     assert format_objective_answer(SimpleNamespace(kind="boolean"), SimpleNamespace(answer={"value": False})) == "错误"
     assert format_objective_answer(SimpleNamespace(kind="multiple_choice"), SimpleNamespace(answer={"value": ["A", "B"]})) == "A；B"

@@ -77,7 +77,7 @@ test('keeps shared layer framework-agnostic and isolates student game palette fr
   assert.equal(boundaryErrors('shared/questions.ts', 'vue').length, 1);
   assert.equal(boundaryErrors('shared/questions.ts', 'react').length, 1);
   assert.equal(boundaryErrors('shared/questions.ts', '../frontend/src/shared/api').length, 1);
-  assert.equal(boundaryErrors('shared/questions.ts', './interactiveValues').length, 0);
+  assert.equal(boundaryErrors('shared/questions.ts', './structuredQuestions').length, 0);
   assert.equal(boundaryErrors('admin/src/pages/course.tsx', '../../../shared/gamePalette.css').length, 1);
-  assert.equal(boundaryErrors('shared/interactivePractice.ts', './gamePalette.css?raw').length, 0);
+  assert.equal(boundaryErrors('shared/questions.ts', './gamePalette.css?raw').length, 0);
 });

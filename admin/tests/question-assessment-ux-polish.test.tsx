@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ActivityWizardModal } from "../src/features/assessments/activity-wizard-modal";
@@ -10,7 +10,6 @@ import { QuestionDialog } from "../src/features/questions/editor-dialog";
 import { stripInlineMarkdown, toPlainPromptText } from "../src/features/questions/question-markdown";
 import { formatCreatedAtTitle, Questions } from "../src/features/questions/questions-page";
 import { useQuestionEditor } from "../src/features/questions/use-editor";
-import * as interactiveValidation from "../src/features/questions/validate-interactive";
 import { api } from "../src/lib/api";
 import type { ExamRecord } from "../src/lib/course-studio-api";
 import type { Question } from "../src/lib/types";
@@ -40,16 +39,12 @@ const baseQuestion: Question = {
   owner_id: 1,
 };
 
-beforeEach(() => {
-  vi.spyOn(interactiveValidation, "validateInteractiveSource").mockResolvedValue(undefined);
-});
-
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-describe("Round 3 UX polish — interactive editor, review queue, coding cases", () => {
+describe("Round 3 UX polish — review queue, coding cases", () => {
   function DialogHost({
     initial,
     queue,
@@ -73,49 +68,6 @@ describe("Round 3 UX polish — interactive editor, review queue, coding cases",
       </>
     );
   }
-
-  it("renders interactive fields without 50/50 editor-halves clipping and displays preview placeholder before running", async () => {
-    vi.spyOn(api, "get").mockResolvedValue({ page: 1, total: 0, items: [] });
-    const user = userEvent.setup();
-    render(
-      <DialogHost
-        initial={{
-          ...baseQuestion,
-          kind: "interactive",
-          interactive: { html: "<button>点我</button>", css: "", js: "practice.onCheck(() => practice.correct('ok', 1));" },
-          answer: 1,
-        }}
-      />,
-    );
-
-    await user.click(screen.getByRole("button", { name: "打开编辑" }));
-
-    const dialog = screen.getByRole("dialog");
-    expect(dialog.querySelector(".editor-halves")).toBeNull();
-    expect(dialog.querySelector(".interactive-workspace")).not.toBeNull();
-
-    const tabList = within(dialog).getByRole("tablist", { name: "题面源码" });
-    expect(tabList.className).toContain("overflow-x-visible");
-    expect(within(tabList).getByRole("tab", { name: "HTML" })).toBeVisible();
-    expect(within(tabList).getByRole("tab", { name: "CSS" })).toBeVisible();
-    expect(within(tabList).getByRole("tab", { name: "JavaScript" })).toBeVisible();
-    expect(within(tabList).getByRole("tab", { name: "私有判定" })).toBeVisible();
-
-    expect(
-      within(dialog).getByText("点击上方『运行预览』加载交互沙箱，查看学生视角与判定结果"),
-    ).toBeVisible();
-
-    await user.click(within(dialog).getByRole("button", { name: "运行预览" }));
-    expect(
-      within(dialog).queryByText("点击上方『运行预览』加载交互沙箱，查看学生视角与判定结果"),
-    ).not.toBeInTheDocument();
-    expect(within(dialog).getByTitle("学生交互练习预览")).toBeVisible();
-
-    await user.type(within(dialog).getByRole("textbox", { name: "HTML 源码" }), "<span>new</span>");
-    expect(
-      within(dialog).getByText(/题面代码或私有判定已修改，点击上方『重新运行预览』/),
-    ).toBeVisible();
-  });
 
   it("distinguishes top navigation 下一题 from bottom action button in batch review dialog", async () => {
     vi.spyOn(api, "get").mockResolvedValue({ page: 1, total: 0, items: [] });
