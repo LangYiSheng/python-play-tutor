@@ -1,4 +1,4 @@
-"""Retire unused script questions. Stop before writing if any teaching evidence is at risk.
+"""Remove script exercises and detach live assignments without deleting grades.
 
 Downgrade restores only the column, never removed scripts. Restore the pre-upgrade
 backup for a data rollback. This migration has no dependency on current app code.
@@ -18,7 +18,7 @@ depends_on = None
 
 _RETIRED = "interactive"
 _OBJECTIVE = {"single_choice", "multiple_choice", "boolean", "fill", "code_order", "code_compare"}
-_HISTORY = ("submissions", "question_exposures", "practice_round_items", "material_exercise_attempts")
+_HISTORY = ("submissions", "practice_round_items", "material_exercise_attempts")
 _DEFINITION = ("question_secrets", "question_chapters", "question_knowledge_points")
 
 
@@ -81,23 +81,101 @@ def _can_cover(goals, available):
     return True
 
 
-def _check_references(conn, tables, retired, conflicts):
+def _fixed_practices(conn, tables, retired, conflicts):
     if not retired:
-        return
-    old = tables["questions"]
-    ids = sa.select(old.c.id).where(old.c.kind == _RETIRED)
-    for name in _HISTORY:
-        t = tables[name]
-        hits = conn.scalars(sa.select(t.c.question_id).where(t.c.question_id.in_(ids)).distinct().limit(10)).all()
-        if hits:
-            conflicts.append(f"{name} 已有学习记录，题目 {', '.join(hits)}")
-    links = tables["activity_questions"]
-    for aid, qid in conn.execute(sa.select(links.c.activity_id, links.c.question_id).where(links.c.question_id.in_(ids)).limit(10)):
-        conflicts.append(f"固定题单 {aid} 须先替换题目 {qid}")
+        return []
+    links, activities = tables["activity_questions"], tables["activities"]
+    ids = sa.select(tables["questions"].c.id).where(tables["questions"].c.kind == _RETIRED)
+    affected = sa.select(links.c.activity_id).where(links.c.question_id.in_(ids))
+    changes = []
+    for activity in conn.execute(sa.select(activities).where(activities.c.id.in_(affected))):
+        # Scripts have never been valid in an assessment. Never amend a signed exam here.
+        if activity.kind != "practice" or (activity.content or {}).get("practice_rules"):
+            conflicts.append(f"非固定练习 {activity.id} 异常引用旧题")
+            continue
+        ordered = sa.select(links.c.question_id).where(links.c.activity_id == activity.id).order_by(
+            links.c.order_index, links.c.question_id)
+        keep = [qid for qid in conn.scalars(ordered) if qid not in retired]
+        changes.append((activity, keep))
     attempts = tables["assessment_attempts"]
     for attempt in conn.execute(sa.select(attempts.c.id, attempts.c.question_ids)):
         if retired.intersection(attempt.question_ids or []):
             conflicts.append(f"测验记录 {attempt.id} 引用了旧题")
+    return changes
+
+
+def _detach_fixed(conn, tables, changes):
+    links, activities = tables["activity_questions"], tables["activities"]
+    for activity, keep in changes:
+        conn.execute(links.delete().where(links.c.activity_id == activity.id))
+        if keep:
+            conn.execute(links.insert(), [
+                {"activity_id": activity.id, "question_id": qid, "order_index": index}
+                for index, qid in enumerate(keep)
+            ])
+        else:
+            # Keep the teacher's activity, but never publish an empty task.
+            conn.execute(activities.update().where(activities.c.id == activity.id).values(
+                content={**(activity.content or {}), "published": False}))
+
+
+def _update_open_rounds(conn, tables, retired):
+    rounds, items = tables["practice_rounds"], tables["practice_round_items"]
+    q = tables["questions"]
+    affected = sa.select(items.c.round_id).where(items.c.question_id.in_(
+        sa.select(q.c.id).where(q.c.kind == _RETIRED)))
+    query = sa.select(rounds).where(
+        rounds.c.status == "in_progress", sa.or_(rounds.c.id.in_(affected), rounds.c.mode == "arena"))
+    removed = abandoned = 0
+    for row in conn.execute(query):
+        filters = deepcopy(row.filters or {})
+        if _RETIRED in (filters.get("kinds") or []):
+            filters["kinds"] = [kind for kind in filters["kinds"] if kind != _RETIRED]
+        entries = list(conn.execute(sa.select(items).where(items.c.round_id == row.id).order_by(items.c.position)))
+        old = [item for item in entries if item.question_id in retired]
+        if not old and filters == (row.filters or {}):
+            continue
+        values = {"revision": row.revision + 1, "filters": filters}
+        if old:
+            # An answered item may itself be a recovery parent. Preserve the evidence
+            # and allow a fresh round instead of changing a grade or auto-settling.
+            drop = {item.id for item in old if item.status == "unanswered" and item.submission_id is None}
+            keep = [item for item in entries if item.id not in drop]
+            if len(drop) != len(old) or not any(item.status == "unanswered" for item in keep):
+                values["status"] = "abandoned"
+                abandoned += 1
+            if drop:
+                conn.execute(items.delete().where(items.c.round_id == row.id, items.c.id.in_(drop)))
+                removed += len(drop)
+                values["total_count"] = len(keep)
+                # Update left to right so the unique (round_id, position) is never occupied.
+                # A consolidation block shares its base slot. Keep item IDs and parents intact.
+                slots = {}
+                for position, item in enumerate(keep):
+                    slot = slots.setdefault(item.slot_index, len(slots))
+                    if (position, slot) != (item.position, item.slot_index):
+                        conn.execute(items.update().where(items.c.id == item.id).values(position=position, slot_index=slot))
+        conn.execute(rounds.update().where(rounds.c.id == row.id).values(**values))
+    return removed, abandoned
+
+
+def _remove_definitions(conn, tables):
+    q = tables["questions"]
+    ids = sa.select(q.c.id).where(q.c.kind == _RETIRED)
+    for name in (*_DEFINITION, "question_exposures"):
+        table = tables[name]
+        conn.execute(table.delete().where(table.c.question_id.in_(ids)))
+    # The schema requires a non-null question ID for historical attempts. Use
+    # the existing deleted_at filter, retaining only an inert identity for FKs.
+    referenced = sa.or_(*(sa.select(1).select_from(tables[name]).where(
+        tables[name].c.question_id == q.c.id).exists() for name in _HISTORY))
+    archived = conn.execute(q.update().where(q.c.kind == _RETIRED, referenced).values(
+        deleted_at=sa.func.coalesce(q.c.deleted_at, sa.func.now()), kind="retired", status="disabled",
+        title="已删除题目", prompt="", options=[], samples=[], hints=[], starter_code="", source={},
+        structure=sa.null(), interactive=sa.null(), content_revision=q.c.content_revision + 1,
+    )).rowcount
+    conn.execute(q.delete().where(q.c.kind == _RETIRED))
+    return archived
 
 
 def _pool_by_chapter(conn, tables, retired, conflicts):
@@ -172,15 +250,14 @@ def _activity_updates(conn, tables, retired, conflicts):
     return changes
 
 
-def _paper_updates(conn, papers, retired, conflicts):
+def _paper_updates(conn, papers, retired):
     changes = []
     for row in conn.execute(sa.select(papers).where(papers.c.paper.is_not(None))):
         value = deepcopy(row.paper or {})
         key = {column.name: row._mapping[column] for column in papers.primary_key}
         label = f"组题草稿 {row.course_instance_id}/{row.chapter_id}/{row.teacher_id}/{row.workspace}/{row.activity_key}"
-        used = retired.intersection(value.get("question_ids") or [])
-        if used:
-            conflicts.append(f"{label} 须先替换题目 {sorted(used)}")
+        if retired.intersection(value.get("question_ids") or []):
+            value["question_ids"] = [qid for qid in value["question_ids"] if qid not in retired]
         state = value.get("state") or {}
         quotas = state.get("quotas")
         if isinstance(quotas, dict) and _RETIRED in quotas:
@@ -200,7 +277,8 @@ def upgrade() -> None:
     meta = sa.MetaData()
     meta.reflect(conn, only=[
         "questions", "activities", "activity_questions", "course_instances", "course_studio_papers",
-        "assessment_attempts", "materials", "material_inserted_pages", *_DEFINITION, *_HISTORY,
+        "assessment_attempts", "materials", "material_inserted_pages", "practice_rounds", "question_exposures",
+        *_DEFINITION, *_HISTORY,
     ], resolve_fks=False)
     tables = meta.tables
     questions = tables["questions"]
@@ -211,9 +289,9 @@ def upgrade() -> None:
     legacy = dict(conn.execute(query).all())
     retired = set(legacy)
     conflicts = []
-    _check_references(conn, tables, retired, conflicts)
+    fixed = _fixed_practices(conn, tables, retired, conflicts)
     activity_changes = _activity_updates(conn, tables, retired, conflicts)
-    paper_changes = _paper_updates(conn, papers, retired, conflicts)
+    paper_changes = _paper_updates(conn, papers, retired)
     logging.getLogger("alembic.runtime.migration").info(
         "旧交互题 %d 道，涉及 %d 个练习配置、%d 份工作草稿", len(retired), len(activity_changes), len(paper_changes),
     )
@@ -221,6 +299,8 @@ def upgrade() -> None:
         raise RuntimeError("交互题迁移已停止，未清理数据。请先核对备份并处理冲突：" + "；".join(conflicts[:20]))
 
     changed_courses = set(legacy.values())
+    changed_courses.update(activity.course_instance_id for activity, _ in fixed)
+    _detach_fixed(conn, tables, fixed)
     for aid, course_id, content in activity_changes:
         conn.execute(activities.update().where(activities.c.id == aid).values(content=content))
         changed_courses.add(course_id)
@@ -228,11 +308,12 @@ def upgrade() -> None:
         conn.execute(papers.update().filter_by(**key).values(
             paper=value, revision=papers.c.revision + 1, updated_at=sa.func.now(),
         ))
-    if retired:
-        for name in _DEFINITION:
-            table = tables[name]
-            conn.execute(table.delete().where(table.c.question_id.in_(query.with_only_columns(questions.c.id))))
-        conn.execute(questions.delete().where(questions.c.kind == _RETIRED))
+    removed, abandoned = _update_open_rounds(conn, tables, retired)
+    archived = _remove_definitions(conn, tables) if retired else 0
+    logging.getLogger("alembic.runtime.migration").info(
+        "修改固定练习 %d 个，移除未答题位 %d 个，转为已中止的轮次 %d 个，保留历史外键占位 %d 个",
+        len(fixed), removed, abandoned, archived,
+    )
     for cid in changed_courses - {None}:
         conn.execute(courses.update().where(courses.c.id == cid).values(revision=courses.c.revision + 1))
     op.drop_column("questions", "interactive")
