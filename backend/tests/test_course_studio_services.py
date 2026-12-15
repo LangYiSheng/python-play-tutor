@@ -1073,3 +1073,67 @@ def test_question_ai_edit_and_xuexitong_docx_endpoints(client, db, teacher, clas
         doc_xml = zf.read("word/document.xml").decode("utf-8")
     assert "获取列表元素个数的内置函数" in doc_xml
     assert "难易程度：易" in doc_xml
+
+def test_generated_code_practice_is_verified_before_review(client, db, teacher, classroom, monkeypatch):
+    from app.course_studio import exercise_store
+
+    monkeypatch.setenv("REBORN_AUTHORING_AI_API_KEY", "test-key")
+    monkeypatch.setenv("REBORN_AUTHORING_AI_MODEL", "test-model")
+    course_id = db.info["fixture_course_instance_id"]
+    chapter = db.scalar(select(Chapter).where(Chapter.course_instance_id == course_id).order_by(Chapter.id))
+    mat = _sample_material(db, course_id, chapter.id, teacher["id"])
+    kp = db.scalar(select(KnowledgePoint).where(KnowledgePoint.course_instance_id == course_id, KnowledgePoint.chapter_id == chapter.id))
+    headers = teacher["headers"]
+    base = f"/api/teacher/courses/{course_id}/course-studio"
+    url = f"{base}/chapters/{chapter.id}/exercises/generate"
+    targets = [
+        {"counts": {"code_order": 1}},
+        {"point_quotas": [{"knowledge_point_id": kp.id, "code_compare": 1}]},
+    ]
+    calls = []
+
+    def reply(self, messages, **kwargs):
+        user = messages[1]["content"]
+        assert "ordered_blocks" in messages[0]["content"]
+        item = {"page_number": 2, "knowledge_points": [kp.title], "difficulty": "中"}
+        if 'type 填 "code_order"' in user:
+            calls.append("code_order")
+            # The first output is ambiguous, so it cannot become a draft.
+            parts = ["a = 1", "b = 2", "print(a + b)"] if len(calls) == 1 else ["a = 1", "a += 2", "print(a)"]
+            return {"questions": [{
+                **item, "type": "code_order", "question": "请将计算总数的步骤排序。", "ordered_blocks": parts,
+                "expected_output": "3", "explanation": "先初始化，再累加，最后输出结果。",
+            }]}, {}
+        assert 'type 填 "code_compare"' in user
+        calls.append("code_compare")
+        return {"questions": [{
+            **item, "type": "code_compare", "question": "选择正确判断 x 是否非负的程序，并找出反例。",
+            "structure": {"min": -2, "max": 2, "programs": {"A": "x > 0", "B": "x >= 0"}},
+            "reference": "not x < 0", "program": "A", "explanation": "零是非负数，必须包含等于零的情况。",
+        }]}, {}
+
+    monkeypatch.setattr(studio_llm.LLMClient, "chat_json", reply)
+    for target, kind in zip(targets, ["code_order", "code_compare"], strict=True):
+        assert client.post(url, json={**target, "usage": "assessment"}, headers=headers).status_code == 422
+        response = client.post(url, json={**target, "material_id": mat.id}, headers=headers)
+        assert response.status_code == 202, response.text
+        assert course_studio_jobs.run_next(db)
+        job = client.get(f"{base}/jobs/{response.json()['id']}", headers=headers).json()
+        assert job["status"] == "done" and len(job["result"]["question_ids"]) == 1, job
+        qid = job["result"]["question_ids"][0]
+        q = db.get(Question, qid)
+        secret = db.get(QuestionSecret, qid)
+        assert q.kind == kind and q.source_type == "ai_generated" and q.status == "draft"
+        assert q.source["material_id"] == mat.id and q.source["page_no"] == 2
+        assert exercise_store.reborn_question_to_studio(q, secret, chapter_label="", point_titles=[]) is None
+        if kind == "code_order":
+            blocks = {row["id"]: row["code"] for row in q.structure["blocks"]}
+            order = secret.answer["orders"][0]
+            assert list(blocks) != order and [blocks[key] for key in order] == ["a = 1", "a += 2", "print(a)"]
+        else:
+            assert secret.answer["program"] == "B"
+            assert secret.answer["witnesses"] == [{"input": 0, "A": False, "B": True}]
+        approved = client.put(f"/api/teacher/courses/{course_id}/questions/{qid}", json={"status": "ready"}, headers=headers)
+        assert approved.status_code == 200, approved.text
+
+    assert calls == ["code_order", "code_order", "code_compare"]

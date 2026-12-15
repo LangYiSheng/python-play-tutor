@@ -13,6 +13,7 @@ from collections.abc import Iterator, Sequence
 from typing import Any
 
 from ...de_ai import strip_ai_crutches
+from ...question_types import STRUCTURED_KINDS
 from ...question_similarity import (
     CROSS_KIND_DUP_RATIO as CROSS_KIND_DUP_RATIO,
     SAME_KIND_DUP_RATIO as SAME_KIND_DUP_RATIO,
@@ -29,16 +30,20 @@ from . import knowledge as knowledge_mod
 from . import llm as llm_mod
 from . import pacing
 from . import prompts
+from .structured_exercises import verified_structure
 from .ooxml import build_docx_zip, build_xlsx, xml_escape
 from .text_utils import extract_json_payload, format_page_ranges, squeeze_text
 
-TYPE_ORDER = ("single", "multiple", "true_false", "fill_blank", "short_answer")
-OBJECTIVE_TYPES = ("single", "multiple", "true_false", "fill_blank")
+CORE_TYPES = ("single", "multiple", "true_false", "fill_blank")
+TYPE_ORDER = (*CORE_TYPES, "short_answer")  # Paper sections and exports.
+OBJECTIVE_TYPES = (*CORE_TYPES, *STRUCTURED_KINDS)
 TYPE_LABELS: dict[str, str] = {
     "single": "单选题",
     "multiple": "多选题",
     "true_false": "判断题",
     "fill_blank": "填空题",
+    "code_order": "代码排序题",
+    "code_compare": "代码辨析题",
     "short_answer": "简答题",
 }
 
@@ -1380,6 +1385,15 @@ def build_context(pages: Sequence[dict[str, Any]], max_chars: int = MAX_CONTEXT_
     return "\n\n".join(parts)
 
 
+def _stem_requirements(kind: str) -> list[str]:
+    if kind in STRUCTURED_KINDS:
+        return ["题干给出完整任务，代码只放入指定结构字段。不同题目要体现不同问题和典型错误。"]
+    return [
+        "提问方式必须多样化：同一批题目应在概念辨析、报错诊断、写法对比、场景选型、边界特例与代码追踪间轮换，严禁多道题重复使用“在Python中，执行以下代码后，输出结果是……”同一模板（此类代码输出题最多占本批三分之一）。",
+        "题干必须 100% 自包含：若考查代码执行、指令序列或计算过程，必须把完整代码/指令序列直接写进题干，严禁出现未附内容的“上述指令/以下代码/如图”等引用。",
+    ]
+
+
 def build_blocks(kind: str, count: int, avoid: Sequence[str] = (), *, difficulty: str = "balanced") -> str:
     """Build generation requirements block for a question type."""
     canon = canonical_type(kind)
@@ -1389,8 +1403,7 @@ def build_blocks(kind: str, count: int, avoid: Sequence[str] = (), *, difficulty
         "题目要分散在不同的知识点上，不要集中在同一页。",
         "page_number 填题目依据的那一块材料的编号（只填数字）。",
         DIFFICULTY_PROFILES.get(difficulty, DIFFICULTY_PROFILES["balanced"]),
-        "提问方式必须多样化：同一批题目应在概念辨析、报错诊断、写法对比、场景选型、边界特例与代码追踪间轮换，严禁多道题重复使用“在Python中，执行以下代码后，输出结果是……”同一模板（此类代码输出题最多占本批三分之一）。",
-        "题干必须 100% 自包含：若考查代码执行、指令序列或计算过程，必须把完整代码/指令序列直接写进题干，严禁出现未附内容的“上述指令/以下代码/如图”等引用。",
+        *_stem_requirements(canon),
     ]
     if canon == "multiple":
         lines.append("多选题的正确选项至少两个，answer 用数组。")
@@ -1401,7 +1414,7 @@ def build_blocks(kind: str, count: int, avoid: Sequence[str] = (), *, difficulty
     elif canon == "short_answer":
         lines.append("简答题的 options 填 {}，answer 写分点清晰的参考答案（含采分要点，不少于 25 字），explanation 写评分标准或考点提示。")
     if avoid:
-        lines.append("下面这些题（含其答案/选项）已经有了，严禁出重复题、只改措辞/换一两个干扰项的同构题，或把单选题改写成填空/判断题的跨题型重复题：")
+        lines.append("下面这些题（含选项或代码片段）已经有了，严禁出重复题、只改措辞/换一两个干扰项的同构题，或把单选题改写成填空/判断题的跨题型重复题：")
         lines.extend(f"- {q}" for q in avoid[:AVOID_PROMPT_LIMIT])
     return "\n".join(lines)
 
@@ -1422,8 +1435,7 @@ def build_quota_blocks(
         f'题型：{label}（type 填 "{prompt_kind}"），共 {batch_total} 道。',
         "page_number 填题目依据的那一块材料的编号（只填数字）。",
         DIFFICULTY_PROFILES.get(difficulty, DIFFICULTY_PROFILES["balanced"]),
-        "提问方式必须多样化：同一批题目应在概念辨析、报错诊断、写法对比、场景选型、边界特例与代码追踪间轮换，严禁多道题重复使用“在Python中，执行以下代码后，输出结果是……”同一模板（此类代码输出题最多占本批三分之一）。",
-        "题干必须 100% 自包含：若考查代码执行、指令序列或计算过程，必须把完整代码/指令序列直接写进题干，严禁出现未附内容的“上述指令/以下代码/如图”等引用。",
+        *_stem_requirements(canon),
     ]
     if canon == "multiple":
         lines.append("多选题的正确选项至少两个，answer 用数组。")
@@ -1441,7 +1453,7 @@ def build_quota_blocks(
         lines.append(f"- 知识点「{kp['title']}」（对应页码：{pages_str}{ceil_note}）：必须出 {n} 道{label}")
     lines.append(f"本批合计共 {batch_total} 道{label}，各知识点题量必须严格对齐。")
     if avoid:
-        lines.append("下面这些题（含其答案/选项）已经有了，严禁出重复题、只改措辞/换一两个干扰项的同构题，或把单选题改写成填空/判断题的跨题型重复题：")
+        lines.append("下面这些题（含选项或代码片段）已经有了，严禁出重复题、只改措辞/换一两个干扰项的同构题，或把单选题改写成填空/判断题的跨题型重复题：")
         lines.extend(f"- {q}" for q in avoid[:AVOID_PROMPT_LIMIT])
     return "\n".join(lines)
 
@@ -1472,7 +1484,7 @@ def normalize_question(
         return None, "题干为空"
     if _PAGE_WORDS.search(stem):
         return None, "题干提到了页码"
-    stem_issue = check_stem_self_contained(stem)
+    stem_issue = None if canon in STRUCTURED_KINDS else check_stem_self_contained(stem)
     if stem_issue:
         return None, stem_issue
 
@@ -1481,7 +1493,16 @@ def normalize_question(
     options = {str(k).strip().lower()[:1]: str(v).strip() for k, v in options_raw.items() if str(v).strip()}
     answer: Any
 
-    if canon == "true_false":
+    structure = None
+    if canon in STRUCTURED_KINDS:
+        try:
+            structure, answer = verified_structure(canon, raw, _run_pure_python)
+        except ValueError as exc:
+            return None, str(exc)
+        options = {}
+        if canon == "code_order":
+            stem += f"\n预期输出为 {raw['expected_output'].strip()}。"
+    elif canon == "true_false":
         answer_raw = raw.get("answer")
         word = str(answer_raw[0] if isinstance(answer_raw, list) and answer_raw else answer_raw or "").strip().lower()
         if word in _TRUE_WORDS:
@@ -1548,16 +1569,22 @@ def normalize_question(
     if page not in valid_pages:
         page = 0
 
+    if structure is not None and not page:
+        return None, "缺少有效的依据页码"
     points = raw.get("knowledge_points")
     if isinstance(points, str):
         points = re.split(r"[、,，;；]", points)
+    if not isinstance(points, (list, tuple)) and points is not None:
+        return None, "知识点必须是数组"
     norm_points = [str(p).strip() for p in (points or []) if str(p).strip()][:6]
 
     explanation = clean_explanation(raw.get("explanation"))
+    if structure is not None and not explanation:
+        return None, "缺少代码解析"
     exp_issue = check_explanation_clean(explanation, canon_type=canon, answer=answer)
     if exp_issue:
         return None, exp_issue
-    py_issue = verify_python_objective_question(stem, canon, options, answer)
+    py_issue = None if structure is not None else verify_python_objective_question(stem, canon, options, answer)
     if py_issue:
         return None, py_issue
     raw_diff = str(raw.get("difficulty") or "").strip()
@@ -1579,6 +1606,8 @@ def normalize_question(
         "knowledge_points": norm_points,
         "page": page,
     }
+    if structure is not None:
+        out_item["structure"] = structure
     if clean_title:
         out_item["title"] = clean_title
     return out_item, ""
@@ -1714,7 +1743,18 @@ def _question_fp(q: dict[str, Any], kind: str) -> QuestionFingerprint:
         title=str(q.get("title") or ""),
         options=q.get("options"),
         answer=q.get("answer"),
+        structure=q.get("structure"),
     )
+
+
+def _generation_messages(kind: str, blocks: str, knowledge: str, notes: str) -> list[dict[str, Any]]:
+    structured = kind in STRUCTURED_KINDS
+    system = prompts.PROMPT_STRUCTURE_SYSTEM if structured else prompts.PROMPT_EXERCISE_SYSTEM
+    template = prompts.PROMPT_STRUCTURE_USER if structured else prompts.PROMPT_EXERCISE_USER
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": template.format(blocks=blocks, knowledge=knowledge, notes=notes)},
+    ]
 
 
 def _generate_kind(
@@ -1732,15 +1772,9 @@ def _generate_kind(
     existing_pool: Sequence[QuestionFingerprint] = (),
     max_attempts: int = MAX_KIND_ATTEMPTS,
 ) -> tuple[list[dict[str, Any]], str, str]:
-    user = prompts.PROMPT_EXERCISE_USER.format(
-        blocks=build_blocks(kind, count, avoid, difficulty=difficulty),
-        knowledge=knowledge_str,
-        notes=context,
+    messages = _generation_messages(
+        kind, build_blocks(kind, count, avoid, difficulty=difficulty), knowledge_str, context,
     )
-    messages: list[dict[str, Any]] = [
-        {"role": "system", "content": prompts.PROMPT_EXERCISE_SYSTEM},
-        {"role": "user", "content": user},
-    ]
     last = ""
     collected: list[dict[str, Any]] = []
     monotonous_overflow: list[dict[str, Any]] = []
@@ -1817,6 +1851,7 @@ def _generate_kind(
                         "title": q.get("title"),
                         "options": q.get("options"),
                         "answer": q.get("answer"),
+                        "structure": q.get("structure"),
                     }
                 )
                 for q in collected[-20:]
@@ -1892,7 +1927,7 @@ def generate_exercises_from_pages(
             on_batch=on_batch,
         )
 
-    allowed = TYPE_ORDER if allow_short_answer else OBJECTIVE_TYPES
+    allowed = (*OBJECTIVE_TYPES, "short_answer") if allow_short_answer else OBJECTIVE_TYPES
     raw_counts = counts or {}
     wanted: list[tuple[str, int]] = []
     for k, v in raw_counts.items():
@@ -1920,6 +1955,7 @@ def generate_exercises_from_pages(
             "title": str(it.get("title") or "").strip(),
             "options": it.get("options"),
             "answer": it.get("answer"),
+            "structure": it.get("structure"),
             "points": list(it.get("points") or []),
         }
         for it in existing_items
@@ -1934,7 +1970,7 @@ def generate_exercises_from_pages(
             existing_entry_keys.add(k_s)
 
     seen_pool: list[QuestionFingerprint] = [
-        question_fingerprint(e["stem"], e["kind"], title=e["title"], options=e["options"], answer=e["answer"])
+        question_fingerprint(e["stem"], e["kind"], title=e["title"], options=e["options"], answer=e["answer"], structure=e.get("structure"))
         for e in avoid_entries
     ]
     initial_pool_snapshot = tuple(seen_pool)
@@ -1966,6 +2002,7 @@ def generate_exercises_from_pages(
                     "title": str(q.get("title") or ""),
                     "options": q.get("options"),
                     "answer": q.get("answer"),
+                    "structure": q.get("structure"),
                     "points": list(q.get("knowledge_points") or []),
                 }
             )
@@ -2062,7 +2099,7 @@ def generate_by_point_quotas(
     on_batch: Any = None,
 ) -> dict[str, Any]:
     """Generate exercises by per-knowledge-point quotas in resilient batches."""
-    allowed = TYPE_ORDER if allow_short_answer else OBJECTIVE_TYPES
+    allowed = (*OBJECTIVE_TYPES, "short_answer") if allow_short_answer else OBJECTIVE_TYPES
     catalog = point_catalog(knowledge)
     by_page = {
         int(p.get("page_no") or p.get("index") or idx): p
@@ -2107,6 +2144,7 @@ def generate_by_point_quotas(
             "title": str(it.get("title") or "").strip(),
             "options": it.get("options"),
             "answer": it.get("answer"),
+            "structure": it.get("structure"),
             "points": list(it.get("points") or []),
         }
         for it in existing_items
@@ -2120,7 +2158,7 @@ def generate_by_point_quotas(
             avoid_entries.append({"stem": text, "kind": "", "title": "", "options": None, "answer": None, "points": []})
             existing_entry_keys.add(k_s)
     seen_pool: list[QuestionFingerprint] = [
-        question_fingerprint(e["stem"], e["kind"], title=e["title"], options=e["options"], answer=e["answer"])
+        question_fingerprint(e["stem"], e["kind"], title=e["title"], options=e["options"], answer=e["answer"], structure=e.get("structure"))
         for e in avoid_entries
     ]
     out: list[dict[str, Any]] = []
@@ -2147,15 +2185,9 @@ def generate_by_point_quotas(
             kind=k,
             batch_points=[kp["title"] for kp, _ in batch],
         )
-        user = prompts.PROMPT_EXERCISE_USER.format(
-            blocks=build_quota_blocks(k, normalized_batch, batch_avoid, difficulty=difficulty),
-            knowledge=k_block,
-            notes=context,
+        messages = _generation_messages(
+            k, build_quota_blocks(k, normalized_batch, batch_avoid, difficulty=difficulty), k_block, context,
         )
-        messages: list[dict[str, Any]] = [
-            {"role": "system", "content": prompts.PROMPT_EXERCISE_SYSTEM},
-            {"role": "user", "content": user},
-        ]
 
         title_by_key = {squeeze_text(kp["title"]): kp["title"] for kp, _ in batch}
         rem_quota = {kp["title"]: cnt for kp, cnt in batch}
@@ -2213,6 +2245,7 @@ def generate_by_point_quotas(
                     "title": str(q.get("title") or ""),
                     "options": q.get("options"),
                     "answer": q.get("answer"),
+                    "structure": q.get("structure"),
                     "points": list(q["knowledge_points"]),
                 }
             )
@@ -2338,6 +2371,7 @@ def generate_by_point_quotas(
                                 "title": q.get("title"),
                                 "options": q.get("options"),
                                 "answer": q.get("answer"),
+                                "structure": q.get("structure"),
                             }
                         )
                         for q in batch_out[-20:]
@@ -2657,7 +2691,7 @@ def validate_xuexitong_export(questions: Sequence[dict[str, Any]], *, preserve_o
     for idx, q in enumerate(ordered, 1):
         qtype = canonical_type(str(q.get("type") or ""))
         stem = str(q.get("question") or "").strip()
-        if qtype not in TYPE_LABELS:
+        if qtype not in TYPE_ORDER:
             errors.append(f"第 {idx} 题题型不支持（{qtype}）")
             continue
         if len(stem) < 4:
@@ -2846,7 +2880,7 @@ def ai_edit_objective_question(
     if not clean_inst:
         raise ValueError("请输入修改要求")
     canon = canonical_type(str(current.get("type") or ""))
-    if canon not in OBJECTIVE_TYPES:
+    if canon not in CORE_TYPES:
         raise ValueError("目前仅支持对单选、多选、判断、填空题进行 AI 修改")
 
     kind_label = TYPE_LABELS[canon]

@@ -274,6 +274,19 @@ class QuestionFingerprint:
     answer_tokens: frozenset[str]
     option_items: frozenset[str]
     has_code_block: bool
+    structure_key: tuple[str, ...] = ()
+
+
+def _structure_key(kind: str, structure: Any) -> tuple[str, ...]:
+    """Ignore random block IDs, presentation order, and program labels."""
+    if not isinstance(structure, dict):
+        return ()
+    if kind == "code_order" and isinstance(structure.get("blocks"), list):
+        return tuple(sorted(str(row.get("code", "")).rstrip() for row in structure["blocks"] if isinstance(row, dict)))
+    if kind == "code_compare" and isinstance(structure.get("programs"), dict):
+        programs = sorted(str(expr).strip() for expr in structure["programs"].values())
+        return (str(structure.get("min")), str(structure.get("max")), *programs)
+    return ()
 
 
 def question_fingerprint(
@@ -283,6 +296,7 @@ def question_fingerprint(
     title: str = "",
     options: Any = None,
     answer: Any = None,
+    structure: Any = None,
 ) -> QuestionFingerprint:
     """Build a compact content fingerprint combining stem, title, options, and resolved answer."""
     clean_stem = str(stem or "").strip()
@@ -325,6 +339,7 @@ def question_fingerprint(
         answer_tokens=ans_tokens,
         option_items=cand_items,
         has_code_block=_has_concrete_code_block(clean_stem),
+        structure_key=_structure_key(canon, structure),
     )
 
 
@@ -401,6 +416,8 @@ def is_near_duplicate_stem(
 
 def is_near_duplicate_question(fp1: QuestionFingerprint, fp2: QuestionFingerprint) -> bool:
     """Detect same-kind and cross-kind near-duplicates using stem, title, options, and answer."""
+    if fp1.structure_key or fp2.structure_key:
+        return fp1.kind == fp2.kind and fp1.structure_key == fp2.structure_key
     if not fp1.stem_key or not fp2.stem_key:
         return False
     if fp1.stem_key == fp2.stem_key:
@@ -473,16 +490,16 @@ def is_near_duplicate_question(fp1: QuestionFingerprint, fp2: QuestionFingerprin
 
 
 def format_avoid_entry(entry: dict[str, Any]) -> str:
-    """Render an existing question entry with compact answer/option context for LLM avoid lists."""
+    """Include only public question content in model-facing avoid lists."""
     stem = str(entry.get("stem") or "").strip()
     if not stem:
         return ""
     e_kind = canonical_type(str(entry.get("kind") or ""))
-    ans_key = _resolve_answer_key(e_kind, entry.get("options"), entry.get("answer"))
     opt_vals = _normalize_option_values(entry.get("options"))
     extras: list[str] = []
-    if ans_key and not _is_generic_answer(ans_key):
-        extras.append(f"答案：{ans_key[:32]}")
+    code = _structure_key(e_kind, entry.get("structure"))
+    if code:
+        extras.append("代码片段：" + " / ".join(code)[:180])
     if opt_vals and e_kind in {"single", "multiple"}:
         preview = " / ".join(v[:20] for v in opt_vals[:4])
         if len(preview) <= 64:

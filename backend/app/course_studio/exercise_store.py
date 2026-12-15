@@ -25,7 +25,7 @@ from ..models import (
     QuestionSecret,
     now,
 )
-from ..question_types import answer_value
+from ..question_types import STRUCTURED_KINDS, answer_value
 from ..teacher_scope import scoped_key
 from . import adapter
 from .engine import exercises as exercises_engine
@@ -36,6 +36,7 @@ STUDIO_TO_REBORN: dict[str, str] = {
     "multiple": "multiple_choice",
     "true_false": "boolean",
     "fill_blank": "fill",
+    **{kind: kind for kind in STRUCTURED_KINDS},
 }
 REBORN_TO_STUDIO: dict[str, str] = {v: k for k, v in STUDIO_TO_REBORN.items()}
 
@@ -97,6 +98,8 @@ def convert_generated_to_reborn(
         if exercises_engine.is_pseudo_choice_fill(stem, ans_list):
             return None
         answer = [str(ans_list[0]).strip()]
+    elif canon in STRUCTURED_KINDS:
+        answer = raw.get("answer")
 
     return {
         "id": stable_id,
@@ -111,6 +114,7 @@ def convert_generated_to_reborn(
         "samples": [],
         "hints": [],
         "starter_code": "",
+        "structure": raw.get("structure"),
         "interactive": None,
         "answer": answer,
         "hidden_cases": [],
@@ -165,6 +169,7 @@ def persist_generated_questions(
             title=q.title or "",
             options=q.options,
             answer=existing_answers.get(q.id),
+            structure=q.structure,
         )
         for q in existing_rows
         if (q.prompt or q.title or "").strip()
@@ -194,6 +199,7 @@ def persist_generated_questions(
             title=str(q.get("title") or ""),
             options=q.get("options"),
             answer=q.get("answer"),
+            structure=q.get("structure"),
         )
         if not stem_k or any(
             exercises_engine.is_near_duplicate_question(cand_fp, ex_fp)
@@ -261,6 +267,7 @@ def persist_generated_questions(
                 samples=[],
                 hints=[],
                 starter_code="",
+                structure=validated.structure,
                 interactive=None,
                 source=validated.source,
             )
@@ -479,7 +486,7 @@ def reborn_question_to_studio(
 ) -> dict[str, Any] | None:
     """Convert one objective Reborn Question + secret into normalized Course Studio dict."""
     ltype = REBORN_TO_STUDIO.get(question.kind)
-    if ltype is None:
+    if ltype is None or ltype in STRUCTURED_KINDS:
         return None
     raw_ans = answer_value(secret.answer) if secret else None
     opts_list = [str(o).strip() for o in (question.options or []) if str(o).strip()]

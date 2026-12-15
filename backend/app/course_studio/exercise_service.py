@@ -260,6 +260,7 @@ def chapter_existing_question_items(
             "title": (q.title or "").strip(),
             "options": list(q.options) if isinstance(q.options, list) else (dict(q.options) if isinstance(q.options, dict) else None),
             "answer": answer_by_qid.get(q.id),
+            "structure": q.structure,
             "points": pts_by_qid.get(q.id, []),
         }
         for q in rows
@@ -312,10 +313,7 @@ def _run_exercises_generate(db: Session, job: CourseStudioJob) -> dict[str, Any]
                     "title": kp.title,
                     "section": sec,
                     "pages": kp_pages.get(kp.id, []),
-                    "single": int(item.get("single") or 0),
-                    "multiple": int(item.get("multiple") or 0),
-                    "true_false": int(item.get("true_false") or 0),
-                    "fill_blank": int(item.get("fill_blank") or 0),
+                    **{kind: int(item.get(kind) or 0) for kind in exercises_engine.OBJECTIVE_TYPES},
                 }
             )
 

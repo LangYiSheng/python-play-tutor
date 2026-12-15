@@ -68,10 +68,7 @@ SLOT_LABELS: dict[str, str] = {
 
 AI_SUPPORTED_SLOTS: frozenset[str] = frozenset(
     {
-        "single_choice",
-        "multiple_choice",
-        "boolean",
-        "fill",
+        *exercise_store.REBORN_TO_STUDIO,
         "python",
         "fill_code",
         "debug",
@@ -312,6 +309,7 @@ def _load_chapter_records(
             title=q.title or "",
             options=q.options,
             answer=answer_by_qid.get(q.id),
+            structure=q.structure,
         )
         records.append(
             _QuestionRecord(
@@ -1173,7 +1171,7 @@ def _preview_goals(
             local_short = int(row["shortage"])
             typed_short: dict[str, int] = dict(row["by_kind_shortages"])
             unmatched_for_kp = unmatched_by_kp.get(pid, {})
-            quota_counts: dict[str, int] = {"single": 0, "multiple": 0, "true_false": 0, "fill_blank": 0}
+            quota_counts: dict[str, int] = dict.fromkeys(exercises_engine.OBJECTIVE_TYPES, 0)
 
             typed_need_by_studio: dict[str, int] = {}
             for short_kind, need_cnt in typed_short.items():

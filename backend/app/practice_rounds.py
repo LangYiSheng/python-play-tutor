@@ -284,7 +284,7 @@ def _question_fingerprints(db, qids):
     for chunk in batched(unique_ids, 500):
         rows.extend(
             db.execute(
-                select(Question.id, Question.title, Question.kind, Question.prompt, Question.options).where(Question.id.in_(chunk))
+                select(Question.id, Question.title, Question.kind, Question.prompt, Question.options, Question.structure).where(Question.id.in_(chunk))
             )
         )
         for qid, ans in db.execute(
@@ -292,8 +292,10 @@ def _question_fingerprints(db, qids):
         ):
             answers[qid] = ans
     return {
-        qid: question_fingerprint(prompt or title or "", kind, title=title or "", options=options, answer=answers.get(qid))
-        for qid, title, kind, prompt, options in rows
+        qid: question_fingerprint(
+            prompt or title or "", kind, title=title or "", options=options, answer=answers.get(qid), structure=structure,
+        )
+        for qid, title, kind, prompt, options, structure in rows
     }
 
 

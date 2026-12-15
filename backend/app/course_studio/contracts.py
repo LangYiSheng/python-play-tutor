@@ -11,11 +11,12 @@ from app.question_usages import QuestionUsageFields
 
 from ..coding_questions import CODING_TYPES, normalize_question_usage
 from ..practice_rules import PracticeGoal
+from ..question_types import STRUCTURED_KINDS
 from .engine import coding_exercises as coding_exercises_engine
 from .engine import exercises as exercises_engine
 
 _ALLOWED_OBJECTIVE_ALIASES = frozenset(
-    {"single", "single_choice", "multiple", "multiple_choice", "true_false", "boolean", "judge", "fill_blank", "fill", "blank"}
+    {"single", "single_choice", "multiple", "multiple_choice", "true_false", "boolean", "judge", "fill_blank", "fill", "blank", *STRUCTURED_KINDS}
 )
 
 
@@ -170,6 +171,8 @@ class PointQuotaInput(BaseModel):
     multiple: int = Field(default=0, ge=0, le=20)
     true_false: int = Field(default=0, ge=0, le=20)
     fill_blank: int = Field(default=0, ge=0, le=20)
+    code_order: int = Field(default=0, ge=0, le=20)
+    code_compare: int = Field(default=0, ge=0, le=20)
 
 
 ExerciseDifficulty = Literal["balanced", "foundational", "challenging"]
@@ -208,11 +211,13 @@ class ExerciseGenerateRequest(BaseModel):
             norm = str(key or "").strip().lower()
             canon = exercises_engine.canonical_type(norm)
             if norm not in _ALLOWED_OBJECTIVE_ALIASES or canon not in exercises_engine.OBJECTIVE_TYPES:
-                raise ValueError("AI 智能出题仅支持单选、多选、判断、单空填空四类客观题，不支持简答题")
+                raise ValueError("AI 智能出题仅支持单选、多选、判断、单空填空、代码排序和代码辨析题，不支持简答题")
             if raw < 0 or raw > 30:
                 raise ValueError("单题型生成数量需在 0 到 30 之间")
             if raw > 0:
                 cleaned[canon] = cleaned.get(canon, 0) + int(raw)
+                if cleaned[canon] > exercises_engine.MAX_PER_TYPE:
+                    raise ValueError("同一题型累计生成数量不能超过 30 道")
         return cleaned
 
     @model_validator(mode="after")
@@ -221,10 +226,15 @@ class ExerciseGenerateRequest(BaseModel):
             raise ValueError("绑定练习补题任务时须指定练习模式")
         if self.paper_mode is not None and self.usage != "both":
             raise ValueError("客观练习不能生成测验专用题")
+        if self.usage == "assessment" and any(
+            (self.counts or {}).get(kind) or any(getattr(q, kind) for q in self.point_quotas or [])
+            for kind in STRUCTURED_KINDS
+        ):
+            raise ValueError("代码排序题和代码辨析题仅可用于客观练习")
         has_counts = bool(self.counts and sum(self.counts.values()) > 0)
         has_quotas = bool(
             self.point_quotas
-            and any((q.single + q.multiple + q.true_false + q.fill_blank) > 0 for q in self.point_quotas)
+            and any(getattr(q, kind) for q in self.point_quotas for kind in exercises_engine.OBJECTIVE_TYPES)
         )
         if not has_counts and not has_quotas:
             raise ValueError("请至少设置一种客观题题量或知识点配额")

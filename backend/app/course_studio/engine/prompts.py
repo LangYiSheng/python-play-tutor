@@ -41,6 +41,8 @@ _SPECS: dict[str, tuple[str, frozenset[str]]] = {
         "script_expand",
         frozenset({"script", "note", "raw_text", "char_budget", "current_chars", "pause_mark"}),
     ),
+    "PROMPT_STRUCTURE_SYSTEM": ("structure_system", frozenset()),
+    "PROMPT_STRUCTURE_USER": ("structure_user", frozenset({"blocks", "knowledge", "notes"})),
     "PROMPT_EXERCISE_SYSTEM": ("exercise_system", frozenset()),
     "PROMPT_EXERCISE_USER": ("exercise_user", frozenset({"blocks", "knowledge", "notes"})),
     "EXERCISE_KNOWLEDGE_BLOCK": ("exercise_knowledge", frozenset({"points"})),
@@ -121,6 +123,8 @@ PROMPT_COHERENCE: str = _TEXTS["coherence"]
 PROMPT_NOTE_TO_SCRIPT: str = _TEXTS["script"]
 PROMPT_SCRIPT_COMPRESS: str = _TEXTS["script_compress"]
 PROMPT_SCRIPT_EXPAND: str = _TEXTS["script_expand"]
+PROMPT_STRUCTURE_SYSTEM: str = _TEXTS["structure_system"]
+PROMPT_STRUCTURE_USER: str = _TEXTS["structure_user"]
 PROMPT_EXERCISE_SYSTEM: str = _TEXTS["exercise_system"]
 PROMPT_EXERCISE_USER: str = _TEXTS["exercise_user"]
 EXERCISE_KNOWLEDGE_BLOCK: str = _TEXTS["exercise_knowledge"]

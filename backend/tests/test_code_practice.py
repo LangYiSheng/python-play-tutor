@@ -124,3 +124,39 @@ def test_comparison_preview_is_teacher_only_and_zero_works_in_practice(client, d
     assert resp.json()["status"] == "accepted"
     assert "x = 0" in resp.json()["feedback"]["correct_answer"]
     assert "witnesses" not in resp.text and "reference" not in resp.text
+
+def test_structured_dedup_ignores_block_ids_order_and_program_labels_but_respects_code():
+    from app.question_similarity import format_avoid_entry, is_near_duplicate_question, question_fingerprint
+
+    def fingerprint(structure, kind="code_order"):
+        return question_fingerprint("完成下面的代码任务", kind, structure=structure)
+
+    blocks = order_question()["structure"]["blocks"]
+    first = fingerprint({"blocks": blocks})
+    reordered = [{"id": str(i), "code": block["code"]} for i, block in enumerate(reversed(blocks))]
+    assert is_near_duplicate_question(first, fingerprint({"blocks": reordered}))
+    reordered[0]["code"] = "b = 3"
+    assert not is_near_duplicate_question(first, fingerprint({"blocks": reordered}))
+    data = compare_question()["structure"]
+    reference = fingerprint(data, "code_compare")
+    assert is_near_duplicate_question(reference, fingerprint({
+        **data, "programs": {"A": data["programs"]["B"], "B": data["programs"]["A"]},
+    }, "code_compare"))
+    assert not is_near_duplicate_question(reference, fingerprint({**data, "min": -99}, "code_compare"))
+    assert "private" not in format_avoid_entry({"stem": "已出的题", "kind": "fill", "answer": ["private"]})
+
+
+@pytest.mark.parametrize("parts", [
+    ["a = 1", "a += 2", "print(a)"],
+    ["a = 1", "b = 1", "print(a + b)"],
+    ["a = input()", "a += 1", "print(a)"],
+    ["a = 1", "while True:", "    print(2)"],
+])
+def test_order_generation_rejects_wrong_ambiguous_or_unverifiable_output(parts):
+    from app.course_studio.engine.exercises import normalize_question
+
+    result, reason = normalize_question({
+        "type": "code_order", "question": "请完成此程序", "ordered_blocks": parts,
+        "expected_output": "2", "page_number": 1, "explanation": "按顺序计算。",
+    }, "code_order", {1})
+    assert not result and reason
