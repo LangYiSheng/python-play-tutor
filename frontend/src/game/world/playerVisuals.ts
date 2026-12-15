@@ -342,6 +342,10 @@ export class PlayerVisualsController {
     return this.currentTexKey;
   }
 
+  get companionSprite() {
+    return this.petSprite;
+  }
+
   get walkAnimPrefix(): string {
     return `${this.currentTexKey}_walk_`;
   }

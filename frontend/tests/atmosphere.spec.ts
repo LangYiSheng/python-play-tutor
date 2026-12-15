@@ -4,6 +4,7 @@ import {
   phaseLabel,
   rainyDay,
   resolveWeatherRain,
+  shadowProjection,
   type VillageLighting,
 } from "../src/game/world/atmosphere";
 import {
@@ -34,6 +35,33 @@ function expectAlphaInRange(lighting: VillageLighting) {
 }
 
 describe("town lighting", () => {
+  it("casts long opposing dawn and dusk shadows, with a shorter noon silhouette and weak moonlight", () => {
+    const dawn = shadowProjection(lightingAt(at(12), { timeOverride: "dawn" }), false);
+    const noon = shadowProjection(lightingAt(at(12)), false);
+    const dusk = shadowProjection(lightingAt(at(18, 30)), false);
+    const night = shadowProjection(lightingAt(at(21, 30)), false);
+    expect(dawn.x).toBeLessThan(0);
+    expect(dusk.x).toBeGreaterThan(0);
+    expect(Math.abs(noon.x)).toBeLessThan(Math.abs(dawn.x));
+    expect(noon.y).toBeLessThan(dusk.y);
+    expect(night.alpha).toBeGreaterThan(0);
+    expect(night.alpha).toBeLessThan(noon.alpha);
+    expect(shadowProjection(lightingAt(at(12), { indoor: true }), false).alpha).toBe(0);
+  });
+
+  it("keeps one projection per five-minute bucket and dims rain without changing direction", () => {
+    const clear = shadowProjection(lightingAt(at(11)), false);
+    const rain = shadowProjection(lightingAt(at(11), { rain: true }), true);
+    expect(shadowProjection(lightingAt(at(11, 1)), false)).toEqual(clear);
+    expect(shadowProjection(lightingAt(at(11, 5)), false).x).toBeGreaterThan(clear.x);
+    expect(rain.x).toBe(clear.x);
+    expect(rain.y).toBe(clear.y);
+    expect(rain.alpha).toBeLessThan(clear.alpha);
+    expect(shadowProjection(lightingAt(at(23, 59)), false).x).toBeCloseTo(
+      shadowProjection(lightingAt(at(0)), false).x,
+    );
+  });
+
   it("keeps noon clear, bright and free of night lights", () => {
     const lighting = lightingAt(at(12));
     expect(lighting.shadeAlpha).toBe(0);

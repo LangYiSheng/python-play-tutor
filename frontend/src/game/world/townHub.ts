@@ -26,6 +26,11 @@ import { crossedGate, FIXED_HUB_GATES } from "./transition/vectors";
 import { reachableFromAnchor } from "./safeSpawn";
 import { fromWorldCanvas } from "../pointerBoundary";
 import { phaseLabel, type VillageLighting } from "./atmosphere";
+import { TownShadows } from "./townShadows";
+import { TownReflections } from "./townReflections";
+import { Sunbeams } from "./sunbeams";
+import { drawRain } from "./rain";
+import { EffectBudget } from "./effectBudget";
 import { SRW_WATER_ANIM_KEY } from "./assets";
 import {
   resolveSheetSprite,
@@ -687,6 +692,15 @@ export class TownHubController implements TownHubSurface {
   private rainVeilRect!: Phaser.GameObjects.Rectangle;
   private waterGlintGraphics!: Phaser.GameObjects.Graphics;
   private weatherGraphics!: Phaser.GameObjects.Graphics;
+  private shadows?: TownShadows;
+  private reflections?: TownReflections;
+  private sunbeams?: Sunbeams;
+  private readonly farmers: Phaser.GameObjects.Sprite[] = [];
+  private readonly actors: Phaser.GameObjects.Sprite[] = [];
+  private readonly budget = new EffectBudget();
+  private lowPower = false;
+  private lastRain = -Infinity;
+  private lastGlint = -Infinity;
   private debugStaticGraphics!: Phaser.GameObjects.Graphics;
   private debugDynamicGraphics!: Phaser.GameObjects.Graphics;
   private debugStaticDirty = true;
@@ -773,6 +787,11 @@ export class TownHubController implements TownHubSurface {
     this.buildWildlife();
     this.buildPlayer();
     this.buildAtmosphereAndEffects();
+    if (this.scene.game.renderer) {
+      this.shadows = new TownShadows(this.scene, this.meta);
+      this.reflections = new TownReflections(this.scene, this.meta);
+      this.sunbeams = new Sunbeams(this.scene, this.meta);
+    }
     this.debugStaticGraphics = this.scene.add.graphics().setDepth(9500);
     this.debugDynamicGraphics = this.scene.add.graphics().setDepth(9501);
     this.applyAtmosphere(this.scene.atmosphere, this.scene.raining);
@@ -780,6 +799,11 @@ export class TownHubController implements TownHubSurface {
   }
 
   destroy() {
+    this.shadows?.destroy();
+    this.reflections?.destroy();
+    this.sunbeams?.destroy();
+    this.shadows = this.reflections = this.sunbeams = undefined;
+    this.farmers.length = this.actors.length = 0;
     this.subPath = [];
     this.pendingMicro = null;
     this.pathVersion = 0;
@@ -1131,12 +1155,12 @@ export class TownHubController implements TownHubSurface {
           targetCtx.fillRect(sx - 12, sy + 7, 24, 1);
         }
 
-        // 6. Soft dappled ground shadows beneath buildings, trees and wishing well
-        targetCtx.fillStyle = "rgba(42, 60, 44, 0.21)";
+        // Contact occlusion stays under each base. TownShadows casts the moving silhouette.
+        targetCtx.fillStyle = "rgba(42, 60, 44, 0.16)";
         for (const b of this.meta.buildings) {
           targetCtx.beginPath();
           targetCtx.ellipse(
-            offX + Math.round(b.wallBox.x + b.wallBox.w / 2 + 3),
+            offX + Math.round(b.wallBox.x + b.wallBox.w / 2),
             offY + Math.round(b.wallBox.y + b.wallBox.h + 1),
             Math.round(b.wallBox.w * 0.54),
             5.5,
@@ -1153,7 +1177,7 @@ export class TownHubController implements TownHubSurface {
             const rx = Math.min(20, Math.round(pm.width * 0.38));
             targetCtx.beginPath();
             targetCtx.ellipse(
-              offX + Math.round(p.x + 4),
+              offX + Math.round(p.x),
               offY + Math.round(p.y - 1),
               rx,
               5,
@@ -1720,6 +1744,7 @@ export class TownHubController implements TownHubSurface {
         .sprite(px, py, ref.key, idleFrame)
         .setOrigin(0.5, 1)
         .setDepth(py - 5);
+      this.farmers.push(sp);
       const workKey = `${f.spriteKey}_work_${f.row}`;
       if (this.scene.anims.exists(workKey)) {
         this.loopSprites.push({ sprite: sp, animKey: workKey, idleFrame });
@@ -2249,6 +2274,9 @@ export class TownHubController implements TownHubSurface {
   }
 
   applyAtmosphere(atmosphere: VillageLighting, raining: boolean) {
+    this.shadows?.apply(atmosphere, raining);
+    this.reflections?.apply(atmosphere, raining);
+    this.sunbeams?.apply(atmosphere, raining, this.lowPower);
     this.veilRect?.setFillStyle(atmosphere.veilColor, atmosphere.veilAlpha);
     this.shadowCutoutImage
       ?.setAlpha(atmosphere.shadowCutoutAlpha)
@@ -2260,6 +2288,7 @@ export class TownHubController implements TownHubSurface {
   }
 
   setReducedMotion(value: boolean) {
+    this.lastRain = this.lastGlint = -Infinity;
     for (const entry of this.loopSprites) {
       if (!entry.sprite.scene) continue;
       if (value) {
@@ -2711,6 +2740,7 @@ export class TownHubController implements TownHubSurface {
     this.updateDoors(delta);
     this.updateVillagers(dt, delta);
     this.updateWildlife(dt, delta, time);
+    this.updateGroundEffects(time, delta);
     this.updateAtmosphereFx(time, delta);
     this.updateFocusRing(time);
     this.updateDistrict();
@@ -3148,6 +3178,23 @@ export class TownHubController implements TownHubSurface {
     }
   }
 
+  private updateGroundEffects(time: number, delta: number) {
+    const limited = this.budget.sample(delta);
+    if (this.lowPower !== limited) {
+      this.lowPower = limited;
+      this.sunbeams?.apply(this.scene.atmosphere, this.scene.raining, limited);
+    }
+    const actors = this.actors;
+    actors.length = 0;
+    actors.push(this.scene.player, ...this.farmers);
+    const companion = this.scene.playerVisuals?.companionSprite;
+    if (companion) actors.push(companion);
+    for (const resident of this.villagers) actors.push(resident.sprite);
+    for (const animal of this.animals) actors.push(animal.sprite);
+    this.shadows?.update(actors);
+    this.reflections?.update(time, actors, this.state.reducedMotion, limited);
+  }
+
   private updateAtmosphereFx(time: number, delta: number) {
     const atm = this.scene.atmosphere;
 
@@ -3172,8 +3219,12 @@ export class TownHubController implements TownHubSurface {
     }
 
     const wg = this.waterGlintGraphics;
-    wg.clear();
-    if (!this.state.reducedMotion) {
+    if (this.state.reducedMotion) {
+      if (this.lastGlint !== 0) wg.clear();
+      this.lastGlint = 0;
+    } else if (time - this.lastGlint >= (this.lowPower ? 280 : 120)) {
+      this.lastGlint = time;
+      wg.clear();
       const cells = this.meta.waterAnimCells;
       const glintColor =
         atm.phase === "night" ? 0x8fb8c9 : atm.phase === "dusk" ? 0xeac0a4 : 0xd0e8df;
@@ -3262,39 +3313,11 @@ export class TownHubController implements TownHubSurface {
     }
 
     if (this.scene.raining) {
-      const view = this.scene.cameras.main.worldView;
-      const g = this.weatherGraphics;
-      g.clear();
-      if (view.width > 4 && view.height > 4) {
-        const night = atm.phase === "night";
-        const dropColor = night ? 0xbcdce8 : 0xe2f4ec;
-        const fall = this.state.reducedMotion ? 0 : time * 0.22;
-        const wind = this.state.reducedMotion ? 0 : (time * 0.055) % view.width;
-        const count = Math.min(180, Math.max(85, Math.round((view.width * view.height) / 3600)));
-
-        for (let i = 0; i < count; i += 1) {
-          const rx = Math.floor(
-            view.x + ((((i * 107 - wind) % view.width) + view.width) % view.width),
-          );
-          const ry = Math.floor(view.y + ((i * 83 + fall) % view.height));
-          g.fillStyle(dropColor, night ? 0.44 : 0.55);
-          g.fillRect(rx, ry, 1, 3);
-          g.fillStyle(dropColor, night ? 0.24 : 0.32);
-          g.fillRect(rx - 1, ry + 3, 1, 2);
-        }
-
-        if (!this.state.reducedMotion) {
-          const rippleColor = night ? 0xa9d2e2 : 0xdaf0ea;
-          for (let i = 0; i < 18; i += 1) {
-            const phase = (time * 0.0018 + i * 0.37) % 1;
-            const seedIdx = Math.floor(time * 0.0018 + i * 0.37);
-            const sx = view.x + ((seedIdx * 131 + i * 97) % Math.max(16, Math.floor(view.width)));
-            const sy = view.y + ((seedIdx * 79 + i * 67) % Math.max(16, Math.floor(view.height)));
-            const r = 1.5 + phase * 3.8;
-            g.lineStyle(1, rippleColor, (1 - phase) * 0.42);
-            g.strokeEllipse(sx, sy, r * 2, r);
-          }
-        }
+      const reduced = this.state.reducedMotion;
+      if (time - this.lastRain >= (reduced ? 120 : this.lowPower ? 48 : 24)) {
+        this.lastRain = time;
+        drawRain(this.weatherGraphics, this.scene.cameras.main.worldView,
+          reduced ? 0 : time, atm.phase === "night", this.lowPower);
       }
     }
   }

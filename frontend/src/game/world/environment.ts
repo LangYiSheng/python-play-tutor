@@ -1,7 +1,6 @@
 import { lightingAt, resolveWeatherRain } from "./atmosphere";
+import { drawRain } from "./rain";
 import type { WorldSceneSurface, WorldState } from "./types";
-
-const RAIN_STREAKS = 48;
 
 export function resolveEffectiveTimeOverride(
   state: WorldState,
@@ -81,7 +80,7 @@ export function updateEnvironment(
     scene.lightStep = time;
     updateLights(scene, state, time);
   }
-  updateWeather(scene, time);
+  updateWeather(scene, state.reducedMotion ? 0 : time);
 }
 
 function updateLights(
@@ -109,23 +108,6 @@ function updateWeather(scene: WorldSceneSurface, time: number) {
     }
     return;
   }
-  const view = scene.cameras.main.worldView;
-  const width = view.width;
-  const height = view.height;
-  if (width < 2 || height < 2) return;
   scene.weatherDrawn = true;
-  scene.weather.clear();
-  const night = scene.atmosphere.fireflyAlpha > 0.3;
-  scene.weather.lineStyle(
-    1,
-    night ? 0x9bbfce : 0xb8dbe2,
-    night ? 0.13 : 0.16,
-  );
-  const wind = (time * 0.012) % width;
-  const fall = time * 0.42;
-  for (let index = 0; index < RAIN_STREAKS; index++) {
-    const x = view.x + ((index * 97 + wind) % width);
-    const y = view.y + ((index * 61 + fall) % height);
-    scene.weather.lineBetween(x, y, x - 2, y + 8);
-  }
+  drawRain(scene.weather, scene.cameras.main.worldView, time, scene.atmosphere.phase === "night", true);
 }

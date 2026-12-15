@@ -22,6 +22,8 @@ export interface VillageLighting {
   fireflyAlpha: number;
   /** Current outdoor phase bucket for HUD/debug display & glint color. */
   phase: TownTimePhase;
+  /** Effective local hour after overrides. Only outdoor lighting casts shadows. */
+  solarHour?: number;
   /** V2 storybook NORMAL-blend atmospheric veil colour. */
   veilColor: number;
   /** V2 storybook NORMAL-blend atmospheric veil opacity. */
@@ -273,6 +275,36 @@ export function phaseLabel(phase: TownTimePhase): string {
   return PHASE_LABELS[phase];
 }
 
+// Screen displacement per pixel of height above the ground. The sun moves
+// east to west; a much fainter moon takes over between sunset and sunrise.
+const SHADOW_KEYS = [
+  { hour: 0, x: -0.08, y: 0.36, alpha: 0.125 },
+  { hour: 4, x: 0.58, y: 0.46, alpha: 0.125 },
+  { hour: 5.25, x: 0, y: 0.28, alpha: 0.065 },
+  { hour: 6.5, x: -0.84, y: 0.52, alpha: 0.23 },
+  { hour: 12, x: -0.12, y: 0.30, alpha: 0.25 },
+  { hour: 18.5, x: 0.84, y: 0.52, alpha: 0.23 },
+  { hour: 19.75, x: 0, y: 0.28, alpha: 0.065 },
+  { hour: 21.5, x: -0.46, y: 0.45, alpha: 0.125 },
+  { hour: 24, x: -0.08, y: 0.36, alpha: 0.125 },
+];
+
+export function shadowProjection(lighting: VillageLighting, raining: boolean) {
+  if (lighting.solarHour === undefined) return { x: 0, y: 0, alpha: 0 };
+  // Five-minute buckets keep the ground texture stable across 1 Hz clock ticks.
+  const hour = Math.round(lighting.solarHour * 12) / 12;
+  let i = 1;
+  while (i < SHADOW_KEYS.length - 1 && SHADOW_KEYS[i]!.hour < hour) i++;
+  const from = SHADOW_KEYS[i - 1]!;
+  const to = SHADOW_KEYS[i]!;
+  const t = (hour - from.hour) / (to.hour - from.hour);
+  return {
+    x: from.x + (to.x - from.x) * t,
+    y: from.y + (to.y - from.y) * t,
+    alpha: (from.alpha + (to.alpha - from.alpha) * t) * (raining ? 0.46 : 1),
+  };
+}
+
 /**
  * Ambient lighting for the given local time (or explicit student/debug override).
  */
@@ -300,6 +332,7 @@ export function lightingAt(
     const span = next.hour - previous.hour;
     const amount = span > 0 ? Math.min(1, Math.max(0, (hour - previous.hour) / span)) : 0;
     lighting = mixKey(previous, next, amount, phase);
+    lighting.solarHour = hour;
   }
   return options.rain ? withRain(lighting, options.indoor === true) : lighting;
 }
