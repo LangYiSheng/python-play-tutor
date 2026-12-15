@@ -246,30 +246,22 @@ export function estimateActivityMinutes(counts: {
 }
 
 export function clampCustomMixRatios(
-  current: StudioMixRatios,
-  changedField: Exclude<StudioObjectiveKey, "single">,
+  current: PracticeCounts,
+  changedField: Exclude<PracticeObjectiveKey, "single">,
   rawValue: number,
-): { ratios: StudioMixRatios; singleHitZero: boolean } {
+): { ratios: PracticeCounts; singleHitZero: boolean } {
   const clampedVal = Math.max(0, Math.min(100, Math.round(Number(rawValue) || 0)));
-  const others: Exclude<StudioObjectiveKey, "single">[] = [
-    "multiple",
-    "true_false",
-    "fill_blank",
-  ];
-  const otherSum = others
-    .filter((k) => k !== changedField)
+  const otherSum = PRACTICE_OBJ_KEYS
+    .filter((k) => k !== "single" && k !== changedField)
     .reduce((sum, k) => sum + (current[k] ?? 0), 0);
   const maxAllowed = Math.max(0, 100 - otherSum);
   const finalVal = Math.min(clampedVal, maxAllowed);
-  const next: StudioMixRatios = {
+  const next: PracticeCounts = {
     ...current,
     [changedField]: finalVal,
     single: 0,
   };
-  next.single = Math.max(
-    0,
-    100 - next.multiple - next.true_false - next.fill_blank,
-  );
+  next.single = Math.max(0, 100 - otherSum - finalVal);
   return {
     ratios: next,
     singleHitZero: clampedVal > maxAllowed || next.single === 0,
@@ -483,7 +475,7 @@ export function QuestionMixBar({
 
 export interface QuestionMixRecipeControlProps {
   preset: StudioMixPresetKey;
-  ratios: StudioMixRatios;
+  ratios: PracticeCounts;
   totalObjectiveCount: number;
   plannedCounts?: PracticeCounts;
   codingCount?: number;
@@ -497,13 +489,10 @@ export interface QuestionMixRecipeControlProps {
     field: Exclude<StudioObjectiveKey, "single">,
     value: number,
   ) => void;
+  onChangeCodeField?: (field: "code_order" | "code_compare", value: number) => void;
 }
 
-/**
- * Final V2 unified 4-segment question-type recipe selector (HI-10):
- * 2x2 grid of crisp non-wrapping buttons; "自定义" opens 3 inline numeric inputs
- * (multiple / true_false / fill_blank) with single auto-absorbing remainder.
- */
+/** Only practice can include code comprehension questions in the flexible mix. */
 export function QuestionMixRecipeControl({
   preset,
   ratios,
@@ -517,6 +506,7 @@ export function QuestionMixRecipeControl({
   singleHitZeroHint = false,
   onSelectPreset,
   onChangeCustomField,
+  onChangeCodeField,
 }: QuestionMixRecipeControlProps) {
   const options: {
     key: StudioMixPresetKey;
@@ -609,7 +599,7 @@ export function QuestionMixRecipeControl({
                 {opt.label}
               </span>
               <span className="mt-0.5 whitespace-nowrap text-[11px] leading-tight text-muted-foreground tabular-nums">
-                {opt.sub}
+                {opt.key === "custom" && onChangeCodeField ? "含排序、辨析题" : opt.sub}
               </span>
             </button>
           );
@@ -618,7 +608,7 @@ export function QuestionMixRecipeControl({
 
       {preset === "custom" && (
         <div className="rounded-lg border border-border bg-muted/30 p-2.5 space-y-2">
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className={cn("grid gap-1.5", onChangeCodeField ? "grid-cols-3" : "grid-cols-4")}>
             <div className="space-y-1">
               <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
                 <span
@@ -634,33 +624,29 @@ export function QuestionMixRecipeControl({
                 {ratios.single}%
               </div>
             </div>
-            {(
-              [
-                { key: "multiple", label: "多选%", dot: "bg-[var(--qtype-multi)]" },
-                { key: "true_false", label: "判断%", dot: "bg-[var(--qtype-tf)]" },
-                { key: "fill_blank", label: "填空%", dot: "bg-[var(--qtype-fill)]" },
-              ] as const
-            ).map((item) => (
-              <label key={item.key} className="space-y-1">
+            {(onChangeCodeField ? PRACTICE_OBJ_KEYS : STUDIO_OBJ_KEYS).map((key) => key !== "single" && (
+              <label key={key} className="space-y-1">
                 <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
                   <span
                     aria-hidden="true"
-                    className={cn("inline-block size-1.5 rounded-full", item.dot)}
+                    className={cn("inline-block size-1.5 rounded-full", STUDIO_OBJ_META[key].dotClass)}
                   />
-                  <span>{item.label}</span>
+                  <span>{STUDIO_OBJ_META[key].shortLabel}%</span>
                 </span>
                 <Input
-                  aria-label={`${STUDIO_OBJ_META[item.key].label}百分比`}
+                  aria-label={`${STUDIO_OBJ_META[key].label}百分比`}
                   type="number"
                   min={0}
                   max={100}
                   step={5}
                   disabled={disabled}
-                  value={ratios[item.key]}
+                  value={ratios[key] ?? 0}
                   onFocus={(e) => e.currentTarget.select()}
-                  onChange={(e) =>
-                    onChangeCustomField(item.key, Number(e.target.value) || 0)
-                  }
+                  onChange={(e) => {
+                    const value = Number(e.target.value) || 0;
+                    if (key === "code_order" || key === "code_compare") onChangeCodeField?.(key, value);
+                    else onChangeCustomField(key, value);
+                  }}
                   className="h-8 px-1.5 text-center text-xs tabular-nums"
                 />
               </label>
@@ -668,7 +654,7 @@ export function QuestionMixRecipeControl({
           </div>
           <p className="text-[11px] text-muted-foreground">
             {singleHitZeroHint
-              ? "单选已到 0%，已自动限制其余三项总和不超过 100%。"
+              ? "单选已到 0%，其余题型的比例合计不能超过 100%。"
               : "单选比例自动补足至 100%，无需手动凑数。"}
           </p>
         </div>

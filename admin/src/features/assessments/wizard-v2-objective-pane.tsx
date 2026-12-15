@@ -1,6 +1,5 @@
-import { PracticeRequirements } from "@/features/activities/practice-requirements";
 import { minimumCount, type PracticeTarget } from "@/features/activities/practice-quotas";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import {
   CheckSquare,
   ChevronDown,
@@ -42,6 +41,7 @@ import type {
 import type { QuestionCandidate } from "@/lib/types";
 import { cn } from "cn";
 import { AssessmentPaperSummary, usePaperConfirmation, type AssessmentPaper } from "./assessment-paper-preview";
+import { PracticeQuotaInputs } from "./objective-practice-controls";
 import type { AssessmentFillPlan } from "./wizard-v2-assessment-pane";
 import { DraftQuestionDetail } from "./activity-draft-review-dialog";
 import {
@@ -56,7 +56,7 @@ import {
   STUDIO_OBJ_META,
   type StudioMixPresetKey,
   type StudioMixRatios,
-  type StudioObjectiveKey,
+  type PracticeObjectiveKey,
 } from "./studio-v2-shared";
 import {
   FillRunningBanner,
@@ -116,9 +116,10 @@ export interface ObjectiveLeftRailProps {
   assembling: boolean;
   onSelectTier: (tier: Exclude<PracticeTierKey, "custom">) => void;
   onToggleMode: () => void;
+  onTuneGoals: () => void;
   onFillScaleChange: (scale: ObjectiveFillScale) => void;
   onFillPresetChange: (preset: StudioMixPresetKey, ratios?: StudioMixRatios) => void;
-  onFillCustomFieldChange: (field: Exclude<StudioObjectiveKey, "single">, value: number) => void;
+  onFillCustomFieldChange: (field: Exclude<PracticeObjectiveKey, "single">, value: number) => void;
   onFillDiffChange: (diff: "易" | "中" | "难") => void;
   onResetKpFillOverrides: () => void;
   onSubmitAiFill: () => void;
@@ -158,6 +159,7 @@ export function ObjectiveLeftRail({
   assembling,
   onSelectTier,
   onToggleMode,
+  onTuneGoals,
   onFillScaleChange,
   onFillPresetChange,
   onFillCustomFieldChange,
@@ -169,13 +171,14 @@ export function ObjectiveLeftRail({
   onTargetChange,
   onOpenFullAiDialog,
 }: ObjectiveLeftRailProps) {
-  const showRecipe =
-    !isChapterFillRunning && (mode === "goals" ? totalGap > 0 : fixedPlan.total > 0);
+  const showRecipe = !isChapterFillRunning && mode === "goals" && totalGap > 0;
   const compactTiers = mode === "goals" && showRecipe && fillPreset === "custom";
   const enabledRows = useMemo(() => allGoalRows.filter((r) => r.enabled), [allGoalRows]);
   const tierKpCount = enabledRows.length || allGoalRows.length;
 
   const fixedFillTotal = fixedPlan.total;
+  const fixedSize = Math.max(fixedTarget.total, minimumCount(fixedTarget.by_kind));
+  const invalidSize = fixedSize < 1 || fixedSize > 500;
   const locked = paper.busy || isChapterFillRunning;
   const { confirm, dialog } = usePaperConfirmation(locked);
 
@@ -186,7 +189,7 @@ export function ObjectiveLeftRail({
         <h3 className="text-base font-semibold leading-snug text-foreground">
           {mode === "goals" ? "学生每轮练几题？" : "固定题单练习"}
         </h3>
-        <p className="text-xs leading-relaxed text-muted-foreground">
+        {mode === "goals" && <p className="text-xs leading-relaxed text-muted-foreground">
           {paper.drafts.length ? (
             `本章 ${eligibleCount} 题可用 · 本次 ${paper.drafts.length} 题待审核`
           ) : isColdStart ? (
@@ -197,7 +200,7 @@ export function ObjectiveLeftRail({
               {avoidedCount > 0 ? ` · 已自动避开 ${avoidedCount} 道（${avoidedReasonSummary}）` : ""}
             </>
           )}
-        </p>
+        </p>}
       </div>
 
       {mode === "goals" ? (
@@ -288,41 +291,42 @@ export function ObjectiveLeftRail({
               <ChevronRight className="size-3.5" aria-hidden="true" />
             </button>
           </div>
+          <Button type="button" variant="outline" size="sm" className="w-full" onClick={onTuneGoals}>
+            按知识点设置题型
+            <ChevronRight aria-hidden="true" />
+          </Button>
+          <p className="-mt-1.5 text-xs text-muted-foreground">可指定代码排序题、代码辨析题等六种题型的每轮数量。</p>
         </>
       ) : (
         <div className="space-y-2.5 rounded-lg border border-border bg-card p-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-foreground">
-              已选 {selectedQuestionCount} 道固定题
-            </span>
+            <span className="text-xs text-muted-foreground">全班同一题单</span>
             <button
               type="button"
               onClick={onToggleMode}
               className="inline-flex h-6 items-center gap-0.5 whitespace-nowrap text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
             >
-              <span>切回按知识点智能刷题</span>
+              <span>切回按知识点抽题</span>
               <ChevronRight className="size-3.5" aria-hidden="true" />
             </button>
           </div>
-          <p className="text-xs text-muted-foreground">
-            所有学生做相同的固定题单，可在右侧直接增删、换题或调序。
-          </p>
-          <PracticeRequirements
-            fixed disabled={locked || assembling} target={fixedTarget} onChange={onTargetChange}
-            available={Object.fromEntries(quotaRows.map(row => [row.slot, row.avail]))}
+          <PracticeQuotaInputs
+            disabled={locked || assembling} target={fixedTarget} onChange={onTargetChange}
+            rows={quotaRows} generating={paper.generating > 0}
           />
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            {quotaRows.filter(row => row.need).map(row => row.label + " " + row.need).join(" · ") || "请设置题量或添加题型要求"}
-          </p>
+          <div className="flex items-center justify-between gap-1 border-t pt-2 text-xs text-muted-foreground">
+            <span>题库可用 {quotaRows.reduce((sum, row) => sum + row.avail, 0)} 题</span>
+            <span>已选 {selectedQuestionCount} · 待审 {paper.drafts.length}</span>
+          </div>
           <Button
             type="button"
             size="sm"
             variant="outline"
             className="w-full"
-            disabled={assembling || eligibleCount === 0}
-            onClick={() => paper.drafts.length === 0 ? onAutoAssembleFixed(false) : confirm({
+            disabled={assembling || invalidSize || !quotaRows.some(row => row.need && row.avail)}
+            onClick={() => !selectedQuestionCount && !paper.drafts.length ? onAutoAssembleFixed(false) : confirm({
               title: "重新抽取整套题目？",
-              description: `将替换当前题单，${paper.drafts.length} 道待审题仍保留在本章草稿中。`,
+              description: "将按当前目标从题库重新抽取，替换已选题目。原题保留在题库，待审题保留在本章草稿。",
               label: "确认重抽",
               execute: () => onAutoAssembleFixed(false),
             })}
@@ -332,7 +336,7 @@ export function ObjectiveLeftRail({
             ) : (
               <Wand2 aria-hidden="true" />
             )}
-            按配额自动抽卷
+            {selectedQuestionCount || paper.drafts.length ? "从题库重新抽取" : "按配额自动抽卷"}
           </Button>
         </div>
       )}
@@ -349,14 +353,14 @@ export function ObjectiveLeftRail({
           activeJobs={activeJobs}
           compact
         />
-      ) : showRecipe ? (
+      ) : showRecipe || mode === "fixed" ? (
         <div className="space-y-2.5 rounded-lg border border-border bg-card p-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-foreground">AI 补题配方</span>
+            <span className="text-xs font-semibold text-foreground">{mode === "goals" ? "AI 补题配方" : "AI 补齐空位"}</span>
             <div className="flex items-center gap-1.5">
               <SelectField
                 aria-label="补题目标难度"
-                className="h-6.5 w-20 bg-background text-xs"
+                className="h-7 w-28 bg-background text-xs"
                 value={fillDiff}
                 disabled={fillSubmitting}
                 onValueChange={(v) => onFillDiffChange(v as "易" | "中" | "难")}
@@ -365,14 +369,14 @@ export function ObjectiveLeftRail({
                 <option value="中">难度：中</option>
                 <option value="难">难度：难</option>
               </SelectField>
-              <button
+              {mode === "goals" && <button
                 type="button"
                 disabled={fillSubmitting}
                 onClick={onOpenFullAiDialog}
                 className="text-[11px] text-muted-foreground hover:text-foreground hover:underline"
               >
                 高级
-              </button>
+              </button>}
             </div>
           </div>
 
@@ -428,19 +432,23 @@ export function ObjectiveLeftRail({
             </div>
           )}
 
-          <QuestionMixRecipeControl
+          {mode === "goals" ? <QuestionMixRecipeControl
             preset={fillPreset}
-            includeMatchPaper={mode === "fixed"}
-            matchPaperLabel="和题单题型一样"
-            matchPaperSub="按当前空位补齐"
-            ratios={mode === "fixed" && fillPreset === "match_paper" ? fixedPlan.objectiveCounts : fillRatios}
-            totalObjectiveCount={mode === "goals" ? fillPlan.total : fixedFillTotal}
-            plannedCounts={mode === "goals" ? fillPlan.totals : fixedPlan.objectiveCounts}
+            ratios={fillRatios}
+            totalObjectiveCount={fillPlan.total}
+            plannedCounts={fillPlan.totals}
             disabled={fillSubmitting}
             singleHitZeroHint={fillSingleHitZero}
             onSelectPreset={onFillPresetChange}
             onChangeCustomField={onFillCustomFieldChange}
-          />
+            onChangeCodeField={onFillCustomFieldChange}
+          /> : (
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {!fixedSize ? "请先填写题单总数或各题型数量。"
+                : fixedFillTotal ? "按上方待补数量生成草稿，保留已选题和待审题。"
+                : "当前题单没有空位。提高目标或移出题目后可继续补题。"}
+            </p>
+          )}
 
           <Button
             type="button"
@@ -448,7 +456,7 @@ export function ObjectiveLeftRail({
             variant={isColdStart ? "default" : "outline"}
             className="w-full"
             disabled={
-              fillSubmitting || (mode === "goals" ? fillPlan.total <= 0 : fixedFillTotal <= 0)
+              fillSubmitting || (mode === "goals" ? fillPlan.total <= 0 : fixedFillTotal <= 0 || invalidSize)
             }
             onClick={onSubmitAiFill}
           >
@@ -459,6 +467,7 @@ export function ObjectiveLeftRail({
             )}
             {fillSubmitting
               ? "正在提交补题任务…"
+              : mode === "fixed" && !fixedFillTotal ? "暂无待补题目"
               : `开始 AI 补 ${mode === "goals" ? fillPlan.total : fixedFillTotal} 题`}
           </Button>
         </div>
@@ -563,7 +572,6 @@ export function ObjectiveRightCanvas({
   const [showAnswers, setShowAnswers] = useState(false);
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
   const [kpSearch, setKpSearch] = useState("");
-  const [requirementsPoint, setRequirementsPoint] = useState<number | null>(null);
   const locked = paper.busy || isChapterFillRunning;
   const { confirm, dialog } = usePaperConfirmation(locked);
   const enabledRows = useMemo(() => allGoalRows.filter((r) => r.enabled), [allGoalRows]);
@@ -862,7 +870,8 @@ export function ObjectiveRightCanvas({
                     const avoidedForKp = avoidedByKpId.get(r.pt.id) ?? [];
                     const belowBase = r.enabled && (r.pt.ready_total < r.base || r.localByKindShortage);
                     return (
-                      <TableRow key={r.pt.id} className={cn(!r.enabled && "opacity-50")}>
+                      <Fragment key={r.pt.id}>
+                      <TableRow className={cn(r.enabled ? "border-b-0" : "opacity-50")}>
                         <TableCell className="whitespace-normal">
                           <label className="flex cursor-pointer items-start gap-2">
                             <Checkbox
@@ -880,25 +889,6 @@ export function ObjectiveRightCanvas({
                               )}
                             </div>
                           </label>
-                          {r.enabled && <div className="ml-6 mt-1 max-w-sm text-xs">
-                            <button
-                              type="button"
-                              aria-label={r.pt.title + "题型要求"}
-                              aria-expanded={requirementsPoint === r.pt.id}
-                              onClick={() => setRequirementsPoint(current => current === r.pt.id ? null : r.pt.id)}
-                              className="inline-flex min-h-6 items-center gap-1 text-muted-foreground hover:text-foreground"
-                            >
-                              <ChevronRight className={cn("size-3.5", requirementsPoint === r.pt.id && "rotate-90")} aria-hidden />
-                              {minimumCount(r.goal.by_kind) ? "指定题型 · 至少 " + minimumCount(r.goal.by_kind) + " 题" : "题型 · 智能分配"}
-                            </button>
-                            {requirementsPoint === r.pt.id && <div className="mt-2 min-w-44">
-                              <PracticeRequirements
-                                disabled={locked} scope={r.pt.title} target={r.goal}
-                                available={r.pt.ready_by_slot} limit={20}
-                                onChange={target => onGoalRequirements(r.goal, target)}
-                              />
-                            </div>}
-                          </div>}
                         </TableCell>
                         <TableCell>
                           <div className="inline-flex items-center gap-1">
@@ -1009,6 +999,18 @@ export function ObjectiveRightCanvas({
                           )}
                         </TableCell>
                       </TableRow>
+                      {r.enabled && (
+                        <TableRow className="hover:bg-transparent">
+                          <TableCell colSpan={4} className="whitespace-normal pt-0">
+                            <PracticeQuotaInputs
+                              disabled={locked} point={r.pt.title} target={r.goal}
+                              available={r.pt.ready_by_slot}
+                              onChange={target => onGoalRequirements(r.goal, target)}
+                            />
+                          </TableCell>
+                        </TableRow>
+                      )}
+                      </Fragment>
                     );
                   })
                 )}

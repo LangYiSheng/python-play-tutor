@@ -1,4 +1,4 @@
-import { isAssessmentKind } from "../../../../shared/questions";
+import { matchesQuestionKind, QuestionKindSelect } from "@/components/question-kind-select";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   ArrowDown,
@@ -29,7 +29,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { codingTypeLabels, kinds, type CodingType } from "@/features/questions/types";
+import { codingTypeLabels, type CodingType } from "@/features/questions/types";
 import type {
   ActivityAssemblyCategory,
   ActivityDifficultyFilter,
@@ -39,8 +39,8 @@ import type {
 } from "@/lib/course-studio-api";
 import type { QuestionCandidate } from "@/lib/types";
 import { cn } from "cn";
-import type { QuestionKind } from "../../../../shared/questions";
 import { DraftQuestionDetail } from "./activity-draft-review-dialog";
+import { sortPracticeSelection } from "./assessment-fill";
 import {
   AssessmentOpenSlots,
   AssessmentPaperSummary,
@@ -699,6 +699,7 @@ export interface FixedRightCanvasProps {
   onFillUncoveredKps: (uncoveredKpIds: number[]) => void;
   onOpenSwapDialog: (index: number) => void;
   onMoveSelectedQuestion: (index: number, dir: -1 | 1) => void;
+  onReorderPractice: (ids: string[]) => void;
   onToggleQuestionInPaper: (qid: string) => void;
   onClearSelectedQuestions: () => void;
   onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
@@ -742,6 +743,7 @@ export function FixedActivityRightCanvas({
   onFillUncoveredKps,
   onOpenSwapDialog,
   onMoveSelectedQuestion,
+  onReorderPractice,
   onToggleQuestionInPaper,
   onClearSelectedQuestions,
   onOpenCoursewarePage,
@@ -755,6 +757,18 @@ export function FixedActivityRightCanvas({
   const paperQuestionIds = paper?.order ?? selectedQuestionIds;
   const draftById = new Map(paper?.drafts.map((item) => [item.id, item]));
   const readyIndexById = new Map(selectedQuestionIds.map((id, index) => [id, index]));
+  const fixedPractice = category === "objective_practice";
+  const sortable = useMemo(() => {
+    const rows = new Map<string, QuestionCandidate | ActivityPreviewQuestion>();
+    if (fixedPractice) {
+      for (const q of eligibleAll) rows.set(q.id, q);
+      for (const [id, q] of extraQuestionsById) {
+        if (!candidateById.has(id)) rows.set(id, q);
+      }
+    }
+    return rows;
+  }, [fixedPractice, eligibleAll, extraQuestionsById, candidateById]);
+  const sortableCount = selectedQuestionIds.filter((id) => sortable.has(id)).length;
   const previewCount = isAssessment && paper && quotaModeActive
     ? Math.max(paper.target, paperQuestionIds.length)
     : paperQuestionIds.length;
@@ -867,7 +881,7 @@ export function FixedActivityRightCanvas({
   const poolFiltered = useMemo(() => {
     const term = poolSearch.trim().toLowerCase();
     return eligibleAll.filter((q) => {
-      if (poolKind !== "all" && q.kind !== poolKind) return false;
+      if (!matchesQuestionKind(poolKind, q)) return false;
       if (!term) return true;
       return `${q.title} ${q.prompt_preview ?? ""}`.toLowerCase().includes(term);
     });
@@ -935,7 +949,7 @@ export function FixedActivityRightCanvas({
           <option value="中">难度：中</option>
           <option value="难">难度：难</option>
         </SelectField>
-        {rightTab === "paper" && quotaModeActive && !isColdStart && (
+        {rightTab === "paper" && !fixedPractice && quotaModeActive && !isColdStart && (
           <Button
             type="button"
             size="sm"
@@ -1197,6 +1211,23 @@ export function FixedActivityRightCanvas({
                 confirm={confirm}
               />
             )}
+            {fixedPractice && selectedQuestionIds.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 border-b px-3.5 py-2">
+                <Button type="button" variant="outline" size="xs" disabled={locked || sortableCount < 2}
+                  onClick={() => onReorderPractice(sortPracticeSelection(selectedQuestionIds, sortable, points, "kind"))}>
+                  按题型排序
+                </Button>
+                <Button type="button" variant="outline" size="xs" disabled={locked || sortableCount < 2}
+                  onClick={() => onReorderPractice(sortPracticeSelection(selectedQuestionIds, sortable, points, "point"))}>
+                  按知识点排序
+                </Button>
+                <span className="text-xs text-muted-foreground">
+                  {paper?.drafts.length || sortableCount < selectedQuestionIds.length
+                    ? "仅调整可用题目的顺序，其他题位保持不变。"
+                    : "排序后仍可手动调整。"}
+                </span>
+              </div>
+            )}
             {coverage && coverage.uncovered.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/45 px-3.5 py-2 text-xs text-muted-foreground">
                 <span>
@@ -1274,7 +1305,9 @@ export function FixedActivityRightCanvas({
                             <span className="w-5 shrink-0 text-xs font-medium text-muted-foreground tabular-nums">
                               {String(idx + 1).padStart(2, "0")}
                             </span>
-                            <QTypeTag kind={kindKey} />
+                            {fixedPractice && !draft && !sortable.has(qid)
+                              ? <Badge variant="warning">不可用</Badge>
+                              : <QTypeTag kind={kindKey} />}
                             {kpTitle && (
                               <span className="hidden max-w-32 shrink-0 truncate text-xs text-muted-foreground sm:inline">
                                 {kpTitle}
@@ -1339,7 +1372,7 @@ export function FixedActivityRightCanvas({
                                 variant="ghost"
                                 aria-label={`上移第 ${idx + 1} 题`}
                                 title={`上移第 ${idx + 1} 题`}
-                                disabled={readyIndex === 0}
+                                disabled={locked || readyIndex === 0}
                                 onClick={() => onMoveSelectedQuestion(readyIndex, -1)}
                               >
                                 <ArrowUp aria-hidden="true" />
@@ -1350,7 +1383,7 @@ export function FixedActivityRightCanvas({
                                 variant="ghost"
                                 aria-label={`下移第 ${idx + 1} 题`}
                                 title={`下移第 ${idx + 1} 题`}
-                                disabled={readyIndex === selectedQuestionIds.length - 1}
+                                disabled={locked || readyIndex === selectedQuestionIds.length - 1}
                                 onClick={() => onMoveSelectedQuestion(readyIndex, 1)}
                               >
                                 <ArrowDown aria-hidden="true" />
@@ -1407,7 +1440,7 @@ export function FixedActivityRightCanvas({
                 />
               </div>
               {paper && (
-                <SelectField
+                <QuestionKindSelect
                   aria-label="按题型筛选可选题库"
                   className="h-7 w-28 bg-background text-xs"
                   value={poolKind}
@@ -1415,16 +1448,8 @@ export function FixedActivityRightCanvas({
                     setPoolKind(v);
                     setPoolPage(1);
                   }}
-                >
-                  <option value="all">全部题型</option>
-                  {(Object.entries(kinds) as [QuestionKind, string][])
-                    .filter(([k]) => isAssessment ? isAssessmentKind(k) : k !== "python")
-                    .map(([k, label]) => (
-                      <option key={k} value={k}>
-                        {label}
-                      </option>
-                    ))}
-                </SelectField>
+                  scope={isAssessment ? "assessment" : "objective"}
+                />
               )}
             </div>
             {poolSlice.length === 0 ? (

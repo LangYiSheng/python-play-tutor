@@ -559,7 +559,7 @@ export function WizardStudioHeader({
           ? "左侧选套卷规模或补题配方，右侧实时核卷、换题与审校。"
           : category === "programming_practice"
             ? "左侧选题量与编程子类，右侧实时核对题单与公开样例。"
-            : "左侧选练习档位或补题配方，右侧实时预览抽题、按知识点细调与审校。"}
+            : "可按知识点为每位学生抽题，也可以编排全班共用的固定题单。"}
       </DialogDescription>
     </DialogHeader>
   );

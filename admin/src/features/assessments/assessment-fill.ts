@@ -8,15 +8,49 @@ import {
   CODING_SLOTS, SLOT_TO_OBJECTIVE_API, mapObjectiveDifficulty, type CodingSlotKey, type GoalRowView, type QuotaRowView,
 } from "./wizard-v2-shared-ui";
 import type { AssessmentFillPlan } from "./wizard-v2-assessment-pane";
+import { objectivePracticeKinds } from "../../../../shared/questions";
+
+type SortQuestion = { kind: string; knowledge_point_ids: number[] };
+
+/** Sort only resolved ready questions. Missing and disabled IDs retain their
+ * positions, and paperOrder keeps the pending drafts in their original slots. */
+export function sortPracticeSelection(
+  selected: readonly string[], questions: ReadonlyMap<string, SortQuestion>,
+  points: readonly { id: number }[], by: "kind" | "point",
+): string[] {
+  const kinds = new Map<string, number>(objectivePracticeKinds.map((kind, index) => [kind, index]));
+  const pointOrder = new Map(points.map((point, index) => [point.id, index]));
+  const rank = (id: string) => {
+    const question = questions.get(id)!;
+    if (by === "kind") return kinds.get(question.kind) ?? kinds.size;
+    return pointOrder.get(question.knowledge_point_ids[0]) ?? pointOrder.size;
+  };
+  const sorted = selected.filter((id) => questions.has(id)).sort((a, b) => rank(a) - rank(b));
+  let index = 0;
+  return selected.map((id) => questions.has(id) ? sorted[index++] : id);
+}
 
 // When a teacher intentionally keeps more questions of one kind, scale the
 // remaining deficits to the number of actual spaces on the paper.
-export function paperGaps(rows: QuotaRowView[], occupied: string[]): QuotaRowView[] {
+export function paperGaps(
+  rows: QuotaRowView[], occupied: string[], minima: Partial<Record<string, number>> = {},
+): QuotaRowView[] {
   const spaces = Math.max(0, rows.reduce((n, row) => n + row.need, 0) - occupied.length);
-  const bySlot = Object.fromEntries(rows.map(({ slot, need }) =>
-    [slot, Math.max(0, need - occupied.filter((s) => s === slot).length)]));
-  const counts = allocateStudioCounts(spaces, bySlot, rows.map((r) => r.slot));
-  return rows.map((row) => ({ ...row, gap: counts[row.slot] }));
+  const slots = rows.map((r) => r.slot);
+  const reserved: Record<string, number> = {};
+  const flexible: Record<string, number> = {};
+  for (const { slot, need } of rows) {
+    const filled = occupied.filter((s) => s === slot).length;
+    const missing = Math.max(0, need - filled);
+    reserved[slot] = Math.min(missing, Math.max(0, (minima[slot] ?? 0) - filled));
+    flexible[slot] = missing - reserved[slot];
+  }
+  // A manual selection may consume an automatically allocated place of another
+  // kind. Keep explicit minima ahead of automatic allocation in the remaining slots.
+  const priority = Math.min(spaces, Object.values(reserved).reduce((sum, n) => sum + n, 0));
+  const required = allocateStudioCounts(priority, reserved, slots);
+  const remaining = allocateStudioCounts(spaces - priority, flexible, slots);
+  return rows.map((row) => ({ ...row, gap: required[row.slot] + remaining[row.slot] }));
 }
 
 export function planAssessmentFill(
@@ -88,7 +122,7 @@ export function practiceEntry(row: GoalRowView, count: number): PracticeEntry {
   return { id: row.pt.id, count, minimum };
 }
 
-export function practiceBatches(entries: PracticeEntry[], ratios: StudioMixRatios) {
+export function practiceBatches(entries: PracticeEntry[], ratios: PracticeCounts) {
   // Each row is capped at 20 items. Reserve explicit gaps before distributing
   // the remaining places across the chapter with the existing ratio allocator.
   const chunks = entries.flatMap(({ id, count, minimum }) => {
@@ -108,15 +142,21 @@ export function practiceBatches(entries: PracticeEntry[], ratios: StudioMixRatio
       return { id, count: free, reserved };
     });
   });
-  const flexible = buildStudioPointQuotaPlan(chunks, ratios).quotas;
+  const flexible = allocateStudioCounts(
+    chunks.reduce((sum, chunk) => sum + chunk.count, 0),
+    { code_order: 0, code_compare: 0, ...ratios }, PRACTICE_OBJ_KEYS,
+  );
   const quotas: PointQuotaPayload[] = [];
   const quotaByKpId = new Map<number, PointQuotaPayload>();
   const totals: PracticeCounts = { single: 0, multiple: 0, true_false: 0, fill_blank: 0 };
-  let position = 0;
   for (const { count, reserved, id } of chunks) {
     if (count > 0) {
-      const extra = flexible[position++];
-      for (const key of STUDIO_OBJ_KEYS) reserved[key] += extra[key];
+      const extra = allocateStudioCounts(count, flexible, PRACTICE_OBJ_KEYS);
+      for (const key of PRACTICE_OBJ_KEYS) {
+        if (!extra[key]) continue;
+        reserved[key] = (reserved[key] ?? 0) + extra[key];
+        flexible[key] -= extra[key];
+      }
     }
     quotas.push(reserved);
     const row = quotaByKpId.get(id) ?? {

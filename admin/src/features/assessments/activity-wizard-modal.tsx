@@ -77,6 +77,8 @@ import {
   type StudioMixPresetKey,
   type StudioMixRatios,
   type StudioObjectiveKey,
+  type PracticeCounts,
+  type PracticeObjectiveKey,
 } from "./studio-v2-shared";
 import {
   FixedActivityLeftRail,
@@ -828,6 +830,7 @@ export interface ActivityWizardModalProps {
   chapterId: number;
   editing?: Activity | null;
   initialKind?: "objective" | "programming" | "assessment";
+  initialPracticeMode?: ActivityAssemblyMode;
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
   onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
@@ -838,6 +841,7 @@ function ActivityWizardBody({
   chapterId,
   editing,
   initialKind,
+  initialPracticeMode,
   onClose,
   onSaved,
   onOpenCoursewarePage,
@@ -850,8 +854,8 @@ function ActivityWizardBody({
   const origMode = defaultModeForCategory(initialCategory, editing);
 
   const [category] = useState<ActivityAssemblyCategory>(initialCategory);
-  const [mode, setMode] = useState<ActivityAssemblyMode>(origMode);
-  const [requestedMode, setRequestedMode] = useState<ActivityAssemblyMode>();
+  const [mode, setMode] = useState<ActivityAssemblyMode>(initialPracticeMode ?? origMode);
+  const [requestedMode, setRequestedMode] = useState<ActivityAssemblyMode | undefined>(initialPracticeMode);
   const isObjective = category === "objective_practice";
   const isGoals = isObjective && mode === "goals";
 
@@ -926,9 +930,9 @@ function ActivityWizardBody({
   // AI Fill recipe state
   const [fillScale, setFillScale] = useState<ObjectiveFillScale>("full");
   const [fillPreset, setFillPreset] = useState<StudioMixPresetKey>(
-    initialCategory === "assessment" || (isObjective && origMode === "fixed") ? "match_paper" : "choice_mix",
+    initialCategory === "assessment" ? "match_paper" : "choice_mix",
   );
-  const [fillRatios, setFillRatios] = useState<StudioMixRatios>(() =>
+  const [fillRatios, setFillRatios] = useState<PracticeCounts>(() =>
     initialCategory === "assessment"
       ? {
           single: ASSESSMENT_PRESETS[1].quotas.single_choice ?? 5,
@@ -938,7 +942,7 @@ function ActivityWizardBody({
         }
       : { ...STUDIO_MIX_PRESETS.choice_mix.ratios },
   );
-  const [customMixRatios, setCustomMixRatios] = useState<StudioMixRatios>({
+  const [customMixRatios, setCustomMixRatios] = useState<PracticeCounts>({
     ...STUDIO_MIX_PRESETS.choice_mix.ratios,
   });
   const [fillSingleHitZero, setFillSingleHitZero] = useState(false);
@@ -1006,8 +1010,9 @@ function ActivityWizardBody({
       setKpInitialized(true);
       setIncludeUntagged(saved.includeUntagged);
       setFillDiff(saved.fillDiff);
-      setFillPreset(saved.fillPreset);
-      setFillRatios(saved.fillRatios);
+      const oldPracticePreset = isObjective && saved.fillPreset === "match_paper";
+      setFillPreset(oldPracticePreset ? "choice_mix" : saved.fillPreset);
+      setFillRatios(oldPracticePreset ? STUDIO_MIX_PRESETS.choice_mix.ratios : saved.fillRatios);
       if (saved.fillPreset === "custom") setCustomMixRatios(saved.fillRatios);
       setReassembled(saved.reassembled);
     },
@@ -1321,8 +1326,8 @@ function ActivityWizardBody({
       return item ? slotForQuestion(item, splitCoding) : "";
     });
     for (const item of work.drafts) occupied.push(slotForQuestion(item, splitCoding));
-    return paperGaps(inventoryRows, occupied);
-  }, [isAssessment, isObjective, selectedQuestionIds, work.drafts, candidateById, extraQuestionsById, splitCoding, inventoryRows]);
+    return paperGaps(inventoryRows, occupied, isObjective ? fixedTarget.by_kind : undefined);
+  }, [isAssessment, isObjective, fixedTarget.by_kind, selectedQuestionIds, work.drafts, candidateById, extraQuestionsById, splitCoding, inventoryRows]);
 
   const totalTargetCount =
     mode === "goals"
@@ -1458,7 +1463,10 @@ function ActivityWizardBody({
     };
   }, [allGoalRows, fillScale, kpFillOverrides, fillRatios]);
 
-  const assessmentFillPlan = planAssessmentFill(quotaRows, fillPreset, fillRatios);
+  // Fixed practice has one source of truth: its actual open slots. Never apply
+  // a mix restored from an older draft or from the knowledge point editor.
+  const fixedPreset = isObjective ? "match_paper" : fillPreset;
+  const assessmentFillPlan = planAssessmentFill(quotaRows, fixedPreset, fillRatios);
 
   const goalsList = useMemo<ActivityAssemblyGoalItem[]>(
     () =>
@@ -1903,6 +1911,12 @@ function ActivityWizardBody({
   }
 
   function handleUpdateGoalField(kpId: number, field: "total" | "reserve", value: number) {
+    setKpFillOverrides((prev) => {
+      if (prev[kpId] === undefined) return prev;
+      const next = { ...prev };
+      delete next[kpId];
+      return next;
+    });
     setGoalsMap((prev) => {
       const cur = prev[kpId] ?? {
         knowledge_point_id: kpId,
@@ -1944,7 +1958,7 @@ function ActivityWizardBody({
   }
 
   function handleFillCustomFieldChange(
-    field: Exclude<StudioObjectiveKey, "single">,
+    field: Exclude<PracticeObjectiveKey, "single">,
     value: number,
   ) {
     const { ratios: clamped, singleHitZero } = clampCustomMixRatios(customMixRatios, field, value);
@@ -2023,7 +2037,7 @@ function ActivityWizardBody({
           const counts = allocateStudioCounts(work.batch.failed, gaps, activeSlots);
           rows = rows.map((row) => ({ ...row, gap: counts[row.slot] }));
         }
-        const plan = planAssessmentFill(rows, fillPreset, fillRatios);
+        const plan = planAssessmentFill(rows, fixedPreset, fillRatios);
         if (paperBlocked || plan.total <= 0) return;
         if (isObjective && totalTargetCount > 500) {
           setError("固定题单最多 500 道题，请减少题量。");
@@ -2460,6 +2474,7 @@ function ActivityWizardBody({
                 fillPlan={objectiveFillPlan}
                 assembling={assembling}
                 onSelectTier={handleSelectPracticeTier}
+                onTuneGoals={() => setObjRightTab("tune")}
                 onToggleMode={() => {
                   const next = isGoals ? "fixed" : "goals";
                   setRequestedMode(next);
@@ -2467,7 +2482,6 @@ function ActivityWizardBody({
                   setReviewIds(null);
                   setFixedRightTab("paper");
                   setObjRightTab("preview");
-                  handleFillPresetChange(next === "fixed" ? "match_paper" : "choice_mix", STUDIO_MIX_PRESETS.choice_mix.ratios);
                 }}
                 onFillScaleChange={(scale) => {
                   setFillScale(scale);
@@ -2621,6 +2635,7 @@ function ActivityWizardBody({
                 onFillUncoveredKps={(ids) => void handleFillUncoveredAssessmentKps(ids)}
                 onOpenSwapDialog={setSwapIndex}
                 onMoveSelectedQuestion={moveSelectedQuestion}
+                onReorderPractice={setSelectedQuestionIds}
                 onToggleQuestionInPaper={toggleQuestionInPaper}
                 onClearSelectedQuestions={() => { resetRound(); setSelectedQuestionIds([]); }}
                 onOpenCoursewarePage={onOpenCoursewarePage}
@@ -2835,6 +2850,7 @@ export function ActivityWizardModal(props: ActivityWizardModalProps) {
             chapterId={props.chapterId}
             editing={props.editing}
             initialKind={props.initialKind}
+            initialPracticeMode={props.initialPracticeMode}
             onClose={() => {
               if (!busy) onOpenChange(false);
             }}
