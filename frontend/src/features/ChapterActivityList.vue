@@ -49,18 +49,7 @@
         </div>
       </aside>
       <section class="chapter-main-panel">
-        <GamePanelHeader :icon="categoryIcon" :title="category === 'assessment' ? activeChapterTitle : undefined">
-          <div v-if="category !== 'assessment'" class="game-segmented practice-categories" role="group" aria-label="练习类别">
-            <button
-              v-for="kind in practiceCategories"
-              :key="kind"
-              type="button"
-              :aria-pressed="category === kind"
-              @click="switchPractice(kind)"
-            >
-              {{ taskRoles[kind].label }}
-            </button>
-          </div>
+        <GamePanelHeader v-if="category === 'assessment'" :icon="categoryIcon" :title="activeChapterTitle">
           <template #actions>
             <span class="chapter-panel-count">{{ visibleTaskCount }} 项</span>
           </template>
@@ -159,12 +148,6 @@ import {
 const props = defineProps<{ category: Exclude<TaskKind, "reading">; chapterId?: number }>();
 const session = useSession(),
   selected = ref(0);
-const practiceCategories = ["objective", "programming"] as const;
-function switchPractice(kind: (typeof practiceCategories)[number]) {
-  if (props.category === kind) return;
-  selected.value = 0;
-  session.replace({ kind: "taskList", category: kind, chapter_id: props.chapterId });
-}
 const categoryIcon = computed<"shield" | "code" | "practice">(() =>
   props.category === "assessment"
     ? "shield"
@@ -272,14 +255,6 @@ function openArena() {
 }
 </script>
 <style scoped>
-.chapter-main-panel > .game-panel-header:has(.practice-categories) {
-  height: auto;
-  padding-block: 5px;
-  flex-wrap: wrap;
-}
-.practice-categories {
-  flex-wrap: wrap;
-}
 .activity-list-content {
   border: 0;
   border-radius: 0;

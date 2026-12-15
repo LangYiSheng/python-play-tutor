@@ -132,23 +132,25 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
       sessionStorage.setItem("classroom:" + id, String(cid));
     }, {token: identity.access_token, id: identity.user.id, cid});
     await pupil.goto(new URL("/world", page.url()).href);
+    const enterTown = () => pupil.getByRole("button", { name: "按任意键继续" }).click({ timeout: 60000 });
+    const dialogue = pupil.getByRole("dialog", { name: "角色对白" });
+    const objective = pupil.locator(".task-row").filter({ hasText: "代码理解练习" });
+    const programming = pupil.locator(".task-row").filter({ hasText: "输出练习" });
+    const back = pupil.getByRole("button", { name: /返回章节练习/ });
     const visit = async (action: "去练习" | "去编程") => {
-      await pupil.getByRole("button", { name: "按任意键继续" }).click({ timeout: 60000 });
       await pupil.locator(".hud-dock").getByRole("button", { name: /任务日志/ }).click();
       await pupil.locator(".quest-directory .chapter-title").filter({ hasText: "回归章节" }).first().click();
       await pupil.getByRole("button", { name: action, exact: true }).first().click();
-      const dialogue = pupil.getByRole("dialog", { name: "角色对白" });
       await dialogue.getByRole("button", { name: /查看章节练习/ }).click({ timeout: 45000 });
+      const isObjective = action === "去练习";
+      await expect(isObjective ? objective : programming).toBeVisible();
+      await expect(isObjective ? programming : objective).toHaveCount(0);
+      await expect(pupil.locator(".chapter-main-panel > .game-panel-header")).toHaveCount(0);
+      await expect(pupil.locator(".arena-entry-banner")).toHaveCount(isObjective ? 1 : 0);
     };
+    await enterTown();
     await visit("去练习");
-    const tabs = pupil.getByRole("group", { name: "练习类别" });
-    const objective = tabs.getByRole("button", { name: "客观题练习" });
-    await expect(objective).toHaveAttribute("aria-pressed", "true");
-    await tabs.getByRole("button", { name: "编程题练习" }).click();
-    await expect(pupil.locator(".arena-entry-banner")).toBeHidden();
     await objective.click();
-    await expect(pupil.locator(".arena-entry-banner")).toBeVisible();
-    await pupil.locator(".task-row").filter({ hasText: "代码理解练习" }).click();
 
     const card = pupil.locator(".practice-question-card");
     const blocks = card.locator(".order-answer li");
@@ -221,11 +223,18 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
     await enlarged.evaluate(node => node.parentNode?.removeChild(node));
     await pupil.setViewportSize({ width: 1366, height: 860 });
     await pupil.reload();
+    await enterTown();
     await visit("去编程");
-    await expect(tabs.getByRole("button", { name: "编程题练习" })).toHaveAttribute("aria-pressed", "true");
-    await expect(pupil.locator(".task-row").filter({ hasText: "输出练习" })).toBeVisible();
+    await programming.click();
+    await expect(pupil.getByRole("button", { name: "提交代码", exact: true })).toBeVisible();
+    if (await gotIt.isVisible()) await gotIt.click();
+    await back.click();
+    await expect(programming).toBeVisible();
+    await expect(objective).toHaveCount(0);
+    await pupil.getByRole("button", { name: "关闭当前工作区" }).click();
+    await dialogue.getByRole("button", { name: /结束交谈/ }).click();
+    await visit("去练习");
     await objective.click();
-    await pupil.locator(".task-row").filter({ hasText: "代码理解练习" }).click();
     // Reopening a round starts at the first unanswered slot and retains drafts for every slot.
     await expect(blocks.last()).toContainText(steps[2]!);
     const verdict = pupil.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/submissions"));
@@ -259,9 +268,9 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
       return result.best_stars;
     }).toBe(3);
 
-    const back = pupil.getByRole("button", { name: /返回章节练习/ });
     await back.click();
-    await expect(objective).toHaveAttribute("aria-pressed", "true");
+    await expect(objective).toBeVisible();
+    await expect(programming).toHaveCount(0);
     const arena = pupil.getByRole("button", { name: "进入无限训练场" });
     await arena.click();
     await expect(pupil.getByText("自由练习 · 不计星", { exact: true })).toBeVisible();

@@ -87,14 +87,15 @@ test("completes the four NPC journey with a dedicated one-question exercise and 
     if (await choice.isVisible()) {
       await choice.click();
       await expect(page.getByRole("heading",{name:label,exact:true}).first()).toBeVisible();
-      if (name !== "镇长") {
-        const choices = page.getByRole("group", { name: "练习类别" });
-        await expect(choices.getByRole("button", { name: name === "教授" ? "客观题练习" : "编程题练习" })).toHaveAttribute("aria-pressed", "true");
-      }
+      const category = name === "教授" ? "objective" : name === "编程教练" ? "programming" : "assessment";
+      const tasks = chapter!.tasks.filter(t => t.kind === category);
+      await expect(page.locator(".task-row")).toHaveCount(tasks.length);
+      for (const task of tasks) await expect(page.locator(".task-row").filter({hasText:task.title}).first()).toBeVisible();
+      await expect(page.getByRole("group", { name: "练习类别" })).toHaveCount(0);
+      await expect(page.locator(".arena-entry-banner")).toHaveCount(category === "objective" ? 1 : 0);
       const item=page.locator(".task-row:not(:disabled)").first();
       await item.click();
       await expect(page.locator(".workspace-practice .question-body")).toBeVisible({timeout:30000});
-      const category = name === "教授" ? "objective" : name === "编程教练" ? "programming" : "assessment";
       const finished = () => catalogue().then(rows => rows.find(c=>c.id === chapter!.id)!.tasks.filter(t=>t.kind === category && t.required).every(t=>t.completed));
       if (!await finished()) {
         if (category === "programming") {

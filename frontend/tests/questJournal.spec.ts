@@ -391,23 +391,54 @@ it("only shows the current chapter's activities on a role visit", async () => {
   wrapper.unmount();
 });
 
-it("switches practice categories without changing chapter or stacking duplicate lists", async () => {
+it.each([
+  ["objective", "a", 3],
+  ["programming", "c", 1],
+] as const)("keeps the %s list scoped to its NPC and returns there after practice", async (category, id, count) => {
+  const { session, global } = setup();
+  const list = { kind: "taskList", category, chapter_id: 1 } as const;
+  session.open(list);
+  const wrapper = mount(ChapterActivityList, { global, props: { category, chapterId: 1 } });
+  expect(wrapper.find(".chapter-main-panel > .game-panel-header").exists()).toBe(false);
+  expect(wrapper.find('[aria-label="练习类别"]').exists()).toBe(false);
+  expect(wrapper.findAll(".task-row")).toHaveLength(count);
+  expect(wrapper.find(".arena-entry-banner").exists()).toBe(category === "objective");
+  await wrapper.get(".task-row").trigger("click");
+  expect(session.workspace).toEqual({ kind: "practice", activity_id: id });
+  session.back();
+  expect(session.workspace).toEqual(list);
+  expect(session.canGoBack).toBe(false);
+  wrapper.unmount();
+});
+
+it("keeps empty practice lists separate even when another NPC has tasks", async () => {
   const { session, global } = setup();
   session.open({ kind: "taskList", category: "programming", chapter_id: 2 });
   const wrapper = mount(ChapterActivityList, { global, props: { category: "programming", chapterId: 2 } });
   expect(greeting([session.taskChapters[1]!], "programming").open).toBe(true);
   expect(wrapper.find(".task-row").exists()).toBe(false);
   expect(wrapper.find(".arena-entry-banner").exists()).toBe(false);
-  await wrapper.get('[aria-label="练习类别"] button[aria-pressed="false"]').trigger("click");
-  expect(session.workspace).toEqual({ kind: "taskList", category: "objective", chapter_id: 2 });
-  expect(session.canGoBack).toBe(false);
+  expect(wrapper.get(".activity-empty").text()).toContain("本章暂时没有发布编程题练习");
+  expect(wrapper.find("button").exists()).toBe(false);
+
+  session.taskChapters[1]!.tasks = [];
+  session.open({ kind: "taskList", category: "objective", chapter_id: 2 });
   await wrapper.setProps({ category: "objective" });
-  expect(wrapper.get(".task-row").text()).toContain("活动 e");
-  await wrapper.get(".task-row").trigger("click");
+  expect(wrapper.get(".activity-empty").text()).toContain("本章暂时没有发布客观题练习");
+  await wrapper.get(".arena-entry-btn").trigger("click");
+  expect(session.workspace).toEqual({ kind: "arena", chapter_id: 2 });
   session.back();
   expect(session.workspace).toEqual({ kind: "taskList", category: "objective", chapter_id: 2 });
-  await wrapper.setProps({ category: "assessment" });
-  expect(wrapper.find('[aria-label="练习类别"]').exists()).toBe(false);
+  expect(session.canGoBack).toBe(false);
+  wrapper.unmount();
+});
+
+it("retains the chapter assessment title and count", () => {
+  const { global } = setup();
+  const wrapper = mount(ChapterActivityList, { global, props: { category: "assessment", chapterId: 1 } });
+  expect(wrapper.get(".game-panel-header").text()).toContain("本章章节考试");
+  expect(wrapper.get(".chapter-panel-count").text()).toBe("1 项");
+  expect(wrapper.find(".arena-entry-banner").exists()).toBe(false);
   wrapper.unmount();
 });
 
