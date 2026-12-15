@@ -1242,3 +1242,66 @@ def test_cleanup_unavailable_packages_reports_failed_entries_without_losing_owne
     listed = client.get("/api/teacher/course/packages", headers=admin_account["headers"])
     assert listed.status_code == 200
     assert listed.json()["unavailable"] == 1
+
+def test_v2_package_rechecks_reference_in_destination_and_strips_proof(client, db, teacher, exchange, monkeypatch):
+    import io
+
+    from app import case_verification
+    from app.models import Activity
+    from test_case_practice import definition
+
+    calls = []
+
+    def fake_run(source, runner, pair, inputs, label):
+        calls.append(inputs)
+        return [{"actual": x + 1} for x in inputs]
+
+    monkeypatch.setattr(case_verification, "_run", fake_run)
+    source, target = exchange
+    activity = db.get(Activity, content_mapping(db, source)["activity"]["ch1-practice"])
+    value = {**definition(), "chapter_ids": [activity.chapter_id]}
+    created = client.post(endpoint(source.id, "questions"), headers=teacher["headers"], json=value)
+    assert created.status_code == 201, created.text
+    proof = created.json()["answer"]["verification"]
+    payload = export(client, teacher, source)
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        for path in ("manifest.yaml", "curriculum/course.yaml"):
+            assert b"schema_version: 6" in archive.read(path)
+        assert b"verification" not in archive.read("content/secrets/answers.jsonl")
+    item = preview(client, teacher, target.course_id, payload)
+    assert len(calls) == 1
+    response = apply(client, teacher, target.course_id, item)
+    assert response.status_code == 200, response.text
+    assert len(calls) == 2
+    imported = db.get(CourseInstance, response.json()["instance_id"])
+    imported_id = content_mapping(db, imported)["question"]["v2"]
+    assert db.get(Question, imported_id).structure == value["structure"]
+    assert db.get(QuestionSecret, imported_id).answer["verification"] != proof
+    item = preview(client, teacher, target.course_id, payload)
+    assert "v2" not in item["diff"]["answers"]["updated"]
+    assert apply(client, teacher, target.course_id, item).status_code == 200
+    assert db.get(Question, imported_id).content_revision == 1
+
+def test_postgres_multi_case_chapter_review_excludes_missing_keys(pg_course_engine):
+    from sqlalchemy.orm import Session
+
+    from app.course_content.review_catalog import draft_rows
+    from test_case_practice import definition
+    from test_course_instances import classes
+
+    with Session(pg_course_engine) as db:
+        teacher, _, room, _ = classes(db)
+        questions = []
+        for index in range(4):
+            fields = definition(index % 2 == 0)
+            key = f"multi-draft-{index}"
+            question = Question(id=key, stable_id=key, kind=fields["kind"], status="draft", owner_id=teacher.id,
+                                title="示例", prompt="练习", structure=fields["structure"], course_instance_id=room.course_id,
+                                source_type="ai_generated", source={}, options=[], samples=[])
+            db.add(question)
+            db.flush()
+            db.add(QuestionSecret(question_id=key, answer=fields["answer"] if index > 1 else None, hidden_cases=[]))
+            questions.append(key)
+        db.flush()
+        rows = draft_rows(db, room.course_id, teacher, "question")
+        assert db.scalars(select(rows.c.eligible).where(rows.c.id.in_(questions)).order_by(rows.c.id)).all() == [False, False, True, True]

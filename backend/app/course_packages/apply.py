@@ -5,10 +5,13 @@ from copy import deepcopy
 from datetime import datetime
 from uuid import uuid4
 
+from fastapi import HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.answer_values import same_json
+from app.case_contracts import is_v2
+from app.case_evidence import changed_content, check_history, prepared_answer
 from app.content_relations import set_activity_questions
 from app.chapter_maps import reconcile_course_first_chapter_map
 from app.course_packages.snapshot import FIELDS, chapters_with_maps, content_rows, stable_id
@@ -67,6 +70,16 @@ def import_bundle(db, instance, bundle, root):
     """Caller holds exclusive course gate; caller owns the single commit/rollback."""
     manifest, data = bundle["manifest"], bundle["data"]
     data = {**data, "chapter": chapters_with_maps(data["chapter"], instance.id)}
+    secret_sources = {s["id"]: deepcopy(s) for s in bundle["secrets"]}
+    # Check portable answers in the destination scope before mutating any content or media.
+    for item in data["question"]:
+        if is_v2(item.get("structure")):
+            entry = secret_sources[item["id"]]
+            try:
+                entry["answer"] = prepared_answer(item["kind"], item["structure"], entry["answer"], instance.id,
+                                                   ready=item["status"] == "ready", force=True)
+            except HTTPException as exc:
+                raise PackageError(f"题目「{item['id']}」未通过验题，{exc.detail}") from exc
     replace = instance.package_id != manifest["package_id"]
     incoming = {kind: {row["id"] for row in rows} if not replace else set() for kind, rows in data.items()}
     chapters = list(db.scalars(select(Chapter).where(Chapter.course_instance_id == instance.id)))
@@ -125,7 +138,6 @@ def import_bundle(db, instance, bundle, root):
             if size != asset["size_bytes"] or digest.hexdigest() != asset["sha256"]:
                 raise PackageError("私有资源存储校验失败，未覆盖已有资源")
         assets[asset["id"]] = {**asset, "storage_key": key}
-    secret_sources = {s["id"]: s for s in bundle["secrets"]}
     modified_questions = set()
     for model, values in pairs.items():
         for source, row in values:
@@ -139,10 +151,11 @@ def import_bundle(db, instance, bundle, root):
             if model is Question and source["id"] in existing[Question]:
                 secret = db.get(QuestionSecret, row.id)
                 incoming_secret = secret_sources[source["id"]]
-                if any(getattr(row, k) != converted[k] for k in ("prompt", "options", "samples", "starter_code", "structure")) or (
-                    not secret or not same_json(secret.answer, incoming_secret["answer"])
-                    or secret.hidden_cases != incoming_secret["hidden_cases"]
-                ):
+                if changed_content(row, secret, converted, incoming_secret["answer"], incoming_secret["hidden_cases"]):
+                    try:
+                        check_history(db, row, converted["structure"], True)
+                    except HTTPException as exc:
+                        raise PackageError(exc.detail) from exc
                     modified_questions.add(row.id)
                     row.content_revision += 1
             if model is Activity and "practice_rules" in converted["content"]:
@@ -156,7 +169,10 @@ def import_bundle(db, instance, bundle, root):
                                         for key in ("map_config", "map_compiled", "map_mode")):
                 row.map_revision = (row.map_revision or 1) + 1
             for field, value in converted.items():
+                type_changed = field == "structure" and row.structure == value and not same_json(row.structure, value)
                 setattr(row, field, value)
+                if type_changed:
+                    flag_modified(row, field)
             if model is Material:
                 row.storage_key = assets[source["asset_id"]]["storage_key"] if source["asset_id"] else None
                 if source["preview_asset_id"]:
@@ -212,7 +228,7 @@ def import_bundle(db, instance, bundle, root):
         raise PackageError("随堂插页已有作答记录，请保留原插页")
     for removed in pages.values():
         db.delete(removed)
-    for source in bundle["secrets"]:
+    for source in secret_sources.values():
         key = maps["question"][source["id"]]
         row = db.get(QuestionSecret, key)
         if row is None:

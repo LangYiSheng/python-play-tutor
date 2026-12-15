@@ -110,6 +110,7 @@ def validate_bundle(bundle, root):
     """Validate portable references and full graphs before any database/storage writes."""
     from types import SimpleNamespace
 
+    from app.case_contracts import is_v2
     from app.course_content.question_contracts import QuestionInput
     from app.chapter_tasks.rules import validate_rule
 
@@ -219,6 +220,12 @@ def validate_bundle(bundle, root):
                 validate_upload(root / asset["path"], suffix)
         for key, row in converted["question"].items():
             structure = row.get("structure")
+            if is_v2(structure):
+                if bundle["manifest"]["schema_version"] != 6:
+                    raise PackageError("多用例题必须使用格式 6 的课程包")
+                answer = secret_map[key]["answer"]
+                if isinstance(answer, dict) and "verification" in answer:
+                    raise PackageError("课程包不得携带原课程的验题凭证")
             if (row["kind"] == "code_compare" and isinstance(structure, dict)
                     and "programs" in structure and "input" not in structure):
                 raise PackageError(f"代码辨析题「{key}」使用旧版表达式，请在来源课程完成升级后重新导出课程包")
@@ -311,7 +318,7 @@ def validate_bundle(bundle, root):
                 raise PackageError("随堂插页须选取就绪的非测验客观题")
         course = bundle["course"]
         _object(course, {"schema_version", "title"}, {"schema_version", "title"})
-        if type(course["schema_version"]) is not int or course["schema_version"] != 5 or not _short(course["title"], 200):
+        if type(course["schema_version"]) is not int or course["schema_version"] != bundle["manifest"]["schema_version"] or not _short(course["title"], 200):
             raise PackageError("课程目录格式无效")
         from app.course_packages.exams import validate_exams
         from app.course_packages.narration_contract import validate_narrations

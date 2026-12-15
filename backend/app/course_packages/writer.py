@@ -29,12 +29,15 @@ def _write_jsonl(path, values):
 
 
 def write_package(db, instance, root):
+    from app.case_contracts import is_v2
+
     data, secrets, config, rows = package_snapshot(db, instance)
+    version = 6 if any(is_v2(row.get("structure")) for row in data["question"]) else 5
     if any(material.status in {"queued", "processing"} for material in rows[Material]):
         raise PackageError("班级资料仍在转换，请完成后导出课程")
     created = as_utc(instance.created_at).isoformat()
     manifest = {
-        "schema_version": 5,
+        "schema_version": version,
         "origin": "exported",
         "package_id": instance.package_id,
         "name": instance.name,
@@ -51,7 +54,7 @@ def write_package(db, instance, root):
     if any(material.kind == "video" for material in rows[Material]):
         manifest["requires"]["capabilities"].append("video")
     _write_yaml(root / "manifest.yaml", manifest)
-    course = {"schema_version": 5, "title": instance.name}
+    course = {"schema_version": version, "title": instance.name}
     _write_yaml(root / "curriculum/course.yaml", course)
     chapter_paths = {
         row["id"]: f"curriculum/chapters/{index:04d}" for index, row in enumerate(sorted(data["chapter"], key=lambda r: r["order_index"]))

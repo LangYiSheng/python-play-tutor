@@ -6,6 +6,7 @@ from copy import deepcopy
 
 from sqlalchemy import select
 
+from app.case_evidence import authored_answer
 from app.chapter_maps import MAP_FIELDS, default_chapter_map
 from app.course_exchange_models import CoursePackageState
 from app.course_instances import CONTENT_MODELS, MODEL_NAMES, remap_references
@@ -106,7 +107,8 @@ def package_snapshot(db, instance):
                     knowledge_point_ids=question_points[row.id],
                 )
                 secret = secret_rows.get(row.id)
-                secrets.append({"id": stable_id(row), "answer": deepcopy(secret.answer) if secret else None,
+                answer = secret.answer if secret else None
+                secrets.append({"id": stable_id(row), "answer": deepcopy(authored_answer(row.structure, answer)),
                                 "hidden_cases": deepcopy(secret.hidden_cases) if secret else []})
             elif model is Activity:
                 values["question_ids"] = activity_questions[row.id]

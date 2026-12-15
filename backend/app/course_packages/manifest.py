@@ -203,8 +203,8 @@ def read_manifest(raw):
     except (yaml.YAMLError, RecursionError, ValueError) as exc:
         raise PackageError("manifest YAML格式无效") from exc
     _fields(data, {"schema_version", "package_id", "name", "package_version", "created_at", "requires", "entry"}, {"updated_at", "exported_at", "origin"})
-    if type(data["schema_version"]) is not int or data["schema_version"] != 5:
-        raise PackageError("仅支持格式 5 的章节任务点课程包")
+    if type(data["schema_version"]) is not int or data["schema_version"] not in (5, 6):
+        raise PackageError("仅支持格式 5 或 6 的章节任务点课程包")
     if data.get("origin", "supplied") not in ("supplied", "exported"):
         raise PackageError("origin只能为supplied或exported")
     if data.get("origin") == "exported" and "exported_at" not in data:

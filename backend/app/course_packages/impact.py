@@ -5,6 +5,8 @@ from collections import Counter
 import hashlib
 
 from app.answer_values import same_json
+from app.case_contracts import is_v2
+from app.case_evidence import authored_answer
 from app.course_scope import course_class_ids
 
 from sqlalchemy import func, select
@@ -63,7 +65,10 @@ def preview_impact(db, instance, bundle):
     diff["narrations"] = preview_narrations(db, instance, bundle)
     if current_exam_rows(db, instance) or bundle.get("exams_present") or bundle.get("exams"):
         diff["exams"] = preview_exams(db, instance, bundle)
-    compare("answers", {row["id"]: row for row in snapshot[1]} if snapshot else {}, {row["id"]: row for row in bundle["secrets"]})
+    structures = {row["id"]: row.get("structure") for row in bundle["data"]["question"]}
+    normalized = {row["id"]: {**row, "answer": authored_answer(structures[row["id"]], row["answer"])}
+                  for row in bundle["secrets"]}
+    compare("answers", {row["id"]: row for row in snapshot[1]} if snapshot else {}, normalized)
     old_config = snapshot[2] if snapshot else {}
     old_assets = {row["id"]: row["sha256"] for row in old_config.get("_assets", [])}
     if snapshot:
@@ -167,6 +172,19 @@ def preview_impact(db, instance, bundle):
                     attempts_by_page.setdefault(key, {})[cid] = count
             for stable, classrooms in attempts_by_page.items():
                 protect("inserted_pages", stable, classrooms, "随堂插页已有作答记录，请保留原插页")
+        altered_answers = set(diff["answers"]["updated"])
+        for stable in sorted(set(diff["question"]["updated"]) | altered_answers):
+            original, proposed = current["question"][stable], incoming["question"][stable]
+            old_struct, new_struct = original.get("structure"), proposed.get("structure")
+            if not (is_v2(old_struct) or is_v2(new_struct)):
+                continue
+            if (any(not same_json(original.get(k), proposed.get(k)) for k in ("prompt", "structure", "kind"))
+                    or stable in altered_answers):
+                qid = maps["question"][stable]
+                assigned = [row.classroom_id for row in practices if any(i["question_id"] == qid for i in report_items(db, row.id))]
+                if not assigned:
+                    assigned = [r.classroom_id for r in submissions if r.question_id == qid]
+                protect("question", stable, assigned, "已有练习题位或作答，多用例题变更须使用新的题目 ID")
         for stable in diff["question"]["updated"]:
             key = maps["question"][stable]
             if current["question"][stable]["kind"] != incoming["question"][stable]["kind"]:
