@@ -152,7 +152,7 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
 
     const card = pupil.locator(".practice-question-card");
     const blocks = card.locator(".order-answer li");
-    const submit = card.getByRole("button", { name: /^(提交本题|运行对比并提交)$/ });
+    const submit = card.getByRole("button", { name: /^(提交本题|提交)$/ });
     await expect(card).toContainText("客观题 · 代码排序题");
     await expect(submit).toBeDisabled();
     const gotIt = pupil.getByRole("button", { name: "知道了", exact: true });
@@ -217,7 +217,7 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
     pupil.on("request", r => {
       if (r.method() === "POST" && /\/(submissions|submit)$/.test(r.url())) comparisons.push(r.postDataJSON().answer);
     });
-    await expect(submit).toHaveText("运行对比并提交");
+    await expect(submit).toHaveText("提交");
     await submit.click();
     await expect(pupil.getByLabel("本轮结算")).toBeVisible({ timeout: 60000 });
     const receipt = { program: "B", input: 0, A: false, B: true };

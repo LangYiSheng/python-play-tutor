@@ -17,7 +17,7 @@
         :placeholder="'格式示例 ' + inputExamples[data.input.type]" aria-label="反例输入"
         :aria-invalid="invalid" :aria-describedby="headingId + '-input'" @input="setInput" />
     </label>
-    <small :id="headingId + '-input'">{{ inputHint(data.input) }}。{{ disabled ? "" : "运行即提交，本题只有一次作答机会。" }}</small>
+    <small :id="headingId + '-input'">{{ inputHint(data.input) }}。</small>
     <span v-if="invalid" role="alert">请按上面的格式和范围填写，不能输入 Python 代码。</span>
   </fieldset>
 </template>

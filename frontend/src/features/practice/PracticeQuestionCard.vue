@@ -60,8 +60,13 @@
     <div v-if="(!readOnly && showSubmit) || $slots['footer-prev'] || $slots['footer-next']" class="question-footer-actions" :class="{ 'comparison-actions': question.kind === 'code_compare' }">
       <slot name="footer-prev" />
       <div v-if="!readOnly && showSubmit" class="submission-actions">
-        <button class="primary" :disabled="busy || !canSubmit" @click="submitAnswer">
-          {{ running ? "正在对比…" : busy ? "正在提交…" : pendingMode === 'submit' ? '重试提交' : question.kind === 'code_compare' ? "运行对比并提交" : "提交本题" }}
+        <button class="primary" :disabled="busy || running || !canSubmit"
+          :aria-busy="busy || running" @click="submitAnswer">
+          <template v-if="question.kind === 'code_compare' && (running || busy)">
+            <GameIcon name="spinner" class="is-spinning" aria-hidden="true" />
+            {{ running ? "运行中" : "提交中" }}
+          </template>
+          <template v-else>{{ busy ? "正在提交…" : pendingMode === 'submit' ? '重试提交' : question.kind === 'code_compare' ? "提交" : "提交本题" }}</template>
         </button>
         <button v-if="running" type="button" class="town-secondary" @click="stop">停止运行</button>
       </div>

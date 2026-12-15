@@ -513,12 +513,20 @@ describe("TrainingArenaWorkspace permanent free practice", () => {
     expect(next.findAll<HTMLInputElement>(".program input")[1]!.element.checked).toBe(true);
     const post = vi.spyOn(api, "post").mockRejectedValueOnce(new Error("网络超时"))
       .mockResolvedValueOnce({ id: "sub", mode: "submit", status: "accepted", feedback: {} });
-    compareRun.mockRejectedValueOnce(new Error("程序超时")).mockResolvedValueOnce({ A: false, B: true });
+    let fail!: (error: Error) => void;
+    compareRun.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }))
+      .mockResolvedValueOnce({ A: false, B: true });
     const submit = ".submission-actions .primary";
+    expect(next.get(submit).text()).toBe("提交");
+    expect(next.text()).not.toContain("运行即提交");
     await next.get(submit).trigger("click");
+    expect(next.get(submit).text()).toBe("运行中");
+    expect(next.get(submit).attributes("disabled")).toBeDefined();
+    expect(next.get(submit).find(".is-spinning").exists()).toBe(true);
+    fail(new Error("程序超时"));
     await flushPromises();
     expect(post).not.toHaveBeenCalled();
-    expect(next.get(submit).text()).toBe("运行对比并提交");
+    expect(next.get(submit).text()).toBe("提交");
     await next.get(submit).trigger("click");
     await flushPromises();
     expect(post.mock.calls[0]?.[1]).toMatchObject({ answer: { program: "B", input: 0, A: false, B: true } });
