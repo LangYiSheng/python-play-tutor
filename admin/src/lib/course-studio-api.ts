@@ -106,6 +106,8 @@ export interface PointQuotaPayload {
   multiple: number;
   true_false: number;
   fill_blank: number;
+  code_order?: number;
+  code_compare?: number;
 }
 
 export type ExerciseDifficulty = "balanced" | "foundational" | "challenging";

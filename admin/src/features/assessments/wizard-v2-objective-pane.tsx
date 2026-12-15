@@ -50,7 +50,9 @@ import {
   QuestionMixBar,
   QuestionMixRecipeControl,
   ReadyDot,
-  STUDIO_OBJ_KEYS,
+  PRACTICE_OBJ_KEYS,
+  practiceTotal,
+  type PracticeCounts,
   STUDIO_OBJ_META,
   type StudioMixPresetKey,
   type StudioMixRatios,
@@ -74,7 +76,7 @@ export type ObjectiveFillScale = "full" | "base";
 export type ObjectiveRightTab = "preview" | "plan" | "tune" | "review";
 
 export interface ObjectiveFillPlanResult {
-  totals: Record<StudioObjectiveKey, number>;
+  totals: PracticeCounts;
   quotas: PointQuotaPayload[];
   quotaByKpId: Map<number, PointQuotaPayload>;
   batches: PointQuotaPayload[][];
@@ -433,6 +435,7 @@ export function ObjectiveLeftRail({
             matchPaperSub="按当前空位补齐"
             ratios={mode === "fixed" && fillPreset === "match_paper" ? fixedPlan.objectiveCounts : fillRatios}
             totalObjectiveCount={mode === "goals" ? fillPlan.total : fixedFillTotal}
+            plannedCounts={mode === "goals" ? fillPlan.totals : fixedPlan.objectiveCounts}
             disabled={fillSubmitting}
             singleHitZeroHint={fillSingleHitZero}
             onSelectPreset={onFillPresetChange}
@@ -724,7 +727,7 @@ export function ObjectiveRightCanvas({
               <QuestionMixBar counts={fillPlan.totals} />
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex flex-wrap items-center gap-3 text-foreground tabular-nums">
-                  {STUDIO_OBJ_KEYS.filter((k) => fillPlan.totals[k] > 0).map((k) => (
+                  {PRACTICE_OBJ_KEYS.filter((k) => (fillPlan.totals[k] ?? 0) > 0).map((k) => (
                     <span key={k} className="inline-flex items-center gap-1.5">
                       <span
                         aria-hidden="true"
@@ -768,7 +771,7 @@ export function ObjectiveRightCanvas({
                   {allGoalRows.map((r, idx) => {
                     const q = fillPlan.quotaByKpId.get(r.pt.id);
                     const kpFillCount = q
-                      ? q.single + q.multiple + q.true_false + q.fill_blank
+                      ? practiceTotal(q)
                       : 0;
                     return (
                       <TableRow key={r.pt.id} className={cn(!r.enabled && "opacity-45")}>

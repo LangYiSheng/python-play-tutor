@@ -2,7 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ActivityWizardModal } from "@/features/assessments/activity-wizard-modal";
-import { practiceBatches, submitPracticeJobs } from "@/features/assessments/assessment-fill";
+import { planAssessmentFill, practiceBatches, submitPracticeJobs } from "@/features/assessments/assessment-fill";
 
 type Mode = "fixed" | "goals";
 type Draft = { question_ids: string[]; job_ids: string[]; state: Record<string, unknown> };
@@ -292,4 +292,28 @@ it("大题单按接口上限分批并保留练习归属，每个知识点的题�
     expect(body).toMatchObject({ usage: "both", paper_activity_id: "practice-7" });
     expect(body.paper_batch_id).toMatch(/^[A-Za-z0-9_-]{8,40}$/);
   }
+});
+
+it("固定题位和知识点优先补齐指定的代码题，超限按题型拆批", async () => {
+  const server = practiceServer(0, "done");
+  const ratios = { single: 100, multiple: 0, true_false: 0, fill_blank: 0 };
+  const plan = planAssessmentFill([
+    { slot: "single_choice", label: "单选题", need: 2, gap: 2, draft: 0, avail: 0 },
+    { slot: "code_order", label: "代码排序题", need: 32, gap: 31, draft: 1, avail: 0 },
+    { slot: "code_compare", label: "代码辨析题", need: 2, gap: 1, draft: 0, avail: 1 },
+  ], "custom", ratios);
+  expect(plan.objectiveTotal).toBe(34);
+  await submitPracticeJobs(12, 17, undefined, "中", plan.objectiveCounts);
+  expect(server.generations.map((req) => req.counts)).toMatchObject([
+    { single: 2, code_order: 30, code_compare: 1 },
+    { single: 0, code_order: 1, code_compare: 0 },
+  ]);
+  const goals = practiceBatches([
+    { id: 1, count: 25, minimum: { code_compare: 22, code_order: 1 } },
+    { id: 2, count: 4, minimum: { code_order: 1, multiple: 2 } },
+  ], ratios);
+  expect(goals.quotaByKpId.get(1)).toMatchObject({ single: 2, code_order: 1, code_compare: 22 });
+  expect(goals.quotaByKpId.get(2)).toMatchObject({ single: 1, code_order: 1, multiple: 2 });
+  expect(goals.quotas.every((row) => (row.code_compare ?? 0) <= 20)).toBe(true);
+  expect(goals.totals).toEqual({ single: 3, multiple: 2, true_false: 0, fill_blank: 0, code_compare: 22, code_order: 2 });
 });

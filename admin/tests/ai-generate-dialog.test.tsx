@@ -214,7 +214,16 @@ it("supports single-layer 4-segment recipe presets, custom 3-box auto-remainder 
   expect(screen.getByLabelText("判断题")).toHaveValue(3);
   expect(screen.getByLabelText("填空题")).toHaveValue(2);
 
-  // Pick 测验专用 & 综合拔高 and submit
+  // Practice-only counts survive a temporary switch, but never enter assessment payloads.
+  await user.click(screen.getByRole("button", { name: "增加代码排序题数量" }));
+  await user.click(screen.getByRole("button", { name: "增加代码辨析题数量" }));
+  expect(screen.getByLabelText("代码排序题")).toHaveValue(1);
+  expect(screen.getByLabelText("代码辨析题")).toHaveValue(1);
+  await user.click(within(usageGroup).getByRole("radio", { name: /测验专用/ }));
+  expect(screen.queryByLabelText("代码排序题")).toBeNull();
+  expect(screen.queryByLabelText("代码辨析题")).toBeNull();
+  await user.click(within(usageGroup).getByRole("radio", { name: /通用/ }));
+  expect(screen.getByLabelText("代码辨析题")).toHaveValue(1);
   await user.click(within(usageGroup).getByRole("radio", { name: /测验专用/ }));
   await user.click(screen.getByLabelText("难度定位"));
   await user.click(await screen.findByRole("option", { name: /综合拔高/ }));

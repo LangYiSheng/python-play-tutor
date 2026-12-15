@@ -22,6 +22,14 @@ export const STUDIO_OBJ_KEYS: readonly StudioObjectiveKey[] = [
   "fill_blank",
 ];
 
+export const PRACTICE_OBJ_KEYS = [...STUDIO_OBJ_KEYS, "code_order", "code_compare"] as const;
+export type PracticeObjectiveKey = typeof PRACTICE_OBJ_KEYS[number];
+export type PracticeCounts = StudioMixRatios & Partial<Record<"code_order" | "code_compare", number>>;
+
+export function practiceTotal(counts: Partial<PracticeCounts>) {
+  return PRACTICE_OBJ_KEYS.reduce((sum, key) => sum + (counts[key] ?? 0), 0);
+}
+
 /** Tie-breaking priority when remainders & weights are equal: 单选 > 判断 > 多选 > 填空 */
 const TIE_ORDER: Record<StudioObjectiveKey, number> = {
   single: 0,
@@ -31,7 +39,7 @@ const TIE_ORDER: Record<StudioObjectiveKey, number> = {
 };
 
 export const STUDIO_OBJ_META: Record<
-  StudioObjectiveKey,
+  PracticeObjectiveKey,
   { label: string; shortLabel: string; colorVar: string; dotClass: string }
 > = {
   single: {
@@ -57,6 +65,18 @@ export const STUDIO_OBJ_META: Record<
     shortLabel: "填空",
     colorVar: "var(--qtype-fill)",
     dotClass: "bg-[var(--qtype-fill)]",
+  },
+  code_order: {
+    label: "代码排序题",
+    shortLabel: "排序",
+    colorVar: "var(--qtype-order)",
+    dotClass: "bg-[var(--qtype-order)]",
+  },
+  code_compare: {
+    label: "代码辨析题",
+    shortLabel: "辨析",
+    colorVar: "var(--qtype-compare)",
+    dotClass: "bg-[var(--qtype-compare)]",
   },
 };
 
@@ -257,11 +277,11 @@ export function clampCustomMixRatios(
 }
 
 export function formatMixBreakdown(
-  counts: Partial<Record<StudioObjectiveKey, number>>,
+  counts: Partial<PracticeCounts>,
   codingCount = 0,
 ): string {
   const parts: string[] = [];
-  for (const k of STUDIO_OBJ_KEYS) {
+  for (const k of PRACTICE_OBJ_KEYS) {
     const v = counts[k] ?? 0;
     if (v > 0) parts.push(`${STUDIO_OBJ_META[k].shortLabel} ${v}`);
   }
@@ -277,11 +297,8 @@ export function questionKindMeta(kind: string): {
   colorVar: string;
   isCoding: boolean;
 } {
-  if (kind === "code_compare") {
-    return { label: "代码辨析题", shortLabel: "辨析", colorVar: "var(--qtype-tf)", isCoding: false };
-  }
-  if (kind === "code_order") {
-    return { label: "代码排序题", shortLabel: "排序", colorVar: "var(--qtype-fill)", isCoding: false };
+  if (kind === "code_compare" || kind === "code_order") {
+    return { ...STUDIO_OBJ_META[kind], isCoding: false };
   }
   if (kind === "interactive") {
     return {
@@ -411,13 +428,13 @@ export function QuestionMixBar({
   heightClass = "h-1.5",
   className,
 }: {
-  counts: Partial<Record<StudioObjectiveKey, number>>;
+  counts: Partial<PracticeCounts>;
   codingCount?: number;
   heightClass?: string;
   className?: string;
 }) {
   const segments: { key: string; label: string; value: number; color: string }[] = [
-    ...STUDIO_OBJ_KEYS.map((k) => ({
+    ...PRACTICE_OBJ_KEYS.map((k) => ({
       key: k,
       label: STUDIO_OBJ_META[k].label,
       value: Math.max(0, counts[k] ?? 0),
@@ -476,6 +493,7 @@ export interface QuestionMixRecipeControlProps {
   preset: StudioMixPresetKey;
   ratios: StudioMixRatios;
   totalObjectiveCount: number;
+  plannedCounts?: PracticeCounts;
   codingCount?: number;
   includeMatchPaper?: boolean;
   matchPaperLabel?: string;
@@ -498,6 +516,7 @@ export function QuestionMixRecipeControl({
   preset,
   ratios,
   totalObjectiveCount,
+  plannedCounts,
   codingCount = 0,
   includeMatchPaper = false,
   matchPaperLabel = "和试卷题型一样",
@@ -563,7 +582,7 @@ export function QuestionMixRecipeControl({
         },
       ];
 
-  const previewCounts = allocateStudioCounts(
+  const previewCounts = plannedCounts ?? allocateStudioCounts(
     totalObjectiveCount,
     ratios,
     STUDIO_OBJ_KEYS,

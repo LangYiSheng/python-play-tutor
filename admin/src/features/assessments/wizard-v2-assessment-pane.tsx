@@ -58,6 +58,7 @@ import {
   type StudioMixPresetKey,
   type StudioMixRatios,
   type StudioObjectiveKey,
+  type PracticeCounts,
 } from "./studio-v2-shared";
 import {
   ASSESSMENT_PRESETS,
@@ -80,7 +81,7 @@ export type { AssessmentPaper } from "./assessment-paper-preview";
 export type FixedRightTab = "paper" | "blueprint" | "picker" | "custom" | "review";
 
 export interface AssessmentFillPlan {
-  objectiveCounts: Record<StudioObjectiveKey, number>;
+  objectiveCounts: PracticeCounts;
   objectiveTotal: number;
   codingCounts: Record<CodingSlotKey, number>;
   codingTotal: number;

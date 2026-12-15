@@ -59,7 +59,7 @@ import type {
 } from "@/lib/types";
 import { cn } from "cn";
 import type { QuestionKind } from "../../../../shared/questions";
-import { paperGaps, planAssessmentFill, practiceBatches, submitAssessmentJobs, submitPracticeJobs } from "./assessment-fill";
+import { paperGaps, planAssessmentFill, practiceBatches, practiceEntry, submitAssessmentJobs, submitPracticeJobs } from "./assessment-fill";
 import { useAssessmentPaper } from "./use-assessment-paper";
 import { ActivitySwapDialog } from "./activity-swap-dialog";
 import { AiGenerateDialog } from "./ai-generate-dialog";
@@ -72,7 +72,7 @@ import {
   QuestionMixRecipeControl,
   ReadyDot,
   STUDIO_MIX_PRESETS,
-  STUDIO_OBJ_KEYS,
+  practiceTotal,
   StudioSplitColumns,
   type StudioMixPresetKey,
   type StudioMixRatios,
@@ -1441,11 +1441,11 @@ function ActivityWizardBody({
           : useBaseScale
             ? r.baseGap
             : r.gap;
-      return { id: r.pt.id, count };
+      return practiceEntry(r, count);
     });
     const plan = practiceBatches(entries, fillRatios);
     const { quotaByKpId } = plan;
-    const total = STUDIO_OBJ_KEYS.reduce((s, k) => s + plan.totals[k], 0);
+    const total = practiceTotal(plan.totals);
     return {
       totals: plan.totals,
       quotas: plan.quotas,
@@ -1920,7 +1920,7 @@ function ActivityWizardBody({
   function handleAdjustKpFillCount(kpId: number, delta: number) {
     const curQuota = objectiveFillPlan.quotaByKpId.get(kpId);
     const curCount = curQuota
-      ? curQuota.single + curQuota.multiple + curQuota.true_false + curQuota.fill_blank
+      ? practiceTotal(curQuota)
       : 0;
     const next = Math.max(0, Math.min(20, curCount + delta));
     setKpFillOverrides((prev) => ({ ...prev, [kpId]: next }));
@@ -1968,10 +1968,10 @@ function ActivityWizardBody({
   async function submitGoalFill(single?: GoalRowView, retry = false) {
     if (paperBlocked || fillSubmitting || isChapterFillRunning) return;
     const entries = single
-      ? [{ id: single.pt.id, count: single.gap }]
+      ? [practiceEntry(single, single.gap)]
       : allGoalRows.filter((r) => r.enabled).map((r) => {
           const quota = objectiveFillPlan.quotaByKpId.get(r.pt.id);
-          return { id: r.pt.id, count: quota ? STUDIO_OBJ_KEYS.reduce((n, k) => n + quota[k], 0) : 0 };
+          return practiceEntry(r, quota ? practiceTotal(quota) : 0);
         });
     if (retry && work.batch) {
       let remaining = work.batch.failed;

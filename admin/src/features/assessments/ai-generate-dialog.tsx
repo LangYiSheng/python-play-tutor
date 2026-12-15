@@ -57,6 +57,10 @@ import {
   QuestionMixRecipeControl,
   STUDIO_MIX_PRESETS,
   STUDIO_OBJ_KEYS,
+  PRACTICE_OBJ_KEYS,
+  practiceTotal as sumObjectiveCounts,
+  type PracticeCounts as ObjectiveCounts,
+  type PracticeObjectiveKey,
   STUDIO_OBJ_META,
   StudioSplitColumns,
   type StudioMixPresetKey,
@@ -66,7 +70,6 @@ import {
 
 type GenerateCategory = "objective" | "coding";
 type ObjectiveMode = "chapter" | "points";
-type ObjectiveCounts = Record<StudioObjectiveKey, number>;
 
 type CodingCounts = {
   fill_code: number;
@@ -124,11 +127,13 @@ const USAGE_OPTIONS: readonly {
   { value: "assessment", label: "测验专用", desc: "日常练习自动避开" },
 ];
 
-const OBJECTIVE_TYPE_HINTS: Record<StudioObjectiveKey, string> = {
+const OBJECTIVE_TYPE_HINTS: Record<PracticeObjectiveKey, string> = {
   single: "四选一单选",
   multiple: "多项选择",
   true_false: "对错判断",
   fill_blank: "单空填空",
+  code_order: "固定缩进，按顺序排列代码块",
+  code_compare: "选出符合要求的程序，再给出整数反例",
 };
 
 const CODING_TYPE_FIELDS: readonly {
@@ -153,13 +158,8 @@ const CODING_TYPE_FIELDS: readonly {
   },
 ];
 
-function sumObjectiveCounts(counts: ObjectiveCounts): number {
-  return (
-    counts.single +
-    counts.multiple +
-    counts.true_false +
-    counts.fill_blank
-  );
+function coreCounts({ single, multiple, true_false, fill_blank }: ObjectiveCounts): StudioMixRatios {
+  return { single, multiple, true_false, fill_blank };
 }
 
 function isSameCodingCounts(a: CodingCounts, b: CodingCounts): boolean {
@@ -275,9 +275,9 @@ function QuotaMiniBlocks({ counts }: { counts: ObjectiveCounts }) {
     return <span className="text-xs text-muted-foreground/60">—</span>;
   }
   const MAX_VISIBLE_BLOCKS = 12;
-  const blocks: { key: StudioObjectiveKey; idx: number }[] = [];
-  for (const key of STUDIO_OBJ_KEYS) {
-    for (let i = 0; i < counts[key]; i += 1) {
+  const blocks: { key: PracticeObjectiveKey; idx: number }[] = [];
+  for (const key of PRACTICE_OBJ_KEYS) {
+    for (let i = 0; i < (counts[key] ?? 0); i += 1) {
       blocks.push({ key, idx: i });
     }
   }
@@ -337,7 +337,7 @@ function AiGenerateStudioBody({
   const [customRatios, setCustomRatios] = useState<StudioMixRatios>(DEFAULT_MIX_RATIOS);
   const [singleHitZeroHint, setSingleHitZeroHint] = useState(false);
 
-  const [counts, setCounts] = useState<ObjectiveCounts>(() =>
+  const [allCounts, setCounts] = useState<ObjectiveCounts>(() =>
     allocateChapterCounts(DEFAULT_CHAPTER_TOTAL, DEFAULT_MIX_RATIOS),
   );
   const [chapterCountsCustomized, setChapterCountsCustomized] = useState(false);
@@ -346,7 +346,13 @@ function AiGenerateStudioBody({
 
   // Per-point objective quota state
   const [perPointCount, setPerPointCount] = useState(1);
-  const [quotas, setQuotas] = useState<Record<number, ObjectiveCounts>>({});
+  const [allQuotas, setQuotas] = useState<Record<number, ObjectiveCounts>>({});
+  const includesPractice = objectiveUsage !== "assessment";
+  const objectiveKeys = includesPractice ? PRACTICE_OBJ_KEYS : STUDIO_OBJ_KEYS;
+  const counts = includesPractice ? allCounts : coreCounts(allCounts);
+  const quotas = useMemo<Record<number, ObjectiveCounts>>(() => includesPractice ? allQuotas :
+    Object.fromEntries(Object.entries(allQuotas).map(([id, row]) => [id, coreCounts(row)])),
+    [allQuotas, includesPractice]);
   const [pointsManuallyAdjusted, setPointsManuallyAdjusted] = useState(false);
   const [preselectedPointIds, setPreselectedPointIds] = useState<Set<number>>(
     () => new Set(),
@@ -568,6 +574,8 @@ function AiGenerateStudioBody({
           multiple: acc.multiple + item.multiple,
           true_false: acc.true_false + item.true_false,
           fill_blank: acc.fill_blank + item.fill_blank,
+          code_order: (acc.code_order ?? 0) + (item.code_order ?? 0),
+          code_compare: (acc.code_compare ?? 0) + (item.code_compare ?? 0),
         }),
         ZERO_COUNTS,
       ),
@@ -612,12 +620,17 @@ function AiGenerateStudioBody({
     const activeEntries = sourcePoints
       .map((pt) => ({
         id: pt.id,
-        count: sumObjectiveCounts(currentQuotas[pt.id] ?? ZERO_COUNTS),
+        count: sumObjectiveCounts(coreCounts(currentQuotas[pt.id] ?? ZERO_COUNTS)),
       }))
       .filter((entry) => entry.count > 0);
     if (activeEntries.length === 0) return currentQuotas;
     const plan = buildStudioPointQuotaPlan(activeEntries, nextRatios);
-    return quotasFromPlan(plan.quotas);
+    const next = { ...currentQuotas };
+    for (const quota of plan.quotas) {
+      const id = quota.knowledge_point_id;
+      next[id] = { ...next[id], ...coreCounts(quota) };
+    }
+    return next;
   }
 
   function applyUniformPerPoint(
@@ -690,12 +703,19 @@ function AiGenerateStudioBody({
 
   function handleChapterScaleChange(nextTotal: number) {
     const clamped = Math.max(0, Math.min(MAX_CHAPTER_TOTAL, Math.floor(nextTotal) || 0));
-    setCounts(allocateChapterCounts(clamped, mixRatios));
+    setCounts((prev) => {
+      const order = includesPractice ? Math.min(prev.code_order ?? 0, clamped) : 0;
+      const compare = includesPractice ? Math.min(prev.code_compare ?? 0, clamped - order) : 0;
+      const next = { ...prev, ...allocateChapterCounts(clamped - order - compare, mixRatios) };
+      if (includesPractice && prev.code_order) next.code_order = order;
+      if (includesPractice && prev.code_compare) next.code_compare = compare;
+      return next;
+    });
     setChapterCountsCustomized(false);
   }
 
   function handleChapterTypeCountChange(
-    key: StudioObjectiveKey,
+    key: PracticeObjectiveKey,
     nextValue: number,
   ) {
     const clamped = Math.max(0, Math.min(MAX_CHAPTER_PER_TYPE, Math.floor(nextValue) || 0));
@@ -725,7 +745,7 @@ function AiGenerateStudioBody({
 
     if (mode === "chapter") {
       if (chapterTotal > 0) {
-        setCounts(allocateChapterCounts(chapterTotal, nextRatios));
+        setCounts((prev) => ({ ...prev, ...allocateChapterCounts(sumObjectiveCounts(coreCounts(prev)), nextRatios) }));
         setChapterCountsCustomized(false);
       }
     } else {
@@ -751,7 +771,7 @@ function AiGenerateStudioBody({
 
     if (mode === "chapter") {
       if (chapterTotal > 0) {
-        setCounts(allocateChapterCounts(chapterTotal, nextRatios));
+        setCounts((prev) => ({ ...prev, ...allocateChapterCounts(sumObjectiveCounts(coreCounts(prev)), nextRatios) }));
         setChapterCountsCustomized(false);
       }
     } else {
@@ -763,7 +783,7 @@ function AiGenerateStudioBody({
 
   function updateQuota(
     pointId: number,
-    field: StudioObjectiveKey,
+    field: PracticeObjectiveKey,
     value: number,
   ) {
     const clamped = Math.max(0, Math.min(20, Math.floor(value) || 0));
@@ -779,12 +799,12 @@ function AiGenerateStudioBody({
 
   function rebalanceSinglePoint(pointId: number) {
     const current = quotas[pointId] ?? ZERO_COUNTS;
-    const rowSum = sumObjectiveCounts(current);
-    const target = rowSum > 0 ? rowSum : perPointCount;
+    const rowSum = sumObjectiveCounts(coreCounts(current));
+    const target = sumObjectiveCounts(current) > 0 ? rowSum : perPointCount;
     const allocated = allocateStudioCounts(target, mixRatios, STUDIO_OBJ_KEYS);
     setQuotas((prev) => ({
       ...prev,
-      [pointId]: allocated,
+      [pointId]: { ...prev[pointId], ...allocated },
     }));
   }
 
@@ -1027,7 +1047,7 @@ function AiGenerateStudioBody({
             </span>
           </div>
           <span className="whitespace-nowrap text-[11px] text-muted-foreground">
-            单选 / 多选 / 判断 / 填空
+            基础题 / 代码排序 / 代码辨析
           </span>
         </button>
 
@@ -1273,13 +1293,14 @@ function AiGenerateStudioBody({
                 题型配比
               </span>
               <span className="text-[11px] text-muted-foreground">
-                切换即实时重算
+                {includesPractice ? "仅调整基础题，代码题单独填写" : "切换即实时重算"}
               </span>
             </div>
             <QuestionMixRecipeControl
               preset={mixPreset}
               ratios={mixRatios}
               totalObjectiveCount={activeObjectiveTotal}
+              plannedCounts={mode === "chapter" ? counts : typeTotals}
               disabled={submitting}
               singleHitZeroHint={singleHitZeroHint}
               onSelectPreset={handleSelectMixPreset}
@@ -1732,7 +1753,7 @@ function AiGenerateStudioBody({
                   共 {chapterTotal} 道客观题草稿
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {STUDIO_OBJ_KEYS.filter((k) => counts[k] > 0).map((k) => (
+                  {objectiveKeys.filter((k) => (counts[k] ?? 0) > 0).map((k) => (
                     <span
                       key={k}
                       className="inline-flex items-center gap-1 text-xs text-muted-foreground tabular-nums"
@@ -1748,17 +1769,17 @@ function AiGenerateStudioBody({
               <Badge variant="outline" className="text-[11px]">
                 {objectiveUsage === "assessment"
                   ? "测验专用 · 练习避开"
-                  : "通用 · 练习与测验均可用"}
+                  : "代码排序、辨析仅用于客观练习"}
               </Badge>
             </div>
             <QuestionMixBar counts={counts} heightClass="h-2" />
           </div>
 
-          {/* 2x2 题型配额卡片 */}
+          {/* 练习专用题型仅在通用模式显示。 */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {STUDIO_OBJ_KEYS.map((key) => {
+            {objectiveKeys.map((key) => {
               const meta = STUDIO_OBJ_META[key];
-              const val = counts[key];
+              const val = counts[key] ?? 0;
               const pct =
                 chapterTotal > 0 ? Math.round((val / chapterTotal) * 100) : 0;
               return (
@@ -2014,7 +2035,7 @@ function AiGenerateStudioBody({
                     {inventoryByPoint ? "灰条 = 已有 · " : ""}色块 = 本次新增
                   </span>
                   <div className="flex flex-wrap items-center gap-2.5 tabular-nums">
-                    {STUDIO_OBJ_KEYS.map((k) => (
+                    {objectiveKeys.map((k) => (
                       <span
                         key={k}
                         className="inline-flex items-center gap-1 text-foreground"
@@ -2027,7 +2048,7 @@ function AiGenerateStudioBody({
                           )}
                         />
                         {STUDIO_OBJ_META[k].shortLabel}{" "}
-                        <strong className="font-semibold">{typeTotals[k]}</strong>
+                        <strong className="font-semibold">{typeTotals[k] ?? 0}</strong>
                       </span>
                     ))}
                   </div>
@@ -2078,7 +2099,7 @@ function AiGenerateStudioBody({
                     >
                       本次新增
                     </th>
-                    {STUDIO_OBJ_KEYS.map((key) => (
+                    {objectiveKeys.map((key) => (
                       <th
                         key={key}
                         scope="col"
@@ -2115,7 +2136,7 @@ function AiGenerateStudioBody({
                       <Fragment key={`sec:${section}`}>
                         <tr className="bg-muted/35">
                           <td
-                            colSpan={8}
+                            colSpan={4 + objectiveKeys.length}
                             className="px-3 py-1.5 text-[11px] font-semibold text-muted-foreground"
                           >
                             <div className="flex items-center justify-between gap-2">
@@ -2205,7 +2226,7 @@ function AiGenerateStudioBody({
                               <td className="px-2 py-2 align-middle">
                                 <QuotaMiniBlocks counts={q} />
                               </td>
-                              {STUDIO_OBJ_KEYS.map((key) => (
+                              {objectiveKeys.map((key) => (
                                 <td
                                   key={key}
                                   className="px-1 py-1.5 text-center align-middle"
@@ -2218,10 +2239,10 @@ function AiGenerateStudioBody({
                                     disabled={submitting}
                                     className={cn(
                                       "mx-auto h-7 w-14 px-1 text-center text-xs tabular-nums",
-                                      q[key] > 0 &&
+                                      (q[key] ?? 0) > 0 &&
                                         "border-primary/60 bg-primary/5 font-medium",
                                     )}
-                                    value={q[key]}
+                                    value={q[key] ?? 0}
                                     onFocus={(e) => e.currentTarget.select()}
                                     onChange={(e) =>
                                       updateQuota(

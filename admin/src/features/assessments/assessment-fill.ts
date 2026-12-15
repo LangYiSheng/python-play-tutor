@@ -2,10 +2,10 @@ import { courseStudioApi, type CourseStudioJob, type ExerciseGeneratePayload, ty
 import { newId } from "@/lib/id";
 import {
   allocateStudioCounts, buildStudioPointQuotaPlan, MAX_POINT_QUOTAS_PER_BATCH,
-  STUDIO_OBJ_KEYS, type StudioMixPresetKey, type StudioMixRatios,
+  STUDIO_OBJ_KEYS, PRACTICE_OBJ_KEYS, practiceTotal, type PracticeCounts, type StudioMixPresetKey, type StudioMixRatios,
 } from "./studio-v2-shared";
 import {
-  CODING_SLOTS, mapObjectiveDifficulty, type CodingSlotKey, type QuotaRowView,
+  CODING_SLOTS, SLOT_TO_OBJECTIVE_API, mapObjectiveDifficulty, type CodingSlotKey, type GoalRowView, type QuotaRowView,
 } from "./wizard-v2-shared-ui";
 import type { AssessmentFillPlan } from "./wizard-v2-assessment-pane";
 
@@ -27,9 +27,13 @@ export function planAssessmentFill(
     single: gap("single_choice"), multiple: gap("multiple_choice"),
     true_false: gap("boolean"), fill_blank: gap("fill"),
   };
-  const objectiveTotal = STUDIO_OBJ_KEYS.reduce((n, k) => n + deficits[k], 0);
-  const objectiveCounts = preset === "match_paper"
-    ? deficits : allocateStudioCounts(objectiveTotal, ratios, STUDIO_OBJ_KEYS);
+  const coreTotal = practiceTotal(deficits);
+  const objectiveCounts: PracticeCounts = preset === "match_paper"
+    ? deficits : allocateStudioCounts(coreTotal, ratios, STUDIO_OBJ_KEYS);
+  // The mix controls only ordinary slots. Never convert code slots into choice questions.
+  if (gap("code_order")) objectiveCounts.code_order = gap("code_order");
+  if (gap("code_compare")) objectiveCounts.code_compare = gap("code_compare");
+  const objectiveTotal = practiceTotal(objectiveCounts);
   const codingCounts: Record<CodingSlotKey, number> = gap("python") === 1
     ? { fill_code: 0, debug: 0, design: 1 }
     : gap("python") > 1
@@ -71,32 +75,83 @@ export function submitAssessmentJobs(
   return Promise.allSettled(requests);
 }
 
-export function practiceBatches(entries: { id: number; count: number }[], ratios: StudioMixRatios) {
-  const chunks = entries.flatMap(({ id, count }) => Array.from({ length: Math.ceil(count / 20) },
-    (_, index) => ({ id, count: Math.min(20, count - index * 20) })));
-  const plan = buildStudioPointQuotaPlan(chunks, ratios);
-  const quotaByKpId = new Map<number, PointQuotaPayload>();
-  for (const quota of plan.quotas) {
-    const row = quotaByKpId.get(quota.knowledge_point_id);
-    if (!row) quotaByKpId.set(quota.knowledge_point_id, { ...quota });
-    else for (const key of STUDIO_OBJ_KEYS) row[key] += quota[key];
+type PracticeEntry = { id: number; count: number; minimum?: Partial<PracticeCounts> };
+
+export function practiceEntry(row: GoalRowView, count: number): PracticeEntry {
+  const minimum: Partial<PracticeCounts> = {};
+  for (const [kind, required] of Object.entries(row.goal.by_kind)) {
+    const key = SLOT_TO_OBJECTIVE_API[kind];
+    if (!key || !required) continue;
+    minimum[key] = Math.max(0, required - (row.pt.ready_by_slot[kind] ?? 0)
+      - row.pending.filter((q) => q.kind === kind).length);
   }
-  return { ...plan, quotaByKpId };
+  return { id: row.pt.id, count, minimum };
+}
+
+export function practiceBatches(entries: PracticeEntry[], ratios: StudioMixRatios) {
+  // Each row is capped at 20 items. Reserve explicit gaps before distributing
+  // the remaining places across the chapter with the existing ratio allocator.
+  const chunks = entries.flatMap(({ id, count, minimum }) => {
+    const left = { ...minimum };
+    return Array.from({ length: Math.ceil(count / 20) }, (_, index) => {
+      let free = Math.min(20, count - index * 20);
+      const reserved: PointQuotaPayload = {
+        knowledge_point_id: id, single: 0, multiple: 0, true_false: 0, fill_blank: 0,
+      };
+      for (const key of PRACTICE_OBJ_KEYS) {
+        const take = Math.min(free, left[key] ?? 0);
+        if (take <= 0) continue;
+        reserved[key] = take;
+        left[key] = (left[key] ?? 0) - take;
+        free -= take;
+      }
+      return { id, count: free, reserved };
+    });
+  });
+  const flexible = buildStudioPointQuotaPlan(chunks, ratios).quotas;
+  const quotas: PointQuotaPayload[] = [];
+  const quotaByKpId = new Map<number, PointQuotaPayload>();
+  const totals: PracticeCounts = { single: 0, multiple: 0, true_false: 0, fill_blank: 0 };
+  let position = 0;
+  for (const { count, reserved, id } of chunks) {
+    if (count > 0) {
+      const extra = flexible[position++];
+      for (const key of STUDIO_OBJ_KEYS) reserved[key] += extra[key];
+    }
+    quotas.push(reserved);
+    const row = quotaByKpId.get(id) ?? {
+      knowledge_point_id: id, single: 0, multiple: 0, true_false: 0, fill_blank: 0,
+    };
+    for (const key of PRACTICE_OBJ_KEYS) {
+      const amount = reserved[key] ?? 0;
+      if (amount === 0) continue;
+      totals[key] = (totals[key] ?? 0) + amount;
+      row[key] = (row[key] ?? 0) + amount;
+    }
+    quotaByKpId.set(id, row);
+  }
+  const batches: PointQuotaPayload[][] = [];
+  for (let i = 0; i < quotas.length; i += MAX_POINT_QUOTAS_PER_BATCH) {
+    batches.push(quotas.slice(i, i + MAX_POINT_QUOTAS_PER_BATCH));
+  }
+  return { totals, quotas, batches, needsBatchSplit: batches.length > 1, quotaByKpId };
 }
 
 export function submitPracticeJobs(
   courseId: number, chapterId: number, activityId: string | undefined,
-  difficulty: "易" | "中" | "难", plan: StudioMixRatios | PointQuotaPayload[][],
+  difficulty: "易" | "中" | "难", plan: PracticeCounts | PointQuotaPayload[][],
 ) {
   const goals = Array.isArray(plan);
   const payloads: ExerciseGeneratePayload[] = [];
   if (goals) {
     for (const point_quotas of plan) payloads.push({ point_quotas });
   } else {
-    const size = Math.max(...STUDIO_OBJ_KEYS.map((key) => Math.ceil(plan[key] / 30)));
+    const size = Math.max(...PRACTICE_OBJ_KEYS.map((key) => Math.ceil((plan[key] ?? 0) / 30)));
     for (let i = 0; i < size; i++) {
       const counts = { ...plan };
-      for (const key of STUDIO_OBJ_KEYS) counts[key] = Math.max(0, Math.min(30, counts[key] - 30 * i));
+      for (const key of PRACTICE_OBJ_KEYS) {
+        if (plan[key]) counts[key] = Math.max(0, Math.min(30, (plan[key] ?? 0) - 30 * i));
+      }
       payloads.push({ counts });
     }
   }
