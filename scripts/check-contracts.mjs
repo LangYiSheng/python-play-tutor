@@ -20,9 +20,28 @@ function extractStringLiterals(block) {
 }
 
 export function extractPythonLiteralUnion(source, name) {
-  const match = source.match(new RegExp(`^${name}\\s*=\\s*Literal\\[([^\\]]+)\\]`, 'm'));
-  if (!match) return null;
-  return extractStringLiterals(match[1]);
+  // Follow named Literal groups and simple aliases without importing the application.
+  const types = new Map();
+  const definitions = /^(\w+)[ \t]*=[ \t]*(?:Literal\[([^\]]+)\]|(\w+))[ \t]*(?:#.*)?\r?$/gm;
+  for (const [, key, literals, alias] of source.matchAll(definitions)) {
+    types.set(key, alias ? [alias] : literals.split(',').map(value => value.trim()).filter(Boolean));
+  }
+  function expand(key, path) {
+    const members = types.get(key);
+    if (!members?.length || path.includes(key)) return null;
+    const values = [];
+    for (const member of members) {
+      const literal = member.match(/^(["'])([^"']+)\1$/);
+      if (literal) values.push(literal[2]);
+      else {
+        const nested = expand(member, [...path, key]);
+        if (!nested) return null;
+        values.push(...nested);
+      }
+    }
+    return values;
+  }
+  return expand(name, []);
 }
 
 export function extractPythonTuple(source, name) {
@@ -144,6 +163,11 @@ export function checkContracts(root = defaultRoot) {
     'shared/questions.ts',
     tsKinds ? [...tsKinds].sort() : null,
   );
+
+  for (const [pyName, tsName] of [['CoreObjectiveKind', 'coreObjectiveKinds'], ['StructuredKind', 'structuredKinds']]) {
+    checkEqual(pyName, 'backend/app/question_types.py', extractPythonLiteralUnion(pyQTypes, pyName),
+      'shared/questions.ts', extractTsConstArray(tsQTypes, tsName));
+  }
 
   // 2. Password policy parity
   const pyPwd = readText(root, 'backend/app/password_policy.py');

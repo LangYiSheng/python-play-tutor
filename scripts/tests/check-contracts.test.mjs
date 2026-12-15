@@ -59,3 +59,15 @@ export const SCALE_POOLS = {
 `;
   assert.deepEqual(extractScalePools(pyPools, 'py'), extractScalePools(tsPools, 'ts'));
 });
+
+test('resolves nested question groups and fails closed on unknown or circular aliases', () => {
+  const source = [
+    'Base = Literal["fill", "boolean"]',
+    'Practice = Literal[Base, "code_compare"]',
+    'Alias = Practice',
+    'QuestionKind = Literal[Alias, "python"]',
+  ].join('\r\n');
+  assert.deepEqual(extractPythonLiteralUnion(source, 'QuestionKind'), ['fill', 'boolean', 'code_compare', 'python']);
+  assert.equal(extractPythonLiteralUnion('A = Literal[Unknown, "python"]', 'A'), null);
+  assert.equal(extractPythonLiteralUnion('A = B\nB = Literal[A, "python"]', 'A'), null);
+});
