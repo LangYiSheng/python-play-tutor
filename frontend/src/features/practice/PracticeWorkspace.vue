@@ -614,20 +614,23 @@
               <progress class="support-progress-bar" :value="Math.round(codingProgress.passed_ratio * 100)" max="100" aria-label="公开样例通过进度" />
             </div>
           </template>
-          <template v-else-if="activeDisplayRound">
-            <div class="support-goal-progress">
-              <span>
-                {{ activeDisplayRound.mode === "weak_recovery" ? "补星轮" : `第 ${activeDisplayRound.round_no} 轮` }} ·
-                已答 {{ activeDisplayRound.answered_count }} / {{ activeDisplayRound.total_count }} 题（答对 {{ activeDisplayRound.correct_count }} 题）
-              </span>
-              <progress
-                class="support-progress-bar"
-                :value="activeDisplayRound.answered_count"
-                :max="Math.max(1, activeDisplayRound.total_count)"
-                aria-label="本轮进度"
-              />
-              <small v-if="isObjectivePractice">正确率达到 30%、60%、80% 分别获得 1、2、3 星</small>
-            </div>
+          <template v-else-if="isObjectivePractice && activeDisplayRound">
+            <ObjectiveProgressBar
+              :label="activeDisplayRound.mode === 'weak_recovery' ? '补星轮' : `第 ${activeDisplayRound.round_no} 轮`"
+              :total="activeDisplayRound.total_count"
+              :answered="activeDisplayRound.answered_count"
+              :correct="activeDisplayRound.correct_count"
+              :show-ticks="activeDisplayRound.mode === 'standard' && activeDisplayRound.grants_stars"
+            />
+            <ObjectiveProgressBar
+              v-if="activeDisplayRound.mode === 'weak_recovery' && activeDisplayRound.base_total_count && activeDisplayRound.base_effective_correct != null"
+              label="基准轮"
+              :total="activeDisplayRound.base_total_count"
+              :answered="activeDisplayRound.base_total_count"
+              :correct="activeDisplayRound.base_effective_correct"
+              show-ticks
+              baseline
+            />
           </template>
         </section>
       </template>
@@ -735,6 +738,7 @@ import LearningSplitLayout from "../support/LearningSplitLayout.vue";
 import PracticeQuestionGroups, {
   type PracticeRoundGroup,
 } from "./PracticeQuestionGroups.vue";
+import ObjectiveProgressBar from "./ObjectiveProgressBar.vue";
 import ComparisonResult from "./ComparisonResult.vue";
 import type { RunComparison } from "./useComparisonRun";
 import { comparisonData, comparisonSelection, displayProbe } from "../../../../shared/structuredQuestions";

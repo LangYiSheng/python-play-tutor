@@ -992,6 +992,11 @@ describe("assessment and practice presentation", () => {
     });
     try {
       await flushPromises();
+      const meters = wrapper.findAll(".practice-goal-summary .objective-progress");
+      expect(meters).toHaveLength(2);
+      expect(meters[0]!.findAll(".tick")).toHaveLength(0);
+      expect(meters[1]!.get("progress").attributes("max")).toBe("6");
+      expect(meters[1]!.findAll(".tick.reached")).toHaveLength(0);
       await wrapper.get('input[value="true"]').setValue();
       await wrapper.get(".submission-actions button").trigger("click");
       await Promise.resolve();
@@ -1238,7 +1243,10 @@ describe("assessment and practice presentation", () => {
       const groups = wrapper.findAll(".practice-skill");
       expect(groups.map((group) => group.get("h3").text())).toEqual(["条件判断", "循环"]);
       expect(groups.map((group) => group.get("progress").element.value)).toEqual([0, 1]);
-      expect(wrapper.get(".practice-goal-summary progress").element.getAttribute("max")).toBe("3");
+      const meter = wrapper.get(".practice-goal-summary .objective-progress");
+      expect(meter.get("progress").attributes("max")).toBe("3");
+      expect(meter.get("progress").attributes("aria-valuetext")).toContain("答对 1 题，答错 1 题，未答 1 题");
+      expect(meter.findAll(".tick.reached").map((tick) => tick.text())).toEqual(["30%"]);
       expect(groups.map((group) => group.findAll(".question-list-title").map((row) => row.text()))).toEqual([
         ["1. q1", "追加判断"],
         ["2. q2"],
