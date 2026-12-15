@@ -408,16 +408,13 @@ def _run_exercises_generate(db: Session, job: CourseStudioJob) -> dict[str, Any]
         )
         created_ids.extend(fallback_ids)
         skipped_total += fallback_skipped
-    notes = list(result.get("notes") or [])
-    if created_ids and any(q.get("type") == "code_compare" for q in result.get("questions") or []):
-        notes.append("请在题目编辑器中运行代码辨析题的示例输入，核对两段程序的结果和题意后再审核。")
     return {
         "chapter_id": chapter_id,
         "requested": int(result.get("requested") or requested_total),
         "created": len(created_ids),
         "skipped": skipped_total,
         "question_ids": created_ids,
-        "notes": notes,
+        "notes": result.get("notes") or [],
     }
 
 

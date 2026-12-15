@@ -1092,6 +1092,59 @@ class _SafeAstEvaluator:
             self.exec_stmt(stmt, env)
 
 
+class _ExampleEvaluator(_SafeAstEvaluator):
+    """Only for the additional AI comparison subset in structured_exercises."""
+
+    def _check_val(self, val: Any) -> Any:
+        super()._check_val(val)
+        if isinstance(val, (list, tuple)):
+            if any(not isinstance(item, (int, str, type(None))) for item in val):
+                raise _EvalAbort("nested")
+            if sum(len(item) for item in val if isinstance(item, str)) > _MAX_EVAL_CONTAINER:
+                raise _EvalAbort("strings")
+        elif isinstance(val, int) and abs(val) > 2**53 - 1:
+            raise _EvalAbort("integer")
+        return val
+
+    def _call_builtin(self, name: str, args: list[Any], kwargs: dict[str, Any]) -> Any:
+        # Only used directly in for clauses. Preserve iterator semantics, especially
+        # if a loop also appends to a list. Each step is charged by the loop.
+        if name == "enumerate":
+            return enumerate(*args)
+        if name == "reversed":
+            return reversed(*args)
+        if name == "zip":
+            return zip(*args, strict=False)
+        return super()._call_builtin(name, args, kwargs)
+
+    def eval_expr(self, node: ast.AST, env: dict[str, Any]) -> Any:
+        if isinstance(node, ast.GeneratorExp):
+            # A reducer's sole argument. Short-circuit any/all without evaluating
+            # later elements that could raise an exception.
+            return (self.eval_expr(node.elt, local) for local in self._iter_comp(node.generators, 0, env))
+        return super().eval_expr(node, env)
+
+    def exec_stmt(self, stmt: ast.AST, env: dict[str, Any]) -> None:
+        if isinstance(stmt, ast.AugAssign) and isinstance(stmt.target, ast.Name) and isinstance(env.get(stmt.target.id), list):
+            # The general evaluator rewrites += as +, which could lose aliasing.
+            raise _EvalAbort("list_augassign")
+        super().exec_stmt(stmt, env)
+
+
+def infer_example_return(fn: ast.FunctionDef, argument: Any) -> Any:
+    """Interpret a checked tree with a fresh budget, without executing Python source."""
+    try:
+        return _ExampleEvaluator()._call_user_fn(fn, [argument], {}, {})
+    except ZeroDivisionError as exc:
+        raise ValueError("请避免除以零或对零取余") from exc
+    except IndexError as exc:
+        raise ValueError("请检查下标范围和空序列") from exc
+    except _EvalAbort as exc:
+        raise ValueError("请简化循环和运算，避免大整数、超长序列、嵌套容器及列表原地增量赋值") from exc
+    except (ArithmeticError, LookupError, ValueError, TypeError, RecursionError) as exc:
+        raise ValueError("请检查示例的类型、边界及函数参数") from exc
+
+
 def _run_pure_python(code: str) -> tuple[bool, str]:
     """Run AST-verified pure teaching Python in memory; never spawns subprocesses or accesses OS."""
     safe, has_print = _is_safe_pure_python(code)
@@ -1496,7 +1549,7 @@ def normalize_question(
     structure = None
     if canon in STRUCTURED_KINDS:
         try:
-            structure, answer = normalize_structure(canon, raw, _run_pure_python)
+            structure, answer = normalize_structure(canon, raw, _run_pure_python, infer_example_return)
         except ValueError as exc:
             return None, str(exc)
         options = {}
@@ -1762,7 +1815,7 @@ def _generation_messages(kind: str, blocks: str, knowledge: str, notes: str) -> 
 
 def _retry_guidance(kind: str) -> str:
     if kind == "code_compare":
-        return "请提供两个完整的 solve 函数，确保示例输入符合约束。answer 只填写 program 和 example.input，不提供运行结果。"
+        return "请提供两个完整的 solve 函数，确保示例输入符合约束、两段程序均正常返回且结果不同。answer 只填写 program 和 example.input，不提供运行结果。"
     if kind == "code_order":
         return "请核对 ordered_blocks 中各步骤的依赖关系，确保只有一种排列能输出 expected_output。"
     return (
@@ -1770,6 +1823,12 @@ def _retry_guidance(kind: str) -> str:
         "禁止再重复“在Python中，执行以下代码后，输出结果是……”句式，同时确保代码/指令完整、不引用图表页码，"
         "且先在 reasoning 验算无误后再输出正式解析。"
     )
+
+
+def _format_retry(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    # Preserve any previous shortfall, existing-question hints and per-point counts.
+    reminder = "上一次回复格式不正确。请仅输出包含 questions 数组的 JSON。"
+    return messages if messages[-1]["content"] == reminder else [*messages, {"role": "user", "content": reminder}]
 
 
 def _generate_kind(
@@ -1807,7 +1866,7 @@ def _generate_kind(
             raise
         except ValueError as exc:
             last = f"{TYPE_LABELS[kind]}：模型回复结构异常（{exc}）"
-            messages = [*messages[:2], {"role": "user", "content": "上一次回复格式不正确。请仅输出包含 questions 数组的 JSON。"}]
+            messages = _format_retry(messages)
             continue
         except Exception as exc:
             if collected:
@@ -2416,6 +2475,8 @@ def generate_by_point_quotas(
                     raise
                 last_err = str(exc)
                 if attempt + 1 < MAX_QUOTA_ATTEMPTS:
+                    if isinstance(exc, ValueError):
+                        messages = _format_retry(messages)
                     continue
 
         if sum(rem_quota.values()) > 0 and batch_overflow:

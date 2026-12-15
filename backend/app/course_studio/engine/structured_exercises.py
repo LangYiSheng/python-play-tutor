@@ -5,15 +5,18 @@ from __future__ import annotations
 import ast
 from collections.abc import Callable
 from itertools import permutations
+import json
 from secrets import SystemRandom
 from typing import Any
 from uuid import uuid4
 
 from pydantic import ValidationError
 
-from ...code_compare import Comparison, validate_comparison_input
+from ...answer_values import same_json
+from ...code_compare import Comparison, encode_output, validate_comparison_input
 
 _CheckOutput = Callable[[str], tuple[bool, str]]
+_InferReturn = Callable[[ast.FunctionDef, Any], Any]
 
 
 def _matches_output(code: str, expected: str, check: _CheckOutput, *, require_final_print: bool = False) -> bool:
@@ -72,25 +75,50 @@ def _verified_order(raw: dict[str, Any], check: _CheckOutput) -> tuple[dict[str,
     return {"blocks": blocks}, {"orders": [ids]}
 
 
-def comparison_draft_answer(raw: object) -> dict[str, Any]:
-    """Only the teacher's browser can contribute the two observed results."""
-    if not isinstance(raw, dict) or raw.get("program") not in ("A", "B"):
-        raise ValueError("请在 answer.program 指明符合题意的程序 A 或 B")
-    example = raw.get("example")
-    if not isinstance(example, dict) or "input" not in example:
-        raise ValueError("请在 answer.example.input 提供一个能区分两个程序的示例输入")
-    return {"program": raw["program"], "example": {"input": example["input"]}}
+_REDUCERS = {"all", "any", "max", "min", "sum"}
+_ITERATORS = {"enumerate", "reversed", "zip"}
+_BUILTINS = {"abs", "bool", "chr", "divmod", "int", "len", "list", "ord", "range", "sorted", "str", "tuple"}
+_METHODS = {
+    "append", "count", "endswith", "find", "index", "isalnum", "isalpha", "isdigit", "islower", "isspace",
+    "isupper", "lower", "lstrip", "rstrip", "split", "startswith", "strip", "upper",
+}
 
 
-def normalize_structure(
-    kind: str, raw: dict[str, Any], check: _CheckOutput,
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    if raw.get("type") != kind:
-        raise ValueError("题型与指定配额不符")
-    if kind == "code_order":
-        return _verified_order(raw, check)
-    if kind != "code_compare":
-        raise ValueError("不支持此题型")
+def _example_function(source: str) -> ast.FunctionDef:
+    """Further restrict shared browser syntax to the deterministic Lectio subset."""
+    fn = ast.parse(source).body[0]
+    if not isinstance(fn, ast.FunctionDef):
+        raise ValueError("需要完整的 solve 函数")
+    nodes = list(ast.walk(fn))
+    iterables = {node.iter for node in nodes if isinstance(node, (ast.For, ast.comprehension))}
+    statements = {node.value for node in nodes if isinstance(node, ast.Expr)}
+    reductions = {
+        node.args[0] for node in nodes if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        and node.func.id in _REDUCERS and len(node.args) == 1
+    }
+    for node in nodes:
+        if isinstance(node, (ast.Dict, ast.DictComp, ast.Set, ast.SetComp, ast.Div, ast.Is, ast.IsNot, ast.keyword)):
+            raise ValueError("自动验题请用整数运算、值比较、列表或元组，避免字典、集合、真除法、is 和关键字参数")
+        if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store):
+            raise ValueError("请用新列表或列表推导式代替下标赋值")
+        if isinstance(node, ast.GeneratorExp) and node not in reductions:
+            raise ValueError("生成器只能直接用于 sum、min、max、all 或 any")
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name):
+                name = node.func.id
+                if name in _ITERATORS and node not in iterables:
+                    raise ValueError("enumerate、reversed 和 zip 仅可用于 for 迭代")
+                if name not in _BUILTINS | _REDUCERS | _ITERATORS:
+                    raise ValueError("请使用基础整数运算、序列和聚合函数")
+            elif isinstance(node.func, ast.Attribute):
+                method = node.func.attr
+                if method not in _METHODS or (method == "append" and node not in statements):
+                    raise ValueError("请使用简单的字符串或序列查询方法，append 须独立成行")
+    return fn
+
+
+def verified_comparison(raw: dict[str, Any], infer: _InferReturn) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Infer both results from syntax and the typed input, ignoring any model-supplied outputs."""
     try:
         data = Comparison.model_validate(raw.get("structure"))
     except ValidationError as exc:
@@ -98,6 +126,35 @@ def normalize_structure(
         issue = exc.errors(include_input=False)[0]
         field = ".".join(map(str, issue["loc"]))
         raise ValueError(f"请检查两个 solve 函数和输入范围（{field} {issue['msg']}）") from exc
-    answer = comparison_draft_answer(raw.get("answer"))
-    validate_comparison_input(data.input, answer["example"]["input"])
-    return data.model_dump(exclude_none=True), answer
+    answer = raw.get("answer")
+    if not isinstance(answer, dict) or answer.get("program") not in ("A", "B"):
+        raise ValueError("请在 answer.program 指明符合题意的程序 A 或 B")
+    example = answer.get("example")
+    if not isinstance(example, dict) or "input" not in example:
+        raise ValueError("请在 answer.example.input 提供一个能区分两个程序的示例输入")
+    sample = example["input"]
+    validate_comparison_input(data.input, sample)
+    checked = {"input": sample}
+    for name, source in data.programs.model_dump().items():
+        # Each tree must see a fresh input, just like the two browser calls.
+        argument = tuple(sample) if data.input["type"] == "integer_pair" else sample[:] if isinstance(sample, list) else sample
+        try:
+            value = infer(_example_function(source), argument)
+            checked[name] = json.loads(encode_output(value))
+        except ValueError as exc:
+            raise ValueError(f"程序 {name} 的示例未通过检查，{exc}") from exc
+    if same_json(checked["A"], checked["B"]):
+        raise ValueError("两段程序在示例输入上的结果相同，请换一个能区分它们的输入")
+    return data.model_dump(), {"program": answer["program"], "example": checked}
+
+
+def normalize_structure(
+    kind: str, raw: dict[str, Any], check: _CheckOutput, infer: _InferReturn,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    if raw.get("type") != kind:
+        raise ValueError("题型与指定配额不符")
+    if kind == "code_order":
+        return _verified_order(raw, check)
+    if kind == "code_compare":
+        return verified_comparison(raw, infer)
+    raise ValueError("不支持此题型")

@@ -29,7 +29,7 @@ from ..question_types import STRUCTURED_KINDS, answer_value
 from ..teacher_scope import scoped_key
 from . import adapter
 from .engine import exercises as exercises_engine
-from .engine.structured_exercises import comparison_draft_answer
+from .engine.structured_exercises import verified_comparison
 from .engine.text_utils import squeeze_text
 
 STUDIO_TO_REBORN: dict[str, str] = {
@@ -100,9 +100,10 @@ def convert_generated_to_reborn(
             return None
         answer = [str(ans_list[0]).strip()]
     elif canon == "code_compare":
-        # Never persist a model's claimed execution results, even for a pre-normalized batch.
+        # Repeat the cheap bounded check at the write boundary, including for
+        # pre-normalized batches. Never accept the model's claimed outputs.
         try:
-            answer = comparison_draft_answer(raw.get("answer"))
+            _, answer = verified_comparison(raw, exercises_engine.infer_example_return)
         except ValueError:
             return None
     elif canon == "code_order":
@@ -250,9 +251,7 @@ def persist_generated_questions(
             continue
 
         try:
-            # Comparisons still need a browser run by the teacher before approval.
-            if payload["kind"] != "code_compare":
-                QuestionInput.model_validate({**payload, "status": "ready"}, strict=True)
+            QuestionInput.model_validate({**payload, "status": "ready"}, strict=True)
             validated = QuestionInput.model_validate(payload, strict=True)
         except ValidationError:
             skipped += 1
