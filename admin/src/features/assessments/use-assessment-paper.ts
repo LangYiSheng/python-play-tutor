@@ -52,6 +52,18 @@ interface Response extends JobResult {
   paper: Work | null;
 }
 
+// The job already owns these notes. Read them again on resume instead of copying
+// diagnostics into the teacher's editable (and size-limited) paper state.
+function shortfallNotes(jobs: CourseStudioJob[]) {
+  const notes = jobs.flatMap(job => {
+    const entries = job.result?.notes;
+    if (!Array.isArray(entries)) return [];
+    return entries.filter((entry): entry is string =>
+      typeof entry === "string" && entry.includes("自动续补后仍缺"));
+  });
+  return [...new Set(notes)];
+}
+
 export function mergeRound(round: Round, result: JobResult, selected: string[]) {
   const { jobs, questions } = result;
   const pending = jobs.some((j) => j.status === "queued" || j.status === "running");
@@ -118,6 +130,7 @@ export function useAssessmentPaper({
   const [loadError, setLoadError] = useState("");
   const [saveError, setSaveError] = useState("");
   const [pollError, setPollError] = useState("");
+  const [notes, setNotes] = useState<string[]>([]);
   const [readTick, setReadTick] = useState(0);
   const [round, setRound] = useState<Round | null>(null);
   const [drafts, setDrafts] = useState<ActivityPreviewQuestion[]>([]);
@@ -142,6 +155,7 @@ export function useAssessmentPaper({
       if (controller.signal.aborted) return;
       revision.current = res.revision;
       setLoadError("");
+      setNotes(shortfallNotes(res.jobs ?? []));
       setSaveError("");
       setPollError("");
       setProgress(0);
@@ -212,6 +226,7 @@ export function useAssessmentPaper({
       const next = mergeRound(round, res, JSON.parse(savedIds));
       setPollError("");
       if (!next.pending) {
+        setNotes(shortfallNotes(res.jobs ?? []));
         const ready = new Set(res.questions.filter((q) => q.status === "ready").map((q) => q.id));
         setPrevious([...JSON.parse(savedIds), ...next.additions]);
         if (mode === "fixed") setSelected([...selected, ...next.additions.filter((id) => ready.has(id))]);
@@ -242,6 +257,7 @@ export function useAssessmentPaper({
       setDrafts([]);
     }
     setProgress(0);
+    setNotes([]);
     setTracking(true);
     setRound(next);
     await write(work);
@@ -272,7 +288,7 @@ export function useAssessmentPaper({
     batch: round && {
       requested: round.requested, created: round.pending ? progress : round.created,
       failed: round.pending ? 0 : Math.max(0, round.requested - round.created),
-      message: round.message,
+      message: round.message, notes,
     },
   };
 }

@@ -1,4 +1,4 @@
-import { fixedPracticeQuotas, type PracticeTarget } from "@/features/activities/practice-quotas";
+import { fixedPracticeQuotas, restoredFixedTarget, type PracticeTarget } from "@/features/activities/practice-quotas";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -899,7 +899,7 @@ function ActivityWizardBody({
     return map;
   });
 
-  const [fixedTarget, setFixedTarget] = useState<PracticeTarget>({ total: 10, by_kind: {} });
+  const [fixedTarget, setFixedTarget] = useState<PracticeTarget>({ total: 10, by_kind: {}, preset: "balanced" });
   const [quotas, setQuotas] = useState<Record<string, number>>(() =>
     defaultQuotasForCategory(initialCategory),
   );
@@ -988,8 +988,7 @@ function ActivityWizardBody({
     restore: (saved, restoredMode) => {
       if (isObjective) {
         setMode(restoredMode);
-        const legacy = Object.fromEntries(Object.entries(saved.quotas).filter(([, count]) => count > 0));
-        setFixedTarget(saved.fixedTarget ?? { total: Object.values(legacy).reduce((n, count) => n + count, 0), by_kind: legacy });
+        if (restoredMode === "fixed") setFixedTarget(restoredFixedTarget(saved.fixedTarget, saved.quotas));
         setRequired(saved.required ?? editing?.required !== false);
         if (saved.goalsMap) setGoalsMap(saved.goalsMap);
         setFillScale(saved.fillScale ?? "full");
@@ -1517,6 +1516,7 @@ function ActivityWizardBody({
 
   // Strict three-tier Publish Gate (HI-17)
   const publishGate = useMemo<PublishGateState>(() => {
+    if (work.loadError) return { status: "blocked", reason: "草稿读取失败，重新加载后可继续编辑" };
     if (paperBlocked || work.generating || (!isGoals && work.drafts.length) || work.error) {
       const label = isObjective ? "本次练习" : "本卷";
       return { status: "blocked", reason: work.error || (paperBlocked ? "正在核对组卷草稿，请稍后再发布"
@@ -1638,7 +1638,7 @@ function ActivityWizardBody({
     };
   }, [
     loading,
-    paperBlocked, work.generating, work.drafts.length, work.error, isObjective, isGoals,
+    paperBlocked, work.loadError, work.generating, work.drafts.length, work.error, isObjective, isGoals,
     inventory,
     loadError,
     mode,
@@ -1971,7 +1971,7 @@ function ActivityWizardBody({
     if (isObjective) {
       const by_kind = { ...paperQuotas, [slot]: value };
       const total = Object.values(by_kind).reduce((sum, n) => sum + n, 0);
-      setFixedTarget({ total, by_kind });
+      setFixedTarget((previous) => ({ ...previous, total, by_kind }));
       return;
     }
     setQuotas((prev) => ({ ...prev, [slot]: value }));
@@ -2377,14 +2377,13 @@ function ActivityWizardBody({
         onRequiredChange={setRequired}
       />
 
-      {(work.loadError || work.error) && (
+      {!work.loadError && work.error && (
         <div className="flex items-center gap-2 px-5 py-2">
-          <ErrorNotice message={work.loadError || work.error} />
+          <ErrorNotice message={work.error} />
           <Button size="sm" variant="outline" onClick={() => {
-            if (work.loadError) work.reload();
-            else if (work.pollError) work.retryPoll();
+            if (work.pollError) work.retryPoll();
             else void work.save().catch((e) => setError(errorMessage(e)));
-          }}>重试</Button>
+          }}>{work.pollError ? "刷新补题结果" : "重试保存"}</Button>
         </div>
       )}
       {(error || loadError || (category === "assessment" && editing) || (category === "objective_practice" && editing && mode !== origMode)) && (
@@ -2411,7 +2410,16 @@ function ActivityWizardBody({
         </div>
       )}
 
-      {paperBlocked || (loading && !inventory) ? (
+      {work.loadError && !work.loading ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto px-5 py-6">
+          <div className="max-w-md space-y-3 text-center">
+            <h3 className="font-semibold">{isObjective ? "练习" : "组卷"}草稿暂时无法读取</h3>
+            <p className="text-sm text-muted-foreground">重新加载只会读取已保存的内容和补题结果，不会再次发起 AI 出题。</p>
+            {work.loadError !== "请求失败，请重试" && <ErrorNotice message={work.loadError} />}
+            <Button type="button" variant="outline" onClick={work.reload}>重新加载草稿</Button>
+          </div>
+        </div>
+      ) : paperBlocked || (loading && !inventory) ? (
         <div className="min-h-0 flex-1 overflow-y-auto p-6">
           <DialogSkeleton rows={5} />
         </div>

@@ -1,5 +1,7 @@
+import { useId } from "react";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { minimumCount, type PracticeTarget } from "@/features/activities/practice-quotas";
+import { fixedPracticePresets, fixedPreset, minimumCount, type PracticeTarget } from "@/features/activities/practice-quotas";
 import { objectivePracticeKinds, questionKindLabels } from "../../../../shared/questions";
 import type { QuotaRowView } from "./wizard-v2-shared-ui";
 
@@ -15,6 +17,35 @@ interface QuotaInputsProps {
 
 function boundedCount(raw: string, max: number) {
   return Math.max(0, Math.min(max, Math.floor(Number(raw) || 0)));
+}
+
+function FixedDistribution({ target, onChange, disabled }: Pick<QuotaInputsProps, "target" | "onChange" | "disabled">) {
+  const name = useId();
+  const selected = fixedPreset(target);
+  const required = minimumCount(target.by_kind);
+  return (
+    <fieldset className="min-w-0 space-y-1.5" disabled={disabled}>
+      <legend className="font-medium">题型预设</legend>
+      <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="固定题单题型预设">
+        {fixedPracticePresets.map((preset) => (
+          <label key={preset.key} className={preset.key === "inventory" ? "relative col-span-2" : "relative"}>
+            <input type="radio" className="peer absolute inset-0 size-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+              name={name} checked={selected.key === preset.key}
+              value={preset.key} onChange={() => onChange({ ...target, preset: preset.key })} />
+            <span className="flex min-h-7 items-center justify-center rounded-md border px-1 py-1 text-muted-foreground peer-hover:bg-muted peer-checked:border-primary peer-checked:bg-muted peer-checked:font-medium peer-checked:text-foreground peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
+              {preset.label}
+            </span>
+          </label>
+        ))}
+      </div>
+      <p className="leading-relaxed text-muted-foreground">{selected.hint}</p>
+      <div className="flex items-center justify-between gap-1 border-t pt-1.5">
+        <span className="font-medium">手动设置最低数（可选）</span>
+        <Button type="button" variant="ghost" size="xs" disabled={!required || disabled}
+          onClick={() => onChange({ ...target, by_kind: {} })}>清空最低数</Button>
+      </div>
+    </fieldset>
+  );
 }
 
 /** The same six minimum counts apply to a fixed paper or to one knowledge point. */
@@ -91,13 +122,22 @@ export function PracticeQuotaInputs({
           onChange={(e) => onChange({ ...target, total: boundedCount(e.currentTarget.value, limit) })}
         />
       </label>
-      <div className="grid grid-cols-[1fr_3.5rem_2.75rem_2.75rem] gap-1 border-t pt-2 text-center text-muted-foreground">
+      <FixedDistribution target={target} onChange={onChange} disabled={disabled} />
+      <div className="grid grid-cols-[1fr_3.5rem_2.75rem_2.75rem] gap-1 text-center text-muted-foreground">
         <span className="text-left">题型</span><span>至少</span><span>目标</span><span>待补</span>
       </div>
       <div className="space-y-1">{inputs}</div>
       <p className={required > 500 || (target.total && rest < 0) ? "text-destructive" : "text-muted-foreground"}>
-        {required > 500 ? "题单最多 500 题，请减少分项数量。" : summary}
+        {required > 500 ? "题单最多 500 题，请减少分项数量。"
+          : rest > 0 ? (required ? "优先保留最低数，剩余 " + rest + " 题按预设分配" : "按预设分配 " + rest + " 题")
+          : required > 0 && rest === 0 ? "最低数已占满题单，预设只分配剩余题位。"
+          : summary}
       </p>
+      {rest > 0 && !required && rows.some(row => row.avail) && !rows.some(row => row.need && row.avail) && (
+        <p className="text-xs text-muted-foreground">
+          本章可用题与当前题型不匹配。可切换到「按题库分布」抽题，或由 AI 按当前目标出题。
+        </p>
+      )}
     </div>
   );
 }

@@ -72,6 +72,9 @@ test("备课与章节里设置六类练习题，固定题单排序并保存后�
   await dialog.getByLabel("活动名称").fill(name);
   await expect(dialog.getByRole("radiogroup", { name: "出题题型配方" })).toHaveCount(0);
   await expect(dialog.getByLabel("补题目标难度")).toBeVisible();
+  await expect(dialog.getByRole("radio", { name: "按题库分布" })).toBeChecked();
+  await dialog.getByRole("radio", { name: "代码理解" }).check();
+  await expect(dialog.getByRole("radio", { name: "代码理解" })).toBeChecked();
   await dialog.getByLabel("题单总题数").fill("4");
   for (const label of ["单选题", "多选题", "判断题", "填空题", "代码排序题", "代码辨析题"]) {
     await expect(dialog.getByLabel(label + "至少", { exact: true })).toBeVisible();
@@ -107,6 +110,7 @@ test("备课与章节里设置六类练习题，固定题单排序并保存后�
   await resume.click();
   await expect(dialog.getByRole("tab", { name: /已选题单/ })).toHaveAttribute("aria-selected", "true");
   await expect(dialog.getByLabel("活动名称")).toHaveValue(name);
+  await expect(dialog.getByRole("radio", { name: "代码理解" })).toBeChecked();
   await expect(dialog.getByLabel("题单总题数")).toHaveValue("4");
   await expect(dialog.getByLabel("代码辨析题至少", { exact: true })).toHaveValue("2");
   await expect.poll(order).toEqual(["判断非负数", "累计总数", "更新变量"]);

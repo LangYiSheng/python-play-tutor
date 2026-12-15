@@ -21,8 +21,8 @@ function question(id: string, title: string, kind: string, status: "draft" | "re
   };
 }
 
-function practiceServer(readyCount: number, outcome: "partial" | "done" | "failure") {
-  const ready = kinds.slice(0, readyCount).map((kind, i) => question(`q${i}`, `原有练习 ${i}`, kind, "ready"));
+function practiceServer(readyCount: number, outcome: "partial" | "done" | "failure" | "running", bank = kinds) {
+  const ready = bank.slice(0, readyCount).map((kind, i) => question(`q${i}`, `原有练习 ${i}`, kind, "ready"));
   const unrelated = question("before", "本章其他批次草稿", "boolean", "draft");
   const generated = [question("x", "本次生成甲", "single_choice", "draft"), question("y", "本次生成乙", "single_choice", "draft")];
   const papers = new Map<Mode, { revision: number; paper: Draft | null }>();
@@ -58,7 +58,7 @@ function practiceServer(readyCount: number, outcome: "partial" | "done" | "failu
     if (url.pathname.endsWith("/question-candidates")) return Response.json(candidates());
     if (url.pathname.endsWith("/activity-assembly/inventory")) {
       const counts = (items: typeof ready) => Object.fromEntries(
-        [...new Set(kinds)].map((kind) => [kind, items.filter((q) => q.kind === kind).length]),
+        [...new Set([...kinds, ...bank])].map((kind) => [kind, items.filter((q) => q.kind === kind).length]),
       );
       const ready_by_slot = counts(candidates());
       const draft_by_slot = counts(pending());
@@ -88,6 +88,9 @@ function practiceServer(readyCount: number, outcome: "partial" | "done" | "failu
     }
     if (url.pathname.endsWith("/activity-assembly/paper/jobs")) {
       polls.push({ mode: url.searchParams.get("mode"), category: url.searchParams.get("category"), job_ids: body.job_ids });
+      if (outcome === "running") return Response.json({
+        jobs: [{ id: "practice-job", status: "running", result: { requested: 10 } }], questions: [],
+      });
       return Response.json({
         jobs: [{ id: "practice-job", status: outcome === "partial" ? "failed" : "done",
           result: { requested: outcome === "partial" ? 4 : 2, created: 2, question_ids: generated.map((q) => q.id) },
@@ -438,4 +441,126 @@ it("恢复旧固定题单后排序保留待审位置，AI 忽略旧比例并按�
   await user.click(screen.getByRole("button", { name: "开始 AI 补 2 题" }));
   await waitFor(() => expect(server.generations).toHaveLength(1));
   expect(server.generations[0].counts).toMatchObject({ single: 1, multiple: 0, true_false: 0, fill_blank: 0, code_compare: 1 });
+});
+
+const codeBank = [...Array<string>(5).fill("code_order"), ...Array<string>(5).fill("code_compare")];
+
+function targetCount(label: string) {
+  return Number(screen.getByLabelText(label + "至少").nextElementSibling?.textContent);
+}
+
+it("固定题单预设独立于库存，切换方案保留手填最低数，按目标实际空位生成", async () => {
+  const server = practiceServer(10, "failure", codeBank);
+  const user = userEvent.setup();
+  openPractice();
+  await openFixed(user);
+  expect(screen.getByRole("radio", { name: "四种都有" })).toBeChecked();
+  expect(screen.getByText(/本章可用题与当前题型不匹配/)).toBeVisible();
+  expect(["单选题", "多选题", "判断题", "填空题", "代码排序题", "代码辨析题"].map(targetCount)).toEqual([4, 2, 2, 2, 0, 0]);
+  await user.click(screen.getByRole("radio", { name: "单选+多选+判断" }));
+  expect(targetCount("单选题")).toBe(6);
+  await user.click(screen.getByRole("radio", { name: "单选+判断" }));
+  expect(targetCount("单选题")).toBe(8);
+  await user.type(screen.getByLabelText("填空题至少"), "3");
+  await user.click(screen.getByRole("radio", { name: "代码理解" }));
+  expect(screen.getByLabelText("填空题至少")).toHaveValue(3);
+  expect(["填空题", "代码排序题", "代码辨析题"].map(targetCount)).toEqual([3, 4, 3]);
+  await user.click(screen.getByRole("button", { name: "清空最低数" }));
+  const total = screen.getByLabelText("题单总题数");
+  await user.clear(total);
+  await user.type(total, "7");
+  expect(["代码排序题", "代码辨析题"].map(targetCount)).toEqual([4, 3]);
+  expect(server.draws()).toBe(0);
+  await user.click(screen.getByRole("button", { name: "开始 AI 补 7 题" }));
+  await waitFor(() => expect(server.generations).toHaveLength(1));
+  expect(server.generations[0].counts).toEqual({ single: 0, multiple: 0, true_false: 0, fill_blank: 0, code_order: 4, code_compare: 3 });
+});
+
+it("旧工作稿正在生成时恢复题库分配，忽略旧四类配额和 AI 自定义比例", async () => {
+  const server = practiceServer(10, "running", codeBank);
+  server.papers.set("fixed", {
+    revision: 1,
+    paper: {
+      question_ids: [], job_ids: ["practice-job"],
+      state: {
+        title: "代码理解", fixedTarget: { total: 10, by_kind: {} },
+        quotas: { single_choice: 4, multiple_choice: 2, boolean: 2, fill: 2 },
+        selectedKpIds: [81], includeUntagged: false, splitCoding: false, assessmentOnly: false,
+        difficulty: "all", fillPreset: "custom", fillRatios: { single: 60, multiple: 20, true_false: 20, fill_blank: 0 },
+        fillDiff: "中", reassembled: true, round: { pending: true, requested: 10, created: 0, message: "" },
+      },
+    },
+  });
+  render(<ActivityWizardModal open courseId={12} chapterId={17} initialKind="objective"
+    initialPracticeMode="fixed" onOpenChange={vi.fn()} onSaved={vi.fn()} />);
+  const current = await screen.findByRole("radio", { name: "按题库分布" });
+  await waitFor(() => expect(server.polls.length).toBeGreaterThan(0));
+  expect(current).toBeChecked();
+  expect(current).toBeDisabled();
+  expect(["单选题", "多选题", "判断题", "填空题", "代码排序题", "代码辨析题"].map(targetCount)).toEqual([0, 0, 0, 0, 5, 5]);
+  expect(screen.getByText("生成中 10 道")).toBeVisible();
+  expect(server.generations).toHaveLength(0);
+});
+
+it("切换预设不移除已选与待审，保存工作稿时一并记录新预设", async () => {
+  const server = practiceServer(10, "done");
+  const user = userEvent.setup();
+  const close = editPublishedPractice();
+  await user.click(await screen.findByRole("button", { name: "开始 AI 补 2 题" }));
+  await screen.findByRole("button", { name: "审核本题单 2 道题" });
+  await user.click(screen.getByRole("radio", { name: "代码理解" }));
+  const total = screen.getByLabelText("题单总题数");
+  await user.clear(total);
+  await user.type(total, "12");
+  expect(screen.getByRole("button", { name: "开始 AI 补 2 题" })).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "保存草稿" }));
+  await waitFor(() => expect(close).toHaveBeenCalledWith(false));
+  const paper = server.papers.get("fixed")?.paper;
+  expect(paper?.question_ids).toEqual(["q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "x", "y"]);
+  expect(paper?.state.fixedTarget).toMatchObject({ total: 12, preset: "code" });
+  expect(server.generations).toHaveLength(1);
+});
+
+it("读取草稿报错后只能重读，恢复上轮部分成果并展示原因，不会重新生题", async () => {
+  const server = practiceServer(10, "partial");
+  const user = userEvent.setup();
+  const handle = globalThis.fetch;
+  const reason = "代码辨析题：自动续补后仍缺 2 道（两段程序在示例输入上的结果相同）";
+  let reads = 0;
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/activity-assembly/paper") && (init?.method ?? "GET") === "GET" && ++reads === 1) {
+      return new Response("Internal Server Error", { status: 500 });
+    }
+    const response = await handle(path, init);
+    if (!url.pathname.endsWith("/activity-assembly/paper/jobs")) return response;
+    const data = await response.json();
+    data.jobs[0].result.notes = [reason, reason];
+    return Response.json(data);
+  });
+  server.papers.set("fixed", {
+    revision: 6,
+    paper: {
+      question_ids: [], job_ids: ["practice-job"],
+      state: {
+        title: "分支练习", quotas: {}, fixedTarget: { total: 4, by_kind: { single_choice: 4 } },
+        selectedKpIds: [81], includeUntagged: false, splitCoding: false, assessmentOnly: false,
+        difficulty: "all", fillPreset: "choice_mix", fillRatios: { single: 60, multiple: 20, true_false: 20, fill_blank: 0 },
+        fillDiff: "中", reassembled: true, round: { pending: true, requested: 4, created: 0, message: "" },
+      },
+    },
+  });
+  render(<ActivityWizardModal open courseId={12} chapterId={17} initialKind="objective"
+    initialPracticeMode="fixed" onOpenChange={vi.fn()} onSaved={vi.fn()} />);
+  const retry = await screen.findByRole("button", { name: "重新加载草稿" });
+  expect(screen.getByRole("button", { name: "保存草稿" })).toBeDisabled();
+  expect(server.writes).toHaveLength(0);
+  expect(screen.queryByText(/正在核对组卷草稿/)).toBeNull();
+  await user.click(retry);
+  await screen.findByRole("button", { name: "审核本题单 2 道题" });
+  await user.click(screen.getByText("查看未补齐原因"));
+  expect(screen.getByText(reason)).toBeVisible();
+  await waitFor(() => expect(server.papers.get("fixed")?.paper?.question_ids).toEqual(["x", "y"]));
+  expect(server.generations).toHaveLength(0);
+  expect(server.polls).toHaveLength(1);
 });

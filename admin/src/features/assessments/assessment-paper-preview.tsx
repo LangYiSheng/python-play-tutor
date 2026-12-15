@@ -19,7 +19,7 @@ export interface AssessmentPaper {
   practiceMode?: "fixed" | "goals";
   generating: number;
   emptySlots: readonly string[];
-  batch?: { requested: number; created: number; failed: number; message?: string } | null;
+  batch?: { requested: number; created: number; failed: number; message?: string; notes?: string[] } | null;
   target: number;
   restored: boolean;
   busy: boolean;
@@ -183,6 +183,14 @@ export function AssessmentPaperSummary({
               {batch.failed > 0 && <span className="text-destructive">{batch.failed} 道未生成</span>}
             </div>
             {batch.message && <p className="break-words text-muted-foreground">{batch.message}</p>}
+            {batch.failed > 0 && !!batch.notes?.length && (
+              <details className="text-muted-foreground">
+                <summary className="cursor-pointer font-medium text-foreground">查看未补齐原因</summary>
+                <ul className="mt-1 max-h-36 list-disc space-y-1 overflow-y-auto pl-4 leading-relaxed">
+                  {batch.notes.map(note => <li key={note} className="break-words">{note}</li>)}
+                </ul>
+              </details>
+            )}
           </div>
           {retryCount > 0 && !generating && (
             <Button type="button" variant="outline" size="xs" disabled={locked} onClick={paper.onRetry}>
