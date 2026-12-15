@@ -15,6 +15,7 @@ from app.course_content.learning import learning_questions
 from app.course_content.presentation import progress_payload, public_question
 from app.materials.presentation import material_payload
 
+from .question_types import ASSESSMENT_KINDS
 from .auth import current_user
 from .characters import presentation
 from .course_assistant import activity_npc, policy
@@ -97,7 +98,7 @@ def get_activity(
                 .execution_options(include_deleted=True)
             ):
                 historical[q.id] = q
-        questions = [historical[key] for key in att_qids if key in historical and historical[key].kind != "interactive"]
+        questions = [historical[key] for key in att_qids if key in historical and historical[key].kind in ASSESSMENT_KINDS]
     else:
         questions = learning_questions(db, activity, classroom.teacher_id)
 

@@ -1,3 +1,4 @@
+import { StructuredPreview } from "@/features/questions/structured-preview";
 import { useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { ErrorNotice } from "@/components/common";
@@ -72,6 +73,7 @@ export function QuestionDetail({courseId, questionId, showAnswer = false}: {cour
       <ErrorNotice message={detail.error}/>
       {q && <>
         <p className="whitespace-pre-wrap break-words">{q.prompt}</p>
+        <StructuredPreview question={q} showAnswer={showAnswer}/>
         {q.options?.length > 0 && <ol className="list-inside list-[upper-alpha]">{q.options.map((option, i) => <li key={i}>{option}</li>)}</ol>}
         {q.samples?.map((sample, i) => <div key={i} className="rounded bg-muted p-2">
           <strong>公开样例 {i + 1}</strong>

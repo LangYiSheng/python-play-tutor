@@ -130,13 +130,14 @@ def import_bundle(db, instance, bundle, root):
             fields = {field: source[field] for field in FIELDS[model] if field in source}
             converted = remap_references(fields, maps)
             if model is Question:
+                converted.setdefault("structure", None)
                 from app.coding_questions import normalize_question_source_usage
                 if isinstance(converted.get("source"), dict):
                     converted["source"] = normalize_question_source_usage(converted["source"])
             if model is Question and source["id"] in existing[Question]:
                 secret = db.get(QuestionSecret, row.id)
                 incoming_secret = secret_sources[source["id"]]
-                if any(getattr(row, k) != converted[k] for k in ("prompt", "options", "samples", "starter_code", "interactive")) or (
+                if any(getattr(row, k) != converted[k] for k in ("prompt", "options", "samples", "starter_code", "structure", "interactive")) or (
                     not secret or secret.answer != incoming_secret["answer"] or secret.hidden_cases != incoming_secret["hidden_cases"]
                 ):
                     modified_questions.add(row.id)

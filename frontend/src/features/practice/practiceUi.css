@@ -1227,3 +1227,11 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.practice-question-card .solution-code {
+  display: block;
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: .9375rem/1.6 "JetBrains Mono", Consolas, monospace;
+}

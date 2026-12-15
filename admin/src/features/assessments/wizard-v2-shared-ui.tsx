@@ -1,3 +1,4 @@
+import { isAssessmentKind, objectivePracticeKinds } from "../../../../shared/questions";
 import { type KeyboardEvent, type ReactNode } from "react";
 import {
   AlertTriangle,
@@ -63,6 +64,7 @@ export const SLOT_LABELS: Record<string, string> = {
   multiple_choice: "多选题",
   boolean: "判断题",
   fill: "填空题",
+  code_order: "代码排序题",
   interactive: "交互练习题",
   python: "Python 编程题",
   fill_code: "程序填空",
@@ -243,6 +245,7 @@ export function defaultQuotasForCategory(category: ActivityAssemblyCategory): Re
       multiple_choice: 2,
       boolean: 2,
       fill: 2,
+      code_order: 0,
       interactive: 0,
     };
   }
@@ -254,7 +257,7 @@ export function visibleSlotsForCategory(
   splitCoding: boolean,
 ): string[] {
   if (category === "objective_practice") {
-    return ["single_choice", "multiple_choice", "boolean", "fill", "interactive"];
+    return [...objectivePracticeKinds];
   }
   if (category === "programming_practice") {
     return splitCoding ? ["fill_code", "debug", "design"] : ["python"];
@@ -298,8 +301,8 @@ export function checkCandidateEligibility(
   if (q.status === "draft") return { ok: false, reason: "待审核草稿", kind: "disabled" };
 
   if (category === "assessment") {
-    if (q.kind === "interactive") {
-      return { ok: false, reason: "交互练习题仅用于练习活动，不适用于测验", kind: "type" };
+    if (!isAssessmentKind(q.kind)) {
+      return { ok: false, reason: "该题型仅用于客观练习，不能加入测验", kind: "type" };
     }
     if (assessmentOnly && !editingQuestionIdSet.has(q.id) && q.usage !== "assessment") {
       return { ok: false, reason: "通用题（已开启「仅用测验专用题」）", kind: "usage" };
@@ -423,7 +426,7 @@ export function estimateMinutesFromQuotas(
     multiple: quotas.multiple_choice ?? 0,
     true_false: quotas.boolean ?? 0,
     fill_blank: quotas.fill ?? 0,
-    objectiveGeneric: quotas.interactive ?? 0,
+    objectiveGeneric: (quotas.interactive ?? 0) + (quotas.code_order ?? 0),
     coding: codingCount,
   });
 }

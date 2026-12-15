@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, field_validator, model_validator
 
 from app.coding_questions import normalize_question_source_usage, validate_coding_metadata
-from app.question_types import QuestionKind, question_type
+from app.question_types import STRUCTURED_KINDS, QuestionKind, question_type
 from app.interactive_practice import InteractiveContent
 
 
@@ -24,6 +24,7 @@ class QuestionInput(BaseModel):
     samples: list = Field(default_factory=list, max_length=20)
     hints: list[str] = Field(default_factory=list, max_length=10)
     starter_code: str = Field(default="", max_length=20000)
+    structure: dict | None = None
     interactive: InteractiveContent | None = None
     answer: dict | list | str | bool | StrictInt | StrictFloat | None = None
     hidden_cases: list = Field(default_factory=list, max_length=20)
@@ -48,7 +49,7 @@ class QuestionInput(BaseModel):
     def normalize_source_usage(cls, value: dict) -> dict:
         return normalize_question_source_usage(value)
 
-    @field_validator("source", "options", "answer")
+    @field_validator("source", "options", "answer", "structure")
     @classmethod
     def bounded_json(cls, value):
         if value is not None and len(json.dumps(value, ensure_ascii=False)) > 30000:
@@ -74,6 +75,13 @@ class QuestionInput(BaseModel):
 
     @model_validator(mode="after")
     def validate_question_type(self):
+        if self.kind in STRUCTURED_KINDS:
+            if self.options or self.samples or self.hidden_cases or self.starter_code:
+                raise ValueError("代码理解题请使用结构化题面，不使用选项或编程题用例")
+            if self.source.get("usage") == "assessment":
+                raise ValueError("代码理解题仅可用于客观练习，不能设为测验专用")
+        elif self.structure is not None:
+            raise ValueError("当前题型不支持结构化代码题面")
         if self.kind != "interactive" and self.interactive is not None:
             raise ValueError("只有交互练习题可以配置 HTML、CSS 和 JavaScript")
         if self.status == "ready" and not self.chapter_ids:
@@ -116,6 +124,7 @@ class QuestionUpdate(BaseModel):
     samples: list | None = None
     hints: list[str] | None = None
     starter_code: str | None = None
+    structure: dict | None = None
     interactive: InteractiveContent | None = None
     answer: dict | list | str | bool | StrictInt | StrictFloat | None = None
     hidden_cases: list | None = None

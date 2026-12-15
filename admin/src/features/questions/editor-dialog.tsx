@@ -19,6 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { KnowledgePointPicker } from "@/features/curriculum/knowledge-point-picker";
 import type { Course, Material, Question } from "@/lib/types";
 import { Cases } from "./cases-editor";
+import { isStructuredKind } from "../../../../shared/questions";
 import { questionEditors } from "./editor-registry";
 import "./questions.css";
 import { codingTypeLabels, kinds, questionUsageLabels, statuses, type CodingType, type QuestionUsage } from "./types";
@@ -434,7 +435,7 @@ export function QuestionDialog({
                     maxLength={30000}
                   />
                 </div>
-                <TypeFields {...editor} />
+                <TypeFields key={editor.id} {...editor} />
                 {kind === "python" && (
                   <Cases
                     samples={editor.samples}
@@ -471,7 +472,8 @@ export function QuestionDialog({
                   />
                   <p className="hint">用于列表简短展示，留空时自动取题干首行。</p>
                 </div>
-                {kind !== "interactive" && (
+                {isStructuredKind(kind) && <p className="text-sm text-muted-foreground">仅用于客观题练习和无限训练场</p>}
+                {kind !== "interactive" && !isStructuredKind(kind) && (
                   <div
                     className={
                       kind === "python"

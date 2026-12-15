@@ -4,7 +4,7 @@ from itertools import pairwise
 import json
 import math
 import re
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, field_validator, model_validator
@@ -14,7 +14,7 @@ from .models import Classroom, Material, Submission
 from .course_assistant import session_npc, decorate_context
 from .de_ai import ASSISTANT_DE_AI_PROMPT
 from .interactive_practice import validate_json_value
-from .question_types import KIND_LABELS
+from .question_types import KIND_LABELS, STRUCTURED_KINDS
 
 TEMPLATE_VERSION = 6
 
@@ -69,7 +69,7 @@ class TurnState(BaseModel):
     video_time: float | None = Field(default=None, ge=0, le=86400, allow_inf_nan=False)
     question_id: str | None = Field(default=None, max_length=100)
     inline_exercise: InlineExerciseContext | None = None
-    answer: str | bool | list[str] | None = Field(default=None)
+    answer: str | bool | list[str] | dict[str, Any] | None = Field(default=None)
     code: str | None = Field(default=None, max_length=20000)
     local_run: LocalRun | None = None
     interactive_state: InteractiveState | None = None
@@ -89,6 +89,8 @@ class TurnState(BaseModel):
             raise ValueError("答案过长")
         if isinstance(self.answer, list) and (len(self.answer) > 20 or len(json.dumps(self.answer, ensure_ascii=False)) > 30000):
             raise ValueError("答案过长")
+        if isinstance(self.answer, dict) and len(json.dumps(self.answer, ensure_ascii=False)) > 3000:
+            raise ValueError("作答内容过长")
         if len(self.model_dump_json()) > 200000:
             raise ValueError("运行反馈过长")
         return self
@@ -181,6 +183,8 @@ def build_context(db, user, session, activity, body):
     current = next((q for q in questions if q.id == state.question_id), None)
     if practice and current is None:
         raise HTTPException(422, "请提供当前活动中的题目")
+    if isinstance(state.answer, dict) and (current is None or current.kind not in STRUCTURED_KINDS):
+        raise HTTPException(422, "当前题目不支持结构化作答")
     if state.interactive_state is not None and (current is None or current.kind != "interactive"):
         raise HTTPException(422, "交互状态必须来自当前活动中正在提问的交互练习题")
     if not practice and (state.question_id or state.local_run or state.code or state.answer is not None):
@@ -388,6 +392,8 @@ def state_text(current, previous=None):
 
 def question_text(question):
     text = question["prompt"]
+    if question.get("structure"):
+        text += "\n公开代码题面：\n" + json.dumps(question["structure"], ensure_ascii=False)
     if question.get("options"):
         text += "\n选项：\n" + "\n".join(f"{i + 1}. {value}" for i, value in enumerate(question["options"]))
     if question.get("samples"):

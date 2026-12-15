@@ -629,7 +629,7 @@ import PracticeQuestionCard from "./PracticeQuestionCard.vue";
 import "./practiceUi.css";
 
 function sanitizeArenaKinds(kinds: readonly QuestionKind[] | undefined): QuestionKind[] {
-  return (kinds ?? []).filter((kind) => arenaKinds.includes(kind));
+  return (kinds ?? []).filter((kind) => arenaKinds.some(value => kind === value));
 }
 
 const props = defineProps<{
@@ -1633,10 +1633,7 @@ const arenaAssistantState = computed<AssistantState>(() => {
   );
   return {
     ...base,
-    ...(serialized !== null &&
-    (typeof serialized === "string" ||
-      typeof serialized === "boolean" ||
-      Array.isArray(serialized))
+    ...(serialized !== null
       ? { answer: serialized }
       : {}),
   };

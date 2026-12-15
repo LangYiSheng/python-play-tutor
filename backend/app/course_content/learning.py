@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.question_types import PRACTICE_ONLY_KINDS
 from app.models import Activity, ActivityQuestion, Question, QuestionChapter
 
 _CHUNK_SIZE = 400
@@ -24,7 +25,7 @@ def is_bound_question_valid(
 ) -> bool:
     return (
         q_course_instance_id == course_instance_id
-        and not (q_kind == "interactive" and activity_kind != "practice")
+        and not (q_kind in PRACTICE_ONLY_KINDS and activity_kind != "practice")
         and q_status == "ready"
         and has_chapter_link
         and q_owner_id in {None, owner_id}
@@ -138,8 +139,8 @@ def learning_questions(db, activity, teacher_id=None):
     for question in questions:
         if question.course_instance_id != activity.course_instance_id:
             raise HTTPException(403, "活动题目不属于当前班级课程")
-        if question.kind == "interactive" and activity.kind != "practice":
-            raise HTTPException(409, "交互练习题只能用于练习活动，请联系教师调整题单")
+        if question.kind in PRACTICE_ONLY_KINDS and activity.kind != "practice":
+            raise HTTPException(409, "练习专用题只能用于练习活动，请联系教师调整题单")
         if question.status != "ready":
             raise HTTPException(409, "活动存在尚未就绪的题目，请联系教师")
         if question.id not in linked_qids:

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.content_relations import activity_questions, question_chapter_ids, set_activity_questions
 from app.integration_models import SubmissionDiagnostic, SubmissionPayload
+from app.question_types import PRACTICE_ONLY_KINDS
 from app.models import (
     Activity, ActivityQuestion,
     AssessmentAttempt,
@@ -451,8 +452,8 @@ def assign_activity_questions(db, activity, question_ids, instance_id):
                 raise HTTPException(422, "题目已被本章测验使用，不能同时选入练习")
             if question_id in inserted_occupied:
                 raise HTTPException(422, "题目已被课件随堂练习使用，不能同时选入练习")
-        if question.kind == "interactive" and activity.kind != "practice":
-            raise HTTPException(422, "交互练习题只能用于练习活动")
+        if question.kind in PRACTICE_ONLY_KINDS and activity.kind != "practice":
+            raise HTTPException(422, "练习专用题只能用于练习活动")
         if activity.kind == "assessment":
             if question_id in practice_occupied:
                 raise HTTPException(422, "题目已被本章练习使用，不能同时选入测验")

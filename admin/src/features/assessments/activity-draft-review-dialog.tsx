@@ -1,3 +1,4 @@
+import { StructuredPreview } from "@/features/questions/structured-preview";
 import { approveDrafts } from "@/features/questions/approve-drafts";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
@@ -213,6 +214,7 @@ export function DraftQuestionDetail({
           <p className="whitespace-pre-wrap break-words leading-relaxed text-foreground">
             {q.prompt}
           </p>
+        <StructuredPreview question={q} showAnswer={true}/>
           {q.options?.length > 0 && (
             <ul className="space-y-1.5">
               {q.options.map((option, i) => {

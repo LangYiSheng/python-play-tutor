@@ -13,6 +13,8 @@ import {
   readQuestionUsage,
   readReferenceSolution,
 } from "../../../../shared/codingQuestions";
+import { orderDraft } from "./code-order";
+import { isStructuredKind } from "../../../../shared/questions";
 import { interactiveExamples } from "../../../../shared/interactiveExamples";
 import { isInteractiveValue } from "../../../../shared/interactiveValues";
 import { validateInteractiveSource } from "./validate-interactive";
@@ -49,6 +51,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     [status, setStatus] = useState<Question["status"]>("ready"),
     [options, setOptions] = useState<string[]>(() => [...DEFAULT_CHOICE_OPTIONS]),
     [answer, setAnswer] = useState<EditorAnswer>(""),
+    [order, setOrder] = useState(() => orderDraft()),
     [interactive, setInteractive] = useState(emptyInteractiveSource),
     [interactiveAnswer, setInteractiveAnswer] = useState<EditorAnswer>(""),
     [chapterIds, setChapterIds] = useState<number[]>([]),
@@ -104,6 +107,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     setKind(q?.kind ?? "single_choice");
     setStatus(q?.status ?? "ready");
     setOptions(q?.options?.length ? q.options : [...DEFAULT_CHOICE_OPTIONS]);
+    setOrder(orderDraft(q));
     setInteractive(
       q?.kind === "interactive"
         ? (q.interactive ?? emptyInteractiveSource)
@@ -174,6 +178,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
         samples,
         cases,
         editing,
+        order,
         interactive,
       });
       const res = await courseStudioApi.aiEditQuestion(courseId, editing.id, {
@@ -241,7 +246,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
       else delete source.difficulty;
       if (kind === "python" && codingType) source.coding_type = codingType;
       else delete source.coding_type;
-      if (kind !== "interactive") {
+      if (!isStructuredKind(kind) && kind !== "interactive") {
         if (usage === "assessment") source.usage = "assessment";
         else delete source.usage;
       } else {
@@ -258,6 +263,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
         samples,
         cases,
         editing,
+        order,
         interactive,
       });
       if (kind === "interactive" && targetStatus === "ready" && fields.answer === null) {
@@ -362,6 +368,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     setKind: (value: Question["kind"]) => {
       if (value === kind) return;
       setKind(value);
+      if (isStructuredKind(value)) setUsage("both");
       if (value === "interactive") {
         setUsage("both");
       } else {
@@ -374,6 +381,8 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     setOptions,
     answer: kind === "interactive" ? interactiveAnswer : answer,
     setAnswer: kind === "interactive" ? setInteractiveAnswer : setAnswer,
+    order,
+    setOrder,
     interactive,
     setInteractive,
     applyInteractiveExample: (exampleId: string) => {

@@ -277,6 +277,9 @@ export function questionKindMeta(kind: string): {
   colorVar: string;
   isCoding: boolean;
 } {
+  if (kind === "code_order") {
+    return { label: "代码排序题", shortLabel: "排序", colorVar: "var(--qtype-fill)", isCoding: false };
+  }
   if (kind === "interactive") {
     return {
       label: "交互练习题",

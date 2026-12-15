@@ -1,3 +1,4 @@
+import { isAssessmentKind } from "../../../../shared/questions";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   ArrowDown,
@@ -1416,7 +1417,7 @@ export function FixedActivityRightCanvas({
                 >
                   <option value="all">全部题型</option>
                   {(Object.entries(kinds) as [QuestionKind, string][])
-                    .filter(([k]) => isAssessment ? k !== "interactive" : k !== "python")
+                    .filter(([k]) => isAssessment ? isAssessmentKind(k) : k !== "python")
                     .map(([k, label]) => (
                       <option key={k} value={k}>
                         {label}

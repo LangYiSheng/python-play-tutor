@@ -1,4 +1,5 @@
 import type { QuestionKind } from "../../../shared/questions";
+import type { QuestionStructure } from "../../../shared/structuredQuestions";
 import type { InteractiveSource } from "../../../shared/interactivePractice";
 import type {
   ChapterCompiledMap,
@@ -183,6 +184,7 @@ export interface QuestionUsageFields {
 }
 
 export interface Question extends QuestionUsageFields {
+  structure?: QuestionStructure | null;
   interactive?: InteractiveSource | null;
   hints?: string[];
   starter_code?: string;

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from app.question_types import PRACTICE_ONLY_KINDS
 from app.chapter_maps import MAP_FIELDS, validate_chapter_map_submission
 from app.course_packages.snapshot import FIELDS
 from app.course_instances import MODEL_NAMES, remap_references
@@ -103,6 +104,8 @@ def validate_bundle(bundle, root):
             indexed[kind] = {}
             for row in items:
                 keys = {"id", *fields, *EXTRAS.get(model, set())}
+                if kind == "question" and isinstance(row, dict):
+                    row.setdefault("structure", None)
                 _object(row, keys | ({"boss_star_threshold"} if model is Chapter else set()), keys - set(MAP_FIELDS) if model is Chapter else keys)
                 if model is Chapter and set(row).intersection(MAP_FIELDS):
                     if row.get("map_mode") == "procedural":
@@ -240,8 +243,8 @@ def validate_bundle(bundle, root):
                     raise PackageError("固定编程题须配置至少一个公开样例")
                 if row["kind"] == "practice" and (question.get("source") or {}).get("usage") == "assessment":
                     raise PackageError("测验专用题目不能用于练习活动")
-                if question["kind"] == "interactive" and row["kind"] != "practice":
-                    raise PackageError("交互练习题只能用于练习活动")
+                if question["kind"] in PRACTICE_ONLY_KINDS and row["kind"] != "practice":
+                    raise PackageError("练习专用题不能用于测验")
                 if row["chapter_id"] not in question["chapter_ids"] or question["status"] != "ready":
                     raise PackageError("活动题目必须已就绪并属于当前章节")
             if row["kind"] == "assessment":

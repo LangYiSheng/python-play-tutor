@@ -1,3 +1,4 @@
+import { isAssessmentKind } from "../../../../shared/questions";
 import { ListEmpty } from "@/components/common";
 import { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Layers, Shuffle } from "lucide-react";
@@ -201,7 +202,7 @@ export function PaperEditor({candidates, questions, points, selected, courseId, 
     </div>
     <div className="flex gap-2"><Input aria-label="搜索题目" placeholder="搜索题目名称或题干" value={search} onChange={e=>{ e.stopPropagation(); setSearch(e.target.value); setPage(1); setDrawDraft(null); }} />
       <SelectField aria-label="筛选题型" placeholder="全部题型" value={kind} onValueChange={value => { setKind(value); setPage(1); setDrawDraft(null); }}><option value="">全部题型</option>
-        {Object.entries(programming ? codingTypeLabels : kinds).filter(([k])=>!assessment || k!=="interactive").map(([k,v])=><option key={k} value={k}>{v}</option>)}</SelectField></div>
+        {Object.entries(programming ? codingTypeLabels : kinds).filter(([k])=>programming || (assessment ? isAssessmentKind(k) : k !== "python")).map(([k,v])=><option key={k} value={k}>{v}</option>)}</SelectField></div>
     <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
       <label className="flex items-center gap-2"><input type="checkbox" ref={el=>{ if(el) el.indeterminate = count > 0 && count < visible.length; }}
         checked={visible.length > 0 && count === visible.length} disabled={!visible.length || selected.length + visible.length-count > limit}

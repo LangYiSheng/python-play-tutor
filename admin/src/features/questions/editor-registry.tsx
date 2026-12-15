@@ -12,6 +12,8 @@ import {
   type CodingType,
 } from "../../../../shared/codingQuestions";
 import type { InteractiveSource } from "../../../../shared/interactivePractice";
+import { orderPayload, type OrderDraft } from "./code-order";
+import { CodeOrderFields } from "./code-order-fields";
 import { InteractiveFields } from "./interactive-fields";
 import { parseInteractiveTarget } from "./interactive-target";
 import type { Question } from "@/lib/types";
@@ -28,6 +30,7 @@ interface Values {
   samples: Case[];
   cases: Case[];
   editing: Question | null;
+  order?: OrderDraft;
   interactive: InteractiveSource;
 }
 interface Fields extends Values {
@@ -38,13 +41,14 @@ interface Fields extends Values {
   setReferenceSolution?: (value: string) => void;
   setSamples: (value: Case[]) => void;
   setCases: (value: Case[]) => void;
+  setOrder: (order: OrderDraft) => void;
   setInteractive: (value: InteractiveSource) => void;
   applyInteractiveExample: (id: string) => void;
   setDirty: (value: boolean) => void;
 }
 type Payload = Pick<
   Question,
-  "answer" | "options" | "hints" | "starter_code" | "samples" | "hidden_cases" | "interactive"
+  "answer" | "options" | "hints" | "starter_code" | "samples" | "hidden_cases" | "structure" | "interactive"
 >;
 interface EditorDefinition {
   Fields: ComponentType<Fields>;
@@ -59,6 +63,7 @@ const emptyPayload: Payload = {
   starter_code: "",
   samples: [],
   hidden_cases: [],
+  structure: null,
   interactive: null,
 };
 
@@ -384,6 +389,11 @@ export const questionEditors: Record<QuestionKind, EditorDefinition> = {
           ? value.answer.split("\n").filter(Boolean)
           : [],
     }),
+  },
+  code_order: {
+    Fields: CodeOrderFields,
+    restore: () => "",
+    serialize: value => orderPayload(value.order),
   },
   interactive: {
     Fields: InteractiveFields,

@@ -122,6 +122,7 @@ const SLOT_LABELS: Record<string, string> = {
   multiple_choice: "多选题",
   boolean: "判断题",
   fill: "填空题",
+  code_order: "代码排序题",
   interactive: "交互练习题",
   python: "Python 编程题",
   fill_code: "程序填空",
@@ -163,6 +164,7 @@ function defaultQuotasFor(category: ActivityAssemblyCategory): Record<string, nu
       multiple_choice: 2,
       boolean: 3,
       fill: 2,
+      code_order: 0,
       interactive: 0,
     };
   }
@@ -177,7 +179,7 @@ function defaultQuotasFor(category: ActivityAssemblyCategory): Record<string, nu
 
 function visibleSlotsFor(category: ActivityAssemblyCategory, splitCoding: boolean): string[] {
   if (category === "objective_practice") {
-    return ["single_choice", "multiple_choice", "boolean", "fill", "interactive"];
+    return [...objectivePracticeKinds];
   }
   if (category === "programming_practice") {
     return splitCoding ? ["fill_code", "debug", "design", "unspecified"] : ["python"];

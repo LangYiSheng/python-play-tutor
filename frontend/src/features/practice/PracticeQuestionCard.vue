@@ -95,7 +95,7 @@
       </header>
       <p v-if="resultDetail">{{ resultDetail }}</p>
       <section v-if="resultCorrectAnswer || resultExplanation" class="submission-explanation" aria-label="答案解析">
-        <p v-if="resultCorrectAnswer" class="submission-correct-answer"><strong>正确答案：</strong>{{ resultCorrectAnswer }}</p>
+        <p v-if="resultCorrectAnswer" class="submission-correct-answer"><strong>正确答案：</strong><code v-if="question.kind === 'code_order'" class="solution-code">{{ resultCorrectAnswer }}</code><template v-else>{{ resultCorrectAnswer }}</template></p>
         <template v-if="resultExplanation">
           <h4>答案解析</h4>
           <p>{{ resultExplanation }}</p>

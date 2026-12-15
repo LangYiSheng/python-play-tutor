@@ -679,6 +679,7 @@ import {
   questionType,
   restoreDraft,
   submissionAnswer,
+  isAssessmentKind,
   type AnswerValue,
   type QuestionDraft,
 } from "../../../../shared/questions";
@@ -2064,9 +2065,9 @@ function registerQuestions(list: Question[]) {
 function validateActivityQuestions(loaded: Activity) {
   if (
     loaded.kind !== "practice" &&
-    loaded.questions.some((question) => question.kind === "interactive")
+    loaded.questions.some((question) => !isAssessmentKind(question.kind))
   ) {
-    throw new Error("交互练习题仅可用于练习，请联系教师调整此活动。");
+    throw new Error("题单包含练习专用题，请联系教师调整此活动。");
   }
 }
 

@@ -3,6 +3,7 @@
 import math
 
 from app.models import Question
+from app.question_types import STRUCTURED_KINDS
 
 
 _SCALAR_SOURCE_KEYS: frozenset[str] = frozenset(
@@ -64,6 +65,7 @@ def public_question(question: Question, *, include_interactive: bool = True):
         ],
         "hints": question.hints,
         "starter_code": question.starter_code,
+        **({"structure": question.structure} if question.kind in STRUCTURED_KINDS else {}),
         **({"interactive": question.interactive} if include_interactive and question.kind == "interactive" else {}),
         "source": _sanitize_public_source(question.source),
     }

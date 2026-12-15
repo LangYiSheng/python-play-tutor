@@ -1,10 +1,11 @@
+import { completeOrder, orderBlocks, restoreOrder, type OrderAnswer, type QuestionStructure } from './structuredQuestions';
 import { codingTypeLabels, isCodingType } from './codingQuestions';
 import { isInteractiveValue, type JsonValue } from './interactiveValues';
 
 export interface InteractiveDraft { interactiveDraft: JsonValue }
-export type AnswerValue = string | boolean | string[] | InteractiveDraft | null;
+export type AnswerValue = string | boolean | string[] | OrderAnswer | InteractiveDraft | null;
 export interface QuestionDraft { answer: AnswerValue; code: string }
-export interface QuestionShape { kind: QuestionKind; options?: string[] }
+export interface QuestionShape { kind: QuestionKind; options?: string[]; structure?: QuestionStructure | null }
 interface AnswerPolicy {
   label: string;
   execution: 'answer' | 'python';
@@ -43,6 +44,10 @@ export const questionTypes = {
       .map((label, index) => ({ label, value: index === 0 ? 'true' : 'false' })),
   },
   fill: textPolicy,
+  code_order: {
+    label: '代码排序题', execution: 'answer', restore: restoreOrder, serialize: restoreOrder,
+    complete: (draft, question) => completeOrder(orderBlocks(question.structure), draft.answer),
+  },
   interactive: {
     label: '交互练习题', execution: 'answer',
     restore: value => value && typeof value === 'object' && 'interactiveDraft' in value && isInteractiveValue(value.interactiveDraft)
@@ -60,9 +65,17 @@ export const questionTypes = {
 export type QuestionKind = keyof typeof questionTypes;
 export const questionKindLabels = Object.fromEntries(Object.entries(questionTypes).map(([kind, policy]) => [kind, policy.label])) as Record<QuestionKind, string>;
 export const coreObjectiveKinds = ['single_choice', 'multiple_choice', 'boolean', 'fill'] as const satisfies readonly QuestionKind[];
-export const arenaKinds: readonly QuestionKind[] = coreObjectiveKinds;
-export const objectivePracticeKinds = [...coreObjectiveKinds, 'interactive'] as const satisfies readonly QuestionKind[];
+export const structuredKinds = ['code_order'] as const satisfies readonly QuestionKind[];
+export const arenaKinds = [...coreObjectiveKinds, ...structuredKinds] as const;
+export function isStructuredKind(kind: string): kind is typeof structuredKinds[number] {
+  return structuredKinds.some(value => kind === value);
+}
+export const objectivePracticeKinds = [...arenaKinds, 'interactive'] as const satisfies readonly QuestionKind[];
 export const assessmentKinds: readonly QuestionKind[] = [...coreObjectiveKinds, 'python'];
+
+export function isAssessmentKind(kind: string): boolean {
+  return assessmentKinds.some(value => kind === value);
+}
 
 export function questionTypeLabel(kind: QuestionKind, codingType?: unknown): string {
   if (kind === 'python') return isCodingType(codingType) ? '编程题 · ' + codingTypeLabels[codingType] : '编程题';

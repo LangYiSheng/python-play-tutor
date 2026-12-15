@@ -26,6 +26,7 @@ export const SHORT_KIND_LABELS: Record<QuestionKind, string> = {
   multiple_choice: "多选",
   boolean: "判断",
   fill: "填空",
+  code_order: "排序",
   interactive: "交互",
   python: "编程",
 };

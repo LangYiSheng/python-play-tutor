@@ -16,6 +16,7 @@ from app.content_relations import question_chapter_ids, question_knowledge_point
 from app.course_content.question_contracts import CodingBatchImportInput, QuestionBatchUsageInput, QuestionInput, QuestionUpdate
 from app.course_content.review_catalog import question_scope, visible
 from app.material_blocks.models import MaterialExerciseAttempt, MaterialInsertedPage
+from app.question_types import PRACTICE_ONLY_KINDS
 from app.models import (
     Activity,
     ActivityQuestion,
@@ -520,8 +521,8 @@ def stage_question(db, user, question, body):
     ).all()
     if bound and body.status != "ready":
         raise HTTPException(409, "题目仍被活动引用，请先从活动移除再改为草稿或停用")
-    if body.kind == "interactive" and any(activity.kind != "practice" for activity in bound):
-        raise HTTPException(409, "交互练习题只能用于练习活动，请先从其他活动移除此题")
+    if body.kind in PRACTICE_ONLY_KINDS and any(activity.kind != "practice" for activity in bound):
+        raise HTTPException(409, "练习专用题只能用于练习活动，请先从其他活动移除此题")
     new_usage = normalize_question_usage((body.source or {}).get("usage"))
     for activity in bound:
         if activity.kind == "practice":
@@ -537,6 +538,8 @@ def stage_question(db, user, question, body):
         if question.kind is not None
         else False
     )
+    if used_in_inserted_page and body.kind in PRACTICE_ONLY_KINDS:
+        raise HTTPException(409, "随堂小测不能改为练习专用题")
     if used_in_inserted_page and new_usage == "assessment":
         raise HTTPException(409, "题目仍被课件随堂练习引用，不能设为测验专用")
     validate_practice_question_edit(
@@ -550,7 +553,7 @@ def stage_question(db, user, question, body):
     if question.content_revision is not None:
         previous = db.get(QuestionSecret, question.id)
         changed = any(getattr(question, field) != getattr(body, field) for field in
-                      ("prompt", "options", "samples", "starter_code", "interactive"))
+                      ("prompt", "options", "samples", "starter_code", "structure", "interactive"))
         if changed or not previous or previous.answer != body.answer or previous.hidden_cases != body.hidden_cases:
             modified = True
             question.content_revision += 1

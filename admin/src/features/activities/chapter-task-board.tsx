@@ -1,3 +1,4 @@
+import { isAssessmentKind } from "../../../../shared/questions";
 import { useMemo, type ReactNode } from "react";
 import {
   ChevronDown,
@@ -156,7 +157,7 @@ export function ChapterTaskBoard({
     (q) =>
       q.status === "ready" &&
       (editor.kind === "assessment"
-        ? q.kind !== "interactive"
+        ? isAssessmentKind(q.kind)
         : q.usage !== "assessment" &&
           (q.kind === "python") === (editor.practiceKind === "programming") &&
           (q.kind !== "python" || q.has_samples)),

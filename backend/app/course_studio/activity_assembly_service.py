@@ -56,6 +56,7 @@ SLOT_LABELS: dict[str, str] = {
     "multiple_choice": "多选题",
     "boolean": "判断题",
     "fill": "填空题",
+    "code_order": "代码排序题",
     "interactive": "交互练习题",
     "python": "编程题",
     "fill_code": "程序填空",

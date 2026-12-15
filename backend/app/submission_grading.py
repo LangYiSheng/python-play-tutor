@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.code_order import order_example
 from app.auth import as_utc
 from app.integration_models import SubmissionPayload
 from app.models import Activity, Question, QuestionSecret, Submission, User, uid
@@ -28,6 +29,8 @@ def format_objective_answer(question: Any, secret: Any) -> str:
     if question.kind == "interactive" or question_type(question.kind).execution == "python":
         return ""
     raw = answer_value(secret.answer)
+    if question.kind == "code_order":
+        return order_example(question, raw)
     if question.kind == "boolean":
         if raw is True:
             return "正确"
