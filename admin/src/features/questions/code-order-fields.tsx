@@ -21,10 +21,6 @@ export function CodeOrderFields({ order, setOrder, setDirty }: {
     setDirty(true);
     setOrder(next);
   }
-  function resize(next: CodeBlock[]) {
-    const ids = next.map(b => b.id);
-    update({ blocks: next, initial: shuffleOrder(ids, [ids]), alternatives });
-  }
   function check(action: "shuffle" | "check") {
     try {
       const { answer } = orderPayload(order);
@@ -44,19 +40,10 @@ export function CodeOrderFields({ order, setOrder, setDirty }: {
     } catch (error) { setMessage((error as Error).message); }
   }
   return <div className="space-y-3">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <Label>按正确顺序填写代码块</Label>
-      <Button type="button" size="sm" variant="outline" disabled={blocks.length >= 12}
-        onClick={() => resize([...blocks, { id: newId("b"), code: "" }])}><Plus/>添加代码块</Button>
-    </div>
-    <p className="text-xs text-muted-foreground">每块可写多行，缩进保持原样。学生须用完全部代码块。若有多种正确排法，请在下方逐一列出。</p>
-    {blocks.map((b, i) => <div key={b.id} className="flex items-start gap-2">
-      <span className="pt-2 text-sm tabular-nums">{i + 1}</span>
-      <Textarea rows={1} className="min-h-10 font-mono" aria-label={"代码块 " + (i + 1)} maxLength={2000} spellCheck={false}
-        value={b.code} onChange={e => update({ ...order, blocks: blocks.map(block => block === b ? { ...b, code: e.target.value } : block) })}/>
-      <Button type="button" size="icon" variant="ghost" aria-label={"删除代码块 " + (i + 1)} disabled={blocks.length <= 2}
-        onClick={() => resize(blocks.filter(block => block !== b))}><Trash2/></Button>
-    </div>)}
+    <ReferenceBlocks blocks={blocks} update={(next, resized) => {
+      const ids = next.map(block => block.id);
+      update({ blocks: next, initial: resized ? shuffleOrder(ids, [ids]) : initial, alternatives });
+    }} legacy/>
     <details>
       <summary className="cursor-pointer text-sm">其他正确顺序（可选）</summary>
       <Textarea className="mt-2" rows={2} aria-label="其他正确顺序" placeholder="每行一组代码块编号，例如 2 1 3"
@@ -67,14 +54,7 @@ export function CodeOrderFields({ order, setOrder, setDirty }: {
         <strong className="text-sm">学生视角试答</strong>
         <Button type="button" size="sm" variant="outline" onClick={() => check("shuffle")}><Shuffle/>重新打乱题面</Button>
       </div>
-      {current.map((id, i) => <div key={id} className="flex items-center gap-1 rounded border bg-background px-2">
-        <pre className="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-sm">{blocks.find(b => b.id === id)?.code || "待填写"}</pre>
-        {[-1, 1].map(step => <Button type="button" variant="ghost" size="icon" key={step} disabled={!current[i + step]}
-          aria-label={(step < 0 ? "上移" : "下移") + "试答块 " + (i + 1)}
-          onClick={() => { setTrial(moveBlock(current, i, i + step)); setMessage(""); }}>
-          {step < 0 ? <ArrowUp/> : <ArrowDown/>}
-        </Button>)}
-      </div>)}
+      <TrialBlocks blocks={blocks} current={current} onMove={ids => { setTrial(ids); setMessage(""); }}/>
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" size="sm" variant="secondary" onClick={() => check("check")}>检查顺序</Button>
         <Button type="button" size="sm" variant="ghost" onClick={() => {setTrial(null);setMessage("");}}>重置试答</Button>
@@ -82,4 +62,47 @@ export function CodeOrderFields({ order, setOrder, setDirty }: {
       </div>
     </div>
   </div>;
+}
+
+export function ReferenceBlocks({ blocks, update, legacy }: {
+  blocks: CodeBlock[]; update: (blocks: CodeBlock[], resized: boolean) => void; legacy?: boolean;
+}) {
+  return <>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <Label>{legacy ? "按正确顺序填写代码块" : "按一种参考顺序填写代码块"}</Label>
+      <Button type="button" size="sm" variant="outline" disabled={blocks.length >= 12}
+        onClick={() => update([...blocks, { id: newId("b"), code: "" }], true)}><Plus/>添加代码块</Button>
+    </div>
+    <p className="text-xs text-muted-foreground">每块可写多行，缩进保持原样。学生须用完全部代码块。{legacy ? "若有多种正确排法，请在下方逐一列出。" : "其他排法只要通过全部公开用例也算正确。"}</p>
+    {blocks.map((b, i) => <div key={b.id} className="flex items-start gap-2">
+      <span className="pt-2 text-sm tabular-nums">{i + 1}</span>
+      <Textarea rows={1} className="min-h-10 font-mono" aria-label={"代码块 " + (i + 1)} maxLength={2000} spellCheck={false}
+        value={b.code} onChange={e => update(blocks.map(block => block === b ? { ...b, code: e.target.value } : block), false)}/>
+      {!legacy && [-1, 1].map(step => <Button type="button" key={step} size="icon-sm" variant="ghost"
+        title={step < 0 ? "上移参考块" : "下移参考块"} disabled={!blocks[i + step]}
+        aria-label={(step < 0 ? "上移" : "下移") + "参考块 " + (i + 1)} onClick={() => {
+          const next = [...blocks];
+          next.splice(i, 1);
+          next.splice(i + step, 0, b);
+          update(next, false);
+        }}>{step < 0 ? <ArrowUp/> : <ArrowDown/>}</Button>)}
+      <Button type="button" size="icon" variant="ghost" aria-label={"删除代码块 " + (i + 1)} disabled={blocks.length <= 2}
+        onClick={() => update(blocks.filter(block => block !== b), true)}><Trash2/></Button>
+    </div>)}
+  </>;
+}
+
+export function TrialBlocks({ blocks, current, onMove }: {
+  blocks: CodeBlock[]; current: string[]; onMove: (order: string[]) => void;
+}) {
+  return <>
+      {current.map((id, i) => <div key={id} className="flex items-center gap-1 rounded border bg-background px-2">
+        <pre className="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-sm">{blocks.find(b => b.id === id)?.code || "待填写"}</pre>
+        {[-1, 1].map(step => <Button type="button" variant="ghost" size="icon" key={step} disabled={!current[i + step]}
+          aria-label={(step < 0 ? "上移" : "下移") + "试答块 " + (i + 1)}
+          onClick={() => onMove(moveBlock(current, i, i + step))}>
+          {step < 0 ? <ArrowUp/> : <ArrowDown/>}
+        </Button>)}
+      </div>)}
+  </>;
 }

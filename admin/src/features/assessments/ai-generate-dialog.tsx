@@ -132,8 +132,8 @@ const OBJECTIVE_TYPE_HINTS: Record<PracticeObjectiveKey, string> = {
   multiple: "多项选择",
   true_false: "对错判断",
   fill_blank: "单空填空",
-  code_order: "固定缩进，按顺序排列代码块",
-  code_compare: "选择正确程序，自己构造反例并在浏览器运行对比",
+  code_order: "按用例验证参考排法，允许多种正确顺序",
+  code_compare: "两段程序通过共同示例，学生再构造反例",
 };
 
 const CODING_TYPE_FIELDS: readonly {

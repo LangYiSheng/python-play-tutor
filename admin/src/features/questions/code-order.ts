@@ -15,6 +15,11 @@ export function shuffleOrder(ids: string[], excluded: string[][]): string[] {
     const j = Math.floor(Math.random() * (i + 1));
     [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
   }
+  if (!blocked.has(shuffled.join())) return shuffled;
+  if (excluded.length === 1 && shuffled.length > 1) {
+    [shuffled[0], shuffled[1]] = [shuffled[1]!, shuffled[0]!];
+    return shuffled;
+  }
   // At most twelve solutions are allowed. Stop at the first non-solution, even with a fixed RNG.
   function find(prefix: string[], remaining: string[]): string[] | undefined {
     if (!remaining.length) return blocked.has(prefix.join()) ? undefined : prefix;

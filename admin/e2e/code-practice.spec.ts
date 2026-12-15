@@ -1,14 +1,14 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Browser, type Page } from "@playwright/test";
 import { chooseOption, json, setup } from "./helpers";
 
-const steps = ["total = 1", "total += 2", "print(total)"];
+const legacySteps = ["total = 1", "total += 2", "print(total)"];
 
 async function author(page: Page, kind: "代码排序题" | "代码辨析题") {
   const sorting = kind === "代码排序题";
   await page.getByRole("button", { name: "新建题目", exact: true }).click();
   const modal = page.getByRole("dialog", { name: /新建题目/ });
   await chooseOption(page, modal.getByLabel("题型", { exact: true }), kind);
-  await modal.getByLabel("题干", { exact: true }).fill(sorting ? "按顺序计算总数并输出 3。" : "删除列表中所有偶数，返回按原顺序排列的奇数列表。请找出反例。");
+  await modal.getByLabel("题干", { exact: true }).fill(sorting ? "返回 x 加 2 的结果。" : "删除列表中所有偶数，返回按原顺序排列的奇数列表。请找出反例。");
   await modal.getByLabel("题目名称").fill(sorting ? "累计总数" : "删除偶数");
   const checkbox = modal.getByRole("checkbox", { name: "关联回归章节" });
   if (await checkbox.getAttribute("aria-checked") !== "true") await checkbox.click();
@@ -16,17 +16,16 @@ async function author(page: Page, kind: "代码排序题" | "代码辨析题") {
   await expect(modal).toContainText("可用于客观题练习和无限训练场");
   await expect(modal.getByLabel("答案解析（可选）")).toHaveAttribute("placeholder", /学生提交后可查看/);
   if (sorting) {
-    for (const [i, code] of steps.entries()) {
+    const reference = ["total = x", "bonus = 2", "return total + bonus"];
+    for (const [i, code] of reference.entries()) {
       await modal.getByLabel("代码块 " + (i + 1), { exact: true }).fill(code);
     }
     await modal.getByRole("button", { name: "重新打乱题面" }).click();
-    for (const [i, code] of steps.entries()) {
-      const pos = (await modal.locator("pre").allTextContents()).indexOf(code);
+    for (const [i, code] of [reference[1], reference[0], reference[2]].entries()) {
+      const pos = (await modal.getByLabel("学生视角试答").locator("pre").allTextContents()).indexOf(code!);
       expect(pos).toBeGreaterThanOrEqual(i);
       for (let j = pos; j > i; j--) await modal.getByRole("button", { name: "上移试答块 " + (j + 1) }).click();
     }
-    await modal.getByRole("button", { name: "检查顺序" }).click();
-    await expect(modal.getByText("顺序正确", { exact: true })).toBeVisible();
   } else {
     await chooseOption(page, modal.getByLabel("输入类型"), "整数列表");
     await modal.getByLabel("最长长度").fill("8");
@@ -34,14 +33,23 @@ async function author(page: Page, kind: "代码排序题" | "代码辨析题") {
       "def solve(nums):\n    for n in nums:\n        if n % 2 == 0:\n            nums.remove(n)\n    return nums");
     await modal.getByLabel("程序 B", { exact: true }).fill("def solve(nums):\n    return [n for n in nums if n % 2 != 0]");
     await modal.getByLabel("程序 B 正确").check();
-    await modal.getByLabel("示例输入").fill("[1, 2]");
-    await modal.getByRole("button", { name: "运行示例" }).click();
-    await expect(modal.getByText(/两段程序都返回 \[1\]/)).toBeVisible({ timeout: 60000 });
-    await modal.getByLabel("示例输入").fill("[1, 2, 4]");
-    await modal.getByRole("button", { name: "运行示例" }).click();
-    await expect(modal.getByText(/示例有效/)).toBeVisible();
-    await expect(modal.getByRole("status").filter({ hasText: "示例有效" })).toContainText("程序 A 返回 [1, 4]");
+    await modal.getByLabel("区分验例输入").fill("[1, 2, 4]");
+    await modal.getByLabel("区分验例预期").fill("[1]");
+    await modal.getByLabel("试答选择程序 B").check();
+    await modal.getByLabel("试答反例输入").fill("[2, 4]");
   }
+  const tests = sorting ? [["0", "2"], ["-2", "0"], ["3", "5"]] : [["[]", "[]"], ["[1, 2]", "[1]"], ["[4]", "[]"]];
+  for (const [i, row] of tests.entries()) {
+    await modal.getByLabel("公开用例 " + (i + 1) + " 输入", { exact: true }).fill(row[0]!);
+    await modal.getByLabel("公开用例 " + (i + 1) + " 预期", { exact: true }).fill(row[1]!);
+  }
+  const verified = page.waitForResponse(r => r.url().endsWith("/questions/verify-cases"));
+  await modal.getByRole("button", { name: "一键验证全部用例" }).click();
+  const result = await verified;
+  expect(result.ok(), await result.text()).toBeTruthy();
+  await expect(modal.getByText(/验题通过/)).toBeVisible();
+  await modal.getByRole("button", { name: "运行试答", exact: true }).click();
+  await expect(modal.getByText(/试答通过/)).toBeVisible({ timeout: 60000 });
   await modal.screenshot({ path: test.info().outputPath(sorting ? "teacher-order.png" : "teacher-compare.png"), animations: "disabled" });
   const saved = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/questions"));
   await modal.getByRole("button", { name: "保存题目" }).click();
@@ -74,11 +82,17 @@ test("教师录入并试答两类代码题，发布固定练习，章节测验�
   expect(invalid.status()).toBe(422);
   await page.getByLabel("编辑删除偶数").click();
   await expect(page.getByLabel("程序 B 正确")).toBeChecked();
-  await expect(page.getByLabel("示例输入")).toHaveValue("[1, 2, 4]");
-  await expect(page.getByText(/示例有效/)).toBeVisible();
+  await expect(page.getByLabel("区分验例输入")).toHaveValue(/\[1,\s*2,\s*4\]/);
+  await expect(page.getByText(/验题通过/)).toBeVisible();
 });
 
-test("同一章节两个练习入口，支持拖动、键盘、草稿和零值反例", async ({ browser, page, request }) => {
+for (const multi of [false, true]) {
+  test((multi ? "多用例" : "旧版") + "同一章节两个练习入口，支持拖动、键盘、草稿和零值反例", async ({ browser, page, request }) => {
+    await studentJourney(browser, page, request, multi);
+  });
+}
+
+async function studentJourney(browser: Browser, page: Page, request: APIRequestContext, multi: boolean) {
   test.setTimeout(220000);
   const student = process.env.E2E_TASK_STUDENT_ID;
   const password = process.env.E2E_TASK_PASSWORD;
@@ -90,17 +104,25 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
     }));
     return item.id;
   };
-  const order = await create({
+  const steps = multi ? ["total = x", "bonus = 2", "return total + bonus"] : legacySteps;
+  const order = await create(multi ? {
+    id: "order", title: "累计总数", prompt: "返回 x 加 2。", kind: "code_order",
+    structure: { version: 2, runner: "solve", layout: "body", parameter: "x", input: { type: "integer" },
+      tests: [0, -5, 7].map((x, i) => ({ id: "t" + i, input: x, expected: x + 2 })),
+      blocks: [{ id: "k", code: steps[2] }, { id: "z", code: steps[0] }, { id: "n", code: steps[1] }] },
+    answer: { reference_order: ["n", "z", "k"] },
+  } : {
     id: "order", title: "累计总数", prompt: "按顺序计算总数并输出 3。", kind: "code_order",
     structure: { blocks: [{ id: "k", code: steps[2] }, { id: "z", code: "# 初始化总数\n" + steps[0] }, { id: "n", code: steps[1] }] },
     answer: { orders: [["z", "n", "k"]] },
   });
+  const tests = [-1, 2, 3].map((x, i) => ({ id: "t" + i, input: x, expected: x >= 0 }));
   const compare = await create({
     id: "compare", title: "判断非负数", prompt: "判断 x 是否非负，并举出一个反例。", kind: "code_compare",
-    structure: { input: { type: "integer", min: -3, max: 3 }, programs: {
+    structure: { ...(multi ? { version: 2, runner: "solve", tests } : {}), input: { type: "integer", min: -3, max: 3 }, programs: {
       A: "def solve(x):\n    return x > 1", B: "def solve(x):\n    return x >= 0",
     } },
-    answer: { program: "B", example: { input: 1, A: false, B: true } },
+    answer: { program: "B", example: multi ? { input: 1, expected: true } : { input: 1, A: false, B: true } },
   });
   const activity = await json<{ id: string }>(await request.post(scoped("/teacher/activities"), {
     headers, data: { id: "code-practice", title: "代码理解练习", kind: "practice", practice_kind: "objective",
@@ -123,7 +145,7 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
   const auth = { Authorization: "Bearer " + identity.access_token };
   await json(await request.post("/api/classrooms/join", {headers: auth, data: {join_code: joinCode}}));
   const detail = await json(await request.get("/api/activities/" + activity.id + "?classroom_id=" + cid, { headers: auth }));
-  expect(JSON.stringify(detail)).not.toMatch(/"orders"|"reference"|"witnesses"|"example"/);
+  expect(JSON.stringify(detail)).not.toMatch(/"orders"|"reference_order"|"verification"|"checks"|"witnesses"|"example"/);
 
   const pupil = await browser.newPage({ viewport: { width: 1366, height: 860 } });
   try {
@@ -156,7 +178,7 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
     const blocks = card.locator(".order-answer li");
     const submit = card.getByRole("button", { name: /^(提交本题|提交)$/ });
     await expect(card).toContainText("客观题 · 代码排序题");
-    await expect(submit).toBeDisabled();
+    await expect(submit).toBeEnabled({ enabled: multi });
     const gotIt = pupil.getByRole("button", { name: "知道了", exact: true });
     if (await gotIt.isVisible()) await gotIt.click();
     await expect(pupil.getByText(/每题提交后就会锁定/)).toBeHidden();
@@ -181,7 +203,7 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
     await pupil.mouse.up();
     await expect(card.locator(".order-gap")).toHaveCount(0);
     await expect(blocks.first()).toContainText(steps[2]!);
-    await expect(submit).toBeDisabled();
+    await expect(submit).toBeEnabled({ enabled: multi });
     await preview();
     await pupil.mouse.up();
     await expect(blocks.first()).toContainText(steps[0]!);
@@ -239,10 +261,15 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
     await expect(blocks.last()).toContainText(steps[2]!);
     const verdict = pupil.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/submissions"));
     await submit.click();
-    expect((await (await verdict).json()).status).toBe("accepted");
-    // A new account advances automatically. Revisit the locked item to inspect its public feedback.
-    await expect(probe).toHaveValue("0");
-    await card.getByRole("button", { name: "上一题", exact: true }).first().click();
+    const responseBody = await (await verdict).json();
+    expect(responseBody.status).toBe("accepted");
+    if (multi) expect(responseBody.feedback).toMatchObject({ passed_count: 3, total_count: 3 });
+    if (multi) {
+      await expect(card.getByLabel("逐例运行结果")).toContainText("通过 3 / 3 个用例");
+    } else {
+      await expect(probe).toHaveValue("0");
+      await card.getByRole("button", { name: "上一题", exact: true }).first().click();
+    }
     await expect(card.locator(".submission-result")).toHaveAttribute("data-status", "accepted");
     await expect(card.locator(".order-controls")).toHaveCount(0);
     await expect(progress.locator(".tick.reached")).toHaveText(["30%"]);
@@ -257,10 +284,14 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
     await expect(submit).toHaveText("提交");
     await submit.click();
     await expect(pupil.getByLabel("本轮结算")).toBeVisible({ timeout: 60000 });
-    const receipt = { program: "B", input: 0, A: false, B: true };
+    const receipt = multi ? {
+      version: 2, revision: 1, program: "B", probe: { input: 0, A: false, B: true },
+      results: tests.map(t => ({ id: t.id, A: t.expected, B: t.expected })),
+    } : { program: "B", input: 0, A: false, B: true };
     expect(comparisons).toEqual([receipt]);
     await expect(pupil.getByLabel("本题运行结果")).toContainText("回答正确");
-    await expect(pupil.getByLabel("运行对比结果").locator("pre")).toHaveText(["False", "True"]);
+    if (multi) await expect(pupil.getByLabel("逐例运行结果")).toContainText("反例有效");
+    else await expect(pupil.getByLabel("运行对比结果").locator("pre")).toHaveText(["False", "True"]);
     await expect.poll(async () => {
       const result = await json<{ best_stars: number }>(await request.get(
         "/api/activities/" + activity.id + "?classroom_id=" + cid, { headers: auth },
@@ -295,13 +326,14 @@ test("同一章节两个练习入口，支持拖动、键盘、草稿和零值�
     expect(await (await response).json()).toMatchObject({ status: "accepted", grants_stars: false });
     await expect(card.locator(".submission-result")).toHaveAttribute("data-status", "accepted");
     expect(comparisons).toEqual([receipt, receipt]);
-    await expect(card.getByLabel("运行对比结果").locator("pre")).toHaveText(["False", "True"]);
+    if (multi) await expect(card.getByLabel("你的反例")).toContainText("两段程序返回不同结果");
+    else await expect(card.getByLabel("运行对比结果").locator("pre")).toHaveText(["False", "True"]);
     await expect(card.getByRole("button", { name: "继续抽下一批" })).toHaveCount(1);
     await pupil.screenshot({ path: test.info().outputPath("arena.png"), animations: "disabled" });
   } finally {
     await pupil.close();
   }
-});
+}
 
 test("批审旧辨析草稿时浏览器补验示例，只通过有差异的题", async ({ page, request }) => {
   test.setTimeout(150000);

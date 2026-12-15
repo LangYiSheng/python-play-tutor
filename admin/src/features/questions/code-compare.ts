@@ -4,9 +4,13 @@ import {
   type ComparisonStructure, type InputType, type Probe,
 } from "../../../../shared/structuredQuestions";
 
-export interface ComparisonDraft {
-  A: string; B: string; type: InputType;
+export interface InputBounds {
+  type: InputType;
   min: string; max: string; minLength: string; maxLength: string;
+}
+
+export interface ComparisonDraft extends InputBounds {
+  A: string; B: string;
   program: "A" | "B" | "";
   example: string;
   verified?: ComparisonOutputs;
@@ -31,7 +35,7 @@ export function comparisonDraft(q?: Question | null): ComparisonDraft {
   };
 }
 
-export function inputSpec(draft: ComparisonDraft): ComparisonInput {
+export function inputSpec(draft: InputBounds): ComparisonInput {
   const spec: ComparisonInput = { type: draft.type };
   function bounds(low: string, high: string, min: number, max: number) {
     const a = Number(low), b = Number(high);

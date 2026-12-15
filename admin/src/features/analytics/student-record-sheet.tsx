@@ -32,6 +32,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatTimestamp } from "@/lib/time";
 import { useResource } from "@/lib/use-resource";
 import { resolveSheetTopFocus } from "./shared/sheet-focus";
+import { isStructuredReceipt } from "../../../../shared/structuredQuestions";
+import { CaseSubmission } from "./case-submission";
 import {
   formatSeconds,
   formatStarGlyphs,
@@ -428,7 +430,8 @@ export function StudentRecordSheet({
                         {visible.map((s) => {
                           const passed = isAcceptedStatus(s.status);
                           const wrongOrError = isWrongOrErrorStatus(s.status);
-                          const feedbackText = readableValue(s.feedback);
+                          const receipt = isStructuredReceipt(s.answer) ? s.answer : null;
+                          const feedbackText = receipt ? "" : readableValue(s.feedback);
                           return (
                             <details
                               className="group rounded-lg border bg-card px-4 py-3"
@@ -483,9 +486,10 @@ export function StudentRecordSheet({
                                     <Code2 className="size-3.5" aria-hidden="true" />
                                     {s.code ? "提交代码" : "提交作答"}
                                   </p>
-                                  <pre className="max-h-64 overflow-auto rounded-md bg-muted/70 p-3 font-mono text-xs whitespace-pre-wrap">
-                                    {s.code || readableValue(s.answer)}
-                                  </pre>
+                                  {receipt ? <CaseSubmission receipt={receipt} feedback={s.feedback}/> :
+                                    <pre className="max-h-64 overflow-auto rounded-md bg-muted/70 p-3 font-mono text-xs whitespace-pre-wrap">
+                                      {s.code || readableValue(s.answer)}
+                                    </pre>}
                                 </div>
                                 {feedbackText && feedbackText !== "—" && (
                                   <div className="rounded-md bg-muted/40 px-3 py-2 text-xs whitespace-pre-wrap text-muted-foreground">

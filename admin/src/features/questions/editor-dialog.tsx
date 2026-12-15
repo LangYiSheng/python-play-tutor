@@ -21,6 +21,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { KnowledgePointPicker } from "@/features/curriculum/knowledge-point-picker";
 import type { Course, Material, Question } from "@/lib/types";
 import { Cases } from "./cases-editor";
+import { CasebookEditor } from "./casebook-editor";
 import { isStructuredKind } from "../../../../shared/questions";
 import { questionEditors } from "./editor-registry";
 import "./questions.css";
@@ -107,7 +108,8 @@ export function QuestionDialog({
   } = editor;
 
   const TypeFields = questionEditors[kind].Fields;
-  const navBusy = busy || aiBusy || Boolean(queue?.loading);
+  const formBusy = busy || aiBusy || Boolean(queue?.loading);
+  const navBusy = formBusy || editor.casebookRunning;
 
   const navigateQueue = useCallback(
     (go: () => void) => {
@@ -367,13 +369,13 @@ export function QuestionDialog({
           </DialogDescription>
         </DialogHeader>
         <form
-          inert={navBusy}
+          inert={formBusy}
           aria-busy={navBusy}
           onSubmit={save}
           onChange={() => setDirty(true)}
         >
           <div className="dialog-scroll">
-            <ErrorNotice message={error} />
+            <ErrorNotice message={editor.unsupported ? "题目版本较新，请升级教师端后再编辑。" : error} />
             {editing?.activities && editing.activities.some((a) => a.kind === "assessment") && (
               <p
                 role="note"
@@ -433,12 +435,25 @@ export function QuestionDialog({
                     rows={4}
                     className="max-h-60 overflow-y-auto"
                     value={prompt}
+                    disabled={editor.casebookRunning}
                     onChange={(e) => setPrompt(e.target.value)}
                     required
                     maxLength={30000}
                   />
                 </div>
-                <TypeFields key={editor.id} {...editor} />
+                {editor.unsupported ? null : editor.casebook ?
+                  <CasebookEditor key={editor.id + kind} draft={editor.casebook} courseId={courseId}
+                    onChange={editor.setCasebook} onRunning={editor.setCasebookRunning}/> : <>
+                  {isStructuredKind(kind) && <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 p-3">
+                    <p className="min-w-44 flex-1 text-xs text-muted-foreground">
+                      {kind === "code_order"
+                        ? "旧题按指定顺序判分。升级后保留第一组参考顺序，请补充公开用例，允许多种排法。"
+                        : "旧题使用单个示例。升级后示例仅作教师验例，请另填两段程序都通过的公开用例。"}
+                    </p>
+                    <Button type="button" variant="outline" size="sm" onClick={editor.upgrade}>升级为多用例题</Button>
+                  </div>}
+                  <TypeFields key={editor.id} {...editor} />
+                </>}
                 {kind === "python" && (
                   <Cases
                     samples={editor.samples}
@@ -458,7 +473,7 @@ export function QuestionDialog({
                 )}
                 {explanationField}
               </div>
-              <aside className="question-links-aside flex min-w-0 flex-col gap-4 rounded-lg border bg-muted/20 p-3.5">
+              <aside inert={editor.casebookRunning} className="question-links-aside flex min-w-0 flex-col gap-4 rounded-lg border bg-muted/20 p-3.5">
                 <div className="grid grid-cols-3 gap-2.5">
                   {kindSelect}
                   {difficultySelect}
@@ -476,6 +491,9 @@ export function QuestionDialog({
                   <p className="hint">用于列表简短展示，留空时自动取题干首行。</p>
                 </div>
                 {isStructuredKind(kind) && <p className="text-sm text-muted-foreground">仅用于客观题练习和无限训练场</p>}
+                {editing && isStructuredKind(kind) && <p className="text-xs leading-relaxed text-muted-foreground">
+                  若已有学生正在作答，请将改动另存为新题。原题和原有活动保持不变。
+                </p>}
                 {!isStructuredKind(kind) && (
                   <div>
                     <div className="field !mb-0 min-w-0">
@@ -521,14 +539,18 @@ export function QuestionDialog({
               >
                 取消
               </Button>
+              {editing && isStructuredKind(kind) && !editor.unsupported && (
+                <Button type="button" variant="outline" disabled={navBusy}
+                  onClick={() => void saveWithStatus(status, { asCopy: true })}>另存为新题</Button>
+              )}
               <Button
                 type="submit"
                 variant={editing && status !== "ready" ? "outline" : "default"}
-                disabled={navBusy}
+                disabled={navBusy || editor.unsupported}
               >
                 {busy ? "保存中…" : "保存题目"}
               </Button>
-              {editing && (status !== "ready" || queue?.hasNext) && (
+              {editing && !editor.unsupported && (status !== "ready" || queue?.hasNext) && (
                 <Button
                   type="button"
                   disabled={navBusy}

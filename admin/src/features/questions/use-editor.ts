@@ -16,7 +16,9 @@ import {
 import { comparisonDraft } from "./code-compare";
 import { approveDraft } from "./approve-drafts";
 import { orderDraft } from "./code-order";
+import { readCasebook, upgradeComparison, upgradeOrder, type Casebook } from "./casebook";
 import { isStructuredKind } from "../../../../shared/questions";
+import { isStructuredV2, unknownStructure } from "../../../../shared/structuredQuestions";
 
 const AI_EDITABLE_KINDS = new Set<Question["kind"]>([
   "single_choice",
@@ -29,6 +31,13 @@ const DEFAULT_CHOICE_OPTIONS = ["", "", "", ""];
 function deriveTitle(promptText: string): string {
   const first = promptText.trim().split(/\r?\n/)[0]?.trim() ?? "";
   return first.slice(0, 120);
+}
+
+function readCasebooks(question?: Question | null) {
+  return {
+    code_order: readCasebook("code_order", question),
+    code_compare: readCasebook("code_compare", question),
+  };
 }
 
 export function useQuestionEditor(courseId: number, onSaved: () => void) {
@@ -51,6 +60,8 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     [answer, setAnswer] = useState<EditorAnswer>(""),
     [comparison, setComparison] = useState(() => comparisonDraft()),
     [order, setOrder] = useState(() => orderDraft()),
+    [casebooks, setCasebooks] = useState(() => readCasebooks()),
+    [casebookRunning, setCasebookRunning] = useState(false),
     [chapterIds, setChapterIds] = useState<number[]>([]),
     [pointIds, setPointIds] = useState<number[]>([]),
     [referenceMaterial, setReferenceMaterial] = useState<number | null>(null),
@@ -63,6 +74,13 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     [aiBusy, setAiBusy] = useState(false),
     [dirty, setDirty] = useState(false);
   useDraft(open && dirty);
+  const casebook = isStructuredKind(kind) ? casebooks[kind] : undefined;
+  const unsupported = unknownStructure(editing?.structure);
+  function setCasebook(next: Casebook) {
+    setCasebooks(current => ({ ...current, [next.kind]: next }));
+    setError("");
+    setDirty(true);
+  }
   const activeSave = useRef<AbortController | null>(null);
   const aiEpoch = useRef(0);
   useEffect(() => {
@@ -99,8 +117,11 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     setKind(q?.kind ?? "single_choice");
     setStatus(q?.status ?? "ready");
     setOptions(q?.options?.length ? q.options : [...DEFAULT_CHOICE_OPTIONS]);
-    setOrder(orderDraft(q));
-    setComparison(comparisonDraft(q));
+    const legacy = !isStructuredV2(q?.structure) && !unknownStructure(q?.structure) ? q : null;
+    setOrder(orderDraft(legacy));
+    setComparison(comparisonDraft(legacy));
+    setCasebooks(readCasebooks(q));
+    setCasebookRunning(false);
     const value =
       q?.answer &&
       typeof q.answer === "object" &&
@@ -200,9 +221,9 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
 
   async function commitSave(
     overrideStatus?: Question["status"],
-    opts?: { keepOpen?: boolean },
+    opts?: { keepOpen?: boolean; asCopy?: boolean },
   ): Promise<boolean> {
-    if (activeSave.current) return false;
+    if (activeSave.current || casebookRunning || unsupported) return false;
     const targetStatus = overrideStatus ?? status;
     const resolvedTitle = title.trim() || deriveTitle(prompt);
     if (!resolvedTitle || !prompt.trim()) {
@@ -216,9 +237,9 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     try {
       // A clean quick-review action needs no full-form write. Re-read the
       // server's current example and bind verification to its fingerprint.
-      if (kind === "code_compare" && editing?.kind === kind && editing.status !== "ready" &&
-          !dirty && overrideStatus === "ready") {
-        await approveDraft(courseId, { id, title, status: editing.status, needs_example_run: !comparison.verified }, saving.signal);
+      if ((casebook || kind === "code_compare") && editing?.kind === kind && editing.status !== "ready" &&
+          !opts?.asCopy && !dirty && overrideStatus === "ready") {
+        await approveDraft(courseId, { id, title, status: editing.status, needs_example_run: !casebook && !comparison.verified }, saving.signal);
         if (saving.signal.aborted) return false;
         setStatus("ready");
         if (!opts?.keepOpen) setOpen(false);
@@ -246,8 +267,12 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
         delete source.usage;
       }
 
-      if (kind === "code_compare" && targetStatus === "ready" && !comparison.verified) {
+      if (!casebook && kind === "code_compare" && targetStatus === "ready" && !comparison.verified) {
         throw new Error("请先在浏览器运行示例，确认两个返回值不同，再设为可用。");
+      }
+      if (casebook && editing?.kind === kind && !isStructuredV2(editing.structure) &&
+          !opts?.asCopy && targetStatus !== "ready" && !casebook.verification) {
+        throw new Error("升级原题前，请先点击「一键验证全部用例」，也可以另存为新题。");
       }
       const fields = editorPayload(kind, {
         answer,
@@ -261,6 +286,8 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
         editing,
         comparison,
         order,
+        casebook,
+        allowEmptyAnswer: targetStatus !== "ready",
       });
       if (saving.signal.aborted) return false;
       const body = {
@@ -274,7 +301,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
         ...fields,
         source,
       };
-      if (editing) {
+      if (editing && !opts?.asCopy) {
         const result = await api.put<{ amendment_summary?: AssessmentAmendmentSummary | null } | null>(
           scoped(`/teacher/questions/${encodeURIComponent(id)}`, courseId),
           body,
@@ -287,9 +314,10 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
         }
       } else {
         await api.post(scoped("/teacher/questions", courseId), {
-          id,
+          id: opts?.asCopy ? newId("question") : id,
           ...body,
         });
+        if (opts?.asCopy) toast.add({ title: "已另存为新题，原题和已有活动保持不变", type: "success" });
       }
       if (saving.signal.aborted) return false;
       setTitle(resolvedTitle);
@@ -321,11 +349,13 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     setId,
     title,
     setTitle: (value: string) => {
+      if (casebook?.verification) setCasebook({ ...casebook, verification: undefined });
       setTitle(value);
       setTitleTouched(Boolean(value.trim()));
     },
     prompt,
     setPrompt: (value: string) => {
+      if (casebook?.verification) setCasebook({ ...casebook, verification: undefined });
       setPrompt(value);
       if (!titleTouched) setTitle(deriveTitle(value));
     },
@@ -361,6 +391,15 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     setComparison,
     order,
     setOrder,
+    casebook,
+    setCasebook,
+    casebookRunning,
+    setCasebookRunning,
+    unsupported,
+    upgrade: () => {
+      if (kind === "code_order") setCasebook(upgradeOrder(order));
+      if (kind === "code_compare") setCasebook(upgradeComparison(comparison));
+    },
     chapterIds,
     setChapterIds,
     pointIds,

@@ -11,6 +11,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { StructuredPreview } from "@/features/questions/structured-preview";
+import { isStructuredV2 } from "../../../../../shared/structuredQuestions";
 import { ReplyMarkdown } from "../assistant/reply-markdown";
 import { resolveSheetTopFocus } from "../shared/sheet-focus";
 import { formatRate, questionLabel } from "../types";
@@ -148,6 +149,7 @@ export function QuestionDetailSheet({
   const correctOptionIndexes = question
     ? resolveCorrectOptionIndexes(rawOptions, formattedOptions, unwrappedAnswer, question.kind)
     : new Set<number>();
+  const multipleOrders = question?.kind === "code_order" && isStructuredV2(question.structure);
   const showStandaloneAnswer =
     unwrappedAnswer !== null && (formattedOptions.length === 0 || correctOptionIndexes.size === 0);
   const hasFooterActions = Boolean(
@@ -287,7 +289,8 @@ export function QuestionDetailSheet({
 
               {showStandaloneAnswer && (
                 <div className="space-y-1.5">
-                  <h3 className="text-xs font-medium text-muted-foreground">{question.structure ? "示例答案" : "标准答案"}</h3>
+                  <h3 className="text-xs font-medium text-muted-foreground">{multipleOrders ? "一种参考解" : question.structure ? "示例答案" : "标准答案"}</h3>
+                  {multipleOrders && <p className="text-xs text-muted-foreground">学生排法只要通过全部公开用例就算正确。</p>}
                   <div
                     data-correct="true"
                     className="flex flex-wrap items-center gap-2 rounded-md border border-emerald-300/80 bg-emerald-50/75 px-3 py-2 text-xs dark:border-emerald-700/70 dark:bg-emerald-950/30"
@@ -297,7 +300,7 @@ export function QuestionDetailSheet({
                       className="shrink-0 gap-1 border-emerald-400/70 bg-emerald-100/80 text-[11px] font-medium text-emerald-800 dark:border-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-200"
                     >
                       <CheckCircle2 className="size-3" aria-hidden="true" />
-                      正确答案
+                      {multipleOrders ? "参考排法" : "正确答案"}
                     </Badge>
                     <div className="min-w-0 flex-1">
                       {typeof unwrappedAnswer === "boolean" ? (

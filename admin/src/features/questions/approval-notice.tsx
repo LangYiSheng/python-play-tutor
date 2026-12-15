@@ -1,5 +1,6 @@
 import { ErrorNotice } from "@/components/common";
 import { ButtonLink } from "@/components/ui/button";
+import { isStructuredKind } from "../../../../shared/questions";
 
 interface FailedQuestion {
   row: { id: string; title: string };
@@ -8,8 +9,9 @@ interface FailedQuestion {
 
 export type ApprovalError = string | { summary: string; failed: FailedQuestion[] };
 
-export function approvalIssue(row: FailedQuestion["row"] & { needs_example_run?: boolean }, message: string): ApprovalError {
-  return row.needs_example_run ? { summary: "这道题未通过审核", failed: [{ row, message }] } : message;
+export function approvalIssue(row: FailedQuestion["row"] & { kind?: string; needs_example_run?: boolean }, message: string): ApprovalError {
+  return row.needs_example_run || isStructuredKind(row.kind ?? "")
+    ? { summary: "这道题未通过审核", failed: [{ row, message }] } : message;
 }
 
 export function ApprovalNotice({ courseId, error }: { courseId: number; error: ApprovalError }) {

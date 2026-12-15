@@ -17,6 +17,7 @@ import { orderPayload, type OrderDraft } from "./code-order";
 import { CodeOrderFields } from "./code-order-fields";
 import type { Question } from "@/lib/types";
 import type { Case } from "./types";
+import { casebookPayload, type Casebook } from "./casebook";
 
 export type EditorAnswer = string | string[];
 interface Values {
@@ -31,6 +32,8 @@ interface Values {
   editing: Question | null;
   comparison?: ComparisonDraft;
   order?: OrderDraft;
+  casebook?: Casebook;
+  allowEmptyAnswer?: boolean;
 }
 interface Fields extends Values {
   setAnswer: Dispatch<SetStateAction<EditorAnswer>>;
@@ -391,12 +394,14 @@ export const questionEditors: Record<QuestionKind, EditorDefinition> = {
   code_compare: {
     Fields: CodeCompareFields,
     restore: () => "",
-    serialize: value => comparisonPayload(value.comparison),
+    serialize: value => value.casebook?.kind === "code_compare"
+      ? casebookPayload(value.casebook, { allowEmptyAnswer: value.allowEmptyAnswer }) : comparisonPayload(value.comparison),
   },
   code_order: {
     Fields: CodeOrderFields,
     restore: () => "",
-    serialize: value => orderPayload(value.order),
+    serialize: value => value.casebook?.kind === "code_order"
+      ? casebookPayload(value.casebook, { allowEmptyAnswer: value.allowEmptyAnswer }) : orderPayload(value.order),
   },
   python: {
     Fields: PythonFields,

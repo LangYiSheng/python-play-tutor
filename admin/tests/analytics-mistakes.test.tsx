@@ -619,6 +619,14 @@ describe("MistakesPage star map & details (F-S01..F-S07, F-Q01..F-Q03)", () => {
     const sheet = await screen.findByRole("dialog");
     expect(within(sheet).getByText("初始代码块")).toBeVisible();
     expect(sheet.querySelector('[data-correct="true"] pre')?.textContent).toBe(order.answer);
+    rerender(<QuestionDetailSheet question={{ ...order, structure: {
+      version: 2, runner: "stdio", layout: "module", input: { type: "stdin" },
+      blocks: [{ id: "p", code: "    print(2)" }, { id: "q", code: "if True:" }],
+      tests: [{ id: "one", input: "1", expected: "2" }, { id: "two", input: "0", expected: "2" }],
+    } }} onClose={vi.fn()}/>);
+    expect(within(sheet).getByRole("table", { name: "公开用例" })).toBeVisible();
+    expect(within(sheet).getByText("一种参考解")).toBeVisible();
+    expect(within(sheet).queryByText("正确答案")).toBeNull();
     const compare: MistakeQuestionItem = {
       ...makeQuestion("q-compare", 101), kind: "code_compare", options: [],
       structure: { input: { type: "integer", min: -1, max: 1 }, programs: { A: "def solve(x):\n    return x >= 0", B: "def solve(x):\n    return x > 0" } },

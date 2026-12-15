@@ -62,7 +62,7 @@ export async function request<T>(
   }
   const method = (init.method ?? "GET").toUpperCase();
   const isStatusLookup = method === "POST" &&
-    /\/(?:activity-assembly\/paper\/jobs|questions\/comparison-examples)$/.test(path.split("?", 1)[0]);
+    /\/(?:activity-assembly\/paper\/jobs|questions\/(?:comparison-examples|verify-cases))$/.test(path.split("?", 1)[0]);
   const isMutation = method !== "GET" && method !== "HEAD" && !isStatusLookup;
   // A refresh after a mutation must not join a read started before the write.
   if (isMutation) reads.clear();

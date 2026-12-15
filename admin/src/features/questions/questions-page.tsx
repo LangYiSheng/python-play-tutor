@@ -1698,6 +1698,11 @@ export function Questions({
                     浏览器会自动验证代码辨析题的示例。验证失败的题目仍保留为草稿。
                   </p>
                 )}
+                {approveAllTargets.approvable.some(row => row.kind === "code_order" || row.kind === "code_compare") && (
+                  <p role="note" className="text-sm text-muted-foreground">
+                    多用例题将复用当前验题结果。尚未验证的题由服务器隔离运行，失败的题仍保留为草稿。
+                  </p>
+                )}
                 {approveAllTargets.truncatedTotal !== null && (
                   <p
                     role="note"
