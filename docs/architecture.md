@@ -39,9 +39,9 @@ flowchart TD
 
 资料与题目独立保存。MaterialChapter 保存章节资料关联、阅读规则及排序。QuestionChapter 和 QuestionKnowledgePoint 保存题目归属。ActivityQuestion 保存固定题单及顺序。同题用于不同活动时，分别记录作答、进度和成绩。
 
-显式导入的格式 4 课程包更新当前课程定义。PostgreSQL 保存章节、课件元信息、教学配置和学生记录，私有存储保存上传文件。
+显式导入的格式 5 课程包更新当前课程定义。PostgreSQL 保存章节、课件元信息、教学配置和学生记录，私有存储保存上传文件。
 
-固定地图与室内场馆的权威配置为 `shared/world/world.json`，动态章节室外地图的确定性生成器、预编译位图与 2D 鸟瞰绘制位于 `shared/world/chapterMap/`，默认种子池位于 `shared/world/chapter_map_presets.json`。课程内按排序最早的未删除首章固定采用 `map_mode="fixed_hub"`（复用经典 56×44 `town_hub`），后续章节采用 `map_mode="procedural"`（保存 `map_config:{theme,scale_mode,seed}`、预编译 `map_compiled` 与单调递增 `map_revision`；迁移 `fc261203aa01` 为存量课程按章回填地图，并将切换为过程地图章节的存量位置记为 `map_revision=0` 以触发首次重定位）。创建、重排、软删除章节及导入格式 4 课程包均在同一事务内维持“非空课程首章固定主镇、后续章节过程地图”的不变量。室外 `map_key` 统一保持 `"town_hub"`，服务端按当前章 `map_compiled`（行优先 LSB-first `blocked_b64` 位图、四座核心场馆门前锚点及出入口/传送晶柱坐标）校验可达性与门禁。学生位于室内时教师重生成地图不打断阅读与答题，出门时落在新地图对应场馆门前（`outdoor_map_updated_on_exit`）；室外加载或携带旧 `map_revision`/`chapter_id` 请求移动、进门、切章时，服务端拒绝旧坐标覆写并重定位至新地图广场晶柱旁（`relocated=true`）。
+固定地图与室内场馆的权威配置为 `shared/world/world.json`，动态章节室外地图的确定性生成器、预编译位图与 2D 鸟瞰绘制位于 `shared/world/chapterMap/`，默认种子池位于 `shared/world/chapter_map_presets.json`。课程内按排序最早的未删除首章固定采用 `map_mode="fixed_hub"`（复用经典 56×44 `town_hub`），后续章节采用 `map_mode="procedural"`（保存 `map_config:{theme,scale_mode,seed}`、预编译 `map_compiled` 与单调递增 `map_revision`；迁移 `fc261203aa01` 为存量课程按章回填地图，并将切换为过程地图章节的存量位置记为 `map_revision=0` 以触发首次重定位）。创建、重排、软删除章节及导入格式 5 课程包均在同一事务内维持“非空课程首章固定主镇、后续章节过程地图”的不变量。室外 `map_key` 统一保持 `"town_hub"`，服务端按当前章 `map_compiled`（行优先 LSB-first `blocked_b64` 位图、四座核心场馆门前锚点及出入口/传送晶柱坐标）校验可达性与门禁。学生位于室内时教师重生成地图不打断阅读与答题，出门时落在新地图对应场馆门前（`outdoor_map_updated_on_exit`）；室外加载或携带旧 `map_revision`/`chapter_id` 请求移动、进门、切章时，服务端拒绝旧坐标覆写并重定位至新地图广场晶柱旁（`relocated=true`）。
 
 `MapWorkspace` 与 `TeleportWorkspace` 共用 `features/map/` 下的双视图纯 2D `<canvas>` 渲染体系（青松郡轨道地区图与无缝全出血小镇详图），与教师后台 `ChapterMapDialog` 均不创建额外 `Phaser.Game`，后台也不加载学生端样式；地区图视图下不解码小镇位图，小镇详图位图与外延缓存按用户与班级隔离并严格限制 LRU 容量为 2，切章或退出时中止过期加载并在绘制完成前禁用目标前往。`walk_bounds` 限制客户端寻路和服务端位置校验，`render_bounds` 控制外景与有界镜头范围；`centered` 相机不在小地图边缘夹紧，`bounded` 相机在外景边缘夹紧。
 
@@ -126,7 +126,7 @@ ContentDeletionPreview保存教师/班级/课程归属、修订、目标、影�
 
 讲解分三层：解析原文（`materials.content`，永不改写）、整理稿（`page_contents`，轻优化 + title/topic/tags，供 RAG 与讲解使用）、讲解稿（`page_narrations`，口播台词）。整理稿单独成表，避免重传覆盖已整理内容，也避免原文指纹自指；`material_tag_dicts` 按课程实例保存「别名 → 标准名」，供后续知识图谱和检索过滤。整理原文本阶段发图阈值最宽（文本不足 600 字附页图），渲染失败按页失败，页级 `image_state` 记录是否带图。
 
-讲解有效性包含页内容、上传文件摘要、存储键和预览键；图片页替换也会使审校失效。长任务以资料行串行获取租约，心跳与释放校验本次所有者；生成完成以资料指纹和讲解修订检查防止覆盖教师修改。批量生成、全篇校准与音频批量由 `narration/jobs.py` 的后台 worker 在线程里执行（网络等待不占事件循环），请求只入队并返回 202，前端轮询 `GET .../narrations/job`；同一资料仍由 `narration_jobs` 的唯一行串行，最多三份不同资料并行。进程重启把仍在跑的任务标为中断，游标与已合并结果留在报告行，再次触发从断点继续。校准校对整理稿与原文（附真实原文、前后页或必要页图），逐窗提交并保存 fixes/issues，最后整册归并标签写入课程级字典；整册输入未变时复用上次完整报告，应用前再次验证修正仍然适用。迁移链已合并为单一 head；当前合并节点为 `b7e4c2a9f1d3`，包含 page_contents、交互练习与主链，历史已发布迁移不改写。
+讲解有效性包含页内容、上传文件摘要、存储键和预览键；图片页替换也会使审校失效。长任务以资料行串行获取租约，心跳与释放校验本次所有者；生成完成以资料指纹和讲解修订检查防止覆盖教师修改。批量生成、全篇校准与音频批量由 `narration/jobs.py` 的后台 worker 在线程里执行（网络等待不占事件循环），请求只入队并返回 202，前端轮询 `GET .../narrations/job`；同一资料仍由 `narration_jobs` 的唯一行串行，最多三份不同资料并行。进程重启把仍在跑的任务标为中断，游标与已合并结果留在报告行，再次触发从断点继续。校准校对整理稿与原文（附真实原文、前后页或必要页图），逐窗提交并保存 fixes/issues，最后整册归并标签写入课程级字典；整册输入未变时复用上次完整报告，应用前再次验证修正仍然适用。
 
 讲解稿与整理同口径：每 4 页一窗、从整理稿生成、一次写 4 页，窗口内页号必须与输入一致，缺页整窗失败；只写 draft，教师已接受的页不覆盖。`POST .../narrations/pipeline` 把「梳理原文 → 整册校准 → 应用修正 → 生成讲解稿」串成一条后台链，`progress.chain` 记录剩余段，失败停在当前段、重试从该段继续，已完成的阶段不重复计费；校准修正由链自动应用，整理稿保持 draft、原始文本不动。
 
@@ -201,5 +201,9 @@ ExperienceCheckpoint 按用户和班级保存地图位置与界面状态。恢�
 ### 题型扩展入口
 
 `backend/app/question_types.py` 集中声明题型、定义校验、交卷完整性校验、客观题评分与执行方式，教师题库及课程包共用定义校验；通用提交服务保留鉴权、事务、幂等和进度，Python仍按练习浏览器/测验服务器的边界执行。未知题型明确拒绝，不回退为字符串比较。
+
+`Question.structure` 保存代码排序和辨析的公开题面，`QuestionSecret.answer` 保存合法顺序或由标准表达式推导出的判据。`code_order.py` 和 `code_compare.py` 分别校验排列和有限输入域。服务端核对学生提交，不执行题面脚本。Lectio 针对排序题使用受限语法树解释器复核预期输出及排列唯一性，针对辨析题复用输入域校验。通过验证的生成结果仍须审核。
+
+普通客观题和这两类题共用练习轮次、巩固与补星。题型能力与静态教学用途共同决定候选范围。即使 `source.usage` 为 `both`，代码排序和辨析也只能进入客观练习或训练场。插页、测验、导出和课程包校验分别执行限制。课程包随实质内容变动更新题目修订号。数据库升级及回退限制见[开发手册](development.md#练习题型迁移)。
 
 `shared/questions.ts` 是两端共享的公开题型与答案契约，管理标签、草稿恢复、序列化和作答完整性，不包含标准答案或评分。学生组件由 `frontend/src/features/practice/questions/registry.ts` 注册，教师表单及私有答案编解码由 `admin/src/features/questions/editor-registry.tsx` 注册，两端主题保持独立。新增题型时补齐服务端策略、共享答案策略和两个组件注册表，并覆盖录入/包交换、练习提交、测验保存/锁卷及权限测试；注册表穷尽性检查防止漏配。不修改已有历史题目的题型，不重算旧成绩。
