@@ -328,6 +328,10 @@ def test_beginner_generation_examples_use_result_and_reject_comprehensions(polic
             source = order_source(structure, answer["reference_order"])
             for row in structure["tests"]:
                 assert run(source, row["input"]) == row["expected"]
+            repeated = deepcopy(sample)
+            repeated["ordered_blocks"][0] = repeated["ordered_blocks"][1] + "  # 重复"
+            with pytest.raises(ValueError, match="代码块重复"):
+                normalize_structure(kind, repeated)
             sample["ordered_blocks"][0] = "result = [n for n in nums]"
         else:
             outputs = {side: run(program_source(structure, code), answer["example"]["input"])

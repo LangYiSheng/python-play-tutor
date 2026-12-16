@@ -90,8 +90,12 @@ def normalize_structure(kind: str, raw: dict[str, Any]) -> tuple[dict[str, Any],
     else:
         raise ValueError("不支持此题型")
     validate_cases(kind, structure, answer)
-    if kind == "code_order" and "setup" in structure and len(structure["blocks"]) < 3:
-        raise ValueError("请给出至少 3 个有实际作用的代码块，不要拆散循环体或用初始化凑数")
+    if kind == "code_order" and "setup" in structure:
+        blocks = structure["blocks"]
+        if len(blocks) < 3:
+            raise ValueError("请给出至少 3 个有实际作用的代码块，不要拆散循环体或用初始化凑数")
+        if len({ast.dump(ast.parse(row["code"])) for row in blocks}) != len(blocks):
+            raise ValueError("代码块重复，请换成有实际作用的不同操作，不要用相同操作凑数")
     sources = ([order_source(structure, answer["reference_order"])] if kind == "code_order"
                else [program_source(structure, code) for code in structure["programs"].values()])
     for source in sources:
