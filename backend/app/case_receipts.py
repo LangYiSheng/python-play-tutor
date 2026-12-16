@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from .answer_values import same_json
-from .case_contracts import check_output, is_v2, order_source, output_pair_digest, require_fields
+from .case_contracts import check_output, is_v2, order_source, require_fields
 from .code_compare import validate_comparison_input
 
 
@@ -54,8 +54,8 @@ def _order(structure: dict[str, Any], answer: dict[str, Any]) -> list[dict[str, 
     return cases
 
 
-def _comparison(structure: dict[str, Any], answer: dict[str, Any], key: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    require_fields(answer, {"version", "revision", "program", "probe"}, ("results",) if "tests" in structure else ())
+def _comparison(structure: dict[str, Any], answer: dict[str, Any], key: dict[str, Any]) -> dict[str, bool]:
+    require_fields(answer, {"version", "revision", "program", "probe"})
     if answer["program"] not in ("A", "B"):
         raise ValueError("请选择程序 A 或 B")
     probe = answer["probe"]
@@ -63,29 +63,10 @@ def _comparison(structure: dict[str, Any], answer: dict[str, Any], key: dict[str
     validate_comparison_input(structure["input"], probe["input"])
     for side in ("A", "B"):
         check_output("solve", probe[side])
-    # A cached client can still submit a full receipt for older questions.
-    tests = structure["tests"] if "results" in answer else []
-    cases = []
-    mismatch = "程序结果与已验证的题目不一致，请刷新或联系教师"
-    for row, test in zip(_ordered_results(answer, tests) if tests else [], tests, strict=True):
-        require_fields(row, {"id", "A", "B"})
-        for side in ("A", "B"):
-            check_output("solve", row[side])
-            if (not same_json(row[side], test["expected"])
-                    or (same_json(probe["input"], test["input"]) and not same_json(probe[side], row[side]))):
-                raise ValueError(mismatch)
-        cases.append({**test, **row, "status": "accepted"})
     example = key["example"]
     if same_json(probe["input"], example["input"]) and any(not same_json(probe[k], example[k]) for k in ("A", "B")):
-        raise ValueError(mismatch)
-    for index, check in enumerate(key.get("checks", [])):
-        if not same_json(probe["input"], check["input"]):
-            continue
-        if not same_json(probe[key["program"]], check["expected"]):
-            raise ValueError(mismatch)
-        if "check_digests" in key and output_pair_digest(probe) != key["check_digests"][index]:
-            raise ValueError(mismatch)
-    return cases, {"program_correct": answer["program"] == key["program"], "probe_valid": not same_json(probe["A"], probe["B"])}
+        raise ValueError("程序结果与已验证的题目不一致，请刷新或联系教师")
+    return {"program_correct": answer["program"] == key["program"], "probe_valid": not same_json(probe["A"], probe["B"])}
 
 
 def grade_cases(question: Any, answer: Any, key: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
@@ -96,21 +77,15 @@ def grade_cases(question: Any, answer: Any, key: dict[str, Any]) -> tuple[bool, 
     try:
         if len(json.dumps(answer, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()) > 65536:
             raise ValueError("运行结果超过 64 KiB")
-        flags: dict[str, Any] = {}
-        if question.kind == "code_order":
-            cases = _order(question.structure, answer)
-        else:
-            cases, flags = _comparison(question.structure, answer, key)
-            if not cases:
-                return all(flags.values()), flags
+        if question.kind == "code_compare":
+            flags = _comparison(question.structure, answer, key)
+            return all(flags.values()), flags
+        cases = _order(question.structure, answer)
     except (ValueError, TypeError, RecursionError) as exc:
         raise HTTPException(422, str(exc)) from exc
     passed = sum(case["status"] == "accepted" for case in cases)
-    extra: dict[str, Any] = {}
-    if question.kind == "code_order":
-        numbers = {block["id"]: i for i, block in enumerate(question.structure["blocks"], 1)}
-        extra["order_numbers"] = [numbers[key] for key in answer["order"]]
-    return passed == len(cases) and all(flags.values()), {
-        "runner": question.structure["runner"], **extra,
-        "cases": cases, "passed_count": passed, "total_count": len(cases), **flags,
+    numbers = {block["id"]: i for i, block in enumerate(question.structure["blocks"], 1)}
+    return passed == len(cases), {
+        "runner": question.structure["runner"], "order_numbers": [numbers[key] for key in answer["order"]],
+        "cases": cases, "passed_count": passed, "total_count": len(cases),
     }

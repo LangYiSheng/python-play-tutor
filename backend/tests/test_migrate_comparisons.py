@@ -153,3 +153,32 @@ def test_postgres_comparisons_upgrade(monkeypatch):
         with admin.begin() as conn:
             conn.execute(sa.schema.DropSchema(schema, cascade=True))
         admin.dispose()
+
+def test_single_probe_migration_preserves_original_edition_and_grades(comparison_db):
+    engine = comparison_db
+    tables = _seed(engine)
+    command.upgrade(_alembic(), "fa261215aa03")
+    tests = [{"id": "a", "input": -1, "expected": False}, {"id": "b", "input": 1, "expected": True}]
+    structure = {"version": 2, "runner": "solve", "input": {"type": "integer"},
+                 "programs": {"A": "def solve(x): return x > 0", "B": "def solve(x): return x >= 0"}}
+    key = {"program": "B", "example": {"input": 0, "A": False, "B": True}}
+    previous = {**key, "example": {**key["example"], "expected": True}, "verification": "old",
+                "checks": [{"input": 2, "expected": True}]}
+    with engine.begin() as conn:
+        _put(conn, tables, "cases", "ready", previous, {**structure, "tests": tests})
+        _put(conn, tables, "incomplete", "draft", None, {**structure, "tests": tests})
+        conn.execute(tables["submissions"].update().values(question_id="cases"))
+    command.upgrade(_alembic(), "head")
+    meta = sa.MetaData()
+    meta.reflect(engine, only=["question_versions", "questions", "question_secrets"], resolve_fks=False)
+    with engine.connect() as conn:
+        versions = meta.tables["question_versions"]
+        old, new = conn.execute(sa.select(versions).where(versions.c.question_id == "cases").order_by(versions.c.revision))
+        assert old.private_payload["answer"] == previous and old.public_payload["structure"]["tests"] == tests
+        assert new.public_payload["structure"] == structure and new.private_payload["answer"] == key
+        questions = meta.tables["questions"]
+        for row in conn.execute(sa.select(questions).where(questions.c.id.in_(["incomplete", "cases"]))):
+            assert row.structure == structure and row.definition_revision == 2
+        secrets = meta.tables["question_secrets"]
+        assert conn.scalar(sa.select(secrets.c.answer).where(secrets.c.question_id == "cases")) == key
+        assert conn.scalar(sa.select(tables["submissions"].c.practice_receipt)) == {"stars": 3}

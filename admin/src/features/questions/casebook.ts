@@ -101,7 +101,6 @@ export function readCasebook(kind: CasebookKind, q?: Question | null): Casebook 
   return {
     ...base, kind: "code_compare", programs: structure.programs, program: key?.program ?? "",
     example: key?.example ? displayProbe(key.example.input, structure.input) : "",
-    verification: structure.tests ? undefined : base.verification,
   };
 }
 

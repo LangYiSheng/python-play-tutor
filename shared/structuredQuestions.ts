@@ -23,8 +23,6 @@ export type OrderStructureV2 = OrderStructure & { version: 2; tests: PublicTest[
 export interface ComparisonStructureV2 extends ComparisonStructure {
   version: 2;
   runner: 'solve';
-  /** Older v2 questions may still carry examples. Never run these for comparison. */
-  tests?: PublicTest[];
 }
 export type StructuredV2 = OrderStructureV2 | ComparisonStructureV2;
 export type QuestionStructure = OrderStructure | ComparisonStructure | StructuredV2;

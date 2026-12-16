@@ -154,8 +154,7 @@ def _comparison():
     return {
         "version": 2, "runner": "solve", "input": {"type": "integer_list"},
         "programs": {"A": "def solve(x): return x[0] if x else None", "B": _STACK},
-        "tests": [{"id": "empty", "input": [], "expected": None}, {"id": "one", "input": [4], "expected": 4}],
-    }, {"program": "B", "example": {"input": [2, 5], "expected": 5}, "checks": [{"input": [1, 0], "expected": 0}]}
+    }, {"program": "B", "example": {"input": [2, 5]}}
 
 
 def _order():
@@ -192,20 +191,14 @@ def test_verified_answers_are_independent_of_model_claims_and_mismatches_are_loc
     answer["example"].update(A=123, B=456)
     rows = []
     result = verify_cases("code_compare", structure, answer, rows=rows)
-    assert result["example"] == {"input": [2, 5], "expected": 5, "A": 2, "B": 5}
+    assert result["example"] == {"input": [2, 5], "A": 2, "B": 5}
     assert answer["example"]["A"] == 123
-    assert rows == [{"A": None, "B": None}, {"A": 4, "B": 4}, {"A": 2, "B": 5}, {"A": 1, "B": 0}]
-    assert len(remote) == 2 and remote[0][1] == remote[1][1] == [[], [4], [2, 5], [1, 0]]
-    answer["program"] = "A"
-    with pytest.raises(ValueError, match=r"区分用例.*预期 5.*实际 2"):
-        verify_cases("code_compare", structure, answer)
-    answer["program"] = "B"
-    answer["checks"][0]["expected"] = False
-    with pytest.raises(ValueError, match="教师验例 1"):
-        verify_cases("code_compare", structure, answer)
-    structure["tests"][1].update(input=[2, 4])
-    with pytest.raises(ValueError, match=r"公开用例 2.*程序 A 实际 2"):
-        verify_cases("code_compare", structure, answer)
+    assert rows == [{"A": 2, "B": 5}]
+    assert len(remote) == 2 and remote[0][1] == remote[1][1] == [[2, 5]]
+    with pytest.raises(ValueError, match="多余字段"):
+        verify_cases("code_compare", {**structure, "tests": []}, answer)
+    with pytest.raises(ValueError, match="多余字段"):
+        verify_cases("code_compare", structure, {**answer, "checks": []})
 
 
 def test_uncertified_batch_is_reverified_but_unchanged_batch_is_not(remote):

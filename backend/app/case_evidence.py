@@ -50,11 +50,7 @@ def authored_answer(structure: Any, answer: Any) -> Any:
         return answer
     data = without_proof(answer)
     if "example" in data:
-        if "tests" not in structure:
-            return {"program": data["program"], "example": {"input": data["example"]["input"]}}
-        data = {k: v for k, v in data.items() if k != "check_digests"}
-        data = {**data, "example": {k: v for k, v in data["example"].items() if k not in ("A", "B")},
-                "checks": data.get("checks", [])}
+        return {"program": data["program"], "example": {"input": data["example"]["input"]}}
     return data
 
 

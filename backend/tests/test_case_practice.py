@@ -19,9 +19,8 @@ from test_code_practice import open_question
 def definition(compare=False):
     shared = {"version": 2, "runner": "solve", "input": {"type": "integer"}}
     if compare:
-        tests = [{"id": "neg", "input": -1, "expected": False}, {"id": "pos", "input": 3, "expected": True}]
-        structure = {**shared, "programs": {"A": "def solve(x): return x > 1", "B": "def solve(x): return x >= 0"}, "tests": tests}
-        answer = {"program": "B", "example": {"input": 1, "expected": True}, "checks": [{"input": -777, "expected": False}]}
+        structure = {**shared, "programs": {"A": "def solve(x): return x > 1", "B": "def solve(x): return x >= 0"}}
+        answer = {"program": "B", "example": {"input": 1}}
     else:
         tests = [{"id": str(x), "input": x, "expected": x + 1} for x in (0, -1, 5)]
         structure = {**shared, "layout": "body", "parameter": "x", "tests": tests, "blocks": [
@@ -34,10 +33,9 @@ def definition(compare=False):
 
 
 def receipt(compare=False):
-    tests = definition(compare)["structure"]["tests"]
     if compare:
-        return {"version": 2, "revision": 1, "program": "B", "probe": {"input": 0, "A": False, "B": True},
-                "results": [{"id": t["id"], "A": t["expected"], "B": t["expected"]} for t in tests]}
+        return {"version": 2, "revision": 1, "program": "B", "probe": {"input": 0, "A": False, "B": True}}
+    tests = definition()["structure"]["tests"]
     return {"version": 2, "revision": 1, "order": ["p", "q", "r"],
             "results": [{"id": t["id"], "status": "ok", "actual": t["expected"]} for t in tests]}
 
@@ -63,7 +61,7 @@ def test_strict_v2(compare):
     q = definition(compare)
     QuestionInput(**q)
     QuestionInput(**{**q, "status": "draft", "answer": None})
-    rows = q["structure"]["tests"]
+    rows = definition()["structure"]["tests"]
     for patch in [{"version": 2.0}, {"version": True}, {"version": 3}, {"reference_order": ["p"]},
                   {"tests": rows[:1]}, {"tests": rows * 4}, {"tests": [rows[0], rows[0]]},
                   {"tests": [*rows, {**rows[0], "id": "dup"}]}, {"tests": [*rows, {**rows[0], "input": 5}]},
@@ -88,26 +86,34 @@ def test_practice_receipts_are_complete_private_and_replayable(client, db, class
     def submit(answer, **delta):
         return client.post("/api/submissions", headers=auth, json={**body, "answer": answer, **delta})
 
-    results = correct["results"]
-    for patch in ({"revision": True}, {"results": results[:-1]}, {"results": results[::-1]}, {"passed": True},
-                  {"results": [*results[:-1], results[0]]}, {"results": [*results, results[0]]},
-                  {"results": [{**results[0], "passed": True}, *results[1:]]}):
+    for patch in ({"revision": True}, {"passed": True}):
         assert submit({**correct, **patch}).status_code == 422
     assert submit(correct, code="").status_code == 422
     assert submit({**correct, "revision": 2}).status_code == 409
     if compare:
-        for probe in ({"input": 1, "A": True, "B": True}, {"input": -777, "A": True, "B": True},
-                      {"input": -777, "A": True, "B": False}, {"input": -1, "A": 0, "B": False}, {"input": 20000, "A": True, "B": True}):
+        assert runs == [("程序 A", [1]), ("程序 B", [1])]
+        assert "tests" not in student_view.json()["questions"][0]["structure"]
+        for probe in ({"input": 1, "A": True, "B": True}, {"input": -1, "A": 0},
+                      {"input": 20000, "A": True, "B": True}):
             assert submit({**correct, "probe": probe}).status_code == 422
-        assert submit({**correct, "results": [{**results[0], "A": 0}, results[1]]}).status_code == 422
+        assert submit({**correct, "results": []}).status_code == 422
     else:
+        results = correct["results"]
+        for rows in (results[:-1], results[::-1], [*results[:-1], results[0]], [*results, results[0]],
+                     [{**results[0], "passed": True}, *results[1:]]):
+            assert submit({**correct, "results": rows}).status_code == 422
         assert submit({**correct, "order": ["q", "p", "p"]}).status_code == 422
         assert submit({**correct, "compile_error": "bad"}).status_code == 422
     bank = f"/api/teacher/courses/{classroom['course_id']}/questions/{body['question_id']}"
     result = submit(correct)
     assert result.status_code == 201, result.text
     record = result.json()
-    assert record["feedback"]["passed_count"] == len(results) and record["stars_earned"] == 3
+    assert record["stars_earned"] == 3
+    if compare:
+        assert record["feedback"]["probe_valid"] and record["feedback"]["program_correct"]
+        assert "cases" not in record["feedback"]
+    else:
+        assert record["feedback"]["passed_count"] == len(correct["results"])
     assert all(k not in result.text for k in ["-777", "verification", "reference_order", '"checks"'])
     assert submit(correct).json() == record
     assert client.get(f"/api/submissions/{record['id']}?classroom_id={classroom['id']}", headers=auth).json() == record
@@ -163,11 +169,11 @@ def test_scoped_proof_batch_approval_and_failed_rows(client, db, teacher, studen
     preview = client.post(base + "/verify-cases", headers=headers, json=request)
     assert preview.status_code == 200, preview.text
     checked = preview.json()
-    assert checked["rows"][2] == {"A": False, "B": True} and checked["answer"]["verification"]
+    assert checked["rows"][0] == {"A": False, "B": True} and checked["answer"]["verification"]
     assert len(runs) == 2
     saved = client.post(base, headers=headers, json={**value, "answer": checked["answer"]}).json()
     tampered = deepcopy(checked["answer"])
-    tampered["example"].update(expected=False, A=True, B=False)
+    tampered["example"].update(input=-1, A=True, B=False)
     for other in [tampered, {**tampered, "verification": "false"}]:
         with pytest.raises(HTTPException) as exc:
             prepared_answer(value["kind"], value["structure"], other, classroom["course_id"], ready=True)
@@ -207,7 +213,6 @@ def test_arena_replay_and_restored_feedback(client, db, classroom, student, teac
     assert opened["questions"][0]["id"] == qid
     session = opened["session"]
     answer = receipt(True)
-    answer.pop("results")
     answer["probe"] = {"input": -1, "A": False, "B": False}
     submit = f"{url}/{session['id']}/submit"
     body = {"classroom_id": cid, "answer": answer, "idempotency_key": "arena-structured", "round_item_id": session["items"][0]["id"]}
@@ -232,14 +237,17 @@ def test_verified_answers_remain_portable_after_generated_outputs(monkeypatch):
     q = definition(True)
     secret = q["answer"]
     large = ["a" * 1000] * 4
-    secret.update(example={"input": 1, "expected": large}, checks=[{"input": x, "expected": large} for x in range(5, 10)])
 
     def run(source, runner, pair, inputs, label):
-        outputs = [False, True, large if "x >= 0" in source else ["b" * 1000] * 4, *([large] * 5)]
+        outputs = [large if "x >= 0" in source else ["b" * 1000] * 4]
         return [{"actual": val} for val in outputs]
 
     monkeypatch.setattr(case_verification, "_run", run)
     QuestionInput(**q)
+    verified = case_verification.verify_cases(q["kind"], q["structure"], secret)
+    QuestionInput(**{**q, "answer": verified})
+    # A single valid pair fits. Still reject an oversized result from a faulty runner.
+    large *= 8
     with pytest.raises(ValueError, match="30000"):
         case_verification.verify_cases(q["kind"], q["structure"], secret)
 
@@ -263,25 +271,3 @@ def test_chapter_approval_skips_incomplete_cases_and_verifies_filled_drafts(clie
     assert len(runs) == 2
     assert db.get(Question, ids["done"]).status == "ready"
     assert db.get(Question, ids["sort"]).status == db.get(Question, ids["compare"]).status == "draft"
-
-@pytest.mark.parametrize("legacy", [True, False])
-def test_student_submits_one_probe_for_new_and_existing_comparisons(client, db, classroom, student, teacher, runs, legacy):
-    value = definition(True)
-    if not legacy:
-        value["structure"].pop("tests")
-        value["answer"] = {"program": "B", "example": {"input": 1}}
-    body = open_question(client, db, teacher, student, classroom, value)
-    if not legacy:
-        assert runs == [("程序 A", [1]), ("程序 B", [1])]
-    auth = student["headers"]
-    view = client.get(f"/api/activities/ch1-practice?classroom_id={classroom['id']}", headers=auth).json()["questions"][0]
-    assert "tests" not in view["structure"] and "tests" not in view["definition"]["body"]
-    answer = receipt(True)
-    answer.pop("results")
-    result = client.post("/api/submissions", headers=auth, json={**body, "answer": answer})
-    assert result.status_code == 201, result.text
-    record = result.json()
-    assert record["status"] == "accepted" and record["stars_earned"] == 3
-    assert record["feedback"]["probe_valid"] and record["feedback"]["program_correct"]
-    assert "cases" not in record["feedback"]
-    assert len(runs) == 2

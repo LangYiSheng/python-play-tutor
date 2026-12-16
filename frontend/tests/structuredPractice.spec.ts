@@ -114,7 +114,7 @@ it("rejects missing or duplicate cases before execution and does not score an ex
   }
   expect(schedule).not.toHaveBeenCalled();
   const compare: ComparisonStructureV2 = {
-    version: 2, runner: "solve", programs: { A: "A", B: "B" }, input: order.input, tests: order.tests,
+    version: 2, runner: "solve", programs: { A: "A", B: "B" }, input: order.input,
   };
   schedule.mockResolvedValueOnce([
     { stdout: '{"status":"ok","actual":0}' },

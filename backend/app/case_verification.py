@@ -10,7 +10,7 @@ from typing import Any
 
 from .answer_values import same_json
 from .authoring_runner import GoJudgeCodingRunner
-from .case_contracts import check_question_size, order_source, output_pair_digest, validate_cases
+from .case_contracts import check_question_size, order_source, validate_cases
 from .code_compare import encode_output, validate_module
 from .config import ROOT
 
@@ -110,17 +110,12 @@ def verify_cases(
     result = deepcopy(answer)
     result.pop("verification", None)
     runner = structure["runner"]
-    public = structure.get("tests", [])
-    tests = list(public)
-    labels = [f"公开用例 {i}" for i in range(1, len(public) + 1)]
     compare = kind == "code_compare"
     if compare:
-        result.pop("check_digests", None)
+        tests = [result["example"]]
         sources = structure["programs"]
-        checks = result.get("checks", [])
-        tests.extend([result["example"], *checks])
-        labels.extend(["区分用例", *(f"教师验例 {i}" for i in range(1, len(checks) + 1))])
     else:
+        tests = structure["tests"]
         sources = {"actual": order_source(structure, answer["reference_order"])}
     for side, source in sources.items():
         try:
@@ -137,7 +132,7 @@ def verify_cases(
     }
     errors: list[str] = []
     for i, case in enumerate(tests):
-        label = labels[i]
+        label = "区分用例" if compare else f"公开用例 {i + 1}"
         observed: dict[str, Any] = {}
         for side, values in results.items():
             value = values[i]
@@ -149,21 +144,19 @@ def verify_cases(
                 continue
             actual = observed[side] = value["actual"]
             # A single counterexample has no public tests or model-predicted outputs.
-            if compare and not public:
+            if compare:
                 continue
             expected = case["expected"]
             matches = (actual.replace("\r\n", "\n").rstrip() == expected.replace("\r\n", "\n").rstrip()
                        if runner == "stdio" else same_json(actual, expected))
-            if not matches and (not compare or i < len(public) or side == result["program"]):
+            if not matches:
                 errors.append(f"{label} 输入 {_preview(case['input'])}，预期 {_preview(expected)}，{name} 实际 {_preview(actual)}")
         if rows is not None:
             rows.append(observed)
-        if compare and i == len(public) and len(observed) == 2:
+        if compare and len(observed) == 2:
             if same_json(observed["A"], observed["B"]):
                 errors.append(f"区分用例 {_preview(case['input'])} 的结果相同，请提供有效反例")
             result["example"].update(observed)
-        if compare and i > len(public) and len(observed) == 2:
-            result.setdefault("check_digests", []).append(output_pair_digest(observed))
     if errors:
         raise ValueError(errors[0])
     # Account for the two computed example outputs and the persisted signature.
