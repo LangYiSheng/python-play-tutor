@@ -42,13 +42,14 @@ def test_point_reference_check_respects_activity_course(client, db, teacher, cla
     db.flush()
     # A stale numeric reference in a different course cannot block this course's edit.
     for owner, target in ((course_id, chapter), (other, foreign)):
-        db.add(Activity(id=f"check-{owner}", course_instance_id=owner, chapter_id=target.id,
+        db.add(Activity(id=f"check-{owner}", course_instance_id=owner, chapter_id=target.id, owner_id=teacher["id"],
                         title="关联检查", kind="practice", content={"knowledge_point_ids": [point.id]}))
     db.commit()
     assert client.delete(path, headers=headers).status_code == 409
-    db.get(Activity, f"check-{course_id}").content = {}
-    db.commit()
-    assert client.delete(path, headers=headers).status_code == 200
+    preview = client.post(f"/api/teacher/courses/{course_id}/content-deletions/preview", headers=headers,
+                          json={"targets": [{"kind": "knowledge_point", "id": str(point.id)}]}).json()
+    assert [item["id"] for item in preview["detach"] if item["kind"] == "activity"] == [f"check-{course_id}"]
+    assert not preview["blockers"]
 
 
 def test_teacher_owns_chapter_and_kc_crud_shared_is_readonly(client, db, teacher, student, classroom):
@@ -75,7 +76,7 @@ def test_teacher_owns_chapter_and_kc_crud_shared_is_readonly(client, db, teacher
     assert client.put(f"/api/teacher/courses/{classroom['course_id']}/knowledge-points/1809", json={"title": "Illegal overwrite"}, headers=headers).status_code == 403
     assert client.delete(f"/api/teacher/courses/{classroom['course_id']}/chapters/179", headers=headers).status_code == 403
     assert client.delete(f"/api/teacher/courses/{classroom['course_id']}/chapters/{cid}", headers=headers).status_code == 409
-    assert client.delete(f"/api/teacher/courses/{classroom['course_id']}/knowledge-points/{kid}", headers=headers).status_code == 200
+    assert client.delete(f"/api/teacher/courses/{classroom['course_id']}/knowledge-points/{kid}", headers=headers).status_code == 409
     from test_activity_deletion import preview, confirm
     plan = preview(client, teacher, classroom, "chapter", cid)
     assert confirm(client, teacher, classroom, plan).status_code == 200
@@ -178,7 +179,7 @@ def test_activity_kc_binding_validates_owner_course_and_current_binding(client, 
     update = client.put(f"/api/teacher/courses/{classroom['course_id']}/activities/{activity_id}", json={"knowledge_point_ids": [1809]}, headers=teacher["headers"])
     assert update.status_code == 200
     assert db.get(Activity, activity_id).content["knowledge_point_ids"] == [1809]
-    assert client.delete(f"/api/teacher/courses/{classroom['course_id']}/knowledge-points/{own['id']}", headers=teacher["headers"]).status_code == 200
+    assert client.delete(f"/api/teacher/courses/{classroom['course_id']}/knowledge-points/{own['id']}", headers=teacher["headers"]).status_code == 409
 
 
 def test_admin_can_manage_selected_classroom_shared_curriculum(client, db, teacher, classroom):

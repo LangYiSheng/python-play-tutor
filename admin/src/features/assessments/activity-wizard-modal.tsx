@@ -27,11 +27,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
-import {
-  formatAmendmentSummary,
-  parseClearPrompt,
-  type ClearRecordsPrompt,
-} from "@/features/activities/use-editor";
+import { formatAmendmentSummary } from "@/features/activities/use-editor";
 import { formatChapterLabel } from "@/features/chapter-studio/chapter-title";
 import { kinds } from "@/features/questions/types";
 import { api, errorMessage, scoped } from "@/lib/api";
@@ -104,7 +100,6 @@ import {
   categoryShortDefaultTitle,
   checkCandidateEligibility,
   CODING_SLOTS,
-  ConfirmClearRecordsDialog,
   defaultFillDiff,
   defaultModeForCategory,
   defaultQuotasForCategory,
@@ -969,9 +964,6 @@ function ActivityWizardBody({
   // Save state
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [clearPrompt, setClearPrompt] = useState<ClearRecordsPrompt | null>(null);
-  const [pendingClearPublished, setPendingClearPublished] = useState(true);
-  const saveBtnRef = useRef<HTMLButtonElement>(null);
 
   const isAssessment = category === "assessment";
   const [reviewIds, setReviewIds] = useState<string[] | null>(null);
@@ -1398,8 +1390,8 @@ function ActivityWizardBody({
 
   const reviewBusy = reviewSession.summary.busy;
   useEffect(() => {
-    onBusyChange(saving || assembling || fillSubmitting || reviewBusy || Boolean(clearPrompt));
-  }, [saving, assembling, fillSubmitting, reviewBusy, clearPrompt, onBusyChange]);
+    onBusyChange(saving || assembling || fillSubmitting || reviewBusy);
+  }, [saving, assembling, fillSubmitting, reviewBusy, onBusyChange]);
 
   const effectiveObjRightTab: ObjectiveRightTab =
     objRightTab === "review" && !isChapterFillRunning ? "review" :
@@ -2160,7 +2152,7 @@ function ActivityWizardBody({
     };
   }, [swapIndex, selectedQuestionIds, extraQuestionsById, candidateById, splitCoding, points]);
 
-  async function handleSave(targetPublished: boolean, clearExistingRecords = false) {
+  async function handleSave(targetPublished: boolean) {
     if (paperBlocked || reviewBusy || fillSubmitting || assembling) return;
     const trimmed = effectiveTitle.trim();
     if (!trimmed) {
@@ -2188,8 +2180,6 @@ function ActivityWizardBody({
       return;
     }
 
-    const confirmToken = clearExistingRecords ? clearPrompt?.clear_records_token : undefined;
-    if (clearExistingRecords && (!editing || !confirmToken)) return;
 
     setSaving(true);
     setError("");
@@ -2229,9 +2219,6 @@ function ActivityWizardBody({
           : selectedKpIds.slice(0, MAX_KP_SELECTION),
         ...(isGoalPractice ? { practice_rules: { goals: runtimeGoals } } : {}),
         ...(kind === "practice" && !isGoalPractice ? { practice_rules: null } : {}),
-        ...(editing && clearExistingRecords && confirmToken
-          ? { clear_existing_records: true, clear_records_token: confirmToken }
-          : {}),
       };
 
       if (editing) {
@@ -2242,9 +2229,7 @@ function ActivityWizardBody({
         toast.add({
           title:
             notice
-            ?? (clearExistingRecords && clearPrompt?.classrooms.length
-              ? "已清除原有记录并保存活动"
-              : targetPublished && publishGate.status === "degraded"
+            ?? (targetPublished && publishGate.status === "degraded"
                 ? "已按现有题池保存并发布"
                 : !targetPublished
                   ? "活动草稿已保存"
@@ -2271,18 +2256,10 @@ function ActivityWizardBody({
         try { await work.clear(); }
         catch { toast.add({ title: isObjective ? "练习已保存，但工作草稿未清除，请重新打开核对" : "试卷已保存，但组卷草稿未清除，请重新打开核对", type: "info" }); }
       }
-      setClearPrompt(null);
       onSaved();
       onClose();
     } catch (e) {
-      const prompt = parseClearPrompt(e);
-      if (editing && prompt) {
-        setPendingClearPublished(targetPublished);
-        setClearPrompt(prompt);
-      } else {
-        setClearPrompt(null);
-        setError(errorMessage(e));
-      }
+      setError(errorMessage(e));
     } finally {
       setSaving(false);
     }
@@ -2764,7 +2741,6 @@ function ActivityWizardBody({
             保存草稿
           </Button>
           <Button
-            ref={saveBtnRef}
             type="button"
             size="lg"
             disabled={saving || reviewBusy || fillSubmitting || assembling || publishGate.status === "blocked"}
@@ -2815,15 +2791,6 @@ function ActivityWizardBody({
           toast.add({ title: "已替换为同题型候选题", type: "success" });
         }}
         onClose={() => setSwapIndex(null)}
-      />
-
-      {/* Confirm clear records when switching practice mode on an existing activity */}
-      <ConfirmClearRecordsDialog
-        clearPrompt={clearPrompt}
-        saving={saving}
-        onCancel={() => setClearPrompt(null)}
-        onConfirm={() => void handleSave(pendingClearPublished, true)}
-        onClosed={() => saveBtnRef.current?.focus()}
       />
 
       {/* Full AiGenerateDialog fallback */}

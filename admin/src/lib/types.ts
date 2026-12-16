@@ -101,6 +101,7 @@ export interface ChapterMaterialTask {
 }
 
 export interface AssessmentAmendmentSummary {
+  paused_practices?: number;
   affected_students: number;
   reopened_students: number;
   recalculated_students: number;

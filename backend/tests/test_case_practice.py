@@ -104,7 +104,6 @@ def test_practice_receipts_are_complete_private_and_replayable(client, db, class
         assert submit({**correct, "order": ["q", "p", "p"]}).status_code == 422
         assert submit({**correct, "compile_error": "bad"}).status_code == 422
     bank = f"/api/teacher/courses/{classroom['course_id']}/questions/{body['question_id']}"
-    assert client.put(bank, headers=teacher["headers"], json={"prompt": "改题意"}).status_code == 409
     result = submit(correct)
     assert result.status_code == 201, result.text
     record = result.json()
@@ -115,6 +114,10 @@ def test_practice_receipts_are_complete_private_and_replayable(client, db, class
     assert submit(correct, idempotency_key="different-key").status_code == 409
     assert db.scalar(select(func.count(Submission.id)).where(Submission.question_id == body["question_id"])) == 1
     assert len(runs) == (2 if compare else 1)
+    edited = client.put(bank, headers=teacher["headers"], json={"prompt": "改题意"})
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["content_revision"] == 2
+    assert client.get(f"/api/submissions/{record['id']}?classroom_id={classroom['id']}", headers=auth).json() == record
 
 
 def test_multi_order_grade_partial_wrong_errors_types_and_text():

@@ -1,31 +1,24 @@
 import { isAssessmentKind, objectivePracticeKinds } from "../../../../shared/questions";
 import { type KeyboardEvent, type ReactNode } from "react";
 import {
-  AlertTriangle,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Code2,
   Loader2,
-  LoaderCircle,
   Pencil,
-  Trash2,
 } from "lucide-react";
 import { SelectField } from "@/components/select-field";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import type { ClearRecordsPrompt } from "@/features/activities/use-editor";
 import {
   courseStudioApi,
   type ActivityAssemblyCategory,
@@ -383,16 +376,6 @@ export function summarizeAvoidedReasons(
     return "题目已停用";
   }
   return category === "assessment" ? "题型不适用于测验或已停用" : "用途或题型不适用";
-}
-
-export function buildClearImpactItems(prompt: ClearRecordsPrompt): { key: string; text: string }[] {
-  const items: { key: string; text: string }[] = [];
-  if (prompt.student_count > 0) items.push({ key: "students", text: `${prompt.student_count} 名学生` });
-  if (prompt.session_count > 0) items.push({ key: "sessions", text: `${prompt.session_count} 轮练习` });
-  if (prompt.attempt_count > 0) items.push({ key: "attempts", text: `${prompt.attempt_count} 份试卷` });
-  if (prompt.submission_count > 0) items.push({ key: "submissions", text: `${prompt.submission_count} 条提交` });
-  if (prompt.star_count > 0) items.push({ key: "stars", text: `${prompt.star_count} 条星级记录` });
-  return items;
 }
 
 export function mapObjectiveDifficulty(diff: "易" | "中" | "难"): ExerciseDifficulty {
@@ -840,117 +823,6 @@ export function CompactPager({
         </Button>
       </div>
     </div>
-  );
-}
-
-export function ConfirmClearRecordsDialog({
-  clearPrompt,
-  saving,
-  onCancel,
-  onConfirm,
-  onClosed,
-}: {
-  clearPrompt: ClearRecordsPrompt | null;
-  saving: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-  onClosed: () => void;
-}) {
-  const clearImpactItems = clearPrompt ? buildClearImpactItems(clearPrompt) : [];
-  return (
-    <Dialog
-      open={Boolean(clearPrompt)}
-      onOpenChangeComplete={(shown) => {
-        if (!shown) onClosed();
-      }}
-      onOpenChange={(next) => {
-        if (!next && !saving) onCancel();
-      }}
-    >
-      <DialogContent
-        className="sm:max-w-md"
-        showCloseButton={!saving}
-        forceRenderBackdrop
-        finalFocus={false}
-      >
-        <DialogHeader>
-          <div className="flex items-start gap-3 pr-6">
-            <span
-              aria-hidden="true"
-              className="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-destructive/20 bg-destructive/10 text-destructive"
-            >
-              <AlertTriangle className="size-5" aria-hidden="true" />
-            </span>
-            <div className="min-w-0 space-y-1.5">
-              <DialogTitle>清除已有记录并保存修改？</DialogTitle>
-              {clearPrompt && <DialogDescription>{clearPrompt.message}</DialogDescription>}
-            </div>
-          </div>
-        </DialogHeader>
-        {clearPrompt && (
-          <div className="space-y-3 text-sm">
-            {clearPrompt.stale && (
-              <Alert variant="warning">
-                <AlertTriangle aria-hidden="true" />
-                <AlertDescription>影响范围已更新，请重新核对。</AlertDescription>
-              </Alert>
-            )}
-            <div className="space-y-2 rounded-lg border bg-muted/40 p-3">
-              <div>
-                <div className="text-xs text-muted-foreground">受影响的在教班级</div>
-                <div className="font-medium">
-                  {clearPrompt.classrooms.map((r) => r.name).join("、") || "无"}
-                </div>
-              </div>
-              {clearImpactItems.length > 0 && (
-                <div className="border-t pt-2">
-                  <div className="mb-1 text-xs text-muted-foreground">将清除的学生记录</div>
-                  <ul className="flex flex-wrap gap-1.5">
-                    {clearImpactItems.map((item) => (
-                      <li
-                        key={item.key}
-                        className="rounded-md border bg-background px-2 py-0.5 text-xs font-medium tabular-nums"
-                      >
-                        {item.text}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-            <p className="text-xs leading-relaxed text-destructive">
-              {clearPrompt.classrooms.length > 0
-                ? "确认后将清除该活动在上述班级中的已有作答记录、练习轮次与该项星级并保存本次修改，清除后无法恢复。"
-                : "当前已无受影响的正式学生记录，确认后保存本次修改。"}
-            </p>
-          </div>
-        )}
-        <DialogFooter>
-          <Button type="button" variant="outline" disabled={saving} onClick={onCancel}>
-            取消
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            disabled={saving}
-            onClick={onConfirm}
-          >
-            {saving ? (
-              <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-            ) : (
-              <Trash2 aria-hidden="true" />
-            )}
-            {clearPrompt?.classrooms.length === 0
-              ? saving
-                ? "保存中…"
-                : "确认保存"
-              : saving
-                ? "正在清除并保存…"
-                : "清除记录并保存"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }
 

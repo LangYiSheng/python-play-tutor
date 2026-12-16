@@ -1,7 +1,6 @@
 """Two-stage, classroom-scoped retirement with impact review and retained evidence."""
-from app.practice_rounds import report_items
-
-from app.course_scope import course_class_ids
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 from datetime import timedelta
 from hashlib import sha256
 import json
@@ -9,11 +8,13 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
 from .auth import as_utc, require_teacher
 from .chapter_maps import reconcile_course_first_chapter_map
+from .course_content.analytics_scope import formal_students
+from .course_scope import course_class_ids
 from .db import Base, get_db
 from .deletion_models import ContentDeletionPreview
 from .material_blocks.models import MaterialInsertedPage
@@ -21,8 +22,10 @@ from .material_blocks.service import detach_questions, remove_page
 from .models import (
     Activity, ActivityQuestion, Chapter, ChapterRelease, Classroom, CourseInstance,
     KnowledgePoint, Material, MaterialChapter, Question, QuestionChapter, QuestionKnowledgePoint,
-    User, now,
+    PracticeRound, PracticeRoundItem, TownPreviewStudent, User, now,
 )
+from .practice_changes import affected_rounds, end_rounds, pause_practice, practice_shortage
+from .practice_rules import candidate_pool
 from .teacher_scope import commit_content, require_scope, teacher_instance_id
 
 router = APIRouter(prefix="/teacher/courses/{course_id}/content-deletions", tags=["content-deletions"])
@@ -51,6 +54,114 @@ class ConfirmInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     confirmation: str = Field(min_length=1, max_length=200)
     confirmed: Literal[True]
+
+
+@dataclass
+class DeletionChanges:
+    """Private execution plan. Only aggregate impacts are sent to the teacher."""
+
+    rules: dict[str, dict] = field(default_factory=dict)
+    pause: set[str] = field(default_factory=set)
+    assessments: set[str] = field(default_factory=set)
+    rounds: list[PracticeRound] = field(default_factory=list)
+
+
+def _plan_practices(db, user, instance_id, rows, retiring, blockers, point_ids, questions_by_activity):
+    changes = DeletionChanges()
+    question_ids = set(retiring["question"])
+    adjustments = []
+    affected_activities = set(retiring["activity"])
+    affected_activities.update(
+        key for key, selected in questions_by_activity.items()
+        if rows["activity"][key].kind == "practice" and question_ids.intersection(selected)
+    )
+    question_points = set(db.scalars(select(QuestionKnowledgePoint.knowledge_point_id).where(
+        QuestionKnowledgePoint.question_id.in_(question_ids)
+    ))) if question_ids else set()
+    for key, activity in rows["activity"].items():
+        rules = activity.content.get("practice_rules")
+        if key in affected_activities or not rules or not (point_ids or question_ids):
+            continue
+        goals = [goal for goal in rules["goals"] if goal["knowledge_point_id"] not in point_ids]
+        removed = len(rules["goals"]) - len(goals)
+        published = activity.content.get("published", True)
+        if not removed and (not published or not any(goal["knowledge_point_id"] in question_points for goal in goals)):
+            continue
+        updated = {**rules, "goals": goals}
+        shortage = None
+        if published:
+            pool = candidate_pool(db, activity, rules=updated) if goals else {}
+            # An unrelated shortage elsewhere in the course is not a consequence
+            # of this deletion. Only recheck a changed pool or changed targets.
+            if not removed:
+                if not any(question_ids.intersection(choices) for choices in pool.values()):
+                    continue
+                if practice_shortage(db, activity, rules=updated, pool=pool):
+                    continue
+            for choices in pool.values():
+                for qid in question_ids.intersection(choices):
+                    del choices[qid]
+            shortage = practice_shortage(db, activity, rules=updated, pool=pool)
+        if not removed and not shortage:
+            continue
+        if user.role != "admin" and activity.owner_id != user.id:
+            blockers.append({"kind": "activity", "id": key, "message": f"无权调整练习“{activity.title}”，请联系管理员"})
+        if removed:
+            changes.rules[key] = updated
+        if shortage:
+            changes.pause.add(key)
+        affected_activities.add(key)
+        reasons = []
+        if removed:
+            reasons.append(f"移除 {removed} 个知识点目标")
+        if not goals:
+            reasons.append("已无可用目标，保留为空题单草稿")
+        elif shortage:
+            reasons.append(f"{shortage}，转为未发布草稿")
+        elif published:
+            reasons.append("其余目标仍可抽题，保持发布")
+        adjustments.append({"kind": "activity", "id": key, "title": activity.title, "reason": "。".join(reasons),
+                            "paused": bool(shortage), "removed_goals": removed})
+    changes.rounds = affected_rounds(
+        db, instance_id, question_ids=question_ids, activity_ids=affected_activities,
+        point_ids=point_ids, chapter_ids=map(int, retiring["chapter"]), material_ids=map(int, retiring["material"]),
+    )
+    return changes, adjustments
+
+
+def _learning_impact(db, instance_id, evidence, changes):
+    """Separate formal students from teacher previews, including unsubmitted work."""
+    records = [(row["classroom_id"], row["user_id"]) for group in evidence.values() for row in group
+               if row.get("classroom_id") is not None and row.get("user_id") is not None]
+    user_ids = {uid for _, uid in records}
+    formal = set(db.scalars(formal_students().where(User.id.in_(user_ids)))) if user_ids else set()
+    previews = set(db.scalars(select(TownPreviewStudent.student_user_id).where(
+        TownPreviewStudent.student_user_id.in_(user_ids)
+    ))) if user_ids else set()
+    learners_by_class = defaultdict(set)
+    for cid, uid in records:
+        if uid in formal:
+            learners_by_class[cid].add(uid)
+    ending = Counter(row.classroom_id for row in changes.rounds)
+    preview_ending = Counter(row.classroom_id for row in changes.rounds if row.user_id in previews)
+    classrooms = [
+        {"id": cid, "name": name, "students": len(learners_by_class[cid]),
+         "ending_sessions": ending[cid], "ending_preview_sessions": preview_ending[cid]}
+        for cid, name in db.execute(select(Classroom.id, Classroom.name).where(
+            Classroom.course_id == instance_id, Classroom.id.in_(set(learners_by_class) | set(ending))
+        ).order_by(Classroom.id))
+    ]
+    answered = {item["round_id"] for item in evidence.get("practice_round_items", ()) if item["status"] != "unanswered"}
+    sheets = [sheet for sheet in evidence.get("assessment_attempts", ())
+              if sheet["activity_id"] in changes.assessments and sheet["user_id"] in formal]
+    return {
+        "classrooms": classrooms, "affected_students": len(formal),
+        "ending_sessions": len(changes.rounds), "ending_preview_sessions": sum(preview_ending.values()),
+        "ending_arena_sessions": sum(row.mode == "arena" for row in changes.rounds),
+        "ending_started_sessions": sum(row.id in answered for row in changes.rounds),
+        "recalculated_sheets": sum(sheet["state"] == "submitted" for sheet in sheets),
+        "updated_drafts": sum(sheet["state"] != "submitted" for sheet in sheets),
+    }
 
 
 def title(row):
@@ -143,33 +254,18 @@ def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded
         else:
             retained_sources[key] = remaining
 
-    if retiring["question"]:
-        from .models import PracticeRound
-        from .practice_rules import allocate_initial, candidate_pool
-
-        sessions = db.scalars(select(PracticeRound).where(PracticeRound.classroom_id.in_(course_class_ids(instance.id)),
-                                    PracticeRound.activity_id.is_not(None), PracticeRound.status == "in_progress"))
-        for session in sessions:
-            if session.activity_id not in retiring["activity"] and any(item["question_id"] in retiring["question"] for item in report_items(db, session.id)):
-                blockers.append({"message": "题目已进入保留练习的学生个人题单", "kind": "activity", "id": session.activity_id})
-        for activity in rows["activity"].values():
-            rules = activity.content.get("practice_rules")
-            if not rules or activity.id in retiring["activity"] or activity.content.get("published") is False:
-                continue
-            pool = candidate_pool(db, activity)
-            for choices in pool.values():
-                for key in retiring["question"]:
-                    choices.pop(key, None)
-            try:
-                allocate_initial(rules, pool, shuffle=False)
-            except ValueError as exc:
-                blockers.append({"message": f"删除会导致练习「{activity.title}」无法抽题：{exc}", "kind": "activity", "id": activity.id})
+    point_ids = {int(key) for key in retiring["knowledge_point"]}
+    changes, adjustments = _plan_practices(db, user, instance.id, rows, retiring, blockers, point_ids, questions_by_activity)
     for key in retiring["material"]:
         if rows["material"][key].status in {"queued", "processing"}:
             blockers.append({"message": f"资料“{title(rows['material'][key])}”仍在转换，请完成后重试", "kind": "material", "id": key})
 
     def unlink(kind, key, reason):
         row = rows[kind][str(key)]
+        if user.role != "admin" and row.owner_id != user.id:
+            issue = {"kind": kind, "id": str(key), "message": f"无权调整关联的{LABELS[kind]}“{title(row)}”，请联系管理员"}
+            if issue not in blockers:
+                blockers.append(issue)
         detach.append({"kind": kind, "id": str(key), "title": title(row), "reason": reason})
 
     for kind, model, source in (("material", MaterialChapter, "material_id"), ("question", QuestionChapter, "question_id")):
@@ -179,8 +275,9 @@ def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded
                 unlink(kind, key, f"解除与章节“{title(rows['chapter'][str(link.chapter_id)])}”的关联；内容保留")
     for link in selections:
         if str(link.question_id) in retiring["question"] and str(link.activity_id) not in retiring["activity"]:
-            unlink("activity", link.activity_id, f"移除题目“{title(rows['question'][str(link.question_id)])}”；保留原始提交，已交测验按剩余题计分")
-    point_ids = {int(key) for key in retiring["knowledge_point"]}
+            if rows["activity"][link.activity_id].kind == "assessment":
+                changes.assessments.add(link.activity_id)
+            unlink("activity", link.activity_id, f"移除题目“{title(rows['question'][str(link.question_id)])}”，保留原始提交")
     if retiring["question"] or point_ids:
         for page in db.scalars(select(MaterialInsertedPage).where(MaterialInsertedPage.course_instance_id == instance.id)
                                .order_by(MaterialInsertedPage.material_id, MaterialInsertedPage.id)):
@@ -194,16 +291,9 @@ def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded
                     continue
             if page.knowledge_point_id in point_ids:
                 unlink("material", page.material_id, f"解除插页「{page.title}」与已删除知识点的关联")
-    from app.assessment_amendments import amend_sheets
-    from app.content_relations import activity_questions
     for key, row in rows["activity"].items():
-        if key not in retiring["activity"] and row.kind == "assessment" and retiring["question"]:
-            amend_sheets(db, key, [q.id for q in activity_questions(db, row)])
-        if key not in retiring["activity"] and point_ids & set(row.content.get("knowledge_point_ids", [])):
-            if row.content.get("practice_rules"):
-                blockers.append({"message": f"练习「{row.title}」仍使用待删除的知识点，请先调整练习目标", "kind": "activity", "id": key})
-            else:
-                unlink("activity", key, "解除已删除知识点的关联")
+        if key not in retiring["activity"] and key not in changes.rules and point_ids & set(row.content.get("knowledge_point_ids", [])):
+            unlink("activity", key, "解除已删除知识点的关联")
     for link in db.scalars(select(QuestionKnowledgePoint).where(QuestionKnowledgePoint.knowledge_point_id.in_(point_ids))):
         key = str(link.question_id)
         if key in rows["question"] and key not in retiring["question"]:
@@ -215,8 +305,9 @@ def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded
     for key in retained_sources:
         unlink("knowledge_point", key, "移除已删除课件的页码来源；知识点保留")
     # Retain full rows/files, including records referenced only through JSON snapshots.
-    evidence, learners = {}, set()
-    association_tables = {"activity_questions", "material_chapters", "question_chapters",
+    evidence = {}
+    round_ids = [row.id for row in changes.rounds]
+    association_tables = {"activity_questions", "material_chapters", "question_chapters", "question_versions",
                           "question_knowledge_points", "question_secrets", "chapter_releases", "material_inserted_pages"}
     model_tables = {model.__tablename__: kind for kind, model in MODELS.items()}
     for table in Base.metadata.sorted_tables:
@@ -230,15 +321,27 @@ def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded
                 conditions.append(foreign.parent.in_(keys))
         if table.name == "task_star_bests" and retiring["activity"]:
             conditions.append(table.c.task_kind.in_(("objective", "programming")) & table.c.task_key.in_(retiring["activity"]))
+        if table.name == "practice_rounds":
+            if round_ids:
+                conditions.append(table.c.id.in_(round_ids))
+            if retiring["question"]:
+                conditions.append(table.c.id.in_(select(PracticeRoundItem.round_id).where(
+                    PracticeRoundItem.question_id.in_(retiring["question"].keys())
+                )))
+        if table.name == "practice_round_items" and round_ids:
+            conditions.append(table.c.round_id.in_(round_ids))
+        if table.name == "assessment_attempts" and changes.assessments:
+            # The question IDs in a sheet are JSON, not foreign keys. Include
+            # sheets of the surviving assessments whose question sets will change.
+            conditions.append(table.c.activity_id.in_(changes.assessments))
         if not conditions:
             continue
-        from sqlalchemy import or_
         found = list(db.execute(select(table).where(or_(*conditions))).mappings())
         if found:
             evidence[table.name] = sorted([dict(row) for row in found], key=lambda r: json.dumps(r, sort_keys=True, default=str))
-            learners.update(row["user_id"] for row in found if "user_id" in row)
             preserved.append({"kind": "history", "title": {"practice_rounds": "练习轮次", "learning_records": "学习记录",
                 "submissions": "提交与评测记录", "assessment_attempts": "试卷与成绩", "assistant_sessions": "助教会话",
+                "practice_round_items": "练习题位", "question_exposures": "题目接触记录",
                 "task_star_bests": "任务最高星级", "player_quests": "任务进度", "material_exercise_attempts": "随堂练习记录"}.get(table.name, "关联历史记录"), "count": len(found)})
     retiring_rows = [{"kind": kind, "id": key, "title": title(rows[kind][key]), "reason": reason}
                      for kind, items in retiring.items() for key, reason in sorted(items.items())]
@@ -247,27 +350,17 @@ def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded
         if item["kind"] in {"material", "question"}:
             preserved.append({"kind": item["kind"], "id": item["id"], "title": item["title"], "count": 1})
     for key in retiring["activity"]:
-        activity = rows["activity"][key]
-        for kind, keys in (("question", questions_by_activity[key]),):
-            for content_id in sorted(keys):
-                if content_id in rows[kind] and content_id not in retiring[kind]:
-                    preserved.append({"kind": kind, "id": content_id, "title": title(rows[kind][content_id]), "count": 1})
-    learners_by_class = {}
-    for records in evidence.values():
-        for record in records:
-            if record.get("classroom_id") is not None and record.get("user_id") is not None:
-                learners_by_class.setdefault(record["classroom_id"], set()).add(record["user_id"])
-    classrooms = [{"id": cid, "name": name, "students": len(learners_by_class[cid]),
-                   "ending_sessions": 0}
-                  for cid, name in db.execute(select(Classroom.id, Classroom.name)
-                      .where(Classroom.id.in_(learners_by_class)).order_by(Classroom.id))]
-    public = {"classrooms": classrooms, "remove": retiring_rows, "detach": detach, "preserve": list({json.dumps(x, sort_keys=True): x for x in preserved}.values()),
-              "blockers": blockers, "affected_students": len(learners), "ending_sessions": 0,
-              "history_policy": "学生提交、试卷、成绩、阅读及任务历史全部保留；删除内容退出当前教学，历史所需文件保留。"}
+        for content_id in sorted(questions_by_activity[key]):
+            if content_id in rows["question"] and content_id not in retiring["question"]:
+                preserved.append({"kind": "question", "id": content_id, "title": title(rows["question"][content_id]), "count": 1})
+    public = {**_learning_impact(db, instance.id, evidence, changes),
+              "remove": retiring_rows, "detach": detach, "preserve": list({json.dumps(x, sort_keys=True): x for x in preserved}.values()),
+              "blockers": blockers, "practice_adjustments": adjustments,
+              "history_policy": "原始提交、已结束轮次、历史最高星级和阅读记录保留。删除的内容退出当前教学，历史所需文件保留。"}
     # Hash actual evidence too: newly submitted work or session progress invalidates a stale preview.
-    evidence = {key: sorted(value, key=lambda r: json.dumps(r, sort_keys=True, default=str)) for key, value in evidence.items()}
-    fingerprint = sha256(json.dumps({"plan": public, "evidence": evidence}, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
-    return public, fingerprint, retiring, rows
+    fingerprint = sha256(json.dumps({"plan": public, "evidence": evidence, "round_ids": round_ids,
+                                     "rules": changes.rules}, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
+    return public, fingerprint, retiring, rows, changes
 
 
 def _find_related_questions(db: Session, user: User, retiring: dict[str, dict[str, str]], rows: dict[str, dict[str, object]]) -> dict[str, str]:
@@ -335,7 +428,7 @@ def preview_deletion(course_id: int, body: PreviewInput, user: Teacher, db: Data
     instance = db.get(CourseInstance, instance_id)
     base_targets = list({(t.kind, t.id): t.model_dump() for t in body.targets}.values())
     rows, selections = _load_course_rows_and_selections(db, instance_id)
-    plan, fingerprint, retiring, _ = plan_deletion(
+    plan, fingerprint, retiring, *_ = plan_deletion(
         db, user, instance, base_targets, preloaded_rows=rows, preloaded_selections=selections
     )
     related = _find_related_questions(db, user, retiring, rows)
@@ -375,11 +468,14 @@ def confirm_deletion(course_id: int, preview_id: str, body: ConfirmInput, user: 
     instance = db.get(CourseInstance, instance_id)
     if instance.revision != preview.revision:
         raise HTTPException(409, "课程内容已变化，请重新查看影响范围")
-    plan, fingerprint, retiring, rows = plan_deletion(db, user, instance, preview.targets)
+    plan, fingerprint, retiring, rows, changes = plan_deletion(db, user, instance, preview.targets)
     if fingerprint != preview.fingerprint:
         raise HTTPException(409, "学生记录或删除影响已变化，请重新查看影响范围")
     if plan["blockers"]:
         raise HTTPException(409, "存在尚未处理的引用，请先修正后重新预览")
+    ended = end_rounds(db, (row.id for row in changes.rounds))
+    if ended != plan["ending_sessions"]:
+        raise HTTPException(409, "练习轮次已变化，请重新查看影响范围")
     at = now()
     for kind, items in retiring.items():
         for key in items:
@@ -394,9 +490,16 @@ def confirm_deletion(course_id: int, preview_id: str, body: ConfirmInput, user: 
             if page.knowledge_point_id in point_ids:
                 page.knowledge_point_id = None
             detach_questions(db, page, retiring["question"].keys())
+    # ORM deletion also notifies definition tracking of the final association set.
     for model, column, keys in (
-        (MaterialChapter, MaterialChapter.chapter_id, chapter_ids), (QuestionChapter, QuestionChapter.chapter_id, chapter_ids),
+        (QuestionChapter, QuestionChapter.chapter_id, chapter_ids),
         (QuestionKnowledgePoint, QuestionKnowledgePoint.knowledge_point_id, point_ids),
+    ):
+        if keys:
+            for link in db.scalars(select(model).where(column.in_(keys))):
+                db.delete(link)
+    for model, column, keys in (
+        (MaterialChapter, MaterialChapter.chapter_id, chapter_ids),
         (ActivityQuestion, ActivityQuestion.question_id, list(retiring["question"])),
         (ActivityQuestion, ActivityQuestion.activity_id, list(retiring["activity"])),
     ):
@@ -405,10 +508,21 @@ def confirm_deletion(course_id: int, preview_id: str, body: ConfirmInput, user: 
     from app.assessment_amendments import amend_sheets
     from app.content_relations import activity_questions
     for key, row in rows["activity"].items():
-        if key not in retiring["activity"] and row.kind == "assessment" and retiring["question"]:
+        if key in changes.assessments:
             amend_sheets(db, key, [q.id for q in activity_questions(db, row)])
-        if key not in retiring["activity"] and set(row.content.get("knowledge_point_ids", [])) & set(point_ids):
+        if key in changes.rules:
+            rules = changes.rules[key]
+            content = {**row.content, "knowledge_point_ids": [goal["knowledge_point_id"] for goal in rules["goals"]]}
+            if rules["goals"]:
+                content["practice_rules"] = rules
+            else:
+                # An empty goals list is invalid on save and course-package import.
+                content.pop("practice_rules", None)
+            row.content = content
+        elif key not in retiring["activity"] and set(row.content.get("knowledge_point_ids", [])) & set(point_ids):
             row.content = {**row.content, "knowledge_point_ids": [p for p in row.content["knowledge_point_ids"] if p not in point_ids]}
+        if key in changes.pause:
+            pause_practice(row)
     for key, row in rows["question"].items():
         src = row.source if isinstance(row.source, dict) else {}
         if key not in retiring["question"] and str(src.get("material_id")) in retiring["material"]:
@@ -427,6 +541,7 @@ def confirm_deletion(course_id: int, preview_id: str, body: ConfirmInput, user: 
     if chapter_ids:
         db.flush()
         reconcile_course_first_chapter_map(db, instance_id)
-    preview.result = {"ok": True, "removed": len(plan["remove"]), "detached": len(plan["detach"]), "history_preserved": True}
+    preview.result = {"ok": True, "removed": len(plan["remove"]), "detached": len(plan["detach"]),
+                      "ended_sessions": ended, "paused_practices": len(changes.pause), "history_preserved": True}
     commit_content(db, instance_id)
     return preview.result

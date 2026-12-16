@@ -210,7 +210,7 @@ def test_unused_question_filter_batch_usage_and_video_inserted_count(client, db,
     q_row = db.get(Question, q_idle_assess)
     assert q_row is not None and "usage" not in (q_row.source or {}) and q_row.source.get("difficulty") == "中"
 
-    # 5) Batch-usage: setting assessment on a practice-bound & inline-bound question rejects those while updating idle one
+    # 5) Batch-usage: retire the practice link, keep an incompatible inline binding intact
     res_promote = client.post(
         f"{q_url}/batch-usage",
         headers=headers,
@@ -218,9 +218,10 @@ def test_unused_question_filter_batch_usage_and_video_inserted_count(client, db,
     )
     assert res_promote.status_code == 200, res_promote.text
     body = res_promote.json()
-    assert body["updated"] == 1
+    assert body["updated"] == 2
     assert body["skipped"] == 0
-    assert {err["id"] for err in body["errors"]} == {q_used_prac, q_used_inline}
+    assert {err["id"] for err in body["errors"]} == {q_used_inline}
+    assert db.get(Question, q_used_prac).source["usage"] == "assessment"
 
     # 6) Course videos catalog reports inserted_exercise_count accurately
     res_videos = client.get(f"/api/teacher/courses/{cid}/course-studio/videos", headers=headers)

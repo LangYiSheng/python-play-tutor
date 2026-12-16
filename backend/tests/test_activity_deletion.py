@@ -3,9 +3,9 @@ import pytest
 from copy import deepcopy
 from datetime import timedelta
 from app.models import (
-    PracticeRound, ActivityQuestion, AssessmentAttempt, Chapter, ChapterRelease, KnowledgePoint,
+    PracticeRound, PracticeRoundItem, ActivityQuestion, AssessmentAttempt, Chapter, ChapterRelease, KnowledgePoint,
     LearningRecord, Material, MaterialChapter, Question, QuestionChapter,
-    QuestionKnowledgePoint, Submission, now,
+    QuestionKnowledgePoint, Submission, TownPreviewStudent, now,
 )
 from app.integration_models import AssistantSession
 from app.deletion_models import ContentDeletionPreview
@@ -215,6 +215,7 @@ def test_retired_question_regrades_paper_and_keeps_submission_audit(client, db, 
     db.commit()
     plan = preview(client, teacher, classroom, 'question', saved['question_ids'][0])
     assert not plan['blockers'], plan
+    assert plan["recalculated_sheets"] == 1 and plan["affected_students"] == 1
     assert confirm(client, teacher, classroom, plan).status_code == 200
     view = client.get('/api/activities/ch1-assessment', params={'classroom_id': classroom['id']}, headers=student['headers'])
     assert view.status_code == 200, view.text
@@ -225,6 +226,160 @@ def test_retired_question_regrades_paper_and_keeps_submission_audit(client, db, 
     assert receipt.json()["question_ids"] == saved["question_ids"][1:]
     from app.models import Submission
     assert db.scalar(select(Submission.id).where(Submission.question_id == saved["question_ids"][0]))
+
+
+def _round(db, uid, room, activity, question, *, mode="standard", status="in_progress", filters=None):
+    row = PracticeRound(user_id=uid, classroom_id=room["id"], activity_id=activity.id if activity else None,
+                        mode=mode, status=status, filters=filters or {}, total_count=1)
+    db.add(row)
+    db.flush()
+    slot = PracticeRoundItem(round_id=row.id, position=0, slot_index=0, question_id=question.id)
+    db.add(slot)
+    db.flush()
+    return row, slot
+
+
+def test_retirement_ends_only_affected_active_rounds_and_rechecks_changes(client, db, teacher, student, classroom, authored):
+    from conftest import make_student_account
+    _, _, _, (first, second), activity = authored
+    demo = make_student_account(db, "50910905910911", "教师体验")
+    db.add(TownPreviewStudent(student_user_id=demo["id"], teacher_id=teacher["id"], classroom_id=classroom["id"]))
+    practice, slot = _round(db, student["id"], classroom, activity, first)
+    recovery, _ = _round(db, demo["id"], classroom, activity, first, mode="weak_recovery")
+    arena, _ = _round(db, student["id"], classroom, None, first, mode="arena")
+    unrelated, _ = _round(db, demo["id"], classroom, None, second, mode="arena")
+    previous, _ = _round(db, student["id"], classroom, activity, first, status="completed")
+    old, _ = _round(db, demo["id"], classroom, activity, first, status="abandoned")
+    db.commit()
+    plan = preview(client, teacher, classroom, "question", first.id)
+    assert not plan["blockers"] and plan["affected_students"] == 1
+    assert plan["ending_sessions"] == 3 and plan["ending_preview_sessions"] == 1
+    assert plan["ending_started_sessions"] == 0 and plan["ending_arena_sessions"] == 1
+    assert plan["classrooms"][0]["students"] == 1 and plan["classrooms"][0]["ending_sessions"] == 3
+    assert practice.status == "in_progress"
+    # A submission in a different slot of a round that will end must also invalidate the plan.
+    sub = Submission(user_id=student["id"], classroom_id=classroom["id"], activity_id=activity.id,
+                     question_id=second.id, idempotency_key="second-answer", status="accepted")
+    db.add(sub)
+    db.flush()
+    db.add(PracticeRoundItem(round_id=practice.id, position=1, slot_index=1, question_id=second.id,
+                             status="accepted", submission_id=sub.id))
+    db.commit()
+    assert confirm(client, teacher, classroom, plan).status_code == 409
+    plan = preview(client, teacher, classroom, "question", first.id)
+    assert plan["ending_started_sessions"] == 1
+    result = confirm(client, teacher, classroom, plan)
+    assert result.is_success and result.json()["ended_sessions"] == 3
+    assert confirm(client, teacher, classroom, plan).json() == result.json()
+    for row in (practice, recovery, arena):
+        db.refresh(row)
+        assert (row.status, row.revision) == ("abandoned", 1)
+    for row, expected in ((unrelated, "in_progress"), (previous, "completed"), (old, "abandoned")):
+        db.refresh(row)
+        assert (row.status, row.revision) == (expected, 0)
+    assert db.get(PracticeRoundItem, slot.id) and db.get(Submission, sub.id)
+
+
+def _goal_practice(db, chapter, owner, key, goals):
+    activity = Activity(id=key, title=key, chapter_id=chapter.id, kind="practice", owner_id=owner, content={
+        "published": True, "knowledge_point_ids": [point for point, _ in goals],
+        "practice_rules": {"goals": [{"knowledge_point_id": point, "total": count} for point, count in goals]},
+    })
+    db.add(activity)
+    return activity
+
+
+def test_question_shortage_pauses_only_impacted_practice(client, db, teacher, student, classroom, authored):
+    chapter, _, point, (first, second), _ = authored
+    short = _goal_practice(db, chapter, teacher["id"], "short", [(point.id, 2)])
+    enough = _goal_practice(db, chapter, teacher["id"], "enough", [(point.id, 1)])
+    unrelated = _goal_practice(db, chapter, teacher["id"], "old-shortage", [(1809, 300)])
+    row, _ = _round(db, student["id"], classroom, short, second)
+    unaffected, _ = _round(db, student["id"], classroom, enough, second)
+    db.commit()
+    plan = preview(client, teacher, classroom, "question", first.id)
+    assert not plan["blockers"] and plan["ending_sessions"] == 1
+    assert [a["id"] for a in plan["practice_adjustments"]] == [short.id]
+    assert point.title in plan["practice_adjustments"][0]["reason"]
+    assert short.content["published"]
+    assert confirm(client, teacher, classroom, plan).json()["paused_practices"] == 1
+    assert not short.content["published"] and short.content["practice_rules"]["goals"][0]["total"] == 2
+    assert enough.content["published"] and unrelated.content["published"]
+    assert row.status == "abandoned" and unaffected.status == "in_progress"
+
+
+def test_point_retirement_trims_goals_and_empty_drafts_and_arena_filter(client, db, teacher, student, classroom, authored):
+    chapter, _, point, (_, second), _ = authored
+    other = KnowledgePoint(title="保留目标", owner_id=teacher["id"], chapter_id=chapter.id)
+    db.add(other)
+    db.flush()
+    db.add(QuestionKnowledgePoint(question_id=second.id, knowledge_point_id=other.id))
+    trimmed = _goal_practice(db, chapter, teacher["id"], "trimmed", [(point.id, 1), (other.id, 1)])
+    empty = _goal_practice(db, chapter, teacher["id"], "empty", [(point.id, 1)])
+    active, _ = _round(db, student["id"], classroom, trimmed, second)
+    arena, _ = _round(db, student["id"], classroom, None, second, mode="arena", filters={"knowledge_point_ids": [point.id]})
+    db.commit()
+    plan = preview(client, teacher, classroom, "knowledge_point", point.id)
+    assert not plan["blockers"] and plan["ending_sessions"] == 2
+    assert {a["id"]: a["paused"] for a in plan["practice_adjustments"]} == {trimmed.id: False, empty.id: True}
+    assert confirm(client, teacher, classroom, plan).is_success
+    assert trimmed.content["knowledge_point_ids"] == [other.id] and trimmed.content["published"]
+    assert trimmed.content["practice_rules"]["goals"] == [{"knowledge_point_id": other.id, "total": 1}]
+    assert not empty.content["published"] and "practice_rules" not in empty.content and not empty.content["knowledge_point_ids"]
+    assert active.status == arena.status == "abandoned"
+
+
+def test_delete_cannot_auto_pause_someone_elses_practice(client, db, teacher, classroom, authored):
+    chapter, _, point, (first, _), _ = authored
+    shared = _goal_practice(db, chapter, None, "shared", [(point.id, 1)])
+    db.commit()
+    plan = preview(client, teacher, classroom, "knowledge_point", point.id)
+    assert any("无权调整" in entry["message"] for entry in plan["blockers"])
+    assert confirm(client, teacher, classroom, plan).status_code == 409
+    assert shared.content["published"] and db.get(Question, first.id)
+
+
+def test_partial_fixed_list_change_ends_whole_round_and_cannot_touch_foreign_list(client, db, teacher, student, classroom, authored):
+    _, _, _, (first, second), activity = authored
+    active, _ = _round(db, student["id"], classroom, activity, second)
+    activity.owner_id = None
+    db.commit()
+    blocked = preview(client, teacher, classroom, "question", first.id)
+    assert any("无权调整" in entry["message"] for entry in blocked["blockers"])
+    assert confirm(client, teacher, classroom, blocked).status_code == 409
+    assert active.status == "in_progress"
+    activity.owner_id = teacher["id"]
+    db.commit()
+    plan = preview(client, teacher, classroom, "question", first.id)
+    assert not plan["blockers"] and plan["ending_sessions"] == 1
+    assert confirm(client, teacher, classroom, plan).is_success
+    assert active.status == "abandoned"
+
+
+def test_question_preview_never_mutates_sheets_and_confirmation_limits_scope(client, db, teacher, student, classroom, authored):
+    chapter, _, _, (first, second), activity = authored
+    activity.kind = "assessment"
+    other = Activity(id="unrelated-exam", title="保留", chapter_id=chapter.id, owner_id=teacher["id"], kind="assessment")
+    db.add(other)
+    db.flush()
+    drafts = [AssessmentAttempt(user_id=student["id"], classroom_id=classroom["id"], activity_id=a.id,
+                                state="draft", question_ids=[first.id], answers={first.id: True}) for a in (activity, other)]
+    db.add_all(drafts)
+    db.commit()
+    plan = preview(client, teacher, classroom, "question", first.id)
+    assert plan["updated_drafts"] == 1 and plan["recalculated_sheets"] == 0
+    for sheet in drafts:
+        db.refresh(sheet)
+        assert sheet.question_ids == [first.id] and sheet.revision == 0
+    drafts[0].answers = {first.id: False}
+    db.commit()
+    assert confirm(client, teacher, classroom, plan).status_code == 409
+    plan = preview(client, teacher, classroom, "question", first.id)
+    assert confirm(client, teacher, classroom, plan).is_success
+    for sheet in drafts:
+        db.refresh(sheet)
+    assert drafts[0].question_ids == [second.id] and not drafts[0].answers
+    assert drafts[1].question_ids == [first.id] and drafts[1].revision == 0
 
 
 def test_package_import_cannot_hard_delete_parent_of_retired_content(client, db, teacher, classroom, authored):

@@ -67,12 +67,16 @@ def test_bank_question_can_be_unclassified_draft_then_reused_without_activity_co
     assert db.get(Question, question_id).owner_id == teacher["id"]
     courses = client.get(f"/api/teacher/courses/{classroom['course_id']}/catalog", headers=headers).json()
     assert next(a for a in courses["activities"] if a["id"] == activities[0])["question_ids"] == [question_id]
-    assert client.put(question_path, headers=headers, json={"status": "disabled"}, params={"classroom_id": classroom["id"]}).status_code == 409
-    assert client.put(question_path, headers=headers, json={"chapter_ids": [179]}, params={"classroom_id": classroom["id"]}).status_code == 409
+    params = {"classroom_id": classroom["id"]}
+    assert client.put(question_path, headers=headers, json={"chapter_ids": [179]}, params=params).status_code == 200
+    assert [q.id for q in activity_questions(db, activities[0])] == [question_id]
+    assert activity_questions(db, activities[1]) == []
+    assert client.put(question_path, headers=headers, json={"status": "disabled"}, params=params).status_code == 200
+    assert activity_questions(db, activities[0]) == []
     assert client.delete(question_path, headers=headers, params={"classroom_id": classroom["id"]}).status_code == 409
     listing = client.get(f"/api/teacher/courses/{classroom['course_id']}/questions", headers=headers).json()
     saved = next(q for q in listing if q["id"] == question_id)
-    assert saved["answer"] is True and len(saved["activities"]) == 2
+    assert saved["answer"] is True and not saved["activities"] and saved["status"] == "disabled"
 
 
 def test_question_selection_rejects_invalid_status_chapter_duplicates_and_owner(client, db, teacher, classroom):

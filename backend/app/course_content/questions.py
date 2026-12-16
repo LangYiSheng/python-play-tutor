@@ -14,12 +14,13 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.answer_values import same_json
 from app.case_contracts import is_v2
-from app.case_evidence import changed_content, check_history, creation_enabled, prepared_answer
+from app.case_evidence import changed_content, creation_enabled, prepared_answer
 from app.coding_questions import CODING_TYPES, normalize_question_source_usage, normalize_question_usage
 from app.content_relations import question_chapter_ids, question_knowledge_point_ids, set_question_chapters, set_question_knowledge_points
 from app.course_content.question_contracts import CodingBatchImportInput, QuestionBatchUsageInput, QuestionInput, QuestionUpdate
 from app.course_content.review_catalog import mark_unverified_comparisons, question_scope, visible
 from app.material_blocks.models import MaterialExerciseAttempt, MaterialInsertedPage
+from app.practice_changes import affected_rounds, end_rounds, pause_practice, practice_shortage
 from app.question_types import PRACTICE_ONLY_KINDS
 from app.models import (
     Activity,
@@ -451,52 +452,61 @@ def teacher_question_payload(db, question, user):
     return _teacher_questions_payload_batch(db, [question], user)[0]
 
 
-def validate_practice_question_edit(
-    db, question, body, *, used_in_assessment: bool, used_in_inserted_page: bool = False
-):
-    """Check assigned work and the prospective bank before mutating a question."""
-    from app.models import PracticeRound, PracticeRoundItem
-    from app.practice_rules import allocate_initial, candidate_pool, practice_question_available
+def apply_practice_edit(db, user, question, body, bound, *, modified: bool):
+    """Remove invalid bindings and close only unfinished work, under the course lock."""
+    from app.content_relations import activity_questions, set_activity_questions
+    from app.practice_rules import candidate_pool, practice_question_available
 
-    if question.kind is None:
+    previous_points = set(question_knowledge_point_ids(db, question.id))
+    removed_points = previous_points.difference(body.knowledge_point_ids)
+    removed_chapters = set(question_chapter_ids(db, question.id)).difference(body.chapter_ids)
+    usage = normalize_question_usage(body.source.get("usage"))
+    available = practice_question_available(body.kind, body.status, bool(body.samples), usage)
+    if not (modified or removed_points or removed_chapters or (question.status == "ready" and not available)):
         return
-    old_points = set(question_knowledge_point_ids(db, question.id))
-    old_usage = normalize_question_usage((question.source or {}).get("usage"))
-    new_usage = normalize_question_usage((body.source or {}).get("usage"))
-    available = practice_question_available(body.kind, body.status, bool(body.samples), new_usage)
-    if (body.kind == question.kind and available and old_usage == new_usage
-            and old_points.issubset(body.knowledge_point_ids)
-            and set(question_chapter_ids(db, question.id)).issubset(body.chapter_ids)):
-        return
-    assigned = db.scalars(select(PracticeRoundItem).join(PracticeRound).where(
-        PracticeRoundItem.question_id == question.id, PracticeRound.status == "in_progress"))
-    for item in assigned:
-        if body.kind != question.kind or not available or (item.knowledge_point_id and item.knowledge_point_id not in body.knowledge_point_ids):
-            raise HTTPException(409, "题目已进入学生个人题单，请保留题型与已分配的知识点")
-    activities = db.scalars(select(Activity).where(Activity.course_instance_id == question.course_instance_id, Activity.kind == "practice"))
-    for activity in activities:
-        rules = activity.content.get("practice_rules")
-        if not rules or activity.content.get("published") is False or not old_points.intersection(g["knowledge_point_id"] for g in rules["goals"]):
+    paused = set()
+    for activity in bound:
+        if activity.kind != "practice":
             continue
-        pool = candidate_pool(db, activity)
-        category_matches = body.kind != "python"
-        eligible = (
-            available
-            and category_matches
-            and activity.chapter_id in body.chapter_ids
-            and question.owner_id in {None, activity.owner_id}
-            and not used_in_assessment
-            and not used_in_inserted_page
-        )
-        for point, choices in pool.items():
-            if eligible and point in body.knowledge_point_ids:
-                choices[question.id] = body.kind
-            else:
-                choices.pop(question.id, None)
-        try:
-            allocate_initial(rules, pool, shuffle=False)
-        except ValueError as exc:
-            raise HTTPException(409, f"修改会导致已发布练习「{activity.title}」无法抽题：{exc}") from exc
+        programming = activity.content.get("practice_kind") == "programming"
+        if available and (body.kind == "python") == programming and activity.chapter_id not in removed_chapters:
+            continue
+        if user.role != "admin" and activity.owner_id != user.id:
+            raise HTTPException(409, "题目仍被其他教师的练习引用，请先解除关联")
+        retained = [q.id for q in activity_questions(db, activity) if q.id != question.id]
+        set_activity_questions(db, activity, retained)
+        if not retained:
+            pause_practice(activity)
+            paused.add(activity.id)
+
+    if previous_points and (removed_points or removed_chapters or not available or question.kind != body.kind):
+        activities = db.scalars(select(Activity).where(
+            Activity.course_instance_id == question.course_instance_id, Activity.kind == "practice",
+            Activity.deleted_at.is_(None),
+        ))
+        for activity in activities:
+            rules = activity.content.get("practice_rules")
+            if not rules or activity.content.get("published") is False:
+                continue
+            if not previous_points.intersection(g["knowledge_point_id"] for g in rules["goals"]):
+                continue
+            pool = candidate_pool(db, activity)
+            if not any(question.id in choices for choices in pool.values()) or practice_shortage(db, activity, pool=pool):
+                continue
+            for point, choices in pool.items():
+                if (available and body.kind != "python" and activity.chapter_id in body.chapter_ids
+                        and point in body.knowledge_point_ids):
+                    choices[question.id] = body.kind
+                else:
+                    choices.pop(question.id, None)
+            if practice_shortage(db, activity, pool=pool):
+                if user.role != "admin" and activity.owner_id != user.id:
+                    raise HTTPException(409, "无权调整其他教师的练习，请联系管理员")
+                pause_practice(activity)
+                paused.add(activity.id)
+    affected = affected_rounds(db, question.course_instance_id, question_ids=[question.id], activity_ids=paused)
+    end_rounds(db, (row.id for row in affected))
+    return len(paused)
 
 
 def stage_question(db, user, question, body):
@@ -523,20 +533,14 @@ def stage_question(db, user, question, body):
     bound = db.scalars(
         select(Activity).join(ActivityQuestion, ActivityQuestion.activity_id == Activity.id).where(ActivityQuestion.question_id == question.id)
     ).all()
-    if bound and body.status != "ready":
-        raise HTTPException(409, "题目仍被活动引用，请先从活动移除再改为草稿或停用")
-    if body.kind in PRACTICE_ONLY_KINDS and any(activity.kind != "practice" for activity in bound):
+    assessments = [a for a in bound if a.kind == "assessment"]
+    if assessments and body.status != "ready":
+        raise HTTPException(409, "题目仍被测验引用，请先从测验移除再改为草稿或停用")
+    if body.kind in PRACTICE_ONLY_KINDS and assessments:
         raise HTTPException(409, "练习专用题只能用于练习活动，请先从其他活动移除此题")
     new_usage = normalize_question_usage((body.source or {}).get("usage"))
-    for activity in bound:
-        if activity.kind == "practice":
-            coding = activity.content.get("practice_kind") == "programming"
-            if (body.kind == "python") != coding or (coding and not body.samples):
-                raise HTTPException(409, "题目仍被练习引用，请保留对应题型及编程练习的公开样例")
-            if new_usage == "assessment":
-                raise HTTPException(409, "题目仍被练习引用，不能设为测验专用")
-    if any(activity.chapter_id not in body.chapter_ids for activity in bound):
-        raise HTTPException(409, "题目仍被活动引用，不能移除所用章节")
+    if any(activity.chapter_id not in body.chapter_ids for activity in assessments):
+        raise HTTPException(409, "题目仍被测验引用，不能移除所用章节")
     used_in_inserted_page = (
         question.id in inserted_page_question_ids(db, question.course_instance_id)
         if question.kind is not None
@@ -546,19 +550,11 @@ def stage_question(db, user, question, body):
         raise HTTPException(409, "随堂小测不能改为练习专用题")
     if used_in_inserted_page and new_usage == "assessment":
         raise HTTPException(409, "题目仍被课件随堂练习引用，不能设为测验专用")
-    validate_practice_question_edit(
-        db,
-        question,
-        body,
-        used_in_assessment=any(a.kind == "assessment" for a in bound),
-        used_in_inserted_page=used_in_inserted_page,
-    )
     modified = False
     fields = body.model_dump(exclude={"id", "answer", "hidden_cases", "chapter_ids", "knowledge_point_ids"})
     if question.content_revision is not None:
         previous = db.get(QuestionSecret, question.id)
         modified = changed_content(question, previous, fields, body.answer, body.hidden_cases)
-        check_history(db, question, body.structure, modified)
     if is_v2(body.structure):
         if not is_v2(question.structure) and not creation_enabled():
             raise HTTPException(409, "当前已暂停新建多用例题")
@@ -566,6 +562,9 @@ def stage_question(db, user, question, body):
             body.kind, body.structure, body.answer, question.course_instance_id, ready=body.status == "ready",
             force=question.content_revision is not None and question.prompt != body.prompt,
         )
+    paused = 0
+    if question.content_revision is not None:
+        paused = apply_practice_edit(db, user, question, body, bound, modified=modified) or 0
     if modified:
         question.content_revision += 1
     structure_changed = question.structure == body.structure and not same_json(question.structure, body.structure)
@@ -589,11 +588,13 @@ def stage_question(db, user, question, body):
     from app.assessment_amendments import amend_sheets, amendment_summary
     from app.content_relations import activity_questions
     affected = set()
-    bosses = [a for a in bound if a.kind == "assessment"]
     if modified:
-        for activity in bosses:
+        for activity in assessments:
             affected.update(amend_sheets(db, activity.id, [q.id for q in activity_questions(db, activity)], modified=[question.id]))
-    return amendment_summary(affected, modified=[question.id] if bosses and modified else [])
+    summary = amendment_summary(affected, modified=[question.id] if assessments and modified else [])
+    if paused:
+        summary["paused_practices"] = paused
+    return summary
 
 
 def save_question(db, user, question, body):

@@ -1,4 +1,4 @@
-import { ApiError, api, errorMessage, scoped } from "@/lib/api";
+import { api, errorMessage, scoped } from "@/lib/api";
 import { toast } from "@/components/ui/toast";
 import { useDraft } from "@/lib/drafts";
 import { newId } from "@/lib/id";
@@ -12,70 +12,9 @@ import type {
 } from "@/lib/types";
 import { useRef, useState, type FormEvent } from "react";
 
-export interface ClearRecordsPrompt {
-  message: string;
-  stale: boolean;
-  clear_records_token: string;
-  classrooms: { id: number; name: string }[];
-  student_count: number;
-  attempt_count: number;
-  submission_count: number;
-  session_count: number;
-  star_count: number;
-}
-
-function isClassroomRef(value: unknown): value is { id: number; name: string } {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const room = value as Record<string, unknown>;
-  return (
-    typeof room.id === "number" &&
-    Number.isSafeInteger(room.id) && room.id > 0 &&
-    typeof room.name === "string"
-  );
-}
-
-function isCount(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
-export function parseClearPrompt(error: unknown): ClearRecordsPrompt | null {
-  if (!(error instanceof ApiError) || error.status !== 409) return null;
-  const detail = error.detail;
-  if (!detail || typeof detail !== "object" || Array.isArray(detail)) return null;
-  const record = detail as Record<string, unknown>;
-  const starCount = record.star_count === undefined ? 0 : record.star_count;
-  if (
-    record.code !== "confirm_clear_records" ||
-    typeof record.message !== "string" ||
-    typeof record.clear_records_token !== "string" ||
-    !record.clear_records_token.trim() ||
-    !Array.isArray(record.classrooms) ||
-    (record.stale !== undefined && typeof record.stale !== "boolean") ||
-    !isCount(record.student_count) || !isCount(record.attempt_count) ||
-    !isCount(record.submission_count) || !isCount(record.session_count) || !isCount(starCount)
-  ) {
-    return null;
-  }
-  const classrooms: { id: number; name: string }[] = [];
-  for (const room of record.classrooms as unknown[]) {
-    if (!isClassroomRef(room)) return null;
-    classrooms.push({ id: room.id, name: room.name });
-  }
-  return {
-    message: record.message,
-    stale: record.stale === true,
-    clear_records_token: record.clear_records_token,
-    classrooms,
-    student_count: record.student_count,
-    attempt_count: record.attempt_count,
-    submission_count: record.submission_count,
-    session_count: record.session_count,
-    star_count: starCount,
-  };
-}
-
 export function formatAmendmentSummary(summary?: AssessmentAmendmentSummary | null): string | null {
   if (!summary) return null;
+  if (summary.paused_practices) return `题目已保存，${summary.paused_practices} 个练习因题量不足转为草稿`;
   const reopened = Math.max(0, summary.reopened_students ?? 0);
   const recalculated = Math.max(0, summary.recalculated_students ?? 0);
   const drafts = Math.max(0, summary.draft_students ?? 0);
@@ -145,7 +84,6 @@ export function useActivityEditor(
     [required, setRequired] = useState(true),
     [selected, setSelected] = useState<string[]>([]),
     [error, setError] = useState(""),
-    [clearPrompt, setClearPrompt] = useState<ClearRecordsPrompt | null>(null),
     [busy, setBusy] = useState(false),
     [dirty, setDirty] = useState(false);
   useDraft(open && dirty);
@@ -154,13 +92,11 @@ export function useActivityEditor(
   function setEditorOpen(next: boolean) {
     if (saving.current) return;
     if (!next) {
-      setClearPrompt(null);
       setDirty(false);
     }
     setOpen(next);
   }
   function markDirty() {
-    setClearPrompt(null);
     setDirty(true);
   }
   function edit(a: Activity | null, pick = false, category: "objective" | "programming" | "assessment" = "objective") {
@@ -186,12 +122,11 @@ export function useActivityEditor(
     setSelected(a?.question_ids ?? []);
     setQuestionMode(pick);
     setError("");
-    setClearPrompt(null);
     setDirty(false);
     setOpen(true);
   }
-  async function submitSave(clearExistingRecords = false) {
-    if (saving.current || (!clearExistingRecords && clearPrompt)) return;
+  async function submitSave() {
+    if (saving.current) return;
     if (!title.trim()) { setError("请在「活动信息」中填写活动名称。"); return; }
     const cleanRules = sanitizePracticeRules(rules);
     if (goalPractice) {
@@ -208,8 +143,6 @@ export function useActivityEditor(
         return;
       }
     }
-    const confirmToken = clearExistingRecords ? clearPrompt?.clear_records_token : undefined;
-    if (clearExistingRecords && (!editing || !confirmToken)) return;
     saving.current = true;
     setBusy(true);
     setError("");
@@ -225,12 +158,6 @@ export function useActivityEditor(
         knowledge_point_ids: goalPractice ? cleanRules.goals.map(goal => goal.knowledge_point_id) : pointIds,
         ...(goalPractice && { practice_rules: cleanRules, published }),
         ...(kind === "practice" && !goalPractice && { practice_rules: null }),
-        ...(editing && clearExistingRecords && confirmToken
-          ? {
-              clear_existing_records: true,
-              clear_records_token: confirmToken,
-            }
-          : {}),
       };
       if (editing) {
         const result = await api.put<{ amendment_summary?: AssessmentAmendmentSummary | null } | null>(
@@ -242,7 +169,7 @@ export function useActivityEditor(
         );
         const notice = formatAmendmentSummary(result?.amendment_summary);
         toast.add({
-          title: notice ?? (clearExistingRecords && clearPrompt?.classrooms.length ? "已清除原有记录并保存活动" : "活动已保存"),
+          title: notice ?? "活动已保存",
           type: "success",
         });
       } else {
@@ -253,18 +180,11 @@ export function useActivityEditor(
           ...body,
         });
       }
-      setClearPrompt(null);
       setOpen(false);
       setDirty(false);
       onSaved();
     } catch (err) {
-      const prompt = parseClearPrompt(err);
-      if (editing && prompt) {
-        setClearPrompt(prompt);
-      } else {
-        setClearPrompt(null);
-        setError(errorMessage(err));
-      }
+      setError(errorMessage(err));
     } finally {
       saving.current = false;
       setBusy(false);
@@ -272,11 +192,7 @@ export function useActivityEditor(
   }
   function save(e: FormEvent) {
     e.preventDefault();
-    return submitSave(false);
-  }
-  function confirmClearAndSave() {
-    if (clearPrompt) return submitSave(true);
-    return undefined;
+    return submitSave();
   }
   return {
     courseId,
@@ -310,13 +226,10 @@ export function useActivityEditor(
     setSelected,
     error,
     setError,
-    clearPrompt,
-    setClearPrompt,
     busy,
     dirty,
     markDirty,
     edit,
     save,
-    confirmClearAndSave,
   };
 }

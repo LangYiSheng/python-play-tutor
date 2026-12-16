@@ -1,12 +1,10 @@
 """Manage ordered activities and their shared question associations."""
 
-import hashlib
-import json
 from typing import Annotated, Literal
 
 from fastapi import HTTPException
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import delete, func, select, tuple_
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -16,7 +14,6 @@ from app.question_types import PRACTICE_ONLY_KINDS
 from app.models import (
     Activity, ActivityQuestion,
     AssessmentAttempt,
-    Classroom,
     KnowledgePoint,
     LearningRecord,
     PracticeRound,
@@ -29,6 +26,7 @@ from app.models import (
     TownPreviewStudent,
     User,
 )
+from app.practice_changes import affected_rounds, end_rounds, practice_quotas
 from app.practice_rules import PracticeRules, allocate_initial, candidate_pool
 from app.progress_reset import PENDING_SUBMISSIONS, delete_rows
 from app.question_usages import inserted_page_question_ids
@@ -47,8 +45,6 @@ QuestionIds = Annotated[list[str], Field(max_length=5000), AfterValidator(unique
 class ActivityQuestionsInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     question_ids: QuestionIds
-    clear_existing_records: bool = False
-    clear_records_token: str | None = Field(default=None, min_length=16, max_length=128)
 
 
 class ActivityOrderInput(BaseModel):
@@ -155,8 +151,6 @@ class ActivityUpdate(BaseModel):
     question_ids: QuestionIds | None = None
     practice_rules: PracticeRules | None = None
     published: bool | None = None
-    clear_existing_records: bool = False
-    clear_records_token: str | None = Field(default=None, min_length=16, max_length=128)
 
     @field_validator("knowledge_point_ids", mode="before")
     @classmethod
@@ -209,85 +203,6 @@ def _clear_preview_activity_records(
         )
 
 
-def _confirm_and_clear_records(
-    db,
-    activity_id,
-    message,
-    confirmed,
-    token,
-):
-    # The activity update holds the exclusive course lock. Lock classrooms as well
-    # so a concurrent archive cannot cross the preview/confirmation check.
-    # Teacher preview accounts are isolated from formal student history checks.
-    preview_user_ids = select(TownPreviewStudent.student_user_id)
-    fingerprint = hashlib.sha256(json.dumps(activity_id).encode())
-    batches = {}
-    classrooms = {}
-    users = set()
-    pending = False
-    for model in (AssessmentAttempt, Submission, PracticeRound, LearningRecord, StorySession, TaskStarBest):
-        primary_key = list(model.__table__.primary_key.columns)
-        activity_key = {StorySession: "pending_activity_id", TaskStarBest: "task_key"}.get(model, "activity_id")
-        fields = [Classroom.id, Classroom.name, Classroom.status, model.user_id, *primary_key]
-        if model is Submission:
-            fields.append(Submission.status)
-        query = (select(*fields).select_from(model).join(Classroom, Classroom.id == model.classroom_id)
-                 .where(getattr(model, activity_key) == activity_id, ~model.user_id.in_(preview_user_ids)).order_by(*primary_key).with_for_update())
-        if model is TaskStarBest:
-            query = query.where(TaskStarBest.task_kind.in_(("objective", "programming")))
-        rows = db.execute(query)
-        keys = []
-        fingerprint.update(model.__tablename__.encode())
-        for row in rows:
-            room_id, name, status, uid = row[:4]
-            if status != "active":
-                raise HTTPException(409, "该活动在已归档或已删除班级中存在历史记录，为保护历史成绩不可清除；请新建活动")
-            classrooms[room_id] = name
-            users.add(uid)
-            key = tuple(row[4:4 + len(primary_key)])
-            keys.append(key)
-            fingerprint.update(json.dumps([room_id, uid, *key], separators=(",", ":")).encode())
-            if model is Submission and row[-1] in PENDING_SUBMISSIONS:
-                pending = True
-        batches[model] = keys
-
-    if not users and not confirmed:
-        _clear_preview_activity_records(db, activity_id)
-        db.flush()
-        return
-    digest = fingerprint.hexdigest()
-    if not confirmed or token != digest:
-        raise HTTPException(409, {
-            "code": "confirm_clear_records",
-            "message": message,
-            "stale": confirmed,
-            "clear_records_token": digest,
-            "classrooms": [{"id": cid, "name": classrooms[cid]} for cid in sorted(classrooms)],
-            "student_count": len(users),
-            "attempt_count": len(batches[AssessmentAttempt]),
-            "submission_count": len(batches[Submission]),
-            "session_count": len(batches[PracticeRound]),
-            "star_count": len(batches[TaskStarBest]),
-        })
-    if pending:
-        raise HTTPException(409, "还有未完成或状态待确认的判题提交，请处理完成后再清除已有记录")
-
-    _clear_preview_activity_records(db, activity_id)
-    for model, keys in batches.items():
-        columns = list(model.__table__.primary_key.columns)
-        for start in range(0, len(keys), 200):
-            chunk = keys[start:start + 200]
-            if len(columns) == 1:
-                ids = [key[0] for key in chunk]
-                if model is Submission:
-                    _delete_submission_details(db, ids)
-                condition = columns[0].in_(ids)
-            else:
-                condition = tuple_(*columns).in_(chunk)
-            delete_rows(db, model, condition)
-    db.flush()
-
-
 def configure_practice(db, item, user, rules, published, requested_points=None):
     if item.content.get("practice_kind") == "programming":
         raise HTTPException(422, "编程练习仅支持固定题单")
@@ -310,15 +225,6 @@ def configure_practice(db, item, user, rules, published, requested_points=None):
     item.content = {**item.content, "knowledge_point_ids": point_ids, "practice_rules": rules, "published": published}
 
 
-def _practice_quotas(rules):
-    if rules is None:
-        return None
-    # Older updates omitted default fields. A missing or zero minimum draws no questions.
-    return [(goal["knowledge_point_id"], goal.get("total", 0),
-             {kind: count for kind, count in goal.get("by_kind", {}).items() if count})
-            for goal in rules["goals"]]
-
-
 def update_activity(activity_id: str, body: ActivityUpdate, db: Session, user: User, course_id: int | None = None):
     instance_id = teacher_instance_id(db, user, course_id, exclusive=True)
 
@@ -333,6 +239,7 @@ def update_activity(activity_id: str, body: ActivityUpdate, db: Session, user: U
     content = dict(item.content)
     if any(changes.get(k) is None for k in {"required", "order_index", "title", "published"} & changes.keys()):
         raise HTTPException(422, "必填字段不能为空")
+    was_published = content.get("published", True)
     with db.begin_nested():
         if "title" in changes:
             item.title = body.title
@@ -371,11 +278,12 @@ def update_activity(activity_id: str, body: ActivityUpdate, db: Session, user: U
                 raise HTTPException(422, "发布前请至少选择一道题")
             if content.get("practice_kind") == "programming" and any(not q.samples or q.kind != "python" for q in selected):
                 raise HTTPException(422, "每道固定编程题须配置公开样例")
-        if _practice_quotas(rules) != _practice_quotas(old_rules):
-            message = ("该练习已有学生作答记录，修改知识点出题规则需先清除已有记录"
-                       if rules is not None and old_rules is not None else
-                       "该练习已有学生作答记录，修改出题方式需先清除已有记录")
-            _confirm_and_clear_records(db, item.id, message, body.clear_existing_records, body.clear_records_token)
+        if item.kind == "practice" and (
+            practice_quotas(rules) != practice_quotas(old_rules)
+            or (was_published and not item.content.get("published", True))
+        ):
+            rounds = affected_rounds(db, instance_id, activity_ids=[item.id])
+            end_rounds(db, (row.id for row in rounds))
     commit_content(db, instance_id)
     return {"id": item.id, **({"amendment_summary": summary} if summary else {})}
 
@@ -466,10 +374,10 @@ def assign_activity_questions(db, activity, question_ids, instance_id):
         if activity.chapter_id not in question_chapter_ids(db, question.id):
             raise HTTPException(422, "题目必须关联活动所在章节")
     with db.begin_nested():
-        if question_ids != existing_ids:
+        if activity.kind == "assessment" and question_ids != existing_ids:
             _clear_preview_activity_records(db, activity.id)
         if stale_preview_rounds:
-            delete_rows(db, PracticeRound, PracticeRound.id.in_(stale_preview_rounds))
+            end_rounds(db, stale_preview_rounds)
         set_activity_questions(db, activity, question_ids)
         db.flush()
         added = set(question_ids) - set(existing_ids)

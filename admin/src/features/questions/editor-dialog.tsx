@@ -492,7 +492,7 @@ export function QuestionDialog({
                 </div>
                 {isStructuredKind(kind) && <p className="text-sm text-muted-foreground">仅用于客观题练习和无限训练场</p>}
                 {editing && isStructuredKind(kind) && <p className="text-xs leading-relaxed text-muted-foreground">
-                  若已有学生正在作答，请将改动另存为新题。原题和原有活动保持不变。
+                  修改题干、程序或答案会结束包含本题的进行中轮次，已完成的成绩保留。
                 </p>}
                 {!isStructuredKind(kind) && (
                   <div>
