@@ -230,33 +230,47 @@ def refresh_jobs(
     return {"jobs": snapshots, "questions": questions}
 
 
-def practice_drafts(db: Session, user: User, course_id: int, chapter_id: int) -> list[dict[str, Any]]:
-    """Summarize the current teacher's two workspaces without exposing draft questions or job results."""
-    own_course(db, user, course_id)
-    adapter.authoring_chapter(db, user, chapter_id, course_id)
-    p = CourseStudioPaper
-    # Do not revive a working copy of a deleted, moved or no longer editable activity.
-    editable = select(Activity.id).where(
-        Activity.course_instance_id == course_id, Activity.chapter_id == chapter_id,
-        Activity.kind == "practice", Activity.deleted_at.is_(None),
-        (Activity.content["practice_kind"].as_string().is_(None)
-         | (Activity.content["practice_kind"].as_string() == "objective")),
-    )
-    if user.role != "admin":
-        editable = editable.where(Activity.owner_id == user.id)
-    stmt = select(p.activity_key, p.workspace, p.paper["state"].label("settings")).where(
-        p.course_instance_id == course_id, p.chapter_id == chapter_id, p.teacher_id == user.id,
-        p.workspace.in_(("fixed", "goals")), p.paper.is_not(None),
-        (p.activity_key == "") | p.activity_key.in_(editable),
-    ).order_by(p.updated_at.desc(), p.workspace, p.activity_key)
-    result = []
-    for row in db.execute(stmt):
-        state = row.settings if isinstance(row.settings, dict) else {}
-        result.append({
-            "activity_id": row.activity_key or None, "mode": row.workspace,
-            "title": str(state.get("title") or "").strip()[:200], "required": state.get("required") is not False,
-        })
-    return result
+def _practice_scope(activity: Activity, user: User, *, creating: bool = False) -> PaperScope:
+    if activity.course_instance_id is None:
+        raise HTTPException(422, "练习工作稿必须属于一门课程")
+    mode = "goals" if activity.content.get("practice_rules") else "fixed"
+    return PaperScope(activity.course_instance_id, activity.chapter_id, user.id,
+                      "" if creating else activity.id, activity.owner_id, mode)
+
+
+def attach_practice_paper(db: Session, user: User, activity: Activity, revision: int) -> None:
+    """Move just the selected editor session into a new activity in its creation transaction."""
+    content = activity.content
+    if activity.kind != "practice" or content.get("practice_kind") != "objective" or content["published"]:
+        raise HTTPException(422, "仅新建客观练习草稿时可接续题单")
+    scope = _practice_scope(activity, user, creating=True)
+    source = db.get(CourseStudioPaper, scope.key, with_for_update=True, populate_existing=True)
+    if not source or not source.paper or source.revision != revision:
+        raise HTTPException(409, "题单已更新，请重新打开后保存")
+    paper = PaperWorkspace.model_validate(source.paper)
+    if paper.job_ids:
+        for job in db.scalars(_job_query(scope, paper.job_ids).with_for_update()):
+            job.payload = {**job.payload, "paper_activity_id": activity.id}
+    db.add(CourseStudioPaper(**{**scope.key, "activity_key": activity.id}, revision=1, paper=source.paper))
+    # Keep the old revision counter so a late autosave cannot recreate a duplicate.
+    source.paper = None
+    source.revision += 1
+
+
+def ensure_practice_reviewed(db: Session, user: User, activity: Activity) -> None:
+    """The chapter shortcut must not publish a partial fixed paper behind the editor's back."""
+    scope = _practice_scope(activity, user)
+    row = db.get(CourseStudioPaper, scope.key)
+    if not row or not row.paper:
+        return
+    paper = PaperWorkspace.model_validate(row.paper)
+    last = paper.state.get("round")
+    if paper.job_ids and isinstance(last, dict) and last.get("pending"):
+        raise HTTPException(409, "本次补题结果尚未核对，请进入编辑查看")
+    if scope.workspace == "fixed" and paper.question_ids:
+        pending = _eligible_ids(scope, paper.question_ids).where(Question.status == "draft")
+        if db.scalar(pending.limit(1)):
+            raise HTTPException(409, "固定题单还有待审题，请进入编辑审核或移出后再发布")
 
 
 def read_paper(db: Session, user: User, scope: PaperScope) -> dict[str, Any]:

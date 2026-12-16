@@ -39,7 +39,7 @@ function practiceServer(readyCount: number, outcome: "partial" | "done" | "failu
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     const url = new URL(path, location.origin);
     const body = init?.body ? JSON.parse(String(init.body)) : {};
-    const mode = (url.searchParams.get("mode") ?? latest) as Mode;
+    const mode = (url.searchParams.get("mode") ?? (papers.size === 1 && papers.has("fixed") ? "fixed" : latest)) as Mode;
     if (url.pathname.endsWith("/activity-assembly/paper")) {
       const existing = papers.get(mode) ?? { revision: 0, paper: null };
       if (init?.method === "PUT") {
@@ -127,11 +127,11 @@ function openPractice() {
     onOpenChange={vi.fn()} onSaved={vi.fn()} />);
 }
 
-function editPublishedPractice() {
+function editFixedPractice(published = true) {
   const close = vi.fn();
   render(<ActivityWizardModal open courseId={12} chapterId={17} initialKind="objective"
     editing={{ id: "practice-7", chapter_id: 17, title: "变量练习", kind: "practice",
-      practice_kind: "objective", required: true, published: true, practice_rules: null,
+      practice_kind: "objective", required: true, published, practice_rules: null,
       owner_id: 1, npc_key: null, assistant_allowed: true,
       knowledge_point_ids: [81], question_ids: ["q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9"] }}
     onOpenChange={close} onSaved={vi.fn()} />);
@@ -245,7 +245,7 @@ it("切换练习模式隔离工作稿，知识点模式的待审题不占用固�
 it("已发布固定练习的待审题绑定原活动，保存工作稿不覆盖学生正在使用的题单", async () => {
   const server = practiceServer(10, "done");
   const user = userEvent.setup();
-  const close = editPublishedPractice();
+  const close = editFixedPractice();
   await user.click(await screen.findByRole("button", { name: "开始 AI 补 2 题" }));
   await screen.findByRole("button", { name: "审核本题单 2 道题" });
   expect(server.generations).toMatchObject([{ paper_activity_id: "practice-7", paper_mode: "fixed", usage: "both" }]);
@@ -259,7 +259,7 @@ it("已发布固定练习的待审题绑定原活动，保存工作稿不覆盖�
 it("已发布固定练习仅手动删题后可保存工作稿，不改动线上题单或调用 AI", async () => {
   const server = practiceServer(10, "done");
   const user = userEvent.setup();
-  const close = editPublishedPractice();
+  const close = editFixedPractice();
   await user.click(await screen.findByRole("button", { name: "移除 原有练习 3" }));
   expect(screen.getByRole("button", { name: "开始 AI 补 3 题" })).toBeEnabled();
   await user.click(screen.getByRole("button", { name: "保存草稿" }));
@@ -492,7 +492,7 @@ it("旧工作稿正在生成时恢复题库分配，忽略旧四类配额和 AI 
     },
   });
   render(<ActivityWizardModal open courseId={12} chapterId={17} initialKind="objective"
-    initialPracticeMode="fixed" onOpenChange={vi.fn()} onSaved={vi.fn()} />);
+    onOpenChange={vi.fn()} onSaved={vi.fn()} />);
   const current = await screen.findByRole("radio", { name: "按题库分布" });
   await waitFor(() => expect(server.polls.length).toBeGreaterThan(0));
   expect(current).toBeChecked();
@@ -505,7 +505,7 @@ it("旧工作稿正在生成时恢复题库分配，忽略旧四类配额和 AI 
 it("切换预设不移除已选与待审，保存工作稿时一并记录新预设", async () => {
   const server = practiceServer(10, "done");
   const user = userEvent.setup();
-  const close = editPublishedPractice();
+  const close = editFixedPractice();
   await user.click(await screen.findByRole("button", { name: "开始 AI 补 2 题" }));
   await screen.findByRole("button", { name: "审核本题单 2 道题" });
   await user.click(screen.getByRole("radio", { name: "代码理解" }));
@@ -551,7 +551,7 @@ it("读取草稿报错后只能重读，恢复上轮部分成果并展示原因�
     },
   });
   render(<ActivityWizardModal open courseId={12} chapterId={17} initialKind="objective"
-    initialPracticeMode="fixed" onOpenChange={vi.fn()} onSaved={vi.fn()} />);
+    onOpenChange={vi.fn()} onSaved={vi.fn()} />);
   const retry = await screen.findByRole("button", { name: "重新加载草稿" });
   expect(screen.getByRole("button", { name: "保存草稿" })).toBeDisabled();
   expect(server.writes).toHaveLength(0);
@@ -563,4 +563,55 @@ it("读取草稿报错后只能重读，恢复上轮部分成果并展示原因�
   await waitFor(() => expect(server.papers.get("fixed")?.paper?.question_ids).toEqual(["x", "y"]));
   expect(server.generations).toHaveLength(0);
   expect(server.polls).toHaveLength(1);
+});
+
+it("新建固定练习保存为普通活动草稿，只有已审题进入活动，编辑时保留待审位置", async () => {
+  const server = practiceServer(10, "done");
+  const user = userEvent.setup();
+  const saved = vi.fn();
+  render(<ActivityWizardModal open courseId={12} chapterId={17} initialKind="objective"
+    onOpenChange={vi.fn()} onSaved={saved} />);
+  await openFixed(user);
+  if (!server.draws()) await user.click(screen.getByRole("button", { name: "按配额自动抽卷" }));
+  for (const i of [0, 1]) await user.click(await screen.findByRole("button", { name: `移除 原有练习 ${i}` }));
+  await user.click(screen.getByRole("button", { name: "开始 AI 补 2 题" }));
+  await screen.findByRole("button", { name: "审核本题单 2 道题" });
+  await user.click(screen.getByRole("button", { name: "保存草稿" }));
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+  const copy = server.papers.get("fixed")!;
+  expect(copy.paper?.question_ids.slice(-2)).toEqual(["x", "y"]);
+  expect(server.published).toMatchObject([{
+    kind: "practice", practice_kind: "objective", published: false, practice_rules: null,
+    practice_paper_revision: copy.revision, question_ids: copy.paper?.question_ids.slice(0, 8),
+  }]);
+});
+
+it("按知识点补题也只创建一条未发布活动并保留本轮待审题", async () => {
+  const server = practiceServer(3, "done");
+  const user = userEvent.setup();
+  openPractice();
+  await user.click(await screen.findByRole("button", { name: "开始 AI 补 2 题" }));
+  await screen.findByRole("button", { name: "审核本次 2 道题" });
+  await user.click(screen.getByRole("button", { name: "保存草稿" }));
+  await waitFor(() => expect(server.published).toHaveLength(1));
+  const copy = server.papers.get("goals")!;
+  expect(copy.paper?.question_ids).toEqual(["x", "y"]);
+  expect(server.published[0]).toMatchObject({
+    kind: "practice", published: false, practice_paper_revision: copy.revision,
+    practice_rules: { goals: [{ knowledge_point_id: 81 }] },
+  });
+  expect(server.published[0]).not.toHaveProperty("question_ids");
+});
+
+it("继续编辑未发布练习只更新原活动，不新建副本", async () => {
+  const server = practiceServer(10, "done");
+  const user = userEvent.setup();
+  const close = editFixedPractice(false);
+  await user.click(await screen.findByRole("button", { name: "开始 AI 补 2 题" }));
+  await screen.findByRole("button", { name: "审核本题单 2 道题" });
+  await user.click(screen.getByRole("button", { name: "保存草稿" }));
+  await waitFor(() => expect(close).toHaveBeenCalledWith(false));
+  expect(server.activityWrites).toEqual([expect.stringMatching(/activities\/practice-7$/)]);
+  expect(server.published).toHaveLength(0);
+  expect(server.papers.get("fixed")?.paper?.question_ids.slice(-2)).toEqual(["x", "y"]);
 });

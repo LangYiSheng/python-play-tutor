@@ -282,7 +282,10 @@ export function useAssessmentPaper({
       if (practice && !loadError) setRefreshTarget({ scope: root + scope, mode });
       setReadTick((n) => n + 1);
     },
-    start, clear, save: () => write(snapshot()),
+    start, clear, save: async () => {
+      await write(snapshot());
+      return revision.current;
+    },
     generating: round?.pending ? round.requested : 0,
     generatingByPoint: round?.pending ? round.pointCounts : undefined,
     batch: round && {

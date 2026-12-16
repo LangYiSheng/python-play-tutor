@@ -825,7 +825,6 @@ export interface ActivityWizardModalProps {
   chapterId: number;
   editing?: Activity | null;
   initialKind?: "objective" | "programming" | "assessment";
-  initialPracticeMode?: ActivityAssemblyMode;
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
   onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
@@ -836,7 +835,6 @@ function ActivityWizardBody({
   chapterId,
   editing,
   initialKind,
-  initialPracticeMode,
   onClose,
   onSaved,
   onOpenCoursewarePage,
@@ -849,8 +847,8 @@ function ActivityWizardBody({
   const origMode = defaultModeForCategory(initialCategory, editing);
 
   const [category] = useState<ActivityAssemblyCategory>(initialCategory);
-  const [mode, setMode] = useState<ActivityAssemblyMode>(initialPracticeMode ?? origMode);
-  const [requestedMode, setRequestedMode] = useState<ActivityAssemblyMode | undefined>(initialPracticeMode);
+  const [mode, setMode] = useState<ActivityAssemblyMode>(origMode);
+  const [requestedMode, setRequestedMode] = useState<ActivityAssemblyMode | undefined>();
   const isObjective = category === "objective_practice";
   const isGoals = isObjective && mode === "goals";
 
@@ -981,7 +979,7 @@ function ActivityWizardBody({
       if (isObjective) {
         setMode(restoredMode);
         if (restoredMode === "fixed") setFixedTarget(restoredFixedTarget(saved.fixedTarget, saved.quotas));
-        setRequired(saved.required ?? editing?.required !== false);
+        setRequired(editing?.published === false ? editing.required !== false : (saved.required ?? editing?.required !== false));
         if (saved.goalsMap) setGoalsMap(saved.goalsMap);
         setFillScale(saved.fillScale ?? "full");
         setKpFillOverrides(saved.kpFillOverrides ?? {});
@@ -2184,11 +2182,19 @@ function ActivityWizardBody({
     setSaving(true);
     setError("");
     try {
-      if (!targetPublished && (isAssessment || isObjective) && (work.tracking || editing?.published)) {
+      const savePrivately = isAssessment ? work.tracking || editing?.published : isObjective && editing?.published;
+      if (!targetPublished && savePrivately) {
         await work.save();
-        toast.add({ title: isObjective ? "练习草稿已保存，可稍后继续编辑" : "已保存组卷草稿，可在此继续编辑", type: "success" });
+        toast.add({ title: isObjective ? "修改已暂存，已发布的练习保持不变" : "已保存组卷草稿，可在此继续编辑", type: "success" });
         onClose();
         return;
+      }
+      // The activity owns the draft. Its private editor state retains pending slots and job progress.
+      const keepPaper = !targetPublished && isObjective && (work.tracking || mode === "fixed");
+      const paperRevision = keepPaper ? await work.save() : undefined;
+      if (targetPublished && isObjective && editing?.published === false && work.tracking) {
+        // Flush the last review or removal before the server checks for pending slots.
+        await work.save();
       }
       const kind = category === "assessment" ? "assessment" : "practice";
       const practiceKind = category === "programming_practice" ? "programming" : "objective";
@@ -2239,6 +2245,7 @@ function ActivityWizardBody({
       } else {
         await api.post(scoped("/teacher/activities", courseId), {
           id: newId("activity"),
+          ...(keepPaper ? { practice_paper_revision: paperRevision } : {}),
           chapter_id: chapterId,
           kind,
           ...body,
@@ -2252,7 +2259,7 @@ function ActivityWizardBody({
           type: "success",
         });
       }
-      if (work.tracking) {
+      if (work.tracking && !keepPaper) {
         try { await work.clear(); }
         catch { toast.add({ title: isObjective ? "练习已保存，但工作草稿未清除，请重新打开核对" : "试卷已保存，但组卷草稿未清除，请重新打开核对", type: "info" }); }
       }
@@ -2302,7 +2309,7 @@ function ActivityWizardBody({
     onDiscard: () => {
       setSaving(true);
       void work.clear().then(() => {
-        toast.add({ title: isObjective ? "已放弃练习草稿，题库中的题目仍保留" : "已放弃本次组卷草稿，题库中的题目仍保留", type: "info" });
+        toast.add({ title: isObjective ? "已放弃上次编辑，已保存的活动和题库内容不变" : "已放弃本次组卷草稿，题库中的题目仍保留", type: "info" });
         onClose();
       }).catch((cause) => setError(errorMessage(cause))).finally(() => setSaving(false));
     },
@@ -2825,7 +2832,6 @@ export function ActivityWizardModal(props: ActivityWizardModalProps) {
             chapterId={props.chapterId}
             editing={props.editing}
             initialKind={props.initialKind}
-            initialPracticeMode={props.initialPracticeMode}
             onClose={() => {
               if (!busy) onOpenChange(false);
             }}

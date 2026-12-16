@@ -160,7 +160,6 @@ import type {
   QuestionCandidate,
   ReadingTaskRule,
 } from "@/lib/types";
-import { PracticeDraftRows, usePracticeDrafts, type DraftMode } from "./practice-drafts";
 import { useResource } from "@/lib/use-resource";
 import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import { readReferenceSolution } from "../../../../shared/codingQuestions";
@@ -2300,7 +2299,6 @@ function ChapterStudioInner({
     open: boolean;
     editing: Activity | null;
     initialKind: "objective" | "programming" | "assessment";
-    draftMode?: DraftMode;
   }>({ open: false, editing: null, initialKind: "objective" });
   const [previewActivity, setPreviewActivity] = useState<Activity | null>(null);
   const [tasksOpen, setTasksOpen] = useState(false);
@@ -3289,12 +3287,6 @@ function ChapterStudioInner({
     [chapterActivities],
   );
 
-  const practiceDrafts = usePracticeDrafts(courseId, activeChapter?.id, chapterPractices);
-  const visibleDrafts = practiceDrafts.entries.filter(entry => {
-    if (practiceFilter === "required") return entry.required;
-    if (practiceFilter === "optional") return !entry.required;
-    return true;
-  });
   const practiceCounts = useMemo(() => {
     let required = 0;
     let optional = 0;
@@ -3304,13 +3296,8 @@ function ChapterStudioInner({
       else optional += 1;
       if (p.published === false) draft += 1;
     }
-    return {
-      all: chapterPractices.length + practiceDrafts.entries.length,
-      required: required + practiceDrafts.entries.filter(item => item.required).length,
-      optional: optional + practiceDrafts.entries.filter(item => !item.required).length,
-      draft: draft + practiceDrafts.entries.length,
-    };
-  }, [chapterPractices, practiceDrafts.entries]);
+    return { all: chapterPractices.length, required, optional, draft };
+  }, [chapterPractices]);
 
   const filteredPractices = useMemo(() => {
     if (practiceFilter === "required") {
@@ -5093,17 +5080,7 @@ function ChapterStudioInner({
                         </div>
                       </div>
 
-                      {practiceDrafts.error && (
-                        <div role="alert" className="flex items-center gap-2 text-xs text-destructive">
-                          练习草稿加载失败
-                          <Button size="xs" variant="outline" onClick={practiceDrafts.reload}>重试</Button>
-                        </div>
-                      )}
-                      <PracticeDraftRows entries={visibleDrafts} onResume={(editing, draftMode) =>
-                        setWizardState({ open: true, editing, initialKind: "objective", draftMode })} />
-                      {practiceDrafts.loading && !chapterPractices.length ? (
-                        <TableSkeleton rows={1} />
-                      ) : visibleDrafts.length && !filteredPractices.length ? null : !practiceCounts.all ? (
+                      {!practiceCounts.all ? (
                         <div className="rounded-xl border border-dashed bg-card px-4 py-5 text-center text-xs text-muted-foreground">
                           还没有练习。客观练习可按知识点自动抽题，编程练习在浏览器评测公开样例。
                         </div>
@@ -5317,11 +5294,9 @@ function ChapterStudioInner({
             chapterId={activeChapter.id}
             editing={wizardState.editing}
             initialKind={wizardState.initialKind}
-            initialPracticeMode={wizardState.draftMode}
             onOpenChange={(next) => {
               if (!next) {
                 if (wizardState.initialKind === "objective") {
-                  practiceDrafts.reload();
                   setPracticeFilter("all");
                 }
                 setWizardState((prev) => ({ ...prev, open: false }));

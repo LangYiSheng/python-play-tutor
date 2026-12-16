@@ -297,33 +297,49 @@ def test_comparison_drafts_survive_partial_fill_poll_and_resume(client, db, teac
     assert resume.json()["paper"] == paper
 
 
-def test_chapter_lists_only_own_practice_work_and_suppresses_deleted_links(
-    client, db, paper_workspace, teacher, admin_account, student,
-):
-    from app.models import now
-
+@pytest.mark.parametrize("mode", ["fixed", "goals"])
+def test_save_practice_draft_moves_only_own_workspace_and_jobs(client, db, paper_workspace, teacher, admin_account, mode):
     ws = paper_workspace
-    headers, url = teacher["headers"], ws["base_url"] + "/practice-drafts"
-    lookup = {"chapter_id": ws["ch1"]}
-    query = {**lookup, "category": "objective_practice"}
-    assert client.get(url, headers=headers, params=lookup).json() == []
-    for mode, aid, title in (("fixed", None, "固定工作稿"), ("goals", None, "按点工作稿"), ("fixed", "practice", "编辑中")):
-        params = {**query, "mode": mode, **({"activity_id": aid} if aid else {})}
-        response = client.put(ws["url"], headers=headers, params=params, json={
-            "revision": 0, "paper": {"question_ids": [], "state": {"title": title, "required": False}, "job_ids": []},
-        })
-        assert response.status_code == 200, response.text
-    drafts = client.get(url, headers=headers, params=lookup).json()
-    assert len(drafts) == 3
-    assert {"mode": "fixed", "activity_id": None, "title": "固定工作稿", "required": False} in drafts
-    assert {item["title"] for item in drafts} == {"固定工作稿", "按点工作稿", "编辑中"}
-    assert client.get(url, headers=teacher["headers"], params={"chapter_id": ws["ch2"]}).json() == []
-    assert client.get(url, headers=admin_account["headers"], params=lookup).json() == []
-    assert client.get(url, headers=student["headers"], params=lookup).status_code == 403
-    db.get(Activity, "practice").deleted_at = now()
+    course, chapter = ws["course_id"], ws["ch1"]
+    params = {"chapter_id": chapter, "category": "objective_practice", "mode": mode}
+    url, headers = ws["url"], teacher["headers"]
+    for qid in ("used", "new"):
+        db.get(Question, qid).source = {"usage": "both"}
+    db.get(CourseStudioJob, "job").payload = {"chapter_id": chapter, "usage": "both", "paper_mode": mode}
     db.commit()
-    assert client.put(ws["url"], headers=headers, params={**query, "mode": "goals"},
-                      json={"revision": 1, "paper": None}).status_code == 200
-    assert client.get(url, headers=headers, params=lookup).json() == [
-        {"mode": "fixed", "activity_id": None, "title": "固定工作稿", "required": False},
-    ]
+    paper = {"job_ids": ["job"], "question_ids": ["new"] if mode == "goals" else ["new", "used"],
+             "state": {"title": "草稿", "round": {"pending": True, "requested": 2}}}
+    assert client.put(url, params=params, headers=headers, json={"revision": 0, "paper": paper}).status_code == 200
+    create = f"/api/teacher/courses/{course}/activities"
+    body = {"id": "draft-a", "kind": "practice", "title": "草稿", "chapter_id": chapter, "published": False,
+            "practice_paper_revision": 1}
+    if mode == "goals":
+        body["practice_rules"] = {"goals": [{"knowledge_point_id": ws["kp1"], "total": 1, "by_kind": {}}]}
+    else:
+        body["question_ids"] = ["used"]
+    assert client.post(create, headers=admin_account["headers"], json=body).status_code == 409
+    assert client.post(create, headers=headers, json={**body, "practice_paper_revision": 2}).status_code == 409
+    res = client.post(create, headers=headers, json=body)
+    assert res.status_code == 201, res.text
+    aid = res.json()["id"]
+    assert not db.get(Activity, aid).content["published"]
+    assert list(db.scalars(select(ActivityQuestion.question_id).filter_by(activity_id=aid))) == body.get("question_ids", [])
+    old = client.get(url, headers=headers, params=params).json()
+    assert old["paper"] is None and old["revision"] == 2
+    assert client.put(url, params=params, headers=headers, json={"revision": 1, "paper": {**paper, "job_ids": []}}).status_code == 409
+    assert client.post(url + "/jobs", params=params, headers=headers, json={"job_ids": ["job"]}).status_code == 404
+    restored = client.get(url, params={**params, "activity_id": aid}, headers=headers).json()
+    assert restored["paper"] == paper
+    assert restored["jobs"][0]["status"] == "running"
+    assert client.get(url, params={**params, "activity_id": aid}, headers=admin_account["headers"]).json()["paper"] is None
+
+    if mode == "fixed":
+        publish = f"{create}/{aid}"
+        assert client.put(publish, headers=headers, json={"published": True}).status_code == 409
+        bound = {**params, "activity_id": aid}
+        paper["state"]["round"]["pending"] = False
+        assert client.put(url, params=bound, headers=headers, json={"revision": 1, "paper": paper}).status_code == 200
+        assert client.put(publish, headers=headers, json={"published": True}).status_code == 409
+        paper["question_ids"] = ["used"]
+        assert client.put(url, params=bound, headers=headers, json={"revision": 2, "paper": paper}).status_code == 200
+        assert client.put(publish, headers=headers, json={"published": True}).status_code == 200

@@ -472,11 +472,6 @@ def _paper_scope(
 PaperScope = Annotated[paper_service.PaperScope, Depends(_paper_scope)]
 
 
-@router.get("/activity-assembly/practice-drafts")
-def list_practice_drafts(course_id: int, db: Db, user: Teacher, chapter_id: int = Query(..., ge=1)) -> list[dict[str, Any]]:
-    return paper_service.practice_drafts(db, user, course_id, chapter_id)
-
-
 @router.get("/activity-assembly/paper", response_model=PaperResponse, response_model_exclude_unset=True)
 def get_activity_paper(scope: PaperScope, db: Db, user: Teacher) -> dict[str, Any]:
     return paper_service.read_paper(db, user, scope)

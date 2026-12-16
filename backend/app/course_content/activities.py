@@ -91,6 +91,7 @@ class ActivityInput(BaseModel):
     question_ids: QuestionIds | None = None
     practice_rules: PracticeRules | None = None
     published: bool = True
+    practice_paper_revision: int | None = Field(default=None, ge=1)
 
     @field_validator("knowledge_point_ids", mode="before")
     @classmethod
@@ -137,6 +138,10 @@ def create_activity(body: ActivityInput, db: Session, user: User, course_id: int
         db.flush()
         if body.question_ids is not None:
             assign_activity_questions(db, item, body.question_ids, instance_id)
+        if body.practice_paper_revision is not None:
+            from app.course_studio.paper_service import attach_practice_paper
+
+            attach_practice_paper(db, user, item, body.practice_paper_revision)
     commit_content(db, instance_id)
     return {"id": item.id}
 
@@ -272,6 +277,11 @@ def update_activity(activity_id: str, body: ActivityUpdate, db: Session, user: U
                 body.question_ids,
                 instance_id,
             )
+        if (item.kind == "practice" and content.get("practice_kind", "objective") == "objective"
+                and not was_published and content.get("published")):
+            from app.course_studio.paper_service import ensure_practice_reviewed
+
+            ensure_practice_reviewed(db, user, item)
         if not rules and content.get("published", True):
             selected = activity_questions(db, item)
             if not selected:
