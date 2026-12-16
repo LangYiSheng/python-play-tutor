@@ -41,6 +41,49 @@ def verified_answer(item: dict[str, Any]) -> dict[str, Any]:
     return verify_cases(item["type"], structure, answer)
 
 
+def _statement_blocks(parts: list[str]) -> list[str]:
+    """Recover top-level boundaries only. Keep the exact program, including suite indentation."""
+    lines = "\n".join(parts).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    try:
+        statements = ast.parse("\n".join(lines)).body
+    except (SyntaxError, ValueError, RecursionError):
+        return parts  # Normal validation reports the invalid block.
+    starts = sorted({node.lineno - 1 for node in statements})
+    if not starts:
+        return parts
+    starts[0] = 0
+    chunks = ["\n".join(lines[a:b]) for a, b in zip(starts, [*starts[1:], len(lines)])]
+    return chunks if len(chunks) <= 6 else parts
+
+
+def _check_order_steps(blocks: list[dict[str, str]]) -> None:
+    trees = [ast.parse(block["code"]) for block in blocks]
+    if len({ast.dump(tree) for tree in trees}) != len(trees):
+        raise ValueError("代码块重复，请换成有实际作用的不同操作，不要用相同操作凑数")
+    for left, right in zip(trees, trees[1:]):
+        call = left.body[-1].value if left.body and isinstance(left.body[-1], ast.Expr) else None
+        if (isinstance(call, ast.Call) and ast.unparse(call.func) == "result.append"
+                and right.body and ast.unparse(right.body[0]) == "result = result[-1]"):
+            raise ValueError("不要先把答案追加到列表再读回末项，请直接计算结果并设计需要判断先后的操作")
+    operations = 0
+    for tree in trees:
+        if not tree.body:
+            raise ValueError("不要用注释或空代码凑数")
+        if len(tree.body) == 1 and isinstance(tree.body[0], ast.Assign):
+            step = tree.body[0]
+            if len(step.targets) == 1 and isinstance(step.targets[0], ast.Name):
+                value = step.value
+                empty_list = isinstance(value, (ast.List, ast.Tuple)) and not value.elts
+                empty_dict = isinstance(value, ast.Dict) and not value.keys
+                if isinstance(value, ast.Constant) or empty_list or empty_dict:
+                    continue
+                if step.targets[0].id == "result" and isinstance(value, ast.Name):
+                    continue
+        operations += 1
+    if operations < 3:
+        raise ValueError("至少需要三个实际操作。请把初始化放进 setup，不要把整段算法塞在一块后只用 result = 变量收尾")
+
+
 def _prepare_order(structure: dict[str, Any], raw: dict[str, Any]) -> dict[str, Any]:
     parts = raw.get("ordered_blocks")
     if parts is None:
@@ -54,10 +97,14 @@ def _prepare_order(structure: dict[str, Any], raw: dict[str, Any]) -> dict[str, 
         parts = [index[k] for k in answer["reference_order"]]
     elif "blocks" in structure:
         raise ValueError("请仅提供 ordered_blocks，不要同时提供乱序代码块")
-    if not isinstance(parts, list) or not 2 <= len(parts) <= 12 or not all(
+    if not isinstance(parts, list) or not 1 <= len(parts) <= 12 or not all(
         isinstance(part, str) and part.strip() and len(part) <= 2000 for part in parts
     ):
         raise ValueError("需要 2 至 12 个非空代码块，每块最多 2000 字符")
+    if "setup" in structure:
+        parts = _statement_blocks(parts)
+    if len(parts) < 2:
+        raise ValueError("需要多个独立的代码块，不要把所有操作写在同一段循环中")
     blocks = [{"id": uuid4().hex, "code": code} for code in parts]
     order = [b["id"] for b in blocks]
     SystemRandom().shuffle(blocks)
@@ -91,11 +138,8 @@ def normalize_structure(kind: str, raw: dict[str, Any]) -> tuple[dict[str, Any],
         raise ValueError("不支持此题型")
     validate_cases(kind, structure, answer)
     if kind == "code_order" and "setup" in structure:
-        blocks = structure["blocks"]
-        if len(blocks) < 3:
-            raise ValueError("请给出至少 3 个有实际作用的代码块，不要拆散循环体或用初始化凑数")
-        if len({ast.dump(ast.parse(row["code"])) for row in blocks}) != len(blocks):
-            raise ValueError("代码块重复，请换成有实际作用的不同操作，不要用相同操作凑数")
+        by_id = {block["id"]: block for block in structure["blocks"]}
+        _check_order_steps([by_id[key] for key in answer["reference_order"]])
     sources = ([order_source(structure, answer["reference_order"])] if kind == "code_order"
                else [program_source(structure, code) for code in structure["programs"].values()])
     for source in sources:

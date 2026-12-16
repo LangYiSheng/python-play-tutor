@@ -1386,6 +1386,17 @@ def build_context(pages: Sequence[dict[str, Any]], max_chars: int = MAX_CONTEXT_
     return "\n\n".join(parts)
 
 
+def _order_plan(difficulty: str, count: int) -> str:
+    targets = {
+        "foundational": (3, 4, 4, 3, 5),
+        "balanced": (4, 5, 4, 6, 3),
+        "challenging": (5, 6, 5, 4, 6),
+    }
+    cycle = targets.get(difficulty, targets["balanced"])
+    sizes = "、".join(str(cycle[i % len(cycle)]) for i in range(min(count, len(cycle))))
+    return f"按出题顺序，可移动代码块的目标数为 {sizes}，超过这组数量时循环使用。固定的 setup 不算一块。"
+
+
 def _stem_requirements(kind: str) -> list[str]:
     if kind in STRUCTURED_KINDS:
         return ["题干给出完整任务，代码只放入指定结构字段。不同题目要体现不同问题和典型错误。"]
@@ -1406,7 +1417,9 @@ def build_blocks(kind: str, count: int, avoid: Sequence[str] = (), *, difficulty
         DIFFICULTY_PROFILES.get(difficulty, DIFFICULTY_PROFILES["balanced"]),
         *_stem_requirements(canon),
     ]
-    if canon == "multiple":
+    if canon == "code_order":
+        lines.append(_order_plan(difficulty, count))
+    elif canon == "multiple":
         lines.append("多选题的正确选项至少两个，answer 用数组。")
     elif canon == "true_false":
         lines.append('判断题的 options 固定为 {"a": "正确", "b": "错误"}，正确与错误的题各占一半左右。')
@@ -1438,7 +1451,9 @@ def build_quota_blocks(
         DIFFICULTY_PROFILES.get(difficulty, DIFFICULTY_PROFILES["balanced"]),
         *_stem_requirements(canon),
     ]
-    if canon == "multiple":
+    if canon == "code_order":
+        lines.append(_order_plan(difficulty, batch_total))
+    elif canon == "multiple":
         lines.append("多选题的正确选项至少两个，answer 用数组。")
     elif canon == "true_false":
         lines.append('判断题的 options 固定为 {"a": "正确", "b": "错误"}，正确与错误的题各占一半左右。')

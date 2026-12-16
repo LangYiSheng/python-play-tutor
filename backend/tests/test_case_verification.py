@@ -344,3 +344,25 @@ def test_beginner_generation_examples_use_result_and_reject_comprehensions(polic
             sample["structure"]["setup"] = bad
             with pytest.raises(ValueError):
                 normalize_structure(kind, sample)
+
+def test_order_generation_varies_sizes_and_preserves_suites():
+    from app.case_contracts import ordered_statements
+    from app.course_studio.engine.structured_exercises import normalize_structure
+
+    assert "4、5、4、6、3" in exercises.build_blocks("code_order", 5)
+    assert "5、6" in exercises.build_quota_blocks("code_order", [({"title": "列表", "pages": [1]}, 2)], difficulty="challenging")
+    assert "目标数" not in exercises.build_blocks("code_compare", 2)
+    system = exercises._generation_messages("code_order", "", "", "")[0]["content"]
+    sample = json.loads(next(s for s in system.splitlines() if s.startswith('{"structure":')))
+    sample["type"] = "code_order"
+    parts = ["result.sort()\nresult.reverse()", "for n in nums:", "    if n < 0:\n        result.append(n)", "result.pop()"]
+    structure, answer = normalize_structure("code_order", {**sample, "ordered_blocks": parts})
+    assert len(structure["blocks"]) == 4
+    assert ordered_statements(structure, answer["reference_order"]) == "\n".join(parts)
+    for candidate in [
+        ["for n in nums:", "    result.append(n)"],
+        ["counts = {}", "for n in nums:\n    counts[n] = 1", "best = None\nfor n in counts:\n    best = n", "result = best"],
+        ["result.sort()", "result.append(result[1])", "result = result[-1]"],
+    ]:
+        with pytest.raises(ValueError, match="多个独立|三个实际|读回末项"):
+            normalize_structure("code_order", {**sample, "ordered_blocks": candidate})
