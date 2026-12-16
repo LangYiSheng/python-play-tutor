@@ -1119,10 +1119,12 @@ def test_generated_code_practice_validates_before_teacher_review(client, db, tea
         user = messages[1]["content"]
         system = messages[0]["content"]
         item = {"page_number": 2, "knowledge_points": [kp.title], "difficulty": "中"}
-        sample = json.loads(next(line for line in system.splitlines() if line.startswith('{"structure":')))
-        assert sample["structure"]["version"] == 2
+        fixing = "repair_id" in user
+        if not fixing:
+            sample = json.loads(next(line for line in system.splitlines() if line.startswith('{"structure":')))
+            assert sample["structure"]["version"] == 2
         if 'type 填 "code_order"' in user:
-            assert "ordered_blocks" in system and "基础巩固" in user
+            assert fixing or ("ordered_blocks" in system and "基础巩固" in user)
             calls.append("code_order")
             if len(calls) == 2:
                 assert "预期 0" in messages[-1]["content"] and "实际 2" in messages[-1]["content"]
@@ -1135,14 +1137,15 @@ def test_generated_code_practice_validates_before_teacher_review(client, db, tea
                 "explanation": "先求和，按下限调整，再加入奖励。",
             }]}, {}
         assert 'type 填 "code_compare"' in user
-        assert "ordered_blocks" not in system and sample["structure"]["setup"] == "result = 0" and "综合拔高" in user
-        assert sample["answer"] == {"program": "B", "example": {"input": [0, -1]}}
-        assert "tests" not in sample["structure"]
+        if not fixing:
+            assert "ordered_blocks" not in system and sample["structure"]["setup"] == "result = 0" and "综合拔高" in user
+            assert sample["answer"] == {"program": "B", "example": {"input": [0, -1]}}
+            assert "tests" not in sample["structure"]
         calls.append("code_compare")
         attempt = calls.count("code_compare")
         if attempt >= 2:
-            assert "结果相同" in messages[2]["content"] and "优先修正" in messages[2]["content"]
-            assert "999" not in messages[2]["content"]
+            assert "结果相同" in user and "优先修正" in user
+            assert "999" not in user
         if attempt == 2:
             return {"malformed": []}, {}
         if attempt == 3:
@@ -1172,6 +1175,10 @@ def test_generated_code_practice_validates_before_teacher_review(client, db, tea
         assert course_studio_jobs.run_next(db)
         job = client.get(f"{base}/jobs/{response.json()['id']}", headers=headers).json()
         assert job["status"] == "done" and len(job["result"]["question_ids"]) == 1, job
+        stats, = job["result"]["generation_stats"]
+        assert stats["kind"] == kind and stats["calls"] == (2 if kind == "code_order" else 3)
+        assert stats["first_pass"] == stats["replaced"] == 0
+        assert stats["repair_candidates"] == stats["repaired"] == stats["accepted"] == 1
         qid = job["result"]["question_ids"][0]
         q = db.get(Question, qid)
         secret = db.get(QuestionSecret, qid)

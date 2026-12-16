@@ -422,7 +422,7 @@ def _run_exercises_generate(db: Session, job: CourseStudioJob) -> dict[str, Any]
         )
     notes = list(result.get("notes") or [])
     if has_checked_questions:
-        notes.append("多用例练习运行结果与预期一致，请继续审核题意、用例和参考答案。")
+        notes.append("代码练习已通过运行校验，请继续审核题意、测试数据和参考答案。")
     return {
         "chapter_id": chapter_id,
         "requested": int(result.get("requested") or requested_total),
@@ -430,6 +430,7 @@ def _run_exercises_generate(db: Session, job: CourseStudioJob) -> dict[str, Any]
         "skipped": skipped_total,
         "question_ids": created_ids,
         "notes": notes,
+        **({"generation_stats": result["generation_stats"]} if result.get("generation_stats") else {}),
     }
 
 

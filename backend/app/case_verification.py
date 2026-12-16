@@ -158,7 +158,7 @@ def verify_cases(
                 errors.append(f"区分用例 {_preview(case['input'])} 的结果相同，请提供有效反例")
             result["example"].update(observed)
     if errors:
-        raise ValueError(errors[0])
+        raise ValueError("；".join(errors))
     # Account for the two computed example outputs and the persisted signature.
     check_question_size({**result, "verification": "0" * 64})
     return result

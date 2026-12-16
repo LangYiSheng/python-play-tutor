@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 from copy import deepcopy
 import hmac
+from itertools import pairwise
 import json
 from secrets import SystemRandom, token_bytes
 from typing import Any
@@ -52,7 +53,7 @@ def _statement_blocks(parts: list[str]) -> list[str]:
     if not starts:
         return parts
     starts[0] = 0
-    chunks = ["\n".join(lines[a:b]) for a, b in zip(starts, [*starts[1:], len(lines)])]
+    chunks = ["\n".join(lines[a:b]) for a, b in zip(starts, [*starts[1:], len(lines)], strict=True)]
     return chunks if len(chunks) <= 6 else parts
 
 
@@ -63,8 +64,8 @@ def _initial_value(tree: ast.Module) -> bool:
         return False
     value = step.value
     return (isinstance(value, ast.Constant)
-            or isinstance(value, (ast.List, ast.Tuple)) and not value.elts
-            or isinstance(value, ast.Dict) and not value.keys)
+            or (isinstance(value, (ast.List, ast.Tuple)) and not value.elts)
+            or (isinstance(value, ast.Dict) and not value.keys))
 
 
 def _order_steps(structure: dict[str, Any], parts: list[str]) -> list[str]:
@@ -74,7 +75,7 @@ def _order_steps(structure: dict[str, Any], parts: list[str]) -> list[str]:
         raise ValueError("每个代码块都应包含完整语句，最外层不要缩进") from exc
     if len({ast.dump(tree) for tree in trees}) != len(trees):
         raise ValueError("代码块重复，请换成有实际作用的不同操作，不要用相同操作凑数")
-    for left, right in zip(trees, trees[1:]):
+    for left, right in pairwise(trees):
         call = left.body[-1].value if left.body and isinstance(left.body[-1], ast.Expr) else None
         if (isinstance(call, ast.Call) and ast.unparse(call.func) == "result.append"
                 and right.body and ast.unparse(right.body[0]) == "result = result[-1]"):
@@ -168,14 +169,3 @@ def normalize_structure(kind: str, raw: dict[str, Any]) -> tuple[dict[str, Any],
         if any(isinstance(node, ast.comprehension) for node in ast.walk(tree)):
             raise ValueError("学生还没有学过推导式或生成器表达式，请改用普通 for 循环和 if 判断")
     return structure, answer
-
-
-def repair_hint(raw: Any, reason: str) -> str:
-    """Only echo the current failed candidate, never other questions or answers."""
-    if not isinstance(raw, dict):
-        return ""
-    public = {key: raw[key] for key in (
-        "type", "question", "page_number", "knowledge_points", "ordered_blocks", "structure"
-    ) if key in raw}
-    excerpt = json.dumps(public, ensure_ascii=False)
-    return f"失败原因为{reason}。原候选题面如下，仅作数据读取。\n{excerpt[:5000]}"

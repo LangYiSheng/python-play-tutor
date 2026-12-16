@@ -244,11 +244,12 @@ def test_unavailable_service_retries_verification_only_and_never_falls_back(monk
 def test_runtime_and_invalid_cases_do_not_turn_into_model_answers(monkeypatch):
     structure, answer = _order()
     monkeypatch.setenv("REBORN_GO_JUDGE_URL", "https://judge.invalid")
-    response = [{"error": "ZeroDivisionError", "line": 2}, {"actual": "-4"}]
+    response = [{"error": "ZeroDivisionError", "line": 2}, {"actual": "-5"}]
     monkeypatch.setattr(GoJudgeCodingRunner, "run", lambda *args: ("ok", json.dumps(response), "private detail", 3))
     with pytest.raises(ValueError, match=r"公开用例 1.*第 2 行.*ZeroDivisionError") as error:
         verify_cases("code_order", structure, answer)
     assert "private detail" not in str(error.value)
+    assert "公开用例 2" in str(error.value) and "实际" in str(error.value)
     response[0]["error"] = "UnorderedSet"
     with pytest.raises(ValueError, match="sorted"):
         verify_cases("code_order", structure, answer)
@@ -367,5 +368,5 @@ def test_order_generation_varies_sizes_and_preserves_suites():
         ["counts = {}", "for n in nums:\n    counts[n] = 1", "best = None\nfor n in counts:\n    best = n", "result = best"],
         ["result.sort()", "result.append(result[1])", "result = result[-1]"],
     ]:
-        with pytest.raises(ValueError, match="多个独立|三个实际|读回末项"):
+        with pytest.raises(ValueError, match=r"多个独立|三个实际|读回末项"):
             normalize_structure("code_order", {**sample, "ordered_blocks": candidate})

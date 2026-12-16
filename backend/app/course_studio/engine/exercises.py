@@ -31,7 +31,8 @@ from . import knowledge as knowledge_mod
 from . import llm as llm_mod
 from . import pacing
 from . import prompts
-from .structured_exercises import check_candidate, normalize_structure, repair_hint
+from . import structured_generation
+from .structured_exercises import check_candidate, normalize_structure
 from .ooxml import build_docx_zip, build_xlsx, xml_escape
 from .text_utils import extract_json_payload, format_page_ranges, squeeze_text
 
@@ -1637,7 +1638,6 @@ def parse_questions(
     valid_pages: set[int],
     *,
     single_blank_only: bool = True,
-    repairs: list[str] | None = None,
     remaining: int | None = None,
     check_cancel: Callable[[], None] | None = None,
 ) -> tuple[list[dict[str, Any]], str, list[str]]:
@@ -1661,8 +1661,6 @@ def parse_questions(
             good.append(q)
         else:
             rejected.append(reason)
-            if repairs is not None and len(repairs) < 2 and kind in STRUCTURED_KINDS:
-                repairs.append(repair_hint(raw, reason))
     return good, str(data.get("summary") or "").strip(), rejected
 
 
@@ -1783,17 +1781,26 @@ def _generation_messages(kind: str, blocks: str, knowledge: str, notes: str) -> 
     else:
         system = prompts.PROMPT_EXERCISE_SYSTEM
         template = prompts.PROMPT_EXERCISE_USER
-    return [
-        {"role": "system", "content": system},
-        {"role": "user", "content": template.format(blocks=blocks, knowledge=knowledge, notes=notes)},
-    ]
-
-
-def _retry_guidance(kind: str) -> str:
-    if kind == "code_compare":
-        return "answer 只填正确选项 program 和一个 example.input，两段程序必须正常返回不同的结果。"
+    user = template.format(blocks=blocks, knowledge=knowledge, notes=notes)
     if kind == "code_order":
-        return "请按题意核对每条公开用例的 expected，确保 ordered_blocks 的参考顺序全部通过，允许其他顺序也通过。"
+        user += (
+            "\n出题时先设计 ordered_blocks，再据此写题干、用例。每题至少 3 条不同的、有用的顶层操作。"
+            "一整段循环或分支只算 1 条！把空容器放在 setup，计算、取值、处理数据留给学生排序。"
+            "不要选只需一次循环的任务。给不同知识点搭配不同的数据处理过程，例如："
+            "统计次数→挑出重复的数→按大小排序→取前两名；取出队首→放到队尾→截取指定队员；"
+            "保留原值→排序→定位原值→计算名次；切片→反转→在指定位置插入元素。"
+            "要能手算，选小整数，两个测试都要满足取值和长度限制。只输出单个值或一维结果。"
+        )
+    elif kind == "code_compare":
+        user += (
+            "\n选定正确程序前，先用题干手算一遍，确认正确侧在最短合法输入、首项命中和重复值时也符合要求。"
+            "例如找最大值的位置时，要检查最大值恰好在开头的情况。每侧最终都要定义 result。"
+            "不得直接遍历集合或使用 list(集合)。最后核对解析、程序与答案字母一致，仍只提交一组区分输入。"
+        )
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def _retry_guidance() -> str:
     return (
         "务必改用概念辨析、报错诊断、写法对比、场景应用或边界条件等不同角度，"
         "禁止再重复“在Python中，执行以下代码后，输出结果是……”句式，同时确保代码/指令完整、不引用图表页码，"
@@ -1807,14 +1814,59 @@ def _format_retry(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return messages if messages[-1]["content"] == reminder else [*messages, {"role": "user", "content": reminder}]
 
 
-def _replacement_instruction(repairs: list[str]) -> str:
-    if not repairs:
-        return "请生成全新、互不重复的题目。"
-    return (
-        "请优先修正下列候选题，依据题意独立核对预期，不要直接照抄错误的实际值。"
-        "每题只修一次，如无法修复则另出新题。按缺口返回完整题目，保留规定字段。\n"
-        + "\n".join(repairs) + "\n"
+def _code_batch(
+    llm: llm_mod.LLMClient, model: str | None, kind: str, count: int,
+    messages: list[dict[str, Any]], valid_pages: set[int], existing_pool: Sequence[QuestionFingerprint],
+    *, missing_prompt: Callable[[int, list[str]], list[dict[str, Any]]],
+    assign: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] | None = None,
+    stats: dict[str, Any], max_attempts: int,
+) -> tuple[list[dict[str, Any]], str, str]:
+    pool = list(existing_pool)
+    templates: dict[str, int] = {}
+    stems: list[str] = []
+    overflow: list[dict[str, Any]] = []
+
+    def accept(candidates: list[dict[str, Any]], *, fallback: bool = False) -> list[dict[str, Any]]:
+        fresh: list[dict[str, Any]] = []
+        fps: list[QuestionFingerprint] = []
+        for q in candidates:
+            fp = _question_fp(q, kind)
+            if fp.stem_key and not _is_duplicate_in_pool(fp, kind, pool) and not _is_duplicate_in_pool(fp, kind, fps):
+                fresh.append(q)
+                fps.append(fp)
+            if not fallback:
+                stems.append(q["question"][:140])
+        if not fallback:
+            fresh, deferred = prune_monotonous_questions(fresh, target_count=count, template_counts=templates)
+            overflow.extend(deferred)
+        accepted = assign(fresh) if assign else fresh
+        for q in accepted:
+            pool.append(_question_fp(q, kind))
+            tpl = opening_template_key(q["question"])
+            if tpl:
+                templates[tpl] = templates.get(tpl, 0) + 1
+        return accepted
+
+    def replenish(need: int) -> list[dict[str, Any]]:
+        prompt = missing_prompt(need, stems)
+        focus = ("每题设计四条不同的顶层语句。试试保存原值、修改数据、根据原值再处理、取出最终结果。不要用重复块或赋初值凑数。"
+                 if kind == "code_order" else "选一个容易手算的输入，逐步核对两段结果确实不同。")
+        return [*prompt, {"role": "user", "content": f"只补缺口，另出 {need} 道全新题，避免重用之前失败的写法。{focus}"}]
+
+    output, summary, reasons = structured_generation.generate(
+        llm, model, kind, count, messages,
+        normalize=lambda raw: normalize_question(raw, kind, valid_pages),
+        accept=accept, replenish=replenish, format_attempts=max(1, max_attempts), stats=stats,
     )
+    if overflow and len(output) < count:
+        recovered = accept(overflow[:count - len(output)] if not assign else overflow, fallback=True)
+        output.extend(recovered)
+        stats.update(accepted=len(output), template_fallback=len(recovered))
+    note = ""
+    if len(output) < count:
+        why = "、".join(dict.fromkeys(reasons))[:1000]
+        note = f"{TYPE_LABELS[kind]}：自动续补后仍缺 {count - len(output)} 道" + (f"（{why}）" if why else "")
+    return output, summary, note
 
 
 def _generate_kind(
@@ -1831,10 +1883,21 @@ def _generate_kind(
     difficulty: str = "balanced",
     existing_pool: Sequence[QuestionFingerprint] = (),
     max_attempts: int = MAX_KIND_ATTEMPTS,
+    generation_stats: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], str, str]:
     messages = _generation_messages(
         kind, build_blocks(kind, count, avoid, difficulty=difficulty), knowledge_str, context,
     )
+    if kind in STRUCTURED_KINDS:
+        record: dict[str, Any] = {}
+        if generation_stats is not None:
+            generation_stats.append(record)
+        return _code_batch(
+            llm, model, kind, count, messages, valid_pages, existing_pool, stats=record, max_attempts=max_attempts,
+            missing_prompt=lambda need, stems: _generation_messages(
+                kind, build_blocks(kind, need, [*stems, *avoid], difficulty=difficulty), knowledge_str, context,
+            ),
+        )
     last = ""
     collected: list[dict[str, Any]] = []
     monotonous_overflow: list[dict[str, Any]] = []
@@ -1844,15 +1907,12 @@ def _generate_kind(
     rejected_dup_stems: list[str] = []
     summary = ""
     total_attempts = max(1, int(max_attempts))
-    repairing = False
-    repair_used = False
     for attempt in range(total_attempts):
-        repairs: list[str] = []
         try:
             raw_data, _usage = llm.chat_json(messages, model=model, temperature=0.5)
             questions, kind_summary, rejected = parse_questions(
                 raw_data, kind, valid_pages, single_blank_only=single_blank_only,
-                repairs=None if repair_used else repairs, remaining=count - len(collected),
+                remaining=count - len(collected),
                 check_cancel=getattr(llm, "check_cancel", None),
             )
         except (llm_mod.LLMUnavailable, CaseVerificationUnavailable):
@@ -1908,11 +1968,9 @@ def _generate_kind(
         need = count - len(collected)
         if need <= 0:
             break
-        if attempt >= 1 and added_this_round == 0 and not (repairing or repairs):
+        if attempt >= 1 and added_this_round == 0:
             break
         if attempt + 1 < total_attempts:
-            repairing = bool(repairs)
-            repair_used |= repairing
             reasons = "、".join(sorted(set(rejected))) if rejected else f"返回数量不足（还缺 {need} 道）"
             hint_lines: list[str] = [
                 _format_avoid_entry(
@@ -1935,7 +1993,7 @@ def _generate_kind(
                 if hint_lines
                 else ""
             )
-            request = _replacement_instruction(repairs) if repairs else f"请严格补充生成 {need} 道全新、互不重复的{TYPE_LABELS[kind]}。"
+            request = f"请严格补充生成 {need} 道全新、互不重复的{TYPE_LABELS[kind]}。"
             messages = [
                 *messages[:2],
                 {
@@ -1943,7 +2001,7 @@ def _generate_kind(
                     "content": (
                         f"上一轮有题目未通过质检或查重（原因：{reasons}），目前还缺少 {need} 道新的{TYPE_LABELS[kind]}。"
                         f"{request}"
-                        f"{_retry_guidance(kind)}仅输出 JSON。{existing_hint}"
+                        f"{_retry_guidance()}仅输出 JSON。{existing_hint}"
                     ),
                 }
             ]
@@ -2049,6 +2107,7 @@ def generate_exercises_from_pages(
     out: list[dict[str, Any]] = []
     notes: list[str] = []
     summary = ""
+    generation_stats: list[dict[str, Any]] = []
     now_str = time.strftime("%Y-%m-%d %H:%M:%S")
     completed_kinds = 0
     total_kinds = len(wanted)
@@ -2099,6 +2158,7 @@ def generate_exercises_from_pages(
                 single_blank_only=single_blank_only,
                 difficulty=difficulty,
                 existing_pool=initial_pool_snapshot,
+                generation_stats=generation_stats,
             ): k
             for k, n in wanted
         }
@@ -2140,6 +2200,7 @@ def generate_exercises_from_pages(
             difficulty=difficulty,
             existing_pool=tuple(seen_pool),
             max_attempts=2,
+            generation_stats=generation_stats,
         )
         summary = summary or topup_summary
         if topup_note:
@@ -2152,7 +2213,8 @@ def generate_exercises_from_pages(
         got = accepted_by_kind.get(k, 0)
         if got < target_n:
             notes.append(f"{TYPE_LABELS[k]}：请求 {target_n} 道，实际生成 {got} 道（其余因查重或质检未通过已过滤）")
-    return {"questions": out, "summary": summary, "notes": notes, "requested": requested_total}
+    return {"questions": out, "summary": summary, "notes": notes, "requested": requested_total,
+            **({"generation_stats": generation_stats} if generation_stats else {})}
 
 
 def generate_by_point_quotas(
@@ -2236,6 +2298,7 @@ def generate_by_point_quotas(
     out: list[dict[str, Any]] = []
     notes: list[str] = []
     summary = ""
+    generation_stats: list[dict[str, Any]] = []
     now_str = time.strftime("%Y-%m-%d %H:%M:%S")
     total_batches = len(batches)
 
@@ -2335,6 +2398,7 @@ def generate_by_point_quotas(
             _fallback_order: list[str] = fallback_order,
             _pages_by_title: dict[str, set[int]] = pages_by_title,
             _fits: Any = _fits_kp_ceiling,
+            assigned: list[dict[str, Any]] | None = None,
             _commit: Any = _commit_question,
         ) -> tuple[int, int]:
             added = 0
@@ -2353,6 +2417,8 @@ def generate_by_point_quotas(
                 )
                 if matched_title is not None:
                     _commit(q, matched_title, q_page, track_template=track_template)
+                    if assigned is not None:
+                        assigned.append(q)
                     added += 1
                 else:
                     deferred.append(q)
@@ -2374,13 +2440,41 @@ def generate_by_point_quotas(
                     unassigned += 1
                     continue
                 _commit(q, matched_title, q_page, track_template=track_template)
+                if assigned is not None:
+                    assigned.append(q)
                 added += 1
             return added, unassigned
 
-        repairing = False
-        repair_used = False
+        if k in STRUCTURED_KINDS:
+            def assign_code(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+                assigned: list[dict[str, Any]] = []
+                _assign_candidates(candidates, assigned=assigned)
+                return assigned
+
+            def quota_prompt(
+                need: int, stems: list[str], *, quotas: dict[str, int] = rem_quota,
+                points: Sequence[tuple[dict[str, Any], int]] = normalized_batch,
+                kind: str = k, avoid: Sequence[str] = batch_avoid,
+                knowledge: str = k_block, notes: str = context,
+            ) -> list[dict[str, Any]]:
+                missing = [(kp, quotas[kp["title"]]) for kp, _ in points if quotas[kp["title"]]]
+                blocks = build_quota_blocks(kind, missing, [*stems, *avoid], difficulty=difficulty)
+                return _generation_messages(kind, blocks, knowledge, notes)
+
+            record = {"batch": b_idx + 1}
+            _, batch_sum, note = _code_batch(
+                llm, model, k, batch_need, messages, valid_pages, seen_pool, missing_prompt=quota_prompt,
+                assign=assign_code, stats=record, max_attempts=MAX_QUOTA_ATTEMPTS,
+            )
+            generation_stats.append(record)
+            summary = summary or batch_sum
+            if note:
+                notes.append(note)
+            if batch_out and callable(on_batch):
+                on_batch(batch_out)
+            continue
+
         for attempt in range(MAX_QUOTA_ATTEMPTS):
-            repairs: list[str] = []
             try:
                 raw_data, _ = llm.chat_json(
                     messages,
@@ -2389,7 +2483,7 @@ def generate_by_point_quotas(
                 )
                 batch_qs, batch_sum, rejected = parse_questions(
                     raw_data, k, valid_pages, single_blank_only=single_blank_only,
-                    repairs=None if repair_used else repairs, remaining=sum(rem_quota.values()),
+                    remaining=sum(rem_quota.values()),
                     check_cancel=getattr(llm, "check_cancel", None),
                 )
                 summary = summary or batch_sum
@@ -2429,11 +2523,9 @@ def generate_by_point_quotas(
                 remain_total = sum(rem_quota.values())
                 if remain_total <= 0:
                     break
-                if attempt >= 1 and added_this_round == 0 and not (repairing or repairs):
+                if attempt >= 1 and added_this_round == 0:
                     break
                 if attempt + 1 < MAX_QUOTA_ATTEMPTS:
-                    repairing = bool(repairs)
-                    repair_used |= repairing
                     reasons = "、".join(sorted(set(rejected))) if rejected else f"返回数量不足（还缺 {remain_total} 道）"
                     missing_lines: list[str] = []
                     for kp, _orig_cnt in normalized_batch:
@@ -2473,8 +2565,8 @@ def generate_by_point_quotas(
                             "content": (
                                 f"上一轮有题目未通过质检或查重（原因：{reasons}），目前还缺少 {remain_total} 道合格的{TYPE_LABELS[k]}。"
                                 f"请严格仅为以下尚有缺口的知识点补充对应数量的题目：\n{missing_block}\n"
-                                f"{_replacement_instruction(repairs)}"
-                                f"{_retry_guidance(k)}仅输出 JSON。{existing_hint}"
+                                "请生成全新、互不重复的题目。"
+                                f"{_retry_guidance()}仅输出 JSON。{existing_hint}"
                             ),
                         }
                     ]
@@ -2501,7 +2593,8 @@ def generate_by_point_quotas(
             notes.append(f"{TYPE_LABELS[k]}第 {b_idx + 1} 批：自动续补后仍缺 {shortfall} 道{why}")
         if batch_out and callable(on_batch):
             on_batch(batch_out)
-    return {"questions": out, "summary": summary, "notes": notes, "requested": requested_total}
+    return {"questions": out, "summary": summary, "notes": notes, "requested": requested_total,
+            **({"generation_stats": generation_stats} if generation_stats else {})}
 
 
 def _sorted_questions(questions: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
