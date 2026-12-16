@@ -190,7 +190,12 @@ async function studentJourney(browser: Browser, page: Page, request: APIRequestC
     await expect(progress.locator(".count")).toHaveText(["答对 0", "答错 0", "未答 2"]);
     if (multi) {
       await expect(card).toContainText("x = 0 → result = 2");
-      await expect(card).toContainText("result = x");
+      await expect(card.locator(".order-fixed .position")).toHaveText("0");
+      await expect(card.locator(".order-fixed code")).toHaveText("result = x * 2");
+      await expect(card.locator(".casebook details")).toHaveCount(0);
+      const fixed = await card.locator(".order-fixed code").boundingBox();
+      const moving = await blocks.first().locator("code").boundingBox();
+      expect(Math.abs(fixed!.x - moving!.x)).toBeLessThan(1);
       await expect(card).not.toContainText("def solve");
     }
     const first = await blocks.first().locator(".order-grab").boundingBox();
@@ -223,7 +228,10 @@ async function studentJourney(browser: Browser, page: Page, request: APIRequestC
     await card.getByRole("button", { name: "下一题", exact: true }).first().click();
     await expect(card).toContainText("客观题 · 代码辨析题");
     await card.getByRole("radio", { name: /程序 B/ }).check();
-    if (multi) await expect(card).toContainText("score = x");
+    if (multi) {
+      await expect(card.locator(".program pre")).toHaveText(["score = x result = score > 1", "score = x result = score >= 0"]);
+      await expect(card.locator(".compare-answer > pre")).toHaveCount(0);
+    }
     const probe = card.getByRole("textbox", { name: "你的输入" });
     await probe.fill("1.5");
     await expect(card.getByText(/请按上面的格式和范围填写/)).toBeVisible();

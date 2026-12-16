@@ -379,3 +379,19 @@ def test_knowledge_quotas_consolidation_and_recovery_share_code_practice_grading
     assert repaired["base_effective_correct"] == repaired["base_total_count"] == 3
     assert repaired["stars_earned"] == repaired["best_stars"] == 3
     assert client.post(f"{url}/rounds", headers=learner, json={**ctx, "mode": "weak_recovery"}).status_code == 409
+
+def test_order_example_displays_only_authored_statements():
+    from types import SimpleNamespace
+
+    from app.code_order import order_example
+
+    question = SimpleNamespace(structure={
+        "version": 2, "layout": "body", "parameter": "nums", "setup": "result = []",
+        "blocks": [{"id": "b", "code": "result.sort()"}, {"id": "a", "code": "for n in nums:\n    result.append(n)"}],
+    })
+    answer = {"reference_order": ["a", "b"]}
+    assert order_example(question, answer) == "result = []\nfor n in nums:\n    result.append(n)\nresult.sort()"
+    question.structure["setup"] = ""
+    assert order_example(question, answer).startswith("for n in nums:")
+    del question.structure["setup"]
+    assert order_example(question, answer).startswith("def solve(nums):\n    for n in nums:")

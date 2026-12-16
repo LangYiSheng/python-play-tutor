@@ -1,10 +1,6 @@
 <template>
   <fieldset v-if="data" class="question-options compare-answer" :disabled="disabled" :aria-labelledby="headingId">
-    <p class="question-answer-hint">选出符合题意的程序，再填一组让两段程序结果不同的数据。</p>
-    <template v-if="data.setup">
-      <strong>两段程序都会先运行这段代码</strong>
-      <pre><code>{{ data.setup }}</code></pre>
-    </template>
+    <p v-if="!disabled" class="question-answer-hint">请选择符合题意的程序。</p>
     <div class="programs">
       <label v-for="key in keys" :key="key" class="answer-option program">
         <span>
@@ -12,14 +8,17 @@
             :aria-label="'程序 ' + key" @change="change({ program: key })" />
           程序 {{ key }}
         </span>
-        <pre><code>{{ data.programs[key] }}</code></pre>
+        <pre><code>{{ [data.setup, data.programs[key]].filter(Boolean).join("\n") }}</code></pre>
       </label>
     </div>
+    <p v-if="!disabled" :id="headingId + '-task'" class="question-answer-hint">
+      选好后，请输入一组数据，让程序 A 和程序 B 得到不同的结果。
+    </p>
     <label class="counterexample">
       <strong>你的输入</strong><code v-if="data.parameter">{{ data.parameter }} =</code>
       <input :value="raw" type="text" maxlength="1024" autocomplete="off" spellcheck="false"
         :placeholder="'格式示例 ' + inputExamples[data.input.type]" aria-label="你的输入"
-        :aria-invalid="invalid" :aria-describedby="headingId + '-input'" @input="setInput" />
+        :aria-invalid="invalid" :aria-describedby="disabled ? headingId + '-input' : headingId + '-task ' + headingId + '-input'" @input="setInput" />
     </label>
     <small :id="headingId + '-input'">{{ inputHint(data.input) }}。</small>
     <span v-if="invalid" role="alert">请按上面的格式和范围填写，不能输入 Python 代码。</span>
@@ -53,7 +52,6 @@ function setInput(event: Event) {
 .program span, .compare-answer label.counterexample {
   display: flex; align-items: center; gap: 8px; flex-flow: row wrap; text-align: left; justify-content: flex-start;
 }
-.compare-answer > pre { margin: 4px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .program pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
 .program code, .counterexample input { font: .9375rem/1.6 "JetBrains Mono", Consolas, monospace; }
 .counterexample input { width: min(100%, 24rem); min-width: 0; }

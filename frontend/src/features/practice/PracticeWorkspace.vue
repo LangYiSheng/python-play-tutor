@@ -233,7 +233,7 @@
           <StructuredCases v-if="lastRun.structure" :structure="lastRun.structure" :answer="lastRun.answer" :feedback="lastRun.feedback" />
           <ComparisonResult v-else :answer="lastRun.answer" />
           <template v-if="lastRun.feedback.correct_answer">
-            <details v-if="!lastRun.program"><summary>一种参考解</summary><pre class="solution-code">{{ lastRun.feedback.correct_answer }}</pre></details>
+            <details v-if="!lastRun.program"><summary>一种参考解</summary><pre class="solution-code">{{ displayOrderSolution(lastRun.structure, lastRun.feedback.correct_answer) }}</pre></details>
             <p v-else-if="!lastRun.correct">{{ lastRun.feedback.correct_answer }}</p>
           </template>
           <p v-if="lastRun.feedback.explanation">{{ lastRun.feedback.explanation }}</p>
@@ -748,7 +748,7 @@ import ComparisonResult from "./ComparisonResult.vue";
 import StructuredCases from "./StructuredCases.vue";
 import type { RunStructured } from "./useStructuredRun";
 import {
-  comparisonData, comparisonSelection, displayProbe, isStructuredV2, needsStructuredRun,
+  comparisonData, comparisonSelection, displayOrderSolution, displayProbe, isStructuredV2, needsStructuredRun,
   isStructuredReceipt, type StructuredV2,
 } from "../../../../shared/structuredQuestions";
 import PracticeQuestionCard from "./PracticeQuestionCard.vue";

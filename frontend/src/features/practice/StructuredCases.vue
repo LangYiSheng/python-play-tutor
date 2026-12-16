@@ -3,12 +3,6 @@
     <template v-if="!feedback && 'blocks' in structure && structure.layout === 'body' && structure.setup !== undefined">
       <strong>示例</strong>
       <div><code>{{ structure.parameter }} = {{ rows[0]?.cells[0] }} → result = {{ rows[0]?.cells[1] }}</code></div>
-      <details>
-        <summary>其余 {{ rows.length - 1 }} 组测试数据</summary>
-        <div v-for="row in rows.slice(1)" :key="row.id">
-          <code>{{ structure.parameter }} = {{ row.cells[0] }} → result = {{ row.cells[1] }}</code>
-        </div>
-      </details>
     </template>
     <strong v-else-if="!feedback">公开示例</strong>
     <strong v-else-if="compileError" role="status">编译失败（{{ compileError }}），请检查代码顺序与缩进。未执行用例。</strong>
@@ -19,7 +13,7 @@
     <table v-if="!comparison && !compileError && (feedback || !('setup' in structure))" :aria-label="feedback ? '运行结果' : '输入和预期'">
       <thead><tr><th v-for="label in headings" :key="label">{{ label }}</th></tr></thead>
       <tbody>
-        <tr v-for="row in rows" :key="row.id">
+        <tr v-for="row in feedback ? rows : rows.slice(0, 1)" :key="row.id">
           <td v-for="(cell, i) in row.cells" :key="i" :data-label="headings[i]"
             :class="{ failed: row.failed && i === row.cells.length - 1 }">
             <code>{{ cell }}</code>
@@ -84,7 +78,6 @@ const passed = computed(() => rows.value.filter(row => !row.failed).length);
 
 <style scoped>
 .casebook { container-type: inline-size; min-width: 0; margin: 12px 0; font-size: .9rem; }
-.casebook summary { cursor: pointer; color: var(--game-forest); }
 .casebook table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 6px; }
 .casebook th, .casebook td { text-align: left; padding: 6px 9px; border: 1px solid var(--game-line); }
 .casebook th { color: var(--game-forest); background: var(--game-paper-raised); }

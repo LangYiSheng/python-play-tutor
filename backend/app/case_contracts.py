@@ -96,13 +96,16 @@ def _check_statements(structure: dict[str, Any]) -> None:
             raise ValueError("基础代码请直接把结果存入 result，不要写函数定义、类或 return")
 
 
-def order_source(structure: dict[str, Any], order: list[str]) -> str:
+def ordered_statements(structure: dict[str, Any], order: list[str]) -> str:
     blocks = {block["id"]: block["code"] for block in structure["blocks"]}
     if (not isinstance(order, list) or len(order) != len(blocks)
             or not all(isinstance(key, str) for key in order) or set(order) != blocks.keys()):
         raise ValueError("每个代码块必须且只能使用一次")
-    code = "\n".join(blocks[key] for key in order).replace("\r\n", "\n").replace("\r", "\n")
-    code = program_source(structure, code)
+    return "\n".join(blocks[key] for key in order).replace("\r\n", "\n").replace("\r", "\n")
+
+
+def order_source(structure: dict[str, Any], order: list[str]) -> str:
+    code = program_source(structure, ordered_statements(structure, order))
     if len(code) > 12000:
         raise ValueError("拼接后的程序最多 12000 字")
     return code

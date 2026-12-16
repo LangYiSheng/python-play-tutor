@@ -2,10 +2,12 @@ import { mount } from "@vue/test-utils";
 import { expect, it, vi } from "vitest";
 import {
   parseProbe, differentOutputs, restoreComparison, completeComparison, comparisonSelection, isReturnValue,
-  isStructuredReceipt, orderSource, type ComparisonStructureV2, type OrderStructureV2,
+  isStructuredReceipt, orderSource, displayOrderSolution, type ComparisonStructureV2, type OrderStructureV2,
 } from "../../shared/structuredQuestions";
 import { executeTests } from "../../shared/structuredRuns";
 import { questionType, restoreDraft, submissionAnswer } from "../../shared/questions";
+import StructuredCases from "../src/features/practice/StructuredCases.vue";
+import CodeCompareAnswer from "../src/features/practice/questions/CodeCompareAnswer.vue";
 import CodeOrderAnswer from "../src/features/practice/questions/CodeOrderAnswer.vue";
 import type { Question } from "../src/shared/types";
 
@@ -151,6 +153,14 @@ it("runs only the displayed statements with the given setup and reads result", a
   const wrapper = mount(CodeOrderAnswer, { props: {
     question: { ...orderQuestion, structure: body }, disabled: false, answer: null, headingId: "test",
   } });
+  expect(wrapper.get(".order-fixed .position").text()).toBe("0");
+  expect(wrapper.get(".order-fixed").find("button").exists()).toBe(false);
+  expect(wrapper.findAll(".order-stack li")).toHaveLength(2);
+  const source = orderSource(body, ["a", "b"]);
+  const visible = "result = nums[:]\nresult.pop()\nresult.sort()";
+  expect(displayOrderSolution(body, source)).toBe(visible);
+  expect(displayOrderSolution(body, visible)).toBe(visible);
+  expect(displayOrderSolution({ ...body, setup: undefined }, source)).toBe(source);
   expect(wrapper.text()).toContain("result = nums[:]");
   expect(wrapper.text()).not.toContain("def solve");
   const pair: ComparisonStructureV2 = {
@@ -162,4 +172,32 @@ it("runs only the displayed statements with the given setup and reads result", a
       "def solve(x):\n    result = -x\n    return result"]);
     return [2, -2].map(actual => ({ stdout: JSON.stringify({ status: "ok", actual }), stderr: "" }));
   }, pair, 1, { program: "A", input: 2 }, new AbortController().signal);
+});
+
+it("shows only the first example before submission and all results afterwards", async () => {
+  const structure: OrderStructureV2 = {
+    version: 2, layout: "body", runner: "solve", parameter: "x", setup: "result = x",
+    blocks: [{ id: "a", code: "result += 2" }, { id: "b", code: "result *= 2" }],
+    input: { type: "integer" }, tests: [{ id: "a", input: 1, expected: 6 }, { id: "b", input: 23, expected: 50 }],
+  };
+  const view = mount(StructuredCases, { props: { structure } });
+  expect(view.text()).toContain("x = 1 → result = 6");
+  expect(view.text()).not.toContain("23");
+  expect(view.find("details").exists()).toBe(false);
+  await view.setProps({ feedback: { cases: structure.tests.map(row => ({
+    ...row, actual: row.expected, status: "accepted" as const,
+  })) } });
+  expect(view.findAll("tbody tr")).toHaveLength(2);
+});
+
+it("shows setup exactly once within each program and prompts beside the input", () => {
+  const structure: ComparisonStructureV2 = {
+    version: 2, runner: "solve", input: { type: "integer" }, parameter: "x", setup: "n = x\nresult = 0",
+    programs: { A: "result += n", B: "result -= n" },
+  };
+  const view = mount(CodeCompareAnswer, { props: {
+    question: { ...orderQuestion, kind: "code_compare", structure }, answer: null, disabled: false, headingId: "test",
+  } });
+  expect(view.findAll("pre").map(el => el.text())).toEqual(["n = x\nresult = 0\nresult += n", "n = x\nresult = 0\nresult -= n"]);
+  expect(view.get(".counterexample").element.previousElementSibling?.textContent).toContain("不同的结果");
 });

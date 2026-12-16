@@ -73,9 +73,12 @@ def grade_order(answer: Any, expected: Any) -> bool:
 
 
 def order_example(question: Any, expected: Any) -> str:
-    from .case_contracts import is_v2, order_source
+    from .case_contracts import is_v2, order_source, ordered_statements
 
     if is_v2(question.structure):
+        if "setup" in question.structure:
+            body = ordered_statements(question.structure, expected["reference_order"])
+            return "\n".join(filter(None, [question.structure["setup"], body]))
         return order_source(question.structure, expected["reference_order"])
     blocks = {block["id"]: block["code"] for block in question.structure["blocks"]}
     return "\n".join(blocks[key] for key in expected["orders"][0])

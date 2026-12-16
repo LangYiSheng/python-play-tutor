@@ -177,6 +177,14 @@ export function orderSelection(structure: OrderStructureV2, value: unknown): Ord
   return completeOrder(structure.blocks, answer, true) ? answer : null;
 }
 
+/** Older saved feedback included the runtime wrapper. Keep authored functions intact. */
+export function displayOrderSolution(structure: StructuredV2 | null | undefined, answer: string): string {
+  if (!structure || !('blocks' in structure) || structure.layout !== 'body' || structure.setup === undefined) return answer;
+  const lines = answer.replace(/\r\n?/g, '\n').split('\n');
+  if (lines[0] !== 'def solve(' + structure.parameter + '):' || lines[lines.length - 1] !== '    return result') return answer;
+  return lines.slice(1, -1).map(line => line.replace(/^    /, '')).join('\n');
+}
+
 export function orderSource(structure: OrderStructureV2, order: readonly string[]): string {
   if (!completeOrder(structure.blocks, { order }, true)) throw new Error('请完整排列所有代码块');
   const blocks = new Map(structure.blocks.map(block => [block.id, block.code]));

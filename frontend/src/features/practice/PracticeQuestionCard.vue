@@ -116,7 +116,7 @@ import { computed, ref } from "vue";
 import ComparisonResult from "./ComparisonResult.vue";
 import StructuredCases from "./StructuredCases.vue";
 import { useStructuredRun, type RunStructured } from "./useStructuredRun";
-import { needsStructuredRun, isStructuredV2, unknownStructure } from "../../../../shared/structuredQuestions";
+import { displayOrderSolution, needsStructuredRun, isStructuredV2, unknownStructure } from "../../../../shared/structuredQuestions";
 import { questionViews } from "./questions/registry";
 import { questionType, questionTypeLabel, type AnswerValue } from "../../../../shared/questions";
 import GameIcon from "../../shared/GameIcon.vue";
@@ -210,7 +210,7 @@ const resultExplanation = computed(() => {
 });
 const resultCorrectAnswer = computed(() => {
   if (props.isAssessment) return "";
-  return props.result?.feedback.correct_answer?.trim() ?? "";
+  return displayOrderSolution(multi.value, props.result?.feedback.correct_answer?.trim() ?? "");
 });
 const resolvedSourceMaterialId = computed(() => {
   const id = props.result?.feedback.source_material_id ?? props.sourceMaterialId;

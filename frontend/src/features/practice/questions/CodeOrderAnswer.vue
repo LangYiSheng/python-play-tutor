@@ -4,10 +4,14 @@
     <p class="question-answer-hint">
       {{ disabled ? "已提交的代码顺序" : "把代码块拖到留出的空位，或用上下按钮调整。缩进随代码块一起移动。" }}
     </p>
-    <template v-if="setup">
-      <strong>已给代码</strong>
-      <pre><code>{{ setup }}</code></pre>
-    </template>
+    <div v-if="setup" class="order-fixed" role="group" aria-label="第 0 块，已锁定的起始代码">
+      <div class="order-content">
+        <GameIcon v-if="!disabled" name="lock" class="fixed-lock" />
+        <span class="position">0</span>
+        <code>{{ setup }}</code>
+      </div>
+      <GameIcon v-if="disabled" name="lock" class="fixed-lock" />
+    </div>
     <code v-else-if="signature" class="order-signature">{{ signature }}</code>
     <div ref="stack" class="order-stack" :class="{ 'is-dragging': preview }">
       <ol>
@@ -24,7 +28,7 @@
         >
           <component
             :is="disabled ? 'div' : 'button'"
-            class="order-grab"
+            class="order-grab order-content"
             :type="disabled ? undefined : 'button'"
             :aria-pressed="disabled ? undefined : picked === index"
             :aria-label="disabled ? undefined : '第 ' + (index + 1) + ' 个代码块，' + block.code + '，可用上下方向键移动'"
@@ -169,10 +173,9 @@ function shift(from: number, to: number, event?: MouseEvent | KeyboardEvent) {
   margin: 0;
   border: 0;
 }
-.order-answer pre { margin: 4px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .order-stack { position: relative; isolation: isolate; }
 .order-answer ol { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.order-answer li {
+.order-answer li, .order-answer .order-fixed {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -182,7 +185,12 @@ function shift(from: number, to: number, event?: MouseEvent | KeyboardEvent) {
   background: var(--game-paper-raised);
   border-radius: var(--game-control-radius);
 }
-.order-answer .order-grab {
+.order-answer .order-fixed {
+  margin-bottom: 8px;
+  background: var(--order-mint);
+}
+.order-answer .fixed-lock { flex: none; width: 14px; height: 14px; margin-inline: -2px; color: var(--game-muted); }
+.order-answer .order-content {
   display: flex;
   flex: 1;
   align-self: stretch;
@@ -211,7 +219,7 @@ function shift(from: number, to: number, event?: MouseEvent | KeyboardEvent) {
   height: 18px;
   background: radial-gradient(circle, var(--game-muted) 1.2px, transparent 1.5px) 0 0 / 5px 6px;
 }
-.order-answer .position { flex: none; color: var(--game-muted); min-width: 1.2em; text-align: center; font-variant-numeric: tabular-nums; }
+.order-answer .position { flex: none; color: var(--game-muted); font-size: .9375rem; min-width: 1.2rem; text-align: center; font-variant-numeric: tabular-nums; }
 .order-answer code {
   min-width: 0;
   white-space: pre-wrap;
@@ -263,7 +271,7 @@ function shift(from: number, to: number, event?: MouseEvent | KeyboardEvent) {
 @media (pointer: coarse) { .order-controls button { width: 44px; min-height: 44px; } }
 @media (max-width: 520px) {
   .order-controls { flex-direction: column; gap: 0; }
-  .order-answer .order-grab { gap: 5px; padding-left: 6px; }
+  .order-answer .order-content { gap: 5px; padding-left: 6px; }
   .order-answer code { font-size: .875rem; }
 }
 @media (prefers-reduced-motion: reduce) { .is-dragging li:not(.is-source) { transition: none; } }
