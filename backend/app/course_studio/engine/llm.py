@@ -42,6 +42,10 @@ class LLMFailed(RuntimeError):
     """Model request or output parsing failed without leaking secrets."""
 
 
+class InvalidModelJSON(LLMFailed):
+    """The provider returned a completion, but its text was not JSON."""
+
+
 _LENGTH_HINTS = (
     "context length",
     "maximum context",
@@ -250,4 +254,4 @@ class LLMClient:
             try:
                 return extract_json_payload(text), usage
             except ValueError as exc:
-                raise LLMFailed("模型返回的不是有效 JSON，请重试") from exc
+                raise InvalidModelJSON("模型返回的不是有效 JSON，请重试") from exc

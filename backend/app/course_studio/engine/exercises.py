@@ -1842,7 +1842,7 @@ def _generate_kind(
             )
         except (llm_mod.LLMUnavailable, CaseVerificationUnavailable):
             raise
-        except ValueError as exc:
+        except (ValueError, llm_mod.InvalidModelJSON) as exc:
             last = f"{TYPE_LABELS[kind]}：模型回复结构异常（{exc}）"
             messages = _format_retry(messages)
             continue
@@ -2470,7 +2470,7 @@ def generate_by_point_quotas(
                     raise
                 last_err = str(exc)
                 if attempt + 1 < MAX_QUOTA_ATTEMPTS:
-                    if isinstance(exc, ValueError):
+                    if isinstance(exc, (ValueError, llm_mod.InvalidModelJSON)):
                         messages = _format_retry(messages)
                     continue
 

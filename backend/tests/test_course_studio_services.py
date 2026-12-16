@@ -1147,12 +1147,14 @@ def test_generated_code_practice_validates_before_teacher_review(client, db, tea
         if attempt == 3:
             assert "格式不正确" in messages[-1]["content"]
         sample_input = [1, -1] if attempt == 1 else [0, -1]
+        # The first reply has no distinguishing case, even among the private checks.
+        check_input = [1, 2, 3] if attempt == 1 else [1, 0, 0]
         return {"questions": [{
             **item, "type": "code_compare", "question": "选择正确统计列表中非负整数个数的程序，并找出反例。",
             "structure": {"version": 2, "runner": "solve", "input": domain, "programs": programs,
                           "tests": [{"input": [], "expected": 0}, {"input": [-2, 3], "expected": 1}]},
             "answer": {"program": "B", "example": {"input": sample_input, "expected": 1, "A": 999, "B": 888},
-                       "checks": [{"input": [1, 0, 0], "expected": 3}], "verification": "forged"},
+                       "checks": [{"input": check_input, "expected": 3}], "verification": "forged"},
             "explanation": "零是非负数，必须包含等于零的情况。",
         }]}, {}
 

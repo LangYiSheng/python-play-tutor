@@ -11,7 +11,7 @@ from app.answer_values import same_json
 from app.case_verification import CaseVerificationUnavailable, verify_cases
 from app.code_compare import validate_module, validate_program
 from app.config import ROOT
-from app.course_studio.engine import exercises
+from app.course_studio.engine import exercises, llm
 from app.course_studio.engine.coding_exercises import GoJudgeCodingRunner
 from app.course_studio.exercise_store import convert_generated_to_reborn
 
@@ -262,3 +262,73 @@ def test_runtime_and_invalid_cases_do_not_turn_into_model_answers(monkeypatch):
     structure["tests"][1]["input"] = "3"
     with pytest.raises(ValueError, match="输入不能重复"):
         verify_cases("code_order", structure, answer)
+
+
+def _comparison_candidate(structure, answer):
+    return exercises.normalize_question({
+        "type": "code_compare", "question": "返回整数列表最后一项，空列表返回 None。",
+        "structure": structure, "answer": answer, "page_number": 1,
+        "explanation": "非空列表的下标 -1 取最后一项。",
+    }, "code_compare", {1})
+
+
+def test_ai_candidate_keeps_all_cases_and_moves_disagreements_out_of_public_tests(remote):
+    structure, answer = _comparison()
+    structure["tests"].append({"id": "extra", "input": [1, 3], "expected": 3})
+    answer["example"] = {"input": [9], "expected": 9}
+    candidate, reason = _comparison_candidate(structure, answer)
+    assert candidate and not reason
+    public = candidate["structure"]["tests"]
+    assert public == structure["tests"][:2]
+    secret = candidate["answer"]
+    assert secret["example"] == {"input": [1, 3], "expected": 3, "A": 1, "B": 3}
+    assert secret["checks"] == [answer["example"], *answer["checks"]]
+    assert len(secret["check_digests"]) == 2
+    assert len(remote) == 4
+    assert len(structure["tests"]) == 3
+    with pytest.raises(ValueError, match="公开用例"):
+        verify_cases("code_compare", structure, answer)
+
+
+@pytest.mark.parametrize("problem", ["one_public", "bad_expected", "wrong_side", "no_difference"])
+def test_ai_regrouping_never_invents_or_drops_evidence(remote, problem):
+    structure, answer = _comparison()
+    if problem == "one_public":
+        structure["tests"].pop()
+        structure["tests"].append({"id": "diff", "input": [1, 3], "expected": 3})
+        answer["checks"] = [{"input": [9], "expected": 9}]
+    elif problem == "no_difference":
+        answer.update(example={"input": [1], "expected": 1}, checks=[])
+    elif problem == "bad_expected":
+        structure["tests"].append({"id": "wrong", "input": [1, 3], "expected": 1})
+    else:
+        answer["program"] = "A"
+    candidate, reason = _comparison_candidate(structure, answer)
+    assert not candidate and reason
+    assert len(remote) == 2
+
+
+def test_completion_json_error_is_retried_within_existing_cap_but_transport_failure_is_not(remote, monkeypatch):
+    calls = []
+    client = llm.LLMClient({})
+
+    def respond(self, messages, **kwargs):
+        calls.append(messages)
+        return "invalid completion", {}
+
+    monkeypatch.setattr(llm.LLMClient, "chat_text", respond)
+    pages = [{"page_no": 1, "text": "在整数列表中按顺序取出最后一个元素。列表可以为空，注意索引越界。"}]
+    result = exercises.generate_exercises_from_pages(pages, client, counts={"code_compare": 1})
+    assert not result["questions"] and not remote
+    assert len(calls) == exercises.MAX_KIND_ATTEMPTS
+    assert "上一次回复格式不正确" in calls[1][-1]["content"]
+    assert len(calls[-1]) == len(calls[1])
+
+    def fail(self, messages, **kwargs):
+        calls.append(messages)
+        raise llm.LLMFailed("服务暂不可用")
+
+    calls.clear()
+    monkeypatch.setattr(llm.LLMClient, "chat_text", fail)
+    result = exercises.generate_exercises_from_pages(pages, client, counts={"code_compare": 1})
+    assert not result["questions"] and len(calls) == 1

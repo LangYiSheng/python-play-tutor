@@ -9,6 +9,7 @@ from secrets import SystemRandom, token_bytes
 from typing import Any
 from uuid import uuid4
 
+from ...answer_values import same_json
 from ...case_contracts import validate_cases
 from ...case_verification import verify_cases
 
@@ -23,8 +24,53 @@ def _digest(item: dict[str, Any]) -> str:
     return hmac.digest(_BATCH_KEY, message, "sha256").hex()
 
 
+def _separate_cases(
+    structure: dict[str, Any], answer: dict[str, Any], rows: list[dict[str, Any]],
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """Only for AI candidates. Never promote a private case or infer an expected value."""
+    public = structure["tests"]
+    cases = [*public, answer["example"], *answer.get("checks", [])]
+    if len(rows) != len(cases):
+        return None
+    common, private, different = [], [], []
+    for index, (case, row) in enumerate(zip(cases, rows, strict=True)):
+        if len(row) != 2 or not same_json(row[answer["program"]], case["expected"]):
+            return None
+        if not same_json(row["A"], row["B"]):
+            different.append(index)
+        elif index < len(public):
+            common.append(case)
+            continue
+        private.append(index)
+    if len(common) < 2 or not different or len(private) > 6:
+        return None
+    example = len(public) if len(public) in different else different[0]
+
+    def sample(index: int) -> dict[str, Any]:
+        return {key: cases[index][key] for key in ("input", "expected")}
+
+    return {**structure, "tests": common}, {
+        "program": answer["program"], "example": sample(example),
+        "checks": [sample(i) for i in private if i != example],
+    }
+
+
 def check_candidate(item: dict[str, Any]) -> None:
-    item["answer"] = verify_cases(item["type"], item["structure"], item["answer"])
+    kind, structure, answer = item["type"], item["structure"], item["answer"]
+    if kind == "code_compare":
+        rows: list[dict[str, Any]] = []
+        try:
+            verified = verify_cases(kind, structure, answer, rows=rows)
+        except ValueError:
+            separated = _separate_cases(structure, answer, rows)
+            if separated is None:
+                raise
+            structure, answer = separated
+            verified = verify_cases(kind, structure, answer)
+            item["structure"] = structure
+        item["answer"] = verified
+    else:
+        item["answer"] = verify_cases(kind, structure, answer)
     item["_case_digest"] = _digest(item)
 
 
