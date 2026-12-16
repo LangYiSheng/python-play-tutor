@@ -306,3 +306,37 @@ def test_completion_json_error_is_retried_within_existing_cap_but_transport_fail
     monkeypatch.setattr(llm.LLMClient, "chat_text", fail)
     result = exercises.generate_exercises_from_pages(pages, client, counts={"code_compare": 1})
     assert not result["questions"] and len(calls) == 1
+
+
+def test_beginner_generation_examples_use_result_and_reject_comprehensions(policy):
+    from app.case_contracts import order_source, program_source
+    from app.course_studio.engine.structured_exercises import normalize_structure
+
+    for kind in ("code_order", "code_compare"):
+        system, user = exercises._generation_messages(kind, "题型", "考点", "资料")
+        assert "普通 for 循环" in user["content"]
+        sample = json.loads(next(s for s in system["content"].splitlines() if s.startswith('{"structure":')))
+        sample["type"] = kind
+        structure, answer = normalize_structure(kind, sample)
+        assert "setup" in structure
+
+        def run(source, value):
+            module = policy.compile_module(source)
+            return json.loads(policy.run_module(module, json.dumps(value), False))
+
+        if kind == "code_order":
+            source = order_source(structure, answer["reference_order"])
+            for row in structure["tests"]:
+                assert run(source, row["input"]) == row["expected"]
+            sample["ordered_blocks"][0] = "result = [n for n in nums]"
+        else:
+            outputs = {side: run(program_source(structure, code), answer["example"]["input"])
+                       for side, code in structure["programs"].items()}
+            assert outputs == {"A": 0, "B": 1}
+            sample["structure"]["programs"]["B"] = "result = sum(n for n in nums)"
+        with pytest.raises(ValueError, match="普通 for"):
+            normalize_structure(kind, sample)
+        for bad in (123, "return nums"):
+            sample["structure"]["setup"] = bad
+            with pytest.raises(ValueError):
+                normalize_structure(kind, sample)

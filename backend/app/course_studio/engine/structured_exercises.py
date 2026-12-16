@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 from copy import deepcopy
 import hmac
 import json
@@ -9,7 +10,7 @@ from secrets import SystemRandom, token_bytes
 from typing import Any
 from uuid import uuid4
 
-from ...case_contracts import validate_cases
+from ...case_contracts import order_source, program_source, validate_cases
 from ...case_verification import verify_cases
 
 # A short-lived, in-process handoff from generation to persistence. This is
@@ -89,6 +90,17 @@ def normalize_structure(kind: str, raw: dict[str, Any]) -> tuple[dict[str, Any],
     else:
         raise ValueError("不支持此题型")
     validate_cases(kind, structure, answer)
+    if kind == "code_order" and "setup" in structure and len(structure["blocks"]) < 3:
+        raise ValueError("请给出至少 3 个有实际作用的代码块，不要拆散循环体或用初始化凑数")
+    sources = ([order_source(structure, answer["reference_order"])] if kind == "code_order"
+               else [program_source(structure, code) for code in structure["programs"].values()])
+    for source in sources:
+        try:
+            tree = ast.parse(source)
+        except (SyntaxError, RecursionError, ValueError) as exc:
+            raise ValueError("请检查程序的语法和缩进") from exc
+        if any(isinstance(node, ast.comprehension) for node in ast.walk(tree)):
+            raise ValueError("学生还没有学过推导式或生成器表达式，请改用普通 for 循环和 if 判断")
     return structure, answer
 
 

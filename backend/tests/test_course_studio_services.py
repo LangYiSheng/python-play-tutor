@@ -1097,8 +1097,8 @@ def test_generated_code_practice_validates_before_teacher_review(client, db, tea
     calls = []
     runs = []
     programs = {
-        "A": "def solve(nums):\n    return len([n for n in nums if n > 0])",
-        "B": "def solve(nums):\n    return len([n for n in nums if n >= 0])",
+        "A": "for n in nums:\n    if n > 0:\n        result += 1",
+        "B": "for n in nums:\n    if n >= 0:\n        result += 1",
     }
     domain = {"type": "integer_list", "min": -3, "max": 3, "min_length": 0, "max_length": 6}
     order = ["total = sum(nums)", "bonus = len(nums)", "total = max(0, total)", "total += bonus", "return total"]
@@ -1107,8 +1107,9 @@ def test_generated_code_practice_validates_before_teacher_review(client, db, tea
         source, runner, pair, inputs = json.loads(stdin_text)
         assert source not in code and not pair and runner == "solve"
         runs.append(source)
-        if source in programs.values():
-            outputs = [sum(n >= 0 if source == programs["B"] else n > 0 for n in x) for x in inputs]
+        if "for n in nums" in source:
+            assert source.startswith("def solve(nums):\n    result = 0\n") and source.endswith("    return result")
+            outputs = [sum(n >= 0 if "n >= 0" in source else n > 0 for n in x) for x in inputs]
         else:
             assert source == "def solve(nums):\n    " + "\n    ".join(order)
             outputs = [max(0, sum(x)) + len(x) for x in inputs]
@@ -1134,7 +1135,7 @@ def test_generated_code_practice_validates_before_teacher_review(client, db, tea
                 "explanation": "先求和，按下限调整，再加入奖励。",
             }]}, {}
         assert 'type 填 "code_compare"' in user
-        assert "ordered_blocks" not in system and "def solve(" in system and "综合拔高" in user
+        assert "ordered_blocks" not in system and sample["structure"]["setup"] == "result = 0" and "综合拔高" in user
         assert sample["answer"] == {"program": "B", "example": {"input": [0, -1]}}
         assert "tests" not in sample["structure"]
         calls.append("code_compare")
@@ -1149,7 +1150,8 @@ def test_generated_code_practice_validates_before_teacher_review(client, db, tea
         sample_input = [1, -1] if attempt == 1 else [0, -1]
         return {"questions": [{
             **item, "type": "code_compare", "question": "选择正确统计列表中非负整数个数的程序，并找出反例。",
-            "structure": {"version": 2, "runner": "solve", "input": domain, "programs": programs},
+            "structure": {"version": 2, "runner": "solve", "input": domain, "programs": programs,
+                          "parameter": "nums", "setup": "result = 0"},
             "answer": {"program": "B", "example": {"input": sample_input, "A": 999, "B": 888}, "verification": "forged"},
             "explanation": "零是非负数，必须包含等于零的情况。",
         }]}, {}
