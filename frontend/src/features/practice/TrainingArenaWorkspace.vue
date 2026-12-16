@@ -578,6 +578,7 @@ import {
   type AnswerValue,
   type QuestionKind,
 } from "../../../../shared/questions";
+import { practiceResponse } from "../../../../shared/questionDefinition";
 import { api, ApiError, isAbortError, withGetSignal } from "../../shared/api";
 import type { AssistantState } from "../../shared/assistantState";
 import GameIcon from "../../shared/GameIcon.vue";
@@ -1566,7 +1567,7 @@ async function submitCurrentItem(
       {
         classroom_id: contextClassroomId,
         round_item_id: item.id,
-        answer: serializedAnswer,
+        answer: practiceResponse(question, serializedAnswer),
         idempotency_key: idempotencyKey,
       },
     );

@@ -13,6 +13,8 @@ from app.course_content.learning import learning_questions
 from app.course_content.page_references import source_pages_batch
 from app.question_similarity import is_near_duplicate_question, question_fingerprint
 from app.public_questions import public_question
+from app.question_domain import decode_response, is_envelope
+from app.question_history import issued_grading_pair, issued_questions, require_version, statement
 from app.models import (
     Chapter,
     Classroom,
@@ -166,6 +168,7 @@ def add_item(db, row, course_id, question, point, slot, position, parent=None, d
         parent_item_id=parent,
         knowledge_point_id=point,
         question_id=question.id,
+        question_revision=question.definition_revision,
         source_material_id=location[0],
         source_page_no=location[1],
     )
@@ -213,6 +216,7 @@ def item_payload(item, repaired=(), feedback=None):
                 "depth",
                 "parent_item_id",
                 "question_id",
+                "question_revision",
                 "knowledge_point_id",
                 "source_material_id",
                 "source_page_no",
@@ -285,7 +289,7 @@ def assigned_questions(db, row, course_id):
     by_id = {q.id: q for q in db.scalars(eligible_questions(course_id).where(Question.id.in_([i.question_id for i in entries])))}
     if row and row.status == "in_progress" and any(i.question_id not in by_id for i in entries):
         raise HTTPException(409, "本轮题目已变更，请联系教师")
-    return [by_id[i.question_id] for i in entries if i.question_id in by_id]
+    return issued_questions(db, [(i.question_id, i.question_revision) for i in entries], by_id)
 
 
 def seen_ids(db, uid, course_id):
@@ -517,10 +521,13 @@ def grade(db, user, room, activity, row, item, answer, key):
     from app.answer_values import same_json
     from app.case_contracts import is_v2
 
+    normalized = is_envelope(answer)
     if row.status != "in_progress" or item.status != "unanswered":
         # The response may have been lost after commit. Rebuild it from immutable
         # evidence, never run the grading, consolidation or star transitions again.
-        if is_v2(answer) and item.submission_id:
+        if normalized and item.submission_id:
+            answer = decode_response(statement(require_version(db, item.question_id, item.question_revision)), answer)
+        if (normalized or is_v2(answer)) and item.submission_id:
             saved = db.get(Submission, item.submission_id)
             if (saved and saved.practice_receipt is not None and saved.idempotency_key == key
                     and (saved.user_id, saved.classroom_id, saved.activity_id, saved.round_id, saved.round_item_id, saved.question_id)
@@ -531,11 +538,13 @@ def grade(db, user, room, activity, row, item, answer, key):
     question = db.scalar(eligible_questions(room.course_id).where(Question.id == item.question_id))
     if not question:
         raise HTTPException(409, "该题已不可用于练习")
+    question, secret = issued_grading_pair(db, question, item.question_revision)
+    answer = decode_response(question, answer)
     if not question_type(question.kind).complete(question, answer, None):
         raise HTTPException(422, "请先完成本题")
     if db.scalar(select(Submission.id).filter_by(user_id=user.id, classroom_id=room.id, idempotency_key=key)):
         raise HTTPException(409, "此幂等标识已用于其他提交")
-    sub = stage_submission(db, user, room.id, activity, question, answer, None, key, "submit")
+    sub = stage_submission(db, user, room.id, activity, question, answer, None, key, "submit", secrets_by_qid={question.id: secret})
     sub.round_id, sub.round_item_id, sub.practice_mode = row.id, item.id, row.mode
     sub.feedback = {
         **sub.feedback,
@@ -543,7 +552,7 @@ def grade(db, user, room, activity, row, item, answer, key):
         "source_material_id": _source_number(item.source_material_id),
         "source_page_no": _source_number(item.source_page_no),
     }
-    sub.feedback = {**sub.feedback, "correct_answer": format_objective_answer(question, db.get(QuestionSecret, question.id), answer)}
+    sub.feedback = {**sub.feedback, "correct_answer": format_objective_answer(question, secret, answer)}
     item.status = "accepted" if sub.status == "accepted" else "wrong"
     item.submission_id = sub.id
     row.correct_count += int(item.status == "accepted")
@@ -553,7 +562,7 @@ def grade(db, user, room, activity, row, item, answer, key):
 
     def finish(**extra):
         result.update(extra)
-        if is_v2(question.structure):
+        if normalized or is_v2(question.structure):
             sub.practice_receipt = {k: v for k, v in result.items() if k not in base_keys}
         return result
 

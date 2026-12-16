@@ -13,7 +13,8 @@ from app.code_order import order_example
 from app.auth import as_utc
 from app.integration_models import SubmissionPayload
 from app.models import Activity, Question, QuestionSecret, Submission, User, uid
-from app.question_types import answer_value, grade_answer, question_type
+from app.question_domain import grading_receipt
+from app.question_types import answer_value, boolean_key, grade_answer, question_type
 
 
 def question_explanation(question: Any) -> str:
@@ -36,6 +37,7 @@ def format_objective_answer(question: Any, secret: Any, attempt: object = None) 
     if question.kind == "code_order":
         return order_example(question, raw)
     if question.kind == "boolean":
+        raw = boolean_key(raw)
         if raw is True:
             return "正确"
         if raw is False:
@@ -57,6 +59,8 @@ def public_submission(row: Submission, *, extra_feedback: dict[str, Any] | None 
         "id": row.id,
         "activity_id": row.activity_id,
         "question_id": row.question_id,
+        "question_revision": row.question_revision,
+        "grading": grading_receipt(row.question_id, row.question_revision, row.status),
         "round_id": row.round_id,
         "round_item_id": row.round_item_id,
         "practice_mode": row.practice_mode,
@@ -100,6 +104,7 @@ def stage_submission(
         classroom_id=classroom_id,
         activity_id=activity.id,
         question_id=question.id,
+        question_revision=question.definition_revision,
         idempotency_key=key,
         mode=mode,
         answer=answer,

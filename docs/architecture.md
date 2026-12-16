@@ -210,4 +210,6 @@ ExperienceCheckpoint 按用户和班级保存地图位置与界面状态。恢�
 
 普通客观题和这两类题共用练习轮次、巩固与补星。题型能力与静态教学用途共同决定候选范围。即使 `source.usage` 为 `both`，代码排序和辨析也只能进入客观练习或训练场。插页、测验、导出和课程包校验分别执行限制。课程包随实质内容变动更新题目修订号。数据库升级及回退限制见[开发手册](development.md#练习题型迁移)。
 
-`shared/questions.ts` 是两端共享的公开题型与答案契约，管理标签、草稿恢复、序列化和作答完整性，不包含标准答案或评分。学生组件由 `frontend/src/features/practice/questions/registry.ts` 注册，教师表单及私有答案编解码由 `admin/src/features/questions/editor-registry.tsx` 注册，两端主题保持独立。新增题型时补齐服务端策略、共享答案策略和两个组件注册表，并覆盖录入/包交换、练习提交、测验保存/锁卷及权限测试；注册表穷尽性检查防止漏配。不修改已有历史题目的题型，不重算旧成绩。
+题库七类题共用 `question_domain.py` 的题面、答案和作答转换。`Question.definition_revision` 追踪题面、私有判据、来源和关联等变化，`question_versioning.py` 在写入事务提交前为变化的定义保留不可变快照。`QuestionVersion` 按题目与版本索引，私有内容按需读取。题位、提交和插页作答绑定所用的版本。`question_history.py` 只在调用方完成课程、班级和记录授权后解析原版。升级时已存在的题目以当前内容建立首版，不倒推原始历史。旧提交的判分与最佳星级保持原值。教师错题统计按题目身份汇总，多版均有错题时展示发生错误的最高修订。
+
+`shared/questionDefinition.ts` 定义浏览器的公开版本格式及题位作答转换。教师私有结构仅在管理端类型中声明。`shared/questions.ts` 是两端共享的公开题型与答案契约，管理标签、草稿恢复、序列化和作答完整性，不包含标准答案或评分。学生组件由 `frontend/src/features/practice/questions/registry.ts` 注册，教师表单及私有答案编解码由 `admin/src/features/questions/editor-registry.tsx` 注册，两端主题保持独立。新增题型时补齐服务端策略、共享答案策略和两个组件注册表，并覆盖录入/包交换、练习提交、测验保存/锁卷及权限测试；注册表穷尽性检查防止漏配。不修改已有历史题目的题型，不重算旧成绩。

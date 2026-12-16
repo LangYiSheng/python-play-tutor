@@ -102,6 +102,7 @@ def practice_shortage(db: Session, activity: Activity, *, rules=None, pool=None)
 def pause_practice(activity: Activity) -> None:
     activity.content = {**activity.content, "published": False}
 
+
 def practice_quotas(rules):
     if rules is None:
         return None

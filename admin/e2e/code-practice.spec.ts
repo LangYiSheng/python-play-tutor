@@ -288,7 +288,7 @@ async function studentJourney(browser: Browser, page: Page, request: APIRequestC
       version: 2, revision: 1, program: "B", probe: { input: 0, A: false, B: true },
       results: tests.map(t => ({ id: t.id, A: t.expected, B: t.expected })),
     } : { program: "B", input: 0, A: false, B: true };
-    expect(comparisons).toEqual([receipt]);
+    expect(comparisons).toEqual([{ schema_version: 1, revision: 1, kind: "code_compare", response: receipt }]);
     await expect(pupil.getByLabel("本题运行结果")).toContainText("回答正确");
     if (multi) await expect(pupil.getByLabel("逐例运行结果")).toContainText("反例有效");
     else await expect(pupil.getByLabel("运行对比结果").locator("pre")).toHaveText(["False", "True"]);

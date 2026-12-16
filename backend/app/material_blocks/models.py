@@ -50,6 +50,7 @@ class MaterialExerciseAttempt(Base):
     after_page_no: Mapped[int]
     knowledge_point_id: Mapped[int | None] = mapped_column(ForeignKey("knowledge_points.id", ondelete="SET NULL"), index=True)
     question_id: Mapped[str] = mapped_column(ForeignKey("questions.id"), index=True)
+    question_revision: Mapped[int | None]
     idempotency_key: Mapped[str] = mapped_column(String(100))
     attempt_no: Mapped[int]
     is_first_attempt: Mapped[bool] = mapped_column(default=True, server_default=text("true"))

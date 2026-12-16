@@ -1,10 +1,11 @@
 """Request validation and public projections for inserted exercises."""
 
 from datetime import datetime
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import AliasChoices, AliasPath, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AliasChoices, AliasPath, BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
+from app.question_domain import grading_receipt
 from app.question_types import CORE_OBJECTIVE_KINDS, CoreObjectiveKind as Kind
 from app.question_usages import QuestionUsageFields
 
@@ -159,6 +160,7 @@ class PublicQuestion(BaseModel):
     options: list[str]
     hints: list[str]
     source_page_no: int | None = None
+    definition: dict[str, Any] | None = None
 
 
 class TeacherQuestion(PublicQuestion, QuestionUsageFields):
@@ -285,6 +287,7 @@ class AttemptView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
     question_id: str
+    question_revision: int | None = None
     inserted_page_id: int | None
     attempt_no: int
     is_first_attempt: bool
@@ -293,6 +296,10 @@ class AttemptView(BaseModel):
     status: Literal["accepted", "wrong_answer"] = Field(validation_alias=AliasChoices("status", AliasPath("feedback", "status")))
     feedback: dict[str, str]
     created_at: datetime
+
+    @computed_field
+    def grading(self) -> dict[str, Any]:
+        return grading_receipt(self.question_id, self.question_revision, self.status)
 
 
 class Progress(BaseModel):

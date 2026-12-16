@@ -53,7 +53,7 @@ def stage_browser_submission(db, user, classroom_id, activity, question, code, k
         if detail:
             feedback["detail"] = detail
     row = Submission(user_id=user.id, classroom_id=classroom_id, activity_id=activity.id,
-                     question_id=question.id, idempotency_key=key, mode="submit", code=code,
+                     question_id=question.id, question_revision=question.definition_revision, idempotency_key=key, mode="submit", code=code,
                      answer=[case.model_dump() for case in cases], status=status,
                      feedback=feedback)
     db.add(row)

@@ -106,8 +106,14 @@ def test_rule_draft_publication_deletion_protection_and_package_roundtrip(client
     assert client.put(edit + scope, headers=headers, json={"practice_rules": None}).status_code == 422
     assert client.put(edit + scope, headers=headers, json={"practice_rules": more}).status_code == 422
     changed = deepcopy(bundle)
-    next(row for row in changed["data"]["activity"] if row["id"] == "adaptive")["content"]["practice_rules"]["goals"][0]["total"] = 2
-    assert any("练习目标" in message for message in preview_impact(db, instance, changed)["blockers"])
+    next(row for row in changed["data"]["activity"] if row["id"] == "adaptive")["content"]["practice_rules"]["goals"][0]["total"] = 1
+    impact = preview_impact(db, instance, changed)
+    assert not impact["blockers"] and impact["ending_sessions"] == 1
+    current = db.scalar(select(PracticeRound).filter_by(activity_id=activity_id))
+    assert current.status == "in_progress"
+    import_bundle(db, instance, changed, tmp_path)
+    db.commit()
+    assert current.status == "abandoned"
 
 
 def test_hidden_only_python_reserved_for_assessments(client, authored_class, teacher, admin_account, student, db, tmp_path):
@@ -171,7 +177,8 @@ def test_hidden_only_python_reserved_for_assessments(client, authored_class, tea
     db.add(recorded_round(db, user_id=student["id"], classroom_id=classroom["id"], activity_id=activity_id,
                            items=[{"question_id": practice_py_id, "kind": "python", "knowledge_point_id": point}]))
     db.commit()
-    assert any("公开样例" in message for message in preview_impact(db, instance, changed)["blockers"])
+    with pytest.raises(PackageError, match="公开样例"):
+        validate_bundle(changed, tmp_path)
     assert client.put(edit_practice_py, headers=headers, json={"samples": []}).status_code == 200
     assert db.get(Activity, activity_id).content["published"] is False
     other = client.put(f"/api/teacher/courses/{classroom['course_id']}/questions/" + second.json()["id"] + scope, headers=headers, json={"samples": []})

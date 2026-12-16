@@ -55,6 +55,7 @@ class ContextRow:
     last_ok: bool
     first_seq: str = ""
     last_seq: str = ""
+    wrong_revision: int | None = None
 
 
 @dataclass
@@ -135,6 +136,7 @@ def _collect_inline(
             a.after_page_no,
             page_key,
             a.question_id,
+            a.question_revision,
             a.id.label("attempt_id"),
             a.knowledge_point_id,
             a.created_at,
@@ -166,6 +168,7 @@ def _collect_inline(
             r.material_id,
             r.page_key,
             r.question_id,
+            func.max(case((r.ok == 0, func.coalesce(r.question_revision, 0)))).label("wrong_revision"),
             func.count().label("attempts"),
             func.sum(1 - r.ok).label("wrong"),
             func.max(case((r.rn_first == 1, r.created_at)), type_=DateTime(timezone=True)).label("first_at"),
@@ -200,6 +203,7 @@ def _collect_inline(
         mid,
         pkey,
         qid,
+        wrong_revision,
         attempts,
         wrong,
         first_at,
@@ -218,6 +222,7 @@ def _collect_inline(
         rows.append(
             ContextRow(
                 source="inline",
+                wrong_revision=wrong_revision,
                 user_id=int(uid),
                 qid=str(qid),
                 ctx=(int(room_id), int(chapter_id), int(mid), str(pkey)),
@@ -250,6 +255,7 @@ def _collect_practice(
     ranked = (
         select(
             *part,
+            s.question_revision,
             Activity.chapter_id.label("chapter_id"),
             s.created_at,
             ok.label("ok"),
@@ -276,6 +282,7 @@ def _collect_practice(
             r.user_id,
             r.activity_id,
             r.question_id,
+            func.max(case((r.ok == 0, func.coalesce(r.question_revision, 0)))).label("wrong_revision"),
             func.max(r.chapter_id).label("chapter_id"),
             func.count().label("attempts"),
             func.sum(1 - r.ok).label("wrong"),
@@ -288,10 +295,11 @@ def _collect_practice(
         .execution_options(include_deleted=True)
     )
     rows: list[ContextRow] = []
-    for room_id, uid, act_id, qid, cid, attempts, wrong, first_at, last_at, first_ok, last_ok in db.execute(stmt):
+    for room_id, uid, act_id, qid, wrong_revision, cid, attempts, wrong, first_at, last_at, first_ok, last_ok in db.execute(stmt):
         rows.append(
             ContextRow(
                 source="practice",
+                wrong_revision=wrong_revision,
                 user_id=int(uid),
                 qid=str(qid),
                 ctx=(int(room_id), str(act_id)),
@@ -318,8 +326,8 @@ def _collect_assessment(
 ) -> list[ContextRow]:
     students = formal_students()
     fb_source = func.coalesce(Submission.feedback["source"].as_string(), "")
-    grouped: dict[tuple[int, int, str, str], list[tuple[str, str, datetime, int | None]]] = defaultdict(list)
-    for sub_id, room_id, uid, act_id, cid, qid, status, created_at in db.execute(
+    grouped: dict[tuple[int, int, str, str], list[tuple[str, str, datetime, int | None, int | None]]] = defaultdict(list)
+    for sub_id, room_id, uid, act_id, cid, qid, status, created_at, revision in db.execute(
         select(
             Submission.id,
             Submission.classroom_id,
@@ -329,6 +337,7 @@ def _collect_assessment(
             Submission.question_id,
             Submission.status,
             Submission.created_at,
+            Submission.question_revision,
         )
         .join(Activity, Activity.id == Submission.activity_id)
         .where(
@@ -344,7 +353,7 @@ def _collect_assessment(
         .execution_options(include_deleted=True)
     ):
         grouped[(int(room_id), int(uid), str(act_id), str(qid))].append(
-            (str(sub_id), str(status), parse_dt(created_at), int(cid) if cid is not None else None)
+            (str(sub_id), str(status), parse_dt(created_at), int(cid) if cid is not None else None, revision)
         )
 
     papers: dict[tuple[int, int, str], tuple[str, dict[str, object]]] = {}
@@ -379,12 +388,13 @@ def _collect_assessment(
         official = next((entry for entry in entries if entry[0] == sid), None)
         if not official:
             continue
-        _, official_status, official_dt, official_cid = official
+        _, official_status, official_dt, official_cid, official_revision = official
         ok = official_status in ACCEPTED
         wrong_count = int(not ok)
         rows.append(
             ContextRow(
                 source="assessment",
+                wrong_revision=None if ok else (official_revision or 0),
                 user_id=uid,
                 qid=qid,
                 ctx=(room_id, act_id),

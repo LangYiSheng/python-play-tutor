@@ -688,6 +688,7 @@ import {
   type AnswerValue,
   type QuestionDraft,
 } from "../../../../shared/questions";
+import { practiceResponse } from "../../../../shared/questionDefinition";
 import {
   extractSlotValuesFromCode,
   parseFillTemplate,
@@ -2560,7 +2561,7 @@ async function submitEntry(
           activity_id: activity.value.id,
           question_id: question.id,
           idempotency_key: pending.key,
-          answer: pending.answer,
+          answer: practiceResponse(question, pending.answer),
           mode: pending.mode,
           ...(activeDisplayRound.value && entry.roundItem
             ? {

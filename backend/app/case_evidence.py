@@ -9,7 +9,6 @@ import secrets
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import select
 
 from .answer_values import same_json
 from .case_contracts import check_question_size, is_v2, validate_cases
@@ -90,16 +89,6 @@ def prepared_answer(kind: str, structure: dict[str, Any], answer: dict[str, Any]
         raise HTTPException(503, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-
-
-def check_history(db: Any, question: Any, structure: dict[str, Any] | None, modified: bool) -> None:
-    from .models import PracticeRoundItem, Submission
-
-    if not modified or not (is_v2(structure) or is_v2(question.structure)):
-        return
-    for model in (PracticeRoundItem, Submission):
-        if db.scalar(select(model.id).where(model.question_id == question.id).limit(1)) is not None:
-            raise HTTPException(409, "题目已进入练习或已有作答，请另存为新题，保留原题与历史成绩")
 
 
 def changed_content(question: Any, previous: Any, body: dict[str, Any], answer: Any, hidden_cases: list[dict[str, Any]]) -> bool:

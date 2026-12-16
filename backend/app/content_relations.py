@@ -70,14 +70,18 @@ def set_material_chapters(db, material_id, ids):
 
 
 def set_question_chapters(db, question_id, ids):
+    from .question_versioning import track_definition
     _validate_ids(db, Question, question_id, Chapter, ids)
+    track_definition(db, question_id)
     db.execute(delete(QuestionChapter).where(QuestionChapter.question_id == question_id))
     db.add_all(QuestionChapter(question_id=question_id, chapter_id=key) for key in ids)
     db.flush()
 
 
 def set_question_knowledge_points(db, question_id, ids):
+    from .question_versioning import track_definition
     _validate_ids(db, Question, question_id, KnowledgePoint, ids)
+    track_definition(db, question_id)
     db.execute(delete(QuestionKnowledgePoint).where(QuestionKnowledgePoint.question_id == question_id))
     db.add_all(QuestionKnowledgePoint(question_id=question_id, knowledge_point_id=key) for key in ids)
     db.flush()

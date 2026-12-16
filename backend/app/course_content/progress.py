@@ -27,7 +27,7 @@ from app.models import (
     MaterialParticipation,
     Membership,
     PracticeRound,
-    Question,
+    QuestionVersion,
     Submission,
     TownPreviewStudent,
     User,
@@ -232,24 +232,20 @@ def participation_rows(db, room, student, chapters, submissions):
 def record_payload(classroom_id: int, student_id: int, db: Session) -> StudentRecord:
     room = db.get(Classroom, classroom_id)
     student = db.get(User, student_id)
-    subs = list(
-        db.scalars(
-            select(Submission).options(load_only(Submission.id, Submission.classroom_id, Submission.user_id, Submission.activity_id, Submission.question_id,
+    records = list(
+        db.execute(
+            select(Submission, QuestionVersion.public_payload["title"].as_string(), QuestionVersion.public_payload["kind"].as_string())
+            .outerjoin(QuestionVersion, (QuestionVersion.question_id == Submission.question_id)
+                       & (QuestionVersion.revision == func.coalesce(Submission.question_revision, 1)))
+            .options(load_only(Submission.id, Submission.classroom_id, Submission.user_id, Submission.activity_id, Submission.question_id, Submission.question_revision,
                 Submission.mode, Submission.status, Submission.answer, Submission.code, Submission.feedback, Submission.created_at))
             .where(Submission.classroom_id == classroom_id, Submission.user_id == student_id, Submission.activity_id.is_not(None))
             .order_by(Submission.created_at)
         )
     )
-    qids = {s.question_id for s in subs}
+    subs = [s for s, _, _ in records]
+    titles = {s.id: (title, kind) for s, title, kind in records}
     aids = {s.activity_id for s in subs}
-    questions: dict[str, tuple[str, str]] = {}
-    for q_chunk in _chunks(qids):
-        for qid, title, kind in db.execute(
-            select(Question.id, Question.title, Question.kind)
-            .where(Question.id.in_(q_chunk))
-            .execution_options(include_deleted=True)
-        ):
-            questions[qid] = (title, kind)
     activities: dict[str, str] = {}
     for a_chunk in _chunks(aids):
         for aid, title in db.execute(
@@ -270,8 +266,9 @@ def record_payload(classroom_id: int, student_id: int, db: Session) -> StudentRe
                 "activity_id": s.activity_id,
                 "activity_title": activities.get(s.activity_id),
                 "question_id": s.question_id,
-                "question_title": questions[s.question_id][0] if s.question_id in questions else s.question_id,
-                "question_kind": questions[s.question_id][1] if s.question_id in questions else None,
+                "question_revision": s.question_revision,
+                "question_title": titles[s.id][0] or s.question_id,
+                "question_kind": titles[s.id][1],
                 "mode": s.mode,
                 "status": s.status,
                 "answer": s.answer,

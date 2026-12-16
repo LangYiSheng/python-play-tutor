@@ -129,6 +129,7 @@ class WeakPoint(AttemptCounts):
 
 class WrongQuestion(AttemptCounts):
     question_id: str
+    question_revision: int
     title: str
     kind: str
     retired: bool

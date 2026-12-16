@@ -374,7 +374,7 @@ def validate_question_links(db, user, body, instance_id=None):
 
 def _teacher_questions_payload_batch(db: Session, questions: list[Question], user: User) -> list[dict]:
     from collections import defaultdict
-    from app.course_content.presentation import public_question
+    from app.question_domain import teacher_definition
 
     if not questions:
         return []
@@ -433,7 +433,7 @@ def _teacher_questions_payload_batch(db: Session, questions: list[Question], use
         secret = secrets_by_qid.get(question.id)
         out.append(
             {
-                **public_question(question),
+                **teacher_definition(question, secret, chapters_by_qid[question.id], points_by_qid[question.id]),
                 "chapter_ids": chapters_by_qid[question.id],
                 "knowledge_point_ids": points_by_qid[question.id],
                 "source_type": question.source_type,
@@ -565,6 +565,20 @@ def stage_question(db, user, question, body):
     paused = 0
     if question.content_revision is not None:
         paused = apply_practice_edit(db, user, question, body, bound, modified=modified) or 0
+    if used_in_inserted_page and body.status != "ready":
+        from app.material_blocks.service import detach_questions
+
+        pages = db.scalars(select(MaterialInsertedPage).where(
+            MaterialInsertedPage.course_instance_id == question.course_instance_id,
+            MaterialInsertedPage.block_type == "exercise",
+        ))
+        for page in pages:
+            if question.id not in page.config.get("question_ids", []):
+                continue
+            material = db.get(Material, page.material_id)
+            if user.role != "admin" and (not material or material.owner_id != user.id):
+                raise HTTPException(403, "无权调整其他教师的随堂练习")
+            detach_questions(db, page, {question.id})
     if modified:
         question.content_revision += 1
     structure_changed = question.structure == body.structure and not same_json(question.structure, body.structure)
@@ -615,7 +629,9 @@ def create_question(body: QuestionInput, db: Session, user: User, course_id: int
         raise HTTPException(409, "题目ID已存在")
     if not body.source.get("created_at"):
         body = body.model_copy(update={"source": {**body.source, "created_at": _utc_timestamp()}})
-    return save_question(db, user, Question(id=runtime_id, stable_id=body.id, course_instance_id=instance_id, owner_id=course.teacher_id), body)
+    question = Question(id=runtime_id, stable_id=body.id, course_instance_id=instance_id,
+                        owner_id=course.teacher_id, origin="manual")
+    return save_question(db, user, question, body)
 
 
 def visible_questions(db, user, course_id, *, reviewable=False):
@@ -688,6 +704,8 @@ def question_page(
         Question.prompt.label("prompt_raw"),
         Question.kind,
         Question.source_type,
+        Question.origin,
+        Question.definition_revision,
         Question.status,
         difficulty_col.label("difficulty"),
         coding_type_col.label("coding_type"),
@@ -1228,6 +1246,7 @@ def import_coding_questions(
                 question = Question(
                     id=runtime_id,
                     stable_id=validated.id,
+                    origin="imported",
                     course_instance_id=instance_id,
                     owner_id=course.teacher_id,
                 )

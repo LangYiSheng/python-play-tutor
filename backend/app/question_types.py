@@ -34,6 +34,13 @@ def answer_value(value: Any) -> Any:
     return value["value"] if isinstance(value, dict) and "value" in value else value
 
 
+def boolean_key(raw: Any) -> Any:
+    """Only the private reference can use legacy A/B letters, never student input."""
+    if isinstance(raw, str) and raw.strip().lower() in ("a", "b"):
+        return raw.strip().lower() == "a"
+    return raw
+
+
 def _choice_definition(question: Any) -> None:
     if question.status == "ready" and (not question.options or answer_value(question.answer) not in question.options):
         raise ValueError("单选答案必须属于选项")
@@ -212,4 +219,5 @@ def grade_answer(answer: Any, expected: Any, kind: str) -> bool:
     policy = question_type(kind)
     if policy.grade is None:
         raise ValueError("此题型须通过代码评测服务判定")
-    return policy.grade(answer, answer_value(expected))
+    key = answer_value(expected)
+    return policy.grade(answer, boolean_key(key) if kind == "boolean" else key)

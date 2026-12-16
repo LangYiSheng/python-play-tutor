@@ -25,7 +25,7 @@ from app.course_packages.apply import import_bundle
 from app.course_packages.catalog import UnavailablePackageItem
 from app.course_packages.cleanup import exchange_guard
 from app.course_packages.contracts import LIMITS, ApplyInput, AvailablePackageInput, CreateFromPackageInput
-from app.course_packages.impact import preview_impact
+from app.course_packages.impact import ImportChanges, preview_impact
 from app.course_packages.manifest import PackageError
 from app.course_packages.paths import exchange_path, exchange_root
 from app.course_packages.reader import load_bundle
@@ -346,12 +346,15 @@ def apply_course(
                 if digest != preview.archive_sha256:
                     raise PackageError("暂存目录校验失败，请重新预览")
                 bundle = load_bundle(root)
-                impact = preview_impact(db, instance, bundle)
+                changes = ImportChanges()
+                impact = preview_impact(db, instance, bundle, changes=changes)
                 if impact["narration_revision"] != preview.summary.get("narration_revision"):
                     raise HTTPException(409, "讲稿或配音已变化，请重新预览差异")
                 if impact["blockers"]:
                     raise HTTPException(409, {"message": "课程更新影响已有学习记录", "blockers": impact["blockers"]})
-                instance = import_bundle(db, instance, bundle, root)
+                if impact["practice_revision"] != preview.summary.get("practice_revision"):
+                    raise HTTPException(409, "受影响的练习轮次已变化，请重新预览差异")
+                instance = import_bundle(db, instance, bundle, root, changes=changes)
                 preview.applied_request_id = str(body.request_id)
                 preview.result = {
                     "instance_id": instance.id,

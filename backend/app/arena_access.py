@@ -8,6 +8,7 @@ from app.course_content.access import accessible_chapter_ids, authorize_classroo
 from app.models import KnowledgePoint, Material, MaterialChapter, PracticeRound, PracticeRoundItem, Question, QuestionChapter, QuestionKnowledgePoint
 from app.practice_rules import practice_eligible_questions
 from app.question_types import ArenaKind as Kind
+from app.question_history import issued_questions
 
 ARENA_KINDS = get_args(Kind)
 
@@ -82,4 +83,4 @@ def arena_question(db, user, classroom_id, round_id, round_item_id):
     if not question:
         raise HTTPException(403, "题目已移出训练场")
     validate_arena_round(db, row, pool)
-    return item, question
+    return item, issued_questions(db, [(item.question_id, item.question_revision)], {question.id: question})[0]

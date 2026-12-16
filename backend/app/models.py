@@ -3,6 +3,7 @@ from uuid import uuid4
 from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
 from .db import Base, RetirableContent
+from .question_versioning import install as install_question_versioning
 
 
 def now():
@@ -338,6 +339,9 @@ class StorySession(Base):
 class Question(RetirableContent, CourseContent, Base):
     __tablename__ = "questions"
     content_revision: Mapped[int] = mapped_column(default=1, server_default="1")
+    # Includes metadata edits. content_revision still exclusively controls reissuing exam questions.
+    definition_revision: Mapped[int] = mapped_column(default=1, server_default="1")
+    origin: Mapped[str] = mapped_column(String(24), default="imported", server_default=text("'imported'"))
     __table_args__ = (
         UniqueConstraint("course_instance_id", "stable_id", name="uq_questions_instance_stable"),
         CheckConstraint("source_type IN ('ai_generated', 'imported')", name="ck_questions_source_type"),
@@ -385,6 +389,20 @@ class QuestionSecret(Base):
     hidden_cases: Mapped[list] = mapped_column(JSON, default=list)
 
 
+class QuestionVersion(Base):
+    __tablename__ = "question_versions"
+    question_id: Mapped[str] = mapped_column(ForeignKey("questions.id", ondelete="CASCADE"), primary_key=True)
+    revision: Mapped[int] = mapped_column(primary_key=True)
+    public_payload: Mapped[dict] = mapped_column(JSON)
+    private_payload: Mapped[dict] = mapped_column(JSON, deferred=True)
+    chapter_ids: Mapped[list[int]] = mapped_column(JSON)
+    knowledge_point_ids: Mapped[list[int]] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+install_question_versioning(Question, QuestionSecret, QuestionChapter, QuestionKnowledgePoint, QuestionVersion)
+
+
 class Submission(Base):
     __tablename__ = "submissions"
     __table_args__ = (
@@ -407,6 +425,7 @@ class Submission(Base):
     practice_receipt: Mapped[dict | None] = mapped_column(JSON)
     activity_id: Mapped[str | None] = mapped_column(ForeignKey("activities.id"), index=True)
     question_id: Mapped[str] = mapped_column(ForeignKey("questions.id"), index=True)
+    question_revision: Mapped[int | None]
     idempotency_key: Mapped[str] = mapped_column(String(100))
     mode: Mapped[str] = mapped_column(String(16), default="submit")
     status: Mapped[str] = mapped_column(String(24), default="queued")
@@ -512,6 +531,7 @@ class PracticeRoundItem(Base):
     depth: Mapped[int] = mapped_column(default=0, server_default="0")
     parent_item_id: Mapped[int | None] = mapped_column(ForeignKey("practice_round_items.id", ondelete="SET NULL"))
     question_id: Mapped[str] = mapped_column(ForeignKey("questions.id"), index=True)
+    question_revision: Mapped[int | None]
     knowledge_point_id: Mapped[int | None] = mapped_column(ForeignKey("knowledge_points.id", ondelete="SET NULL"))
     source_material_id: Mapped[int | None]
     source_page_no: Mapped[int | None]

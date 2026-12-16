@@ -21,17 +21,14 @@ from app.models import (
     CourseInstance,
     KnowledgePoint,
     Material,
-    PracticeRound,
-    PracticeRoundItem,
     Question,
     QuestionChapter,
     QuestionKnowledgePoint,
     QuestionSecret,
-    TownPreviewStudent,
     User,
 )
-from app.practice_rules import allocate_initial, candidate_pool
-from app.progress_reset import delete_rows
+from app.practice_changes import affected_rounds, end_rounds, pause_practice, practice_shortage
+from app.practice_rules import candidate_pool
 from app.question_usages import question_usages
 from app.narration.repository import page_map
 
@@ -322,20 +319,31 @@ class Catalog:
         if set(ids) != self.selectable_questions(ids, keep_ids=keep_ids).keys():
             raise HTTPException(422, "请选择本课程有判题依据且未用于练习或测验的可用客观题")
         added = set(ids) - keep_ids
-        stale_preview_rounds: list[str] = []
-        if added:
-            active_rounds = select(PracticeRound.id).where(
-                PracticeRound.mode != "arena",
-                PracticeRound.status == "in_progress",
-                PracticeRound.id.in_(select(PracticeRoundItem.round_id).where(PracticeRoundItem.question_id.in_(added))),
-            )
-            preview_users = select(TownPreviewStudent.student_user_id)
-            if self.db.scalar(active_rounds.where(~PracticeRound.user_id.in_(preview_users)).limit(1)):
-                raise HTTPException(409, "题目已进入学生练习题单，不能选入随堂练习")
-            stale_preview_rounds = list(self.db.scalars(active_rounds.where(PracticeRound.user_id.in_(preview_users))))
         with self.db.begin_nested():
-            if stale_preview_rounds:
-                delete_rows(self.db, PracticeRound, PracticeRound.id.in_(stale_preview_rounds))
+            if added:
+                # An inline exercise is no longer eligible for chapter draws or the arena.
+                # Compute the loss before writing the page so unrelated shortages stay put.
+                paused = set()
+                for practice in self.db.scalars(select(Activity).where(
+                    Activity.course_instance_id == self.course_id, Activity.kind == "practice",
+                    Activity.deleted_at.is_(None),
+                )):
+                    rules = practice.content.get("practice_rules")
+                    if not rules or not practice.content.get("published", True):
+                        continue
+                    pool = candidate_pool(self.db, practice)
+                    if not any(added.intersection(choices) for choices in pool.values()):
+                        continue
+                    for choices in pool.values():
+                        for qid in added:
+                            choices.pop(qid, None)
+                    if practice_shortage(self.db, practice, pool=pool):
+                        if user.role != "admin" and practice.owner_id != user.id:
+                            raise HTTPException(403, "无权调整其他教师的练习")
+                        pause_practice(practice)
+                        paused.add(practice.id)
+                rounds = affected_rounds(self.db, self.course_id, question_ids=added, activity_ids=paused)
+                end_rounds(self.db, (row.id for row in rounds))
             if page is None:
                 page = MaterialInsertedPage(course_instance_id=self.course_id, material_id=self.material.id, created_by=user.id)
                 self.db.add(page)
@@ -347,41 +355,6 @@ class Catalog:
             page.review_page_no = review
             page.config = {"question_ids": ids}
             self.db.flush()
-            if added:
-                chapters = select(QuestionChapter.chapter_id).where(QuestionChapter.question_id.in_(added))
-                points = set(self.db.scalars(select(QuestionKnowledgePoint.knowledge_point_id).where(QuestionKnowledgePoint.question_id.in_(added))))
-                practices = list(
-                    self.db.scalars(
-                        select(Activity).where(
-                            Activity.course_instance_id == self.course_id,
-                            Activity.chapter_id.in_(chapters),
-                            Activity.kind == "practice",
-                            Activity.deleted_at.is_(None),
-                        )
-                    )
-                )
-                for practice in practices:
-                    rules = (practice.content or {}).get("practice_rules")
-                    if rules is None or (practice.content or {}).get("published", True) is False:
-                        continue
-                    goal_kp_ids = [goal["knowledge_point_id"] for goal in rules.get("goals", [])]
-                    if points.isdisjoint(goal_kp_ids):
-                        continue
-                    point_titles = (
-                        {
-                            pt.id: pt.title
-                            for pt in self.db.scalars(select(KnowledgePoint).where(KnowledgePoint.id.in_(goal_kp_ids)))
-                        }
-                        if goal_kp_ids
-                        else {}
-                    )
-                    try:
-                        allocate_initial(rules, candidate_pool(self.db, practice), shuffle=False, point_titles=point_titles)
-                    except ValueError as exc:
-                        raise HTTPException(
-                            409,
-                            f"选入随堂练习会导致已发布知识点练习「{practice.title}」题量不足：{exc}",
-                        ) from exc
         return page
 
     def recommendations(self, size: int, *, randomize: bool = False) -> c.Recommendations:

@@ -1,11 +1,9 @@
 """Compute replacement impact without changing course content or learner history."""
-from app.practice_rounds import report_items
-
 from collections import Counter
+from dataclasses import dataclass
 import hashlib
 
 from app.answer_values import same_json
-from app.case_contracts import is_v2
 from app.case_evidence import authored_answer
 from app.course_scope import course_class_ids
 
@@ -18,8 +16,70 @@ from app.course_packages.contracts import PACKAGE_MODELS
 from app.integration_models import AssistantSession
 from app.material_blocks.models import MaterialExerciseAttempt, MaterialInsertedPage
 from app.materials.storage import get_storage
-from app.practice_rules import practice_question_available
-from app.models import AssessmentAttempt, Classroom, LearningRecord, Material, MaterialParticipation, PracticeRound, Submission
+from app.practice_changes import affected_rounds, practice_quotas
+from app.models import (
+    AssessmentAttempt, Classroom, LearningRecord, Material, MaterialParticipation, PracticeRound,
+    PracticeRoundItem, Submission, TaskStarBest, TownPreviewStudent,
+)
+
+
+@dataclass
+class ImportChanges:
+    """Execution details live only for the duration of the locked import."""
+
+    round_ids: tuple[str, ...] = ()
+    changed_assessments: tuple[str, ...] = ()
+
+
+def _reserved(data, *, assessment):
+    if assessment:
+        return {qid for row in data["activity"].values() if row["kind"] == "assessment" for qid in row["question_ids"]}
+    return {qid for page in data.get("inserted_pages", {}).values() for qid in page["config"].get("question_ids", ())}
+
+
+def _practice_updates(db, instance, current, incoming, maps, diff, protect, changes):
+    """Compare stable IDs first. Only resolve affected slots within the target course."""
+    changed = set(diff["answers"]["updated"])
+    for stable in diff["question"]["updated"]:
+        before, after = current["question"][stable], incoming["question"][stable]
+        if (any(not same_json(before.get(k), after.get(k))
+                for k in ("kind", "prompt", "options", "samples", "starter_code", "structure"))
+                or (before["status"] == "ready" and after["status"] != "ready")
+                or any(set(before[k]) - set(after[k]) for k in ("knowledge_point_ids", "chapter_ids"))
+                or any(before["source"].get(k) != after["source"].get(k) for k in ("material_id", "difficulty"))
+                or (before["source"].get("usage") != "assessment" and after["source"].get("usage") == "assessment")):
+            changed.add(stable)
+    reserved = _reserved(incoming, assessment=True) - _reserved(current, assessment=True)
+    changed.update(reserved)
+    changed.update(_reserved(incoming, assessment=False) - _reserved(current, assessment=False))
+    affected_activities, assessments = set(), set()
+    for stable in diff["activity"]["updated"]:
+        before, after = current["activity"][stable], incoming["activity"][stable]
+        old, new = before["content"], after["content"]
+        if after["kind"] == "assessment":
+            if before["question_ids"] != after["question_ids"]:
+                assessments.add(maps["activity"][stable])
+        elif (before["question_ids"] != after["question_ids"] or before["chapter_id"] != after["chapter_id"]
+              or (old.get("published", True) and not new.get("published", True))
+              or practice_quotas(old.get("practice_rules")) != practice_quotas(new.get("practice_rules"))):
+            affected_activities.add(maps["activity"][stable])
+    changes.changed_assessments = tuple(sorted(assessments))
+    if reserved:
+        # A package cannot bypass the protection on assigning an active
+        # student's practice question to a formal test.
+        by_id = {maps["question"][qid]: qid for qid in reserved if qid in maps["question"]}
+        for qid, cid in db.execute(
+            select(PracticeRoundItem.question_id, PracticeRound.classroom_id)
+            .join(PracticeRound, PracticeRound.id == PracticeRoundItem.round_id)
+            .where(PracticeRound.classroom_id.in_(course_class_ids(instance.id)), PracticeRound.status == "in_progress",
+                   PracticeRound.mode != "arena", PracticeRoundItem.question_id.in_(by_id.keys()),
+                   PracticeRound.user_id.not_in(select(TownPreviewStudent.student_user_id))).distinct()
+        ):
+            protect("question", by_id[qid], [cid], "题目已进入学生练习题单，不能选入测验")
+    rounds = affected_rounds(db, instance.id, question_ids=[maps["question"][qid] for qid in changed if qid in maps["question"]],
+                             activity_ids=affected_activities)
+    changes.round_ids = tuple(row.id for row in rounds)
+    return rounds
 
 
 def has_learning_history(db, course_id):
@@ -42,7 +102,7 @@ def has_learning_history(db, course_id):
     )
 
 
-def preview_impact(db, instance, bundle):
+def preview_impact(db, instance, bundle, *, changes=None):
     from app.course_packages.exams import current_rows as current_exam_rows, preview_exams
     from app.course_packages.narrations import preview_narrations, revision
 
@@ -90,6 +150,7 @@ def preview_impact(db, instance, bundle):
         {key: bundle["manifest"][key] for key in ("package_id", "name", "package_version")},
     )
     blockers, learning_impact = [], []
+    rounds = []
     if instance:
         from app.db import RetirableContent
         from app.course_studio.jobs import has_active_course_jobs
@@ -172,49 +233,40 @@ def preview_impact(db, instance, bundle):
                     attempts_by_page.setdefault(key, {})[cid] = count
             for stable, classrooms in attempts_by_page.items():
                 protect("inserted_pages", stable, classrooms, "随堂插页已有作答记录，请保留原插页")
-        altered_answers = set(diff["answers"]["updated"])
-        for stable in sorted(set(diff["question"]["updated"]) | altered_answers):
-            original, proposed = current["question"][stable], incoming["question"][stable]
-            old_struct, new_struct = original.get("structure"), proposed.get("structure")
-            if not (is_v2(old_struct) or is_v2(new_struct)):
-                continue
-            if (any(not same_json(original.get(k), proposed.get(k)) for k in ("prompt", "structure", "kind"))
-                    or stable in altered_answers):
-                qid = maps["question"][stable]
-                assigned = [row.classroom_id for row in practices if any(i["question_id"] == qid for i in report_items(db, row.id))]
-                if not assigned:
-                    assigned = [r.classroom_id for r in submissions if r.question_id == qid]
-                protect("question", stable, assigned, "已有练习题位或作答，多用例题变更须使用新的题目 ID")
         for stable in diff["question"]["updated"]:
             key = maps["question"][stable]
             if current["question"][stable]["kind"] != incoming["question"][stable]["kind"]:
                 count = [r.classroom_id for r in submissions if r.question_id == key] + [r.classroom_id for r in attempts if key in r.question_ids]
                 count.extend(db.scalars(select(MaterialExerciseAttempt.classroom_id).where(MaterialExerciseAttempt.question_id == key)))
+                count.extend(db.scalars(select(PracticeRound.classroom_id).join(PracticeRoundItem).where(
+                    PracticeRoundItem.question_id == key, PracticeRound.classroom_id.in_(course_class_ids(instance.id)))))
                 protect("question", stable, count, "已有正式题目证据，改变题型需要新的题目ID")
-            new_question = incoming["question"][stable]
-            available = practice_question_available(
-                new_question["kind"],
-                new_question["status"],
-                bool(new_question["samples"]),
-                (new_question.get("source") or {}).get("usage"),
-            )
-            available_points = {maps["knowledge_point"].get(point) for point in new_question["knowledge_point_ids"]}
-            assigned = [session.classroom_id for session in practices if any(item["question_id"] == key and (
-                    item["kind"] != new_question["kind"] or not available or (item["knowledge_point_id"] is not None and item["knowledge_point_id"] not in available_points)
-                ) for item in report_items(db, session.id))]
-            protect("question", stable, assigned, "题目已进入学生个人题单，须保留可用状态、已分配的知识点和题型；编程题须保留公开样例")
         for stable in diff["activity"]["updated"]:
             old, new = current["activity"][stable], incoming["activity"][stable]
             key = maps["activity"][stable]
-            changed_rules = old["content"].get("practice_rules") != new["content"].get("practice_rules")
-            if changed_rules or old["content"].get("practice_kind") != new["content"].get("practice_kind") or old["kind"] != new["kind"]:
+            if old["content"].get("practice_kind", "objective") != new["content"].get("practice_kind", "objective") or old["kind"] != new["kind"]:
                 class_ids = [row.classroom_id for rows in (attempts, submissions, practices) for row in rows if row.activity_id == key]
-                for model in (LearningRecord,):
-                    class_ids.extend(db.scalars(select(model.classroom_id).where(
-                        model.classroom_id.in_(course_class_ids(instance.id)), model.activity_id == key)))
-                protect("activity", stable, class_ids, "活动已有学习或测验证据，改变活动类型或练习目标需要新的活动ID")
-    warnings = ["各班的开放时间和暂停状态单独维护。", "同 ID 更新保留学习证据与成绩。"]
+                class_ids.extend(db.scalars(select(LearningRecord.classroom_id).where(
+                    LearningRecord.classroom_id.in_(course_class_ids(instance.id)), LearningRecord.activity_id == key)))
+                class_ids.extend(db.scalars(select(TaskStarBest.classroom_id).where(
+                    TaskStarBest.classroom_id.in_(course_class_ids(instance.id)), TaskStarBest.task_key == key,
+                    TaskStarBest.task_kind.in_(("objective", "programming")))))
+                protect("activity", stable, class_ids, "活动已有学习或测验证据，改变活动类型或练习类别需要新的活动ID")
+        if instance.package_id == bundle["manifest"]["package_id"]:
+            rounds = _practice_updates(db, instance, current, incoming, maps, diff, protect, changes or ImportChanges())
+    warnings = ["各班的开放时间和暂停状态单独维护。", "同 ID 更新保留历史提交与练习最高星级。"]
+    practice_revision = None
+    if rounds:
+        previews = set(db.scalars(select(TownPreviewStudent.student_user_id).where(
+            TownPreviewStudent.classroom_id.in_(course_class_ids(instance.id))
+        )))
+        demo_count = sum(row.user_id in previews for row in rounds)
+        arena_count = sum(row.mode == "arena" for row in rounds)
+        warnings.append(f"更新将结束 {len(rounds)} 个进行中的轮次，其中教师体验 {demo_count} 个。"
+                        f"练习 {len(rounds) - arena_count} 个，训练场 {arena_count} 个。已结束的轮次和原始提交保留。")
+        practice_revision = hashlib.sha256(repr([(r.id, r.revision, r.total_count, r.user_id in previews) for r in rounds]).encode()).hexdigest()
     return {
+        "practice_revision": practice_revision, "ending_sessions": len(rounds),
         "narration_revision": narration_revision,
         "diff": diff,
         "blockers": list(dict.fromkeys(blockers)),

@@ -15,6 +15,7 @@ from app.db import get_db
 from app.db_locks import lock_learner
 from app.models import Chapter, KnowledgePoint, PracticeRound, PracticeRoundItem, Question, User
 from app.arena_access import ARENA_KINDS, Kind, arena_pool, validate_arena_round
+from app.question_history import issued_questions
 from app.practice_rounds import add_item, grade, items, latest, payload, rng, seen_ids, validate_item
 
 router = APIRouter(prefix="/training-arena", tags=["training arena"])
@@ -96,7 +97,8 @@ def options(classroom_id: int, db: Db, user: Actor):
             allowed = {q.id: q for q in db.scalars(pool.where(Question.id.in_(issued)))}
             if all(i.question_id in allowed and str(i.source_material_id) == str(allowed[i.question_id].source.get("material_id"))
                    for i in entries):
-                active_questions = [public_question(allowed[i.question_id]) for i in entries]
+                refs = [(i.question_id, i.question_revision) for i in entries]
+                active_questions = [public_question(q) for q in issued_questions(db, refs, allowed)]
             else:
                 row = None
         except HTTPException:

@@ -1651,3 +1651,30 @@ def test_deleting_material_referenced_by_retained_activity_detaches_resource_cle
         json={"confirmation": plan_keep["confirmation"], "confirmed": True},
     )
     assert conf_keep.status_code == 200, conf_keep.text
+
+def test_move_question_to_inline_ends_practice_and_keeps_receipt(ex: Example):
+    from app.models import Activity, PracticeRound
+    from fixture_rounds import open_standard
+
+    # The shared leak-check fixture uses an intentionally malformed hidden case.
+    ex.db.get(QuestionSecret, "inline-f").hidden_cases = []
+    ex.db.commit()
+    prefix = f"/api/teacher/courses/{ex.course}"
+    created = ex.client.post(prefix + "/activities", headers=ex.staff, json={
+        "id": "inline-transition", "title": "同知识点两种用途", "chapter_id": 179, "kind": "practice",
+        "practice_rules": {"goals": [{"knowledge_point_id": ex.point, "by_kind": {"fill": 1}}]},
+    })
+    assert created.status_code == 201, created.text
+    activity_id = created.json()["id"]
+    active = open_standard(ex.client, ex.learner, ex.classroom, activity_id)["round"]
+    assert active["items"][0]["question_id"] == "inline-f"
+    page = ex.create("inline-f")["id"]
+    ex.db.expire_all()
+    assert ex.db.get(PracticeRound, active["id"]).status == "abandoned"
+    assert ex.db.get(Activity, activity_id).content["published"] is False
+    old = ex.submit(page, "inline-f", "wrong", "disable-after-submission")
+    disabled = ex.client.put(prefix + "/questions/inline-f", headers=ex.staff, json={"status": "disabled"})
+    assert disabled.status_code == 200, disabled.text
+    ex.db.expire_all()
+    assert ex.db.get(Page, page) is None
+    assert ex.db.get(Attempt, old["attempt"]["id"]).inserted_page_id is None

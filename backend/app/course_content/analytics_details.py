@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 from app.models import Chapter, KnowledgePoint, Question, QuestionChapter, QuestionKnowledgePoint, QuestionSecret
 from app.code_compare import comparison_example, has_comparison_example
 from app.code_order import order_example
-from app.question_types import CORE_OBJECTIVE_KINDS, answer_value
+from app.question_types import CORE_OBJECTIVE_KINDS, answer_value, boolean_key
+from app.question_history import load_versions
 
 from .analytics_contracts import (
     MistakeInclude,
@@ -47,6 +48,7 @@ def _teacher_objective_answer(kind: str, raw: object, structure: dict[str, objec
         return None
     val = answer_value(raw)
     if kind == "boolean":
+        val = boolean_key(val)
         return val if isinstance(val, bool) else None
     if kind == "single_choice":
         return val if isinstance(val, str) and val.strip() else None
@@ -168,8 +170,8 @@ def mistake_details(
     term = raw_term.casefold()
 
     questions: dict[str, SimpleNamespace] = {}
-    for qid, title, kind, q_source, deleted_at in db.execute(
-        select(Question.id, Question.title, Question.kind, Question.source, Question.deleted_at)
+    for qid, title, kind, q_source, deleted_at, revision in db.execute(
+        select(Question.id, Question.title, Question.kind, Question.source, Question.deleted_at, Question.definition_revision)
         .where(Question.course_instance_id == course_id)
         .execution_options(include_deleted=True)
     ):
@@ -179,6 +181,7 @@ def mistake_details(
             kind=kind,
             source=q_source if isinstance(q_source, dict) else {},
             retired=deleted_at is not None,
+            revision=revision,
         )
 
     prompt_matched_qids: set[str] = set()
@@ -223,6 +226,32 @@ def mistake_details(
     ):
         if cid in scope.chapters and qid in questions:
             q_chapters_map[qid].add(cid)
+
+    # Counts remain grouped by question identity. Show the latest edition with a
+    # recorded mistake, never a replacement answer that no learner was graded on.
+    wrong_editions: dict[str, int] = {}
+    for context in contexts:
+        if context.wrong_revision is not None and context.qid in questions:
+            if chapter_id is None or context.chapter in (None, chapter_id):
+                wrong_editions[context.qid] = max(context.wrong_revision, wrong_editions.get(context.qid, 0))
+    changed = [(key, rev or 1) for key, rev in wrong_editions.items() if (rev or 1) != questions[key].revision]
+    historical = load_versions(db, changed)
+    for (key, rev), version in historical.items():
+        old = version.public_payload
+        # Pre-upgrade attempts had no versioned chapter, point or material links.
+        # Keep their historical report attribution policy, never use a later key.
+        legacy = not wrong_editions[key]
+        questions[key] = SimpleNamespace(
+            id=key, title=old["title"], kind=old["kind"], revision=rev, retired=questions[key].retired,
+            source=questions[key].source if legacy else old["source"],
+        )
+        if not legacy:
+            links[key] = set(version.knowledge_point_ids).intersection(points)
+            q_chapters_map[key] = set(version.chapter_ids).intersection(scope.chapters)
+        if term:
+            prompt_matched_qids.discard(key)
+            if term in old["prompt"].casefold():
+                prompt_matched_qids.add(key)
 
     overall = PairMeasures()
     per_question: dict[str, PairMeasures] = defaultdict(PairMeasures)
@@ -319,6 +348,7 @@ def mistake_details(
         item: WrongQuestion = {
             **measures.counts(),
             "question_id": qid,
+            "question_revision": q.revision,
             "title": q.title,
             "kind": q.kind,
             "retired": q.retired,
@@ -382,6 +412,7 @@ def mistake_details(
         page_items = paged_questions["items"]
         if page_items:
             page_qids = [item["question_id"] for item in page_items]
+            private_history = load_versions(db, [ref for ref in historical if ref[0] in page_qids], private=True)
             detail_map = {
                 row.id: row for row in db.execute(
                     select(Question.id, Question.prompt, Question.options, Question.structure, QuestionSecret.answer)
@@ -391,6 +422,14 @@ def mistake_details(
                 )
             }
             for item in page_items:
+                snapshot = private_history.get((item["question_id"], item["question_revision"]))
+                if snapshot is not None:
+                    old = snapshot.public_payload
+                    item["prompt"], item["options"], item["structure"] = old["prompt"], old["options"], old["structure"]
+                    item["answer"] = _teacher_objective_answer(item["kind"], snapshot.private_payload["answer"], item["structure"])
+                    if wrong_editions[item["question_id"]]:
+                        item["explanation"] = str(snapshot.private_payload.get("explanation") or "")
+                    continue
                 detail = detail_map.get(item["question_id"])
                 if detail is None:
                     continue

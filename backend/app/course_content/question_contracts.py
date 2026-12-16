@@ -5,8 +5,9 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, field_validator, model_validator
 
 from app.case_contracts import check_question_size
-from app.coding_questions import normalize_question_source_usage, validate_coding_metadata
-from app.question_types import STRUCTURED_KINDS, QuestionKind, StructuredKind, question_type
+from app.coding_questions import normalize_question_source_usage
+from app.question_domain import validate_definition
+from app.question_types import QuestionKind, StructuredKind
 
 
 class CasePreview(BaseModel):
@@ -79,17 +80,7 @@ class QuestionInput(BaseModel):
 
     @model_validator(mode="after")
     def validate_question_type(self):
-        if self.kind in STRUCTURED_KINDS:
-            if self.options or self.samples or self.hidden_cases or self.starter_code:
-                raise ValueError("代码理解题请使用结构化题面，不使用选项或编程题用例")
-            if self.source.get("usage") == "assessment":
-                raise ValueError("代码理解题仅可用于客观练习，不能设为测验专用")
-        elif self.structure is not None:
-            raise ValueError("当前题型不支持结构化代码题面")
-        if self.status == "ready" and not self.chapter_ids:
-            raise ValueError("就绪题目必须关联章节")
-        question_type(self.kind).validate_definition(self)
-        validate_coding_metadata(self.kind, self.status, self.starter_code, self.answer, self.source)
+        validate_definition(self)
         return self
 
 

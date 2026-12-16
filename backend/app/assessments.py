@@ -23,7 +23,7 @@ from .models import AssessmentAttempt, Classroom, Question, QuestionSecret, Subm
 from .practice import notify_judge_queue
 from .submission_grading import format_objective_answer, public_submission, question_explanation, stage_submissions_batch
 from .db_locks import lock_learner
-from .question_types import question_type
+from .question_history import grading_pair, load_versions
 
 router = APIRouter(tags=["assessments"])
 _UNSET = object()
@@ -133,27 +133,10 @@ def assessment_payload(db, user, classroom_id, activity, *, attempt=_UNSET, teac
                 wrong_missing_ans_ids.append(key)
         need_q_ids = list(dict.fromkeys([*missing_exp_ids, *wrong_missing_ans_ids]))
         q_map: dict[str, SimpleNamespace] = {}
-        for q_chunk in _chunks(need_q_ids):
-            for qid, q_kind, q_source in db.execute(
-                select(Question.id, Question.kind, Question.source)
-                .where(Question.id.in_(q_chunk))
-                .execution_options(include_deleted=True)
-            ):
-                q_map[qid] = SimpleNamespace(id=qid, kind=q_kind, source=q_source)
-        need_secret_ids = [
-            qid
-            for qid in wrong_missing_ans_ids
-            if (q := q_map.get(qid)) is not None
-            and question_type(q.kind).execution != "python"
-        ]
-        secret_map: dict[str, SimpleNamespace] = {}
-        for s_chunk in _chunks(need_secret_ids):
-            for qid, sec_answer in db.execute(
-                select(QuestionSecret.question_id, QuestionSecret.answer).where(
-                    QuestionSecret.question_id.in_(s_chunk)
-                )
-            ):
-                secret_map[qid] = SimpleNamespace(answer=sec_answer)
+        secret_map: dict[str, SimpleNamespace | None] = {}
+        refs = [(qid, rows[qid].question_revision) for qid in need_q_ids]
+        for (qid, _), version in load_versions(db, refs, private=True).items():
+            q_map[qid], secret_map[qid] = grading_pair(version)
         results = []
         for key in ids:
             row = rows.get(key)

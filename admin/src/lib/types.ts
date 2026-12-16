@@ -1,3 +1,4 @@
+import type { PublicQuestionDefinition } from "../../../shared/questionDefinition";
 import type { QuestionKind } from "../../../shared/questions";
 import type { QuestionStructure } from "../../../shared/structuredQuestions";
 import type {
@@ -184,6 +185,17 @@ export interface QuestionUsageFields {
 }
 
 export interface Question extends QuestionUsageFields {
+  definition?: PublicQuestionDefinition & {
+    chapter_ids: number[];
+    knowledge_point_ids: number[];
+    references: { material_id: number | null; page_nos: number[]; page_ids: string[] }[];
+  };
+  answer_key?: {
+    answer: unknown;
+    release: "after_grading";
+    hidden_cases: Question["hidden_cases"];
+    explanation?: string | null;
+  };
   structure?: QuestionStructure | null;
   hints?: string[];
   starter_code?: string;

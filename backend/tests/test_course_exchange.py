@@ -322,6 +322,90 @@ def test_history_blocks_course_replacement_and_removal(client, db, teacher, stud
     assert content_mapping(db, source)["question"]["unassigned-draft"] == maps["question"]["unassigned-draft"]
 
 
+def test_compatible_package_update_ends_only_impacted_rounds_and_rechecks_preview(client, db, teacher, student, exchange):
+    import json
+    from app.content_relations import activity_questions
+    from app.models import AssessmentAttempt, PracticeRound, PracticeRoundItem, TaskStarBest
+    from fixture_rounds import recorded_round
+
+    course, _ = exchange
+    maps = content_mapping(db, course)
+    room = db.scalar(select(Classroom.id).where(Classroom.course_id == course.id))
+    practice = maps["activity"]["ch1-practice"]
+    question = activity_questions(db, practice)[0]
+    aid = maps["activity"]["ch1-assessment"]
+    draft = AssessmentAttempt(user_id=student["id"], classroom_id=room, activity_id=aid, question_ids=[], state="draft")
+    fields = dict(user_id=student["id"], classroom_id=room, activity_id=practice, items=[{"question_id": question.id}])
+    old = recorded_round(db, **fields)
+    old.status, old.stars_earned = "completed", 2
+    db.flush()
+    current = recorded_round(db, **fields)
+    best = TaskStarBest(user_id=student["id"], classroom_id=room, chapter_id=current.chapter_id, task_key=practice,
+                        task_kind="objective", best_stars=2)
+    arena = PracticeRound(user_id=student["id"], classroom_id=room, mode="arena", total_count=1)
+    db.add_all([arena, best, draft])
+    db.flush()
+    db.add(PracticeRoundItem(round_id=arena.id, question_id=question.id, position=0, slot_index=0))
+    db.commit()
+    original = export(client, teacher, course)
+    assert preview(client, teacher, course.id, original)["ending_sessions"] == 0
+
+    def edit(entries):
+        for path in entries:
+            if path.startswith("content/questions/"):
+                rows = [json.loads(line) for line in entries[path].decode().splitlines()]
+                for row in rows:
+                    if row["id"] == question.stable_id:
+                        row["prompt"] = "新版题面 " + row["prompt"]
+                entries[path] = ("\n".join(json.dumps(row) for row in rows) + "\n").encode()
+
+    changed = rewrite_archive(original, edit)
+    item = preview(client, teacher, course.id, changed)
+    assert item["can_apply"] and item["ending_sessions"] == 2
+    assert any("训练场 1 个" in warning for warning in item["warnings"])
+    assert old.status == "completed" and current.status == arena.status == "in_progress"
+    current.revision += 1
+    db.commit()
+    assert apply(client, teacher, course.id, item).status_code == 409
+    assert current.status == "in_progress" and not question.prompt.startswith("新版题面")
+    fresh = preview(client, teacher, course.id, changed)
+    saved = apply(client, teacher, course.id, fresh)
+    assert saved.status_code == 200, saved.text
+    db.expire_all()
+    assert current.status == arena.status == "abandoned"
+    assert old.status == "completed" and old.stars_earned == best.best_stars == 2
+    assert question.prompt.startswith("新版题面")
+    assert draft.question_ids == [] and draft.revision == 0
+
+
+def test_package_same_id_protects_incompatible_type_and_practice_to_exam(db, student, exchange):
+    from copy import deepcopy
+    from app.content_relations import activity_questions
+    from app.course_packages.impact import preview_impact
+    from app.course_packages.snapshot import package_snapshot
+    from fixture_rounds import recorded_round
+
+    course, _ = exchange
+    aid = content_mapping(db, course)["activity"]["ch1-practice"]
+    question = activity_questions(db, aid)[0]
+    room = db.scalar(select(Classroom.id).where(Classroom.course_id == course.id))
+    recorded_round(db, user_id=student["id"], classroom_id=room, activity_id=aid, items=[{"question_id": question.id}])
+    db.commit()
+    data, secrets = package_snapshot(db, course)[:2]
+    initial = {"data": data, "secrets": secrets, "assets": [],
+               "manifest": {key: getattr(course, key) for key in ("package_id", "name", "package_version")}}
+    changed = deepcopy(initial)
+    next(q for q in changed["data"]["question"] if q["id"] == question.stable_id)["kind"] = "fill" if question.kind != "fill" else "boolean"
+    assert any("改变题型" in message for message in preview_impact(db, course, changed)["blockers"])
+    changed = deepcopy(initial)
+    practice = next(a for a in changed["data"]["activity"] if a["id"] == "ch1-practice")
+    practice["content"]["practice_kind"] = "programming" if practice["content"]["practice_kind"] == "objective" else "objective"
+    assert any("练习类别" in message for message in preview_impact(db, course, changed)["blockers"])
+    changed = deepcopy(initial)
+    next(a for a in changed["data"]["activity"] if a["id"] == "ch1-assessment")["question_ids"].append(question.stable_id)
+    assert any("不能选入测验" in message for message in preview_impact(db, course, changed)["blockers"])
+
+
 def test_storage_failure_rolls_back_every_definition(client, db, teacher, exchange, tmp_path, monkeypatch):
     from app.course_exchange_models import CourseImportPreview
     from app.materials.storage import get_storage

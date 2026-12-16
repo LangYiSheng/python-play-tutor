@@ -16,6 +16,7 @@ from app.course_content.presentation import progress_payload, public_question
 from app.materials.presentation import material_payload
 
 from .question_types import ASSESSMENT_KINDS
+from .question_history import issued_questions
 from .auth import current_user
 from .characters import presentation
 from .course_assistant import activity_npc, policy
@@ -26,6 +27,7 @@ from .models import (
     Material,
     MaterialChapter,
     Question,
+    Submission,
     User,
 )
 
@@ -103,6 +105,19 @@ def get_activity(
         questions = learning_questions(db, activity, classroom.teacher_id)
 
     if activity.kind == "assessment":
+        if user.role == "student" and attempt and attempt.state in {"submitted", "reopened"}:
+            # Reopened sheets have a mix of frozen answers and newly issued questions.
+            bound = attempt.submission_ids or {}
+            issued = {
+                qid: revision for sid, qid, revision in db.execute(
+                    select(Submission.id, Submission.question_id, Submission.question_revision).where(
+                        Submission.id.in_(bound.values()), Submission.user_id == user.id,
+                        Submission.classroom_id == classroom_id, Submission.activity_id == activity.id,
+                    )
+                ) if sid == bound.get(qid)
+            }
+            refs = [(q.id, issued.get(q.id, q.definition_revision)) for q in questions]
+            questions = issued_questions(db, refs, {q.id: q for q in questions})
         progress = assessment_progress_payload(
             db, user, classroom_id, activity, attempt=attempt, teacher_id=classroom.teacher_id
         )

@@ -318,6 +318,7 @@ def submit(cat: Catalog, user: User, page_id: int, body: c.Submit) -> c.SubmitRe
         after_page_no=page.after_page_no,
         knowledge_point_id=page.knowledge_point_id,
         question_id=q.id,
+        question_revision=q.definition_revision,
         idempotency_key=body.idempotency_key,
         attempt_no=number,
         is_first_attempt=number == 1,

@@ -1,3 +1,4 @@
+import type { GradingReceipt, PublicQuestionDefinition } from "../../../shared/questionDefinition";
 import type { QuestionKind, AnswerValue } from "../../../shared/questions";
 import type { PublicTest, QuestionStructure, ReturnValue } from "../../../shared/structuredQuestions";
 import type {
@@ -166,6 +167,7 @@ export interface Material {
 }
 
 export interface Question {
+  definition?: PublicQuestionDefinition;
   content_revision?: number;
   structure?: QuestionStructure | null;
   hints?: string[];
@@ -202,6 +204,7 @@ export interface PracticeRoundItemFeedback extends StructuredFeedback {
 }
 
 export interface PracticeRoundItemPayload {
+  question_revision?: number | null;
   id: number;
   position: number;
   slot_index: number;
@@ -372,6 +375,8 @@ export interface ChapterStarsReceipt {
 }
 
 export interface Submission {
+  question_revision?: number | null;
+  grading?: GradingReceipt;
   id: string;
   activity_id: string;
   question_id: string;

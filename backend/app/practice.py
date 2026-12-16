@@ -28,7 +28,7 @@ from .browser_practice import BrowserCase, stage_browser_submission
 from .db_locks import lock_learner
 from .answer_values import same_json
 
-from app.submission_grading import public_submission, question_explanation, stage_submission as stage_submission, stage_submissions_batch as stage_submissions_batch
+from app.submission_grading import public_submission, stage_submission as stage_submission, stage_submissions_batch as stage_submissions_batch
 from app.practice_rounds import assigned_questions, best_stars, payload, start
 from app.public_questions import public_question
 from app.course_content.access import authorize_activity
@@ -190,13 +190,24 @@ def create_submission(body: SubmissionInput, user: Annotated[User, Depends(curre
 
 
 @router.get("/submissions/{submission_id}")
-def get_submission(submission_id: str, classroom_id: int, user: Annotated[User, Depends(current_user)], db: Annotated[Session, Depends(get_db)]):
+def get_submission(submission_id: str, classroom_id: int, user: Annotated[User, Depends(current_user)],
+                   db: Annotated[Session, Depends(get_db)], include_question: bool = False):
     from app.course_content.access import authorize_activity, authorize_classroom
+    from app.question_history import load_versions, statement
 
     row = db.get(Submission, submission_id)
     if not row or row.user_id != user.id or row.classroom_id != classroom_id:
         raise HTTPException(404, "提交不存在")
     room = authorize_classroom(db, user, classroom_id)
+
+    def review(result):
+        if not include_question:
+            return result
+        key = (row.question_id, row.question_revision)
+        version = load_versions(db, [key]).get(key)
+        return {**result, "question": public_question(statement(version)) if version else None,
+                "question_revision": row.question_revision, "legacy": row.question_revision is None}
+
     if row.practice_mode == "arena":
         from app.arena_access import arena_pool
         question = db.scalar(arena_pool(db, user, room).where(Question.id == row.question_id))
@@ -205,13 +216,14 @@ def get_submission(submission_id: str, classroom_id: int, user: Annotated[User, 
         if not question or str(question.source.get("material_id")) != str(feedback.get("source_material_id")):
             private_fields = {"correct_answer", "explanation", "source_material_id", "source_page_no", "cases"}
             result["feedback"] = {k: v for k, v in feedback.items() if k not in private_fields}
-        return result
+            return result
+        return review(result)
     activity = db.get(Activity, row.activity_id, execution_options={"include_deleted": True})
     if activity is None or activity.deleted_at is None:
         authorize_activity(db, user, classroom_id, row.activity_id)
     if row.round_item_id is not None and row.practice_receipt is not None:
-        return {**public_submission(row), **row.practice_receipt}
-    return row.practice_receipt or public_submission(row)
+        return review({**public_submission(row), **row.practice_receipt})
+    return review(row.practice_receipt or public_submission(row))
 
 
 def _valid_judge_case(case: object) -> bool:
@@ -292,8 +304,10 @@ def _save_dispatch(submission_id, status, feedback, diagnostics=None):
             lock_learner(db, row.user_id)
         saved_feedback = dict(feedback or {})
         if status == "accepted" and "explanation" not in saved_feedback:
-            q = db.get(Question, row.question_id)
-            explanation = question_explanation(q) if q is not None else ""
+            from app.question_history import load_versions
+            ref = (row.question_id, row.question_revision)
+            version = load_versions(db, [ref], private=True).get(ref)
+            explanation = str(version.private_payload.get("explanation") or "").strip() if version else ""
             if explanation:
                 saved_feedback["explanation"] = explanation
         row.status, row.feedback = status, saved_feedback

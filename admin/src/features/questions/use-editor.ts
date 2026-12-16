@@ -33,6 +33,55 @@ function deriveTitle(promptText: string): string {
   return first.slice(0, 120);
 }
 
+// Keep the form independent of the historical answer encoding. Old packages
+// and partially authored drafts can still arrive without a normalized key.
+export function editorQuestion(q: Question): Question {
+  const d = q.definition;
+  if (!d || d.schema_version !== 1 || d.kind !== q.kind) return q;
+  const key = q.answer_key;
+  const answer = key?.answer;
+  const out: Question = {
+    ...q,
+    chapter_ids: d.chapter_ids ?? q.chapter_ids,
+    knowledge_point_ids: d.knowledge_point_ids ?? q.knowledge_point_ids,
+    hidden_cases: key?.hidden_cases ?? q.hidden_cases,
+  };
+  const fields = answer && typeof answer === "object" ? answer as Record<string, unknown> : {};
+  switch (d.kind) {
+    case "single_choice":
+    case "multiple_choice": {
+      const choices = d.body.choices;
+      out.options = choices.map(c => c.text);
+      const selected = (id: unknown) => choices.find(c => c.id === id)?.text;
+      if (d.kind === "single_choice") out.answer = selected(fields.choice_id) ?? q.answer;
+      if (d.kind === "multiple_choice" && Array.isArray(fields.choice_ids)) {
+        const texts = fields.choice_ids.map(selected);
+        if (texts.every(text => text !== undefined)) out.answer = texts;
+      }
+      break;
+    }
+    case "boolean":
+      if (typeof fields.value === "boolean") out.answer = fields.value;
+      break;
+    case "fill":
+      if (Array.isArray(fields.blanks) && Array.isArray(fields.blanks[0]?.accepted)) {
+        out.answer = fields.blanks[0].accepted;
+      }
+      break;
+    case "python":
+      out.samples = d.body.samples;
+      out.starter_code = d.body.starter_code;
+      out.answer = answer ?? q.answer;
+      break;
+    case "code_order":
+    case "code_compare":
+      out.answer = answer ?? q.answer;
+      if (("blocks" in d.body && d.body.blocks) || ("programs" in d.body && d.body.programs)) out.structure = d.body;
+      break;
+  }
+  return out;
+}
+
 function readCasebooks(question?: Question | null) {
   return {
     code_order: readCasebook("code_order", question),
@@ -91,8 +140,9 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     };
   }, [courseId]);
 
-  const edit = useCallback((q: Question | null) => {
+  const edit = useCallback((original: Question | null) => {
     if (activeSave.current) return;
+    const q = original && editorQuestion(original);
     setEditing(q);
     setId(q?.id ?? newId("question"));
     const nextTitle = q?.title ?? "";

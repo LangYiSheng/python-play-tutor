@@ -13,7 +13,7 @@
 | DATA-05 | 学生使用学号、教师与管理员使用工号登录，标识为保留前导零的数字字符串，全站唯一。既有账号与登录凭据保持可用。 | [接口](api-contract.md#session-and-classes)、[开发手册](development.md) |
 | DATA-06 | 教师可单个添加或批量导入学生到班级名册，管理员可创建学生和教师账号。新设密码至少8位，初始或重置密码须先修改。管理员可改名、停用、启用或永久删除账号。删除学生清除其存档，删除教师清除其名下班级和课程。 | [产品](product.md)、[架构](architecture.md)、[HTTP契约](api-contract.md)、[开发手册](development.md) |
 | DATA-07 | 资料和题目可关联多个章节。同一资料在不同章节可设置不同阅读要求，学习证据按学生、班级、章节和资料隔离。 | [内容规范](content-authoring.md)、[产品说明](product.md) |
-| DATA-08 | 题目来源类型只保留“AI生成/导入”，后台手动录入归入导入；参考资料及页码为可选依据。草稿与可用/停用状态分开，未来AI出题进入审核流程；不可伪造真实AI生成能力。 | [内容配置](content-authoring.md)、[后台设计](design/teacher-interface.md) |
+| DATA-08 | 兼容字段 `source_type` 继续区分 AI 生成和导入。题目定义单独标记教师手工、AI 生成和导入，旧数据沿用可确认的来源。参考资料及页码为可选依据。草稿与可用/停用状态分开，未来AI出题进入审核流程；不可伪造真实AI生成能力。 | [内容配置](content-authoring.md)、[后台设计](design/teacher-interface.md) |
 | DATA-09 | 教学内容通过显式导入或后台维护，与程序更新解耦；启动不自动导入固定课程和旧题。保留数据库、私有文件及学习记录，普通迁移不承担业务清空。 | [架构](architecture.md)、[开发手册](development.md) |
 
 ## 教学、测验与脚本

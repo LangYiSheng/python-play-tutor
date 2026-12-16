@@ -11,17 +11,20 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.answer_values import same_json
 from app.case_contracts import is_v2
-from app.case_evidence import changed_content, check_history, prepared_answer
+from app.case_evidence import changed_content, prepared_answer
 from app.content_relations import set_activity_questions
 from app.chapter_maps import reconcile_course_first_chapter_map
 from app.course_packages.snapshot import FIELDS, chapters_with_maps, content_rows, stable_id
 from app.course_exchange_models import CoursePackageState
 from app.course_instances import MODEL_NAMES, content_mapping, lock_content_tables, remap_references
 from app.course_packages.contracts import PACKAGE_MODELS
+from app.course_packages.impact import ImportChanges, preview_impact
 from app.course_packages.manifest import PackageError
 from app.material_blocks.models import MaterialExerciseAttempt, MaterialInsertedPage
 from app.material_blocks.service import detach_questions
 from app.materials.storage import get_storage
+from app.practice_changes import end_rounds
+from app.question_versioning import track_definition
 from app.models import (
     Activity,
     ActivityQuestion,
@@ -66,9 +69,14 @@ def _delete_content(db, instance, incoming):
     db.flush()
 
 
-def import_bundle(db, instance, bundle, root):
+def import_bundle(db, instance, bundle, root, *, changes: ImportChanges | None = None):
     """Caller holds exclusive course gate; caller owns the single commit/rollback."""
     manifest, data = bundle["manifest"], bundle["data"]
+    if changes is None:
+        changes = ImportChanges()
+        impact = preview_impact(db, instance, bundle, changes=changes)
+        if impact["blockers"]:
+            raise PackageError("。".join(impact["blockers"]))
     data = {**data, "chapter": chapters_with_maps(data["chapter"], instance.id)}
     secret_sources = {s["id"]: deepcopy(s) for s in bundle["secrets"]}
     # Check portable answers in the destination scope before mutating any content or media.
@@ -81,6 +89,8 @@ def import_bundle(db, instance, bundle, root):
             except HTTPException as exc:
                 raise PackageError(f"题目「{item['id']}」未通过验题，{exc.detail}") from exc
     replace = instance.package_id != manifest["package_id"]
+    if end_rounds(db, changes.round_ids) != len(changes.round_ids):
+        raise PackageError("受影响的练习轮次已变化，请重新预览差异")
     incoming = {kind: {row["id"] for row in rows} if not replace else set() for kind, rows in data.items()}
     chapters = list(db.scalars(select(Chapter).where(Chapter.course_instance_id == instance.id)))
     removed_chapters = [row.id for row in chapters if stable_id(row) not in incoming["chapter"]]
@@ -113,6 +123,8 @@ def import_bundle(db, instance, bundle, root):
                     values["owner_id"] = instance.teacher_id
                 if model in {Question, Activity}:
                     values["id"] = f"c{instance.id}-{uuid4().hex[:16]}"
+                if model is Question:
+                    values["origin"] = "imported"
                 row = model(course_instance_id=instance.id, stable_id=source["id"], **values)
                 db.add(row)
                 db.flush()
@@ -152,10 +164,6 @@ def import_bundle(db, instance, bundle, root):
                 secret = db.get(QuestionSecret, row.id)
                 incoming_secret = secret_sources[source["id"]]
                 if changed_content(row, secret, converted, incoming_secret["answer"], incoming_secret["hidden_cases"]):
-                    try:
-                        check_history(db, row, converted["structure"], True)
-                    except HTTPException as exc:
-                        raise PackageError(exc.detail) from exc
                     modified_questions.add(row.id)
                     row.content_revision += 1
             if model is Activity and "practice_rules" in converted["content"]:
@@ -190,6 +198,7 @@ def import_bundle(db, instance, bundle, root):
     )
     for model, relation, field, source_field, target_field, kind in relations:
         for source, row in pairs[model]:
+            track_definition(db, row.id)
             db.execute(delete(relation).where(getattr(relation, field) == row.id))
             for key in source[source_field]:
                 db.add(relation(**{field: row.id, target_field: maps[kind][key]}))
@@ -212,7 +221,9 @@ def import_bundle(db, instance, bundle, root):
     for source, activity in pairs[Activity]:
         if activity.kind == "assessment":
             qids = [maps["question"][qid] for qid in source["question_ids"]]
-            amend_sheets(db, activity.id, qids, modified=modified_questions.intersection(qids))
+            modified = modified_questions.intersection(qids)
+            if modified or activity.id in changes.changed_assessments:
+                amend_sheets(db, activity.id, qids, modified=modified)
     pages = {p.stable_id or str(p.id): p for p in db.scalars(select(MaterialInsertedPage)
              .where(MaterialInsertedPage.course_instance_id == instance.id))}
     for source in data["inserted_pages"]:
