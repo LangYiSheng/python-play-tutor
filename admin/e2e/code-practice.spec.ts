@@ -288,7 +288,8 @@ async function studentJourney(browser: Browser, page: Page, request: APIRequestC
       version: 2, revision: 1, program: "B", probe: { input: 0, A: false, B: true },
       results: tests.map(t => ({ id: t.id, A: t.expected, B: t.expected })),
     } : { program: "B", input: 0, A: false, B: true };
-    expect(comparisons).toEqual([{ schema_version: 1, revision: 1, kind: "code_compare", response: receipt }]);
+    const submission = { schema_version: 1, revision: 1, kind: "code_compare", response: receipt };
+    expect(comparisons).toEqual([submission]);
     await expect(pupil.getByLabel("本题运行结果")).toContainText("回答正确");
     if (multi) await expect(pupil.getByLabel("逐例运行结果")).toContainText("反例有效");
     else await expect(pupil.getByLabel("运行对比结果").locator("pre")).toHaveText(["False", "True"]);
@@ -325,7 +326,7 @@ async function studentJourney(browser: Browser, page: Page, request: APIRequestC
     await submit.click();
     expect(await (await response).json()).toMatchObject({ status: "accepted", grants_stars: false });
     await expect(card.locator(".submission-result")).toHaveAttribute("data-status", "accepted");
-    expect(comparisons).toEqual([receipt, receipt]);
+    expect(comparisons).toEqual([submission, submission]);
     if (multi) await expect(card.getByLabel("你的反例")).toContainText("两段程序返回不同结果");
     else await expect(card.getByLabel("运行对比结果").locator("pre")).toHaveText(["False", "True"]);
     await expect(card.getByRole("button", { name: "继续抽下一批" })).toHaveCount(1);
