@@ -31,7 +31,6 @@ from . import knowledge as knowledge_mod
 from . import llm as llm_mod
 from . import pacing
 from . import prompts
-from . import structured_generation
 from .structured_exercises import check_candidate, normalize_structure
 from .ooxml import build_docx_zip, build_xlsx, xml_escape
 from .text_utils import extract_json_payload, format_page_ranges, squeeze_text
@@ -1814,59 +1813,18 @@ def _format_retry(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return messages if messages[-1]["content"] == reminder else [*messages, {"role": "user", "content": reminder}]
 
 
-def _code_batch(
-    llm: llm_mod.LLMClient, model: str | None, kind: str, count: int,
-    messages: list[dict[str, Any]], valid_pages: set[int], existing_pool: Sequence[QuestionFingerprint],
-    *, missing_prompt: Callable[[int, list[str]], list[dict[str, Any]]],
-    assign: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] | None = None,
-    stats: dict[str, Any], max_attempts: int,
-) -> tuple[list[dict[str, Any]], str, str]:
-    pool = list(existing_pool)
-    templates: dict[str, int] = {}
-    stems: list[str] = []
-    overflow: list[dict[str, Any]] = []
+def _batch_stats(kind: str, requested: int, accepted: int, started: float) -> dict[str, Any]:
+    return {
+        "kind": kind, "requested": requested, "accepted": accepted, "calls": 1,
+        "elapsed_ms": round((time.monotonic() - started) * 1000),
+    }
 
-    def accept(candidates: list[dict[str, Any]], *, fallback: bool = False) -> list[dict[str, Any]]:
-        fresh: list[dict[str, Any]] = []
-        fps: list[QuestionFingerprint] = []
-        for q in candidates:
-            fp = _question_fp(q, kind)
-            if fp.stem_key and not _is_duplicate_in_pool(fp, kind, pool) and not _is_duplicate_in_pool(fp, kind, fps):
-                fresh.append(q)
-                fps.append(fp)
-            if not fallback:
-                stems.append(q["question"][:140])
-        if not fallback:
-            fresh, deferred = prune_monotonous_questions(fresh, target_count=count, template_counts=templates)
-            overflow.extend(deferred)
-        accepted = assign(fresh) if assign else fresh
-        for q in accepted:
-            pool.append(_question_fp(q, kind))
-            tpl = opening_template_key(q["question"])
-            if tpl:
-                templates[tpl] = templates.get(tpl, 0) + 1
-        return accepted
 
-    def replenish(need: int) -> list[dict[str, Any]]:
-        prompt = missing_prompt(need, stems)
-        focus = ("每题设计四条不同的顶层语句。试试保存原值、修改数据、根据原值再处理、取出最终结果。不要用重复块或赋初值凑数。"
-                 if kind == "code_order" else "选一个容易手算的输入，逐步核对两段结果确实不同。")
-        return [*prompt, {"role": "user", "content": f"只补缺口，另出 {need} 道全新题，避免重用之前失败的写法。{focus}"}]
-
-    output, summary, reasons = structured_generation.generate(
-        llm, model, kind, count, messages,
-        normalize=lambda raw: normalize_question(raw, kind, valid_pages),
-        accept=accept, replenish=replenish, format_attempts=max(1, max_attempts), stats=stats,
-    )
-    if overflow and len(output) < count:
-        recovered = accept(overflow[:count - len(output)] if not assign else overflow, fallback=True)
-        output.extend(recovered)
-        stats.update(accepted=len(output), template_fallback=len(recovered))
-    note = ""
-    if len(output) < count:
-        why = "、".join(dict.fromkeys(reasons))[:1000]
-        note = f"{TYPE_LABELS[kind]}：自动续补后仍缺 {count - len(output)} 道" + (f"（{why}）" if why else "")
-    return output, summary, note
+def _shortfall_note(kind: str, count: int, reasons: list[str], *, batch: int | None = None) -> str:
+    label = TYPE_LABELS[kind] + (f"第 {batch} 批" if batch else "")
+    action = "本批仍缺" if kind in STRUCTURED_KINDS else "自动续补后仍缺"
+    detail = "、".join(dict.fromkeys(reasons))[:1000]
+    return f"{label}：{action} {count} 道" + (f"（{detail}）" if detail else "")
 
 
 def _generate_kind(
@@ -1888,16 +1846,7 @@ def _generate_kind(
     messages = _generation_messages(
         kind, build_blocks(kind, count, avoid, difficulty=difficulty), knowledge_str, context,
     )
-    if kind in STRUCTURED_KINDS:
-        record: dict[str, Any] = {}
-        if generation_stats is not None:
-            generation_stats.append(record)
-        return _code_batch(
-            llm, model, kind, count, messages, valid_pages, existing_pool, stats=record, max_attempts=max_attempts,
-            missing_prompt=lambda need, stems: _generation_messages(
-                kind, build_blocks(kind, need, [*stems, *avoid], difficulty=difficulty), knowledge_str, context,
-            ),
-        )
+    started = time.monotonic()
     last = ""
     collected: list[dict[str, Any]] = []
     monotonous_overflow: list[dict[str, Any]] = []
@@ -1906,7 +1855,7 @@ def _generate_kind(
     all_rejected: list[str] = []
     rejected_dup_stems: list[str] = []
     summary = ""
-    total_attempts = max(1, int(max_attempts))
+    total_attempts = 1 if kind in STRUCTURED_KINDS else max(1, int(max_attempts))
     for attempt in range(total_attempts):
         try:
             raw_data, _usage = llm.chat_json(messages, model=model, temperature=0.5)
@@ -1919,14 +1868,16 @@ def _generate_kind(
             raise
         except (ValueError, llm_mod.InvalidModelJSON) as exc:
             last = f"{TYPE_LABELS[kind]}：模型回复结构异常（{exc}）"
-            messages = _format_retry(messages)
+            if attempt + 1 < total_attempts:
+                messages = _format_retry(messages)
             continue
         except Exception as exc:
             if type(exc).__name__ == "JobCancelled":
                 raise
             if collected:
                 break
-            return [], "", f"{TYPE_LABELS[kind]}：{exc}"
+            last = f"{TYPE_LABELS[kind]}：{exc}"
+            break
         summary = summary or kind_summary
         fresh_questions: list[dict[str, Any]] = []
         fresh_fps: list[QuestionFingerprint] = []
@@ -2013,15 +1964,16 @@ def _generate_kind(
             if q_fp.stem_key and not _is_duplicate_in_pool(q_fp, kind, pool_fps):
                 pool_fps.append(q_fp)
                 collected.append(q)
-    if collected or not last:
-        shortfall = count - len(collected)
-        if shortfall > 0:
-            why = f"（{'、'.join(sorted(set(all_rejected)))}）" if all_rejected else ""
-            note = f"{TYPE_LABELS[kind]}：自动续补后仍缺 {shortfall} 道{why}"
-        else:
-            note = ""
-        return collected[:count], summary, note
-    return [], "", last
+    if kind in STRUCTURED_KINDS:
+        if generation_stats is not None:
+            generation_stats.append(_batch_stats(kind, count, len(collected), started))
+        if last:
+            all_rejected.append(last)
+    elif last and not collected:
+        return [], "", last
+    shortfall = count - len(collected)
+    note = _shortfall_note(kind, shortfall, all_rejected) if shortfall > 0 else ""
+    return collected[:count], summary, note
 
 
 def generate_exercises_from_pages(
@@ -2171,6 +2123,8 @@ def generate_exercises_from_pages(
                 notes.append(note)
             batch_out, cross_dropped = _accept_kind_questions(k, questions)
             cross_dropped_by_kind[k] = cross_dropped_by_kind.get(k, 0) + cross_dropped
+            if cross_dropped and k in STRUCTURED_KINDS:
+                notes.append(_shortfall_note(k, cross_dropped, ["与本次其他题型重复"]))
             if batch_out and callable(on_batch):
                 on_batch(batch_out)
             if callable(on_progress):
@@ -2179,7 +2133,7 @@ def generate_exercises_from_pages(
     # Targeted sequential replenishment when parallel kinds overlapped across types.
     for k, target_n in wanted:
         shortfall = target_n - accepted_by_kind.get(k, 0)
-        if shortfall <= 0 or cross_dropped_by_kind.get(k, 0) <= 0:
+        if k in STRUCTURED_KINDS or shortfall <= 0 or cross_dropped_by_kind.get(k, 0) <= 0:
             continue
         if callable(on_progress):
             on_progress(
@@ -2200,7 +2154,6 @@ def generate_exercises_from_pages(
             difficulty=difficulty,
             existing_pool=tuple(seen_pool),
             max_attempts=2,
-            generation_stats=generation_stats,
         )
         summary = summary or topup_summary
         if topup_note:
@@ -2398,7 +2351,6 @@ def generate_by_point_quotas(
             _fallback_order: list[str] = fallback_order,
             _pages_by_title: dict[str, set[int]] = pages_by_title,
             _fits: Any = _fits_kp_ceiling,
-            assigned: list[dict[str, Any]] | None = None,
             _commit: Any = _commit_question,
         ) -> tuple[int, int]:
             added = 0
@@ -2417,8 +2369,6 @@ def generate_by_point_quotas(
                 )
                 if matched_title is not None:
                     _commit(q, matched_title, q_page, track_template=track_template)
-                    if assigned is not None:
-                        assigned.append(q)
                     added += 1
                 else:
                     deferred.append(q)
@@ -2440,41 +2390,12 @@ def generate_by_point_quotas(
                     unassigned += 1
                     continue
                 _commit(q, matched_title, q_page, track_template=track_template)
-                if assigned is not None:
-                    assigned.append(q)
                 added += 1
             return added, unassigned
 
-        if k in STRUCTURED_KINDS:
-            def assign_code(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
-                assigned: list[dict[str, Any]] = []
-                _assign_candidates(candidates, assigned=assigned)
-                return assigned
-
-            def quota_prompt(
-                need: int, stems: list[str], *, quotas: dict[str, int] = rem_quota,
-                points: Sequence[tuple[dict[str, Any], int]] = normalized_batch,
-                kind: str = k, avoid: Sequence[str] = batch_avoid,
-                knowledge: str = k_block, notes: str = context,
-            ) -> list[dict[str, Any]]:
-                missing = [(kp, quotas[kp["title"]]) for kp, _ in points if quotas[kp["title"]]]
-                blocks = build_quota_blocks(kind, missing, [*stems, *avoid], difficulty=difficulty)
-                return _generation_messages(kind, blocks, knowledge, notes)
-
-            record = {"batch": b_idx + 1}
-            _, batch_sum, note = _code_batch(
-                llm, model, k, batch_need, messages, valid_pages, seen_pool, missing_prompt=quota_prompt,
-                assign=assign_code, stats=record, max_attempts=MAX_QUOTA_ATTEMPTS,
-            )
-            generation_stats.append(record)
-            summary = summary or batch_sum
-            if note:
-                notes.append(note)
-            if batch_out and callable(on_batch):
-                on_batch(batch_out)
-            continue
-
-        for attempt in range(MAX_QUOTA_ATTEMPTS):
+        started = time.monotonic()
+        total_attempts = 1 if k in STRUCTURED_KINDS else MAX_QUOTA_ATTEMPTS
+        for attempt in range(total_attempts):
             try:
                 raw_data, _ = llm.chat_json(
                     messages,
@@ -2525,7 +2446,7 @@ def generate_by_point_quotas(
                     break
                 if attempt >= 1 and added_this_round == 0:
                     break
-                if attempt + 1 < MAX_QUOTA_ATTEMPTS:
+                if attempt + 1 < total_attempts:
                     reasons = "、".join(sorted(set(rejected))) if rejected else f"返回数量不足（还缺 {remain_total} 道）"
                     missing_lines: list[str] = []
                     for kp, _orig_cnt in normalized_batch:
@@ -2570,13 +2491,13 @@ def generate_by_point_quotas(
                             ),
                         }
                     ]
-            except CaseVerificationUnavailable:
+            except (llm_mod.LLMUnavailable, CaseVerificationUnavailable):
                 raise
             except Exception as exc:
                 if type(exc).__name__ == "JobCancelled":
                     raise
                 last_err = str(exc)
-                if attempt + 1 < MAX_QUOTA_ATTEMPTS:
+                if attempt + 1 < total_attempts:
                     if isinstance(exc, (ValueError, llm_mod.InvalidModelJSON)):
                         messages = _format_retry(messages)
                     continue
@@ -2584,13 +2505,16 @@ def generate_by_point_quotas(
         if sum(rem_quota.values()) > 0 and batch_overflow:
             _assign_candidates(batch_overflow, track_template=False)
 
-        if last_err and not batch_out:
+        if k in STRUCTURED_KINDS:
+            generation_stats.append({"batch": b_idx + 1, **_batch_stats(k, batch_need, len(batch_out), started)})
+            if last_err:
+                all_rejected.append(last_err)
+        elif last_err and not batch_out:
             notes.append(f"{TYPE_LABELS[k]}第 {b_idx + 1} 批生成失败：{last_err}")
             continue
         shortfall = sum(rem_quota.values())
         if shortfall > 0:
-            why = f"（{'、'.join(sorted(set(all_rejected)))}）" if all_rejected else ""
-            notes.append(f"{TYPE_LABELS[k]}第 {b_idx + 1} 批：自动续补后仍缺 {shortfall} 道{why}")
+            notes.append(_shortfall_note(k, shortfall, all_rejected, batch=b_idx + 1))
         if batch_out and callable(on_batch):
             on_batch(batch_out)
     return {"questions": out, "summary": summary, "notes": notes, "requested": requested_total,

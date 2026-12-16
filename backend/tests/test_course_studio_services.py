@@ -1091,8 +1091,8 @@ def test_generated_code_practice_validates_before_teacher_review(client, db, tea
     base = f"/api/teacher/courses/{course_id}/course-studio"
     url = f"{base}/chapters/{chapter.id}/exercises/generate"
     targets = [
-        {"counts": {"code_order": 1}, "difficulty": "foundational"},
-        {"point_quotas": [{"knowledge_point_id": kp.id, "code_compare": 1}], "difficulty": "challenging"},
+        {"counts": {"code_order": 2}, "difficulty": "foundational"},
+        {"point_quotas": [{"knowledge_point_id": kp.id, "code_compare": 2}], "difficulty": "challenging"},
     ]
     calls = []
     runs = []
@@ -1119,45 +1119,30 @@ def test_generated_code_practice_validates_before_teacher_review(client, db, tea
         user = messages[1]["content"]
         system = messages[0]["content"]
         item = {"page_number": 2, "knowledge_points": [kp.title], "difficulty": "中"}
-        fixing = "repair_id" in user
-        if not fixing:
-            sample = json.loads(next(line for line in system.splitlines() if line.startswith('{"structure":')))
-            assert sample["structure"]["version"] == 2
+        sample = json.loads(next(line for line in system.splitlines() if line.startswith('{"structure":')))
+        assert sample["structure"]["version"] == 2
         if 'type 填 "code_order"' in user:
-            assert fixing or ("ordered_blocks" in system and "基础巩固" in user)
+            assert "ordered_blocks" in system and "基础巩固" in user
             calls.append("code_order")
-            if len(calls) == 2:
-                assert "预期 0" in messages[-1]["content"] and "实际 2" in messages[-1]["content"]
-                assert "优先修正" in messages[-1]["content"] and "total = max" in messages[-1]["content"]
             return {"questions": [{
                 **item, "type": "code_order", "question": "总分最低按零计算，最后每项再奖励一分。", "ordered_blocks": order,
                 "structure": {"version": 2, "runner": "solve", "layout": "body", "parameter": "nums", "input": domain,
-                              "tests": [{"input": [], "expected": 0}, {"input": [-3, 1], "expected": 0 if len(calls) == 1 else 2},
+                              "tests": [{"input": [], "expected": 0}, {"input": [-3, 1], "expected": 2},
                                         {"input": [3], "expected": 4}]},
                 "explanation": "先求和，按下限调整，再加入奖励。",
-            }]}, {}
+            }, {**item, "type": "code_order", "question": "这道题没有结构。"}]}, {}
         assert 'type 填 "code_compare"' in user
-        if not fixing:
-            assert "ordered_blocks" not in system and sample["structure"]["setup"] == "result = 0" and "综合拔高" in user
-            assert sample["answer"] == {"program": "B", "example": {"input": [0, -1]}}
-            assert "tests" not in sample["structure"]
+        assert "ordered_blocks" not in system and sample["structure"]["setup"] == "result = 0" and "综合拔高" in user
+        assert sample["answer"] == {"program": "B", "example": {"input": [0, -1]}}
+        assert "tests" not in sample["structure"]
         calls.append("code_compare")
-        attempt = calls.count("code_compare")
-        if attempt >= 2:
-            assert "结果相同" in user and "优先修正" in user
-            assert "999" not in user
-        if attempt == 2:
-            return {"malformed": []}, {}
-        if attempt == 3:
-            assert "格式不正确" in messages[-1]["content"]
-        sample_input = [1, -1] if attempt == 1 else [0, -1]
         return {"questions": [{
             **item, "type": "code_compare", "question": "选择正确统计列表中非负整数个数的程序，并找出反例。",
             "structure": {"version": 2, "runner": "solve", "input": domain, "programs": programs,
                           "parameter": "nums", "setup": "result = 0"},
-            "answer": {"program": "B", "example": {"input": sample_input, "A": 999, "B": 888}, "verification": "forged"},
+            "answer": {"program": "B", "example": {"input": [0, -1], "A": 999, "B": 888}, "verification": "forged"},
             "explanation": "零是非负数，必须包含等于零的情况。",
-        }]}, {}
+        }, {**item, "type": "code_compare", "question": "另一道题没有结构。"}]}, {}
 
     monkeypatch.setattr(GoJudgeCodingRunner, "run", remote)
     monkeypatch.setattr(studio_llm.LLMClient, "chat_json", reply)
@@ -1176,9 +1161,9 @@ def test_generated_code_practice_validates_before_teacher_review(client, db, tea
         job = client.get(f"{base}/jobs/{response.json()['id']}", headers=headers).json()
         assert job["status"] == "done" and len(job["result"]["question_ids"]) == 1, job
         stats, = job["result"]["generation_stats"]
-        assert stats["kind"] == kind and stats["calls"] == (2 if kind == "code_order" else 3)
-        assert stats["first_pass"] == stats["replaced"] == 0
-        assert stats["repair_candidates"] == stats["repaired"] == stats["accepted"] == 1
+        assert stats["kind"] == kind and stats["calls"] == 1
+        assert stats["requested"] == 2 and stats["accepted"] == 1
+        assert any("本批仍缺 1 道" in note and "structure" in note for note in job["result"]["notes"])
         qid = job["result"]["question_ids"][0]
         q = db.get(Question, qid)
         secret = db.get(QuestionSecret, qid)
@@ -1201,7 +1186,7 @@ def test_generated_code_practice_validates_before_teacher_review(client, db, tea
         assert "answer" not in public and not any(name in json.dumps(public) for name in ("verification", "check_digests"))
         batch = client.post(f"/api/teacher/courses/{course_id}/questions/batch-approve", json={"question_ids": [qid]}, headers=headers).json()
         assert batch == {"approved_ids": [qid], "errors": []}
-    assert calls == ["code_order", "code_order", "code_compare", "code_compare", "code_compare"]
+    assert calls == ["code_order", "code_compare"]
     # One reference per order proposal, both sides per comparison proposal.
     # No permutation search and no duplicate execution on save or review.
-    assert len(runs) == 6
+    assert len(runs) == 3

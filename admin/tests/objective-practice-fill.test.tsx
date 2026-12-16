@@ -525,7 +525,7 @@ it("读取草稿报错后只能重读，恢复上轮部分成果并展示原因�
   const server = practiceServer(10, "partial");
   const user = userEvent.setup();
   const handle = globalThis.fetch;
-  const reason = "代码辨析题：自动续补后仍缺 2 道（两段程序在示例输入上的结果相同）";
+  const reason = "代码辨析题：本批仍缺 2 道（两段程序在示例输入上的结果相同）";
   let reads = 0;
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     const url = new URL(path, location.origin);

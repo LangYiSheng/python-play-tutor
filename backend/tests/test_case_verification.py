@@ -283,7 +283,7 @@ def test_ai_comparison_rejects_non_distinguishing_example_without_replacing_it(r
     assert len(remote) == 2
 
 
-def test_completion_json_error_is_retried_within_existing_cap_but_transport_failure_is_not(remote, monkeypatch):
+def test_structured_generation_does_not_retry_invalid_json_or_model_failure(remote, monkeypatch):
     calls = []
     client = llm.LLMClient({})
 
@@ -295,9 +295,8 @@ def test_completion_json_error_is_retried_within_existing_cap_but_transport_fail
     pages = [{"page_no": 1, "text": "在整数列表中按顺序取出最后一个元素。列表可以为空，注意索引越界。"}]
     result = exercises.generate_exercises_from_pages(pages, client, counts={"code_compare": 1})
     assert not result["questions"] and not remote
-    assert len(calls) == exercises.MAX_KIND_ATTEMPTS
-    assert "上一次回复格式不正确" in calls[1][-1]["content"]
-    assert len(calls[-1]) == len(calls[1])
+    assert len(calls) == 1
+    assert any("模型回复结构异常" in note for note in result["notes"])
 
     def fail(self, messages, **kwargs):
         calls.append(messages)

@@ -59,7 +59,7 @@ function shortfallNotes(jobs: CourseStudioJob[]) {
     const entries = job.result?.notes;
     if (!Array.isArray(entries)) return [];
     return entries.filter((entry): entry is string =>
-      typeof entry === "string" && entry.includes("自动续补后仍缺"));
+      typeof entry === "string" && entry.includes("仍缺"));
   });
   return [...new Set(notes)];
 }
