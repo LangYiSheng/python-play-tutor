@@ -1857,7 +1857,8 @@ async function selectEntryByIndex(
   index: number,
   options?: { focusPrimary?: boolean },
 ) {
-  if (requestBusy.value) return;
+  // A settled round is read-only even while the task list is refreshing.
+  if (requestBusy.value && !isRoundSettled.value) return;
   if (index < 0 || index >= displayEntries.value.length) return;
   if (pendingLocalDraft) flushLocalAssessmentDraft();
   focusedAssistantDraftKey.value = null;
@@ -1885,7 +1886,7 @@ async function selectEntryByKey(key: string) {
     allEntries.value.find((entry) => entry.key === key) ??
     allEntries.value.find((entry) => entry.question.id === key);
   if (matched?.isInlineConsolidation && matched.parentKey) {
-    if (requestBusy.value) return;
+    if (requestBusy.value && !isRoundSettled.value) return;
     const parentIndex = displayEntries.value.findIndex(
       (entry) => entry.key === matched.parentKey,
     );

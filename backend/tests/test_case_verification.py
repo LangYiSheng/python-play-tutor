@@ -358,6 +358,9 @@ def test_order_generation_varies_sizes_and_preserves_suites():
     parts = ["result.sort()\nresult.reverse()", "for n in nums:", "    if n < 0:\n        result.append(n)", "result.pop()"]
     structure, answer = normalize_structure("code_order", {**sample, "ordered_blocks": parts})
     assert len(structure["blocks"]) == 4
+    locked, key = normalize_structure("code_order", {**sample, "ordered_blocks": ["queue = []", *parts]})
+    assert locked["setup"] == "result = nums[:]\nqueue = []"
+    assert ordered_statements(locked, key["reference_order"]) == "\n".join(parts)
     assert ordered_statements(structure, answer["reference_order"]) == "\n".join(parts)
     for candidate in [
         ["for n in nums:", "    result.append(n)"],
