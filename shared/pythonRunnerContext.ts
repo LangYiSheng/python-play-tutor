@@ -61,10 +61,17 @@ import json
 
 _compiled = {}
 
+def _remember(key, code):
+    # A serialized A/B comparison needs both entries. Do not keep every
+    # permutation attempted on the same sorting card.
+    if len(_compiled) >= 2:
+        _compiled.pop(next(iter(_compiled)))
+    _compiled[key] = code
+
 def _compare(source, payload, pair):
     if source not in _compiled:
         validate_program(source)
-        _compiled[source] = compile(source, "<solve>", "exec", dont_inherit=True)
+        _remember(source, compile(source, "<solve>", "exec", dont_inherit=True))
     scope = {"__builtins__": SAFE_BUILTINS.copy()}
     try:
         exec(_compiled[source], scope)
@@ -77,7 +84,7 @@ def _run_structured(source, payload, pair, runner):
     key = (runner, source)
     if key not in _compiled:
         try:
-            _compiled[key] = compile_module(source, runner)
+            _remember(key, compile_module(source, runner))
         except (ValueError, SyntaxError) as exc:
             cause = exc.__cause__ if isinstance(exc.__cause__, SyntaxError) else exc
             return json.dumps({"status": "compile_error", "error_type": type(cause).__name__})
@@ -89,6 +96,29 @@ def _run_structured(source, payload, pair, runner):
         return json.dumps({"status": "runtime_error", "error_type": type(exc).__name__})
     actual = output if runner == "stdio" else json.loads(output)
     return json.dumps({"status": "ok", "actual": actual}, ensure_ascii=False)
+`;
+
+// Keep only the trusted policy's code object between cards. All its globals
+// (including the built-ins allowlist and compiled answers) are per-card.
+const restrictedBootstrap = `
+import gc
+_policy = compile(${JSON.stringify(comparisonHarness)}, "<policy>", "exec", dont_inherit=True)
+_card = {}
+
+def _invoke():
+    try:
+        if not _card:
+            exec(_policy, _card)
+        if _runner:
+            return _card["_run_structured"](_source, _payload, _pair, _runner)
+        return _card["_compare"](_source, _payload, _pair)
+    finally:
+        for key in ("_source", "_payload", "_pair", "_runner"):
+            globals().pop(key, None)
+
+def _reset_card():
+    _card.clear()
+    gc.collect()
 `;
 
 const workerMain = `
@@ -117,20 +147,26 @@ const workerMain = `
       }
       let comparing = false;
       onmessage = ({ data }) => {
-        if (data.side || data.runner) {
+        const requestId = data.requestId;
+        if (data.reset || data.side || data.runner) {
           try {
-            if (!comparing) py.runPython(${JSON.stringify(comparisonHarness)});
+            if (data.reset) {
+              if (!comparing) throw new Error("尚未初始化受限环境");
+              py.runPython('_reset_card()');
+              postMessage({ requestId, reset: true });
+              return;
+            }
+            if (!comparing) py.runPython(${JSON.stringify(restrictedBootstrap)});
             comparing = true;
             py.globals.set('_source', data.code);
             py.globals.set('_payload', data.input);
             py.globals.set('_pair', data.pair);
             py.globals.set('_runner', data.runner);
-            const stdout = py.runPython(data.runner ?
-              '_run_structured(_source, _payload, _pair, _runner)' : '_compare(_source, _payload, _pair)');
-            postMessage({ stdout, stderr: '' });
+            const stdout = py.runPython('_invoke()');
+            postMessage({ requestId, stdout, stderr: '' });
           } catch (error) {
             const message = String(error).trim().split('\\n').pop();
-            postMessage({ error: message.slice(0, 500) || '程序运行失败' });
+            postMessage({ requestId, error: message.slice(0, 500) || '程序运行失败' });
           }
           return;
         }
@@ -149,7 +185,7 @@ const workerMain = `
         py.runPython('import sys, io\\nsys.stdin = io.StringIO(_exercise_input)');
         try { py.runPython(data.code); } catch (e) { stderr = String(e).slice(0, 16000); }
         try { py.runPython('import sys; sys.stdout.flush(); sys.stderr.flush()'); } catch (e) { stderr = String(e).slice(0, 16000); }
-        postMessage({ stdout, stderr });
+        postMessage({ requestId, stdout, stderr });
         close();
       };
       postMessage({ ready: true });
@@ -158,7 +194,7 @@ const workerMain = `
     }
   };`;
 
-export function createContext() {
+export function createContext(onFailure: () => void) {
   const frame = document.createElement('iframe');
   frame.hidden = true;
   frame.setAttribute('sandbox', 'allow-scripts');
@@ -171,6 +207,7 @@ export function createContext() {
   // Prewarming can fail before the user presses Run; surface or evict cleanly.
   void ready.catch(() => {});
   let disposed = false, initialized = false;
+  let requestId = 0, resetting = false;
   let finish: ((result: PythonResult) => void) | undefined;
   let rejectRun: ((error: Error) => void) | undefined;
   let timer: ReturnType<typeof setTimeout>;
@@ -188,17 +225,21 @@ export function createContext() {
   const fail = (message: string) => {
     const error = new Error(message);
     readyReject(error); rejectRun?.(error); dispose();
+    onFailure();
   };
   const receive = (event: MessageEvent) => {
     if (event.source !== frame.contentWindow || disposed) return;
     const data = event.data;
     if (!data || typeof data !== 'object') return;
-    if (data.boot) bootResolve();
-    else if (data.ready && !initialized) { initialized = true; clearTimeout(timer); readyResolve(); }
-    else if (typeof data.error === 'string') fail(data.error.slice(0, 2000));
-    else if (finish && typeof data.stdout === 'string' && typeof data.stderr === 'string') {
+    if (data.boot) { bootResolve(); return; }
+    if (data.ready && !initialized) { initialized = true; clearTimeout(timer); readyResolve(); return; }
+    if (data.requestId !== undefined && (!finish || data.requestId !== requestId)) return;
+    if (typeof data.error === 'string') fail(data.error.slice(0, 2000));
+    else if (finish && data.requestId === requestId && (resetting ? data.reset === true
+      : typeof data.stdout === 'string' && typeof data.stderr === 'string')) {
       clearTimeout(timer);
-      finish({ stdout: data.stdout.slice(0, 16000), stderr: data.stderr.slice(0, 16000) });
+      finish(resetting ? { stdout: '', stderr: '' }
+        : { stdout: data.stdout.slice(0, 16000), stderr: data.stderr.slice(0, 16000) });
       finish = undefined;
       rejectRun = undefined;
     }
@@ -230,17 +271,16 @@ export function createContext() {
   }, error => {
     if (!disposed) fail(error instanceof Error ? error.message : 'Python运行环境加载失败');
   });
-  return {
-    ready, dispose,
-    async run(request: PythonRequest): Promise<PythonResult> {
-      await ready;
-      if (disposed || finish) throw new Error('已停止运行');
-      return new Promise<PythonResult>((resolve, reject) => {
-        finish = resolve;
-        rejectRun = reject;
-        timer = setTimeout(() => fail('运行超过5秒，已停止'), 5000);
-        frame.contentWindow?.postMessage(request, '*');
-      });
-    },
-  };
+  async function send(request: PythonRequest | { reset: true }): Promise<PythonResult> {
+    await ready;
+    if (disposed || finish) throw new Error('已停止运行');
+    return new Promise<PythonResult>((resolve, reject) => {
+      finish = resolve;
+      rejectRun = reject;
+      resetting = 'reset' in request;
+      timer = setTimeout(() => fail(resetting ? 'Python环境重置超时' : '运行超过5秒，已停止'), 5000);
+      frame.contentWindow?.postMessage({ ...request, requestId: ++requestId }, '*');
+    });
+  }
+  return { ready, dispose, run: send, reset: () => send({ reset: true }) };
 }

@@ -71,11 +71,15 @@ describe("public sample execution", () => {
 
 const programs = { A: "def solve(x):\n    return x", B: "def solve(x):\n    return x + 1" };
 const frames = () => Array.from(document.querySelectorAll("iframe"));
-function reply(frame: HTMLIFrameElement, data: unknown) {
-  window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data }));
+const sent = new WeakMap<HTMLIFrameElement, number>();
+function reply(frame: HTMLIFrameElement, data: Record<string, unknown>) {
+  const payload = { requestId: sent.get(frame), ...data };
+  window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data: payload }));
 }
 function watchFrame(frame: HTMLIFrameElement) {
-  const messages = vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(() => {});
+  const messages = vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(message => {
+    if (message.requestId) sent.set(frame, message.requestId);
+  });
   reply(frame, { ready: true });
   return messages;
 }
@@ -100,11 +104,11 @@ describe("page-wide Python scheduling", () => {
     const first = plain.run("print(1)", "", other.signal);
     const skipped = compare.run(5, controller.signal);
     const next = runPython("print(2)", "", other.signal);
-    await vi.waitFor(() => expect(sendA).toHaveBeenCalledWith({ code: "print(1)", input: "" }, "*"));
+    await vi.waitFor(() => expect(sendA).toHaveBeenCalledWith({ requestId: 1, code: "print(1)", input: "" }, "*"));
     expect(sendB).not.toHaveBeenCalled();
     controller.abort();
     await expect(skipped).rejects.toThrow("已停止");
-    await vi.waitFor(() => expect(sendB).toHaveBeenCalledWith({ code: "print(2)", input: "" }, "*"));
+    await vi.waitFor(() => expect(sendB).toHaveBeenCalledWith({ requestId: 1, code: "print(2)", input: "" }, "*"));
     expect(frames()).toHaveLength(2);
     reply(b!, { stdout: "2", stderr: "" });
     reply(a!, { stdout: "1", stderr: "" });
@@ -128,9 +132,9 @@ describe("page-wide Python scheduling", () => {
     const first = runner.run(input, signal);
     input.length = 0;
     await vi.waitFor(() => expect(sendA).toHaveBeenCalledWith(
-      { side: "A", pair: false, code: programs.A, input: "[0,1]" }, "*",
+      { requestId: 1, side: "A", pair: false, code: programs.A, input: "[0,1]" }, "*",
     ));
-    expect(sendB).toHaveBeenCalledWith({ side: "B", pair: false, code: programs.B, input: "[0,1]" }, "*");
+    expect(sendB).toHaveBeenCalledWith({ requestId: 1, side: "B", pair: false, code: programs.B, input: "[0,1]" }, "*");
     reply(initial[1]!, { stdout: "false", stderr: "" });
     reply(initial[0]!, { stdout: "0", stderr: "" });
     expect(await first).toEqual({ A: 0, B: false });
@@ -202,11 +206,203 @@ describe("page-wide Python scheduling", () => {
     expect(send).not.toHaveBeenCalled();
     const first = runner.run([1, 2], signal);
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-    expect(send).toHaveBeenCalledWith({ side: "A", pair: true, code: programs.A, input: "[1,2]" }, "*");
+    expect(send).toHaveBeenCalledWith({ requestId: 1, side: "A", pair: true, code: programs.A, input: "[1,2]" }, "*");
     reply(frame!, { stdout: "null", stderr: "" });
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
     reply(frame!, { stdout: "[1,2]", stderr: "" });
     expect(await first).toEqual({ A: null, B: [1, 2] });
     runner.dispose();
+  });
+});
+
+describe("student town Python session", () => {
+  let close: (() => void) | undefined;
+  const signal = new AbortController().signal;
+  const tick = () => vi.advanceTimersByTimeAsync(0);
+
+  async function enter(cores = 8, reuseStructured = true) {
+    const api = await setupQueue(cores);
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    vi.useFakeTimers();
+    vi.stubGlobal("requestIdleCallback", undefined);
+    close = api.startPythonSession({ reuseStructured });
+    expect(frames()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(frames()).toHaveLength(1);
+    return { ...api, visibility };
+  }
+  afterEach(() => { close?.(); close = undefined; });
+
+  it("warms the spare only after boot, removes idle failures with backoff and shrinks in the background", async () => {
+    const { visibility } = await enter();
+    const first = frames()[0]!;
+    const sentFirst = watchFrame(first);
+    await tick();
+    const spare = frames()[1]!;
+    watchFrame(spare);
+    await tick();
+    expect(sentFirst).not.toHaveBeenCalled();
+    reply(first, { error: "worker failed" });
+    expect(frames()).toEqual([spare]);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(frames()).toEqual([spare]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(frames()).toHaveLength(2);
+    watchFrame(frames()[1]!);
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(frames()).toHaveLength(1);
+    visibility.mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(frames()).toHaveLength(0);
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(frames()).toHaveLength(1);
+  });
+
+  it("runs both sides serially when only one slot is hot and lets an unused spare take the next ordinary sample", async () => {
+    const { createComparisonRunner, runPython } = await enter();
+    const first = frames()[0]!;
+    const messages = watchFrame(first);
+    await tick();
+    const spare = frames()[1]!;
+    const compare = createComparisonRunner(programs, "integer");
+    const result = compare.run(6, signal);
+    await tick();
+    reply(first, { stdout: "6", stderr: "" });
+    await tick();
+    expect(messages).toHaveBeenCalledTimes(2);
+    reply(first, { stdout: "7", stderr: "" });
+    expect(await result).toEqual({ A: 6, B: 7 });
+    const calls = watchFrame(spare);
+    const plain = runPython("print(7)", "", signal);
+    await tick();
+    expect(calls).toHaveBeenCalledWith({ requestId: 1, code: "print(7)", input: "" }, "*");
+    reply(spare, { stdout: "7", stderr: "" });
+    expect((await plain).stdout).toBe("7");
+    expect(first.isConnected).toBe(true);
+    expect(spare.isConnected).toBe(false);
+    expect(frames()).toHaveLength(2);
+    compare.dispose();
+  });
+
+  it("waits for a reset acknowledgement, drops stale replies and never hands restricted state to Python", async () => {
+    const { createComparisonRunner, createPythonRunner } = await enter(2);
+    const frame = frames()[0]!;
+    const messages = watchFrame(frame);
+    const card = createComparisonRunner(programs, "integer");
+    const first = card.run(2, signal);
+    await tick();
+    reply(frame, { stdout: "2", stderr: "" });
+    await tick();
+    reply(frame, { stdout: "3", stderr: "" });
+    expect(await first).toEqual({ A: 2, B: 3 });
+    card.dispose();
+    const next = createComparisonRunner(programs, "integer");
+    const ready = vi.fn();
+    const waiting = next.ready().then(ready);
+    await tick();
+    expect(messages).toHaveBeenLastCalledWith({ reset: true, requestId: 3 }, "*");
+    reply(frame, { requestId: 2, stdout: "8", stderr: "" });
+    await tick();
+    expect(ready).not.toHaveBeenCalled();
+    reply(frame, { reset: true });
+    await waiting;
+    const second = next.run(5, signal);
+    await tick();
+    reply(frame, { requestId: 2, stdout: "-1", stderr: "" });
+    reply(frame, { stdout: "5", stderr: "" });
+    await tick();
+    reply(frame, { stdout: "6", stderr: "" });
+    expect(await second).toEqual({ A: 5, B: 6 });
+    next.dispose();
+    await tick();
+    reply(frame, { reset: true });
+    await tick();
+    const plain = createPythonRunner(1);
+    expect(frame.isConnected).toBe(false);
+    expect(frames()).toHaveLength(1);
+    plain.dispose();
+  });
+
+  it("retires failed resets and prevents an old account from running or receiving any queued work", async () => {
+    const { createComparisonRunner, startPythonSession } = await enter(2);
+    const frame = frames()[0]!;
+    watchFrame(frame);
+    const card = createComparisonRunner(programs, "integer");
+    const result = card.run(1, signal);
+    await tick();
+    reply(frame, { stdout: "1", stderr: "" });
+    await tick();
+    reply(frame, { stdout: "2", stderr: "" });
+    await result;
+    card.dispose();
+    await tick();
+    reply(frame, { error: "reset failed" });
+    await tick();
+    expect(frame.isConnected).toBe(false);
+    const other = createComparisonRunner(programs, "integer");
+    const batch = Promise.allSettled([other.run(2, signal), other.run(3, signal), other.ready()]);
+    expect(frames()).toHaveLength(1);
+    const staleClose = close;
+    close = startPythonSession();
+    expect(frames()).toHaveLength(0);
+    for (const item of await batch) expect(item).toMatchObject({ status: "rejected", reason: { message: "已停止运行" } });
+    await expect(other.run(4, signal)).rejects.toThrow("已停止");
+    await vi.advanceTimersByTimeAsync(100);
+    staleClose?.();
+    expect(frames()).toHaveLength(1);
+  });
+
+  it("removes a worker that fails after returning its half of a comparison", async () => {
+    const { createComparisonRunner, createPythonRunner } = await enter();
+    const card = createComparisonRunner(programs, "integer");
+    const [a, b] = frames();
+    watchFrame(a!);
+    watchFrame(b!);
+    await card.ready();
+    const result = card.run(2, signal);
+    await tick();
+    reply(a!, { stdout: "2", stderr: "" });
+    reply(a!, { requestId: undefined, error: "idle failure" });
+    expect(a!.isConnected).toBe(false);
+    reply(b!, { stdout: "3", stderr: "" });
+    expect(await result).toEqual({ A: 2, B: 3 });
+    await vi.advanceTimersByTimeAsync(1000);
+    card.dispose();
+    const plain = createPythonRunner(2);
+    expect(b!.isConnected).toBe(false);
+    expect(frames()).toHaveLength(2);
+    plain.dispose();
+  });
+
+  it("recovers before dispatch when one side fails to start, without retrying any executed request", async () => {
+    const { createComparisonRunner } = await enter(8, false);
+    const card = createComparisonRunner(programs, "integer");
+    const result = card.run(4, signal);
+    const [a, b] = frames();
+    reply(a!, { error: "startup failed" });
+    const sentB = watchFrame(b!);
+    await tick();
+    reply(b!, { stdout: "4", stderr: "" });
+    await tick();
+    reply(b!, { stdout: "5", stderr: "" });
+    expect(await result).toEqual({ A: 4, B: 5 });
+    expect(sentB).toHaveBeenCalledTimes(2);
+    card.dispose();
+    expect(b!.isConnected).toBe(false);
+    const retry = createComparisonRunner(programs, "integer");
+    const failed = retry.run(3, signal);
+    const [one, two] = frames();
+    const sendOne = watchFrame(one!);
+    const sendTwo = watchFrame(two!);
+    await tick();
+    reply(one!, { error: "lost after dispatch" });
+    await expect(failed).rejects.toThrow("lost after dispatch");
+    expect(sendOne.mock.calls.filter(([value]) => value.side)).toHaveLength(1);
+    expect(sendTwo.mock.calls.filter(([value]) => value.side)).toHaveLength(1);
+    expect(one!.isConnected || two!.isConnected).toBe(false);
+    retry.dispose();
   });
 });

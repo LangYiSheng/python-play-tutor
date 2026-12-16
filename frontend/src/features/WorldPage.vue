@@ -193,6 +193,7 @@ import TutorialOverlay from "./tutorial/TutorialOverlay.vue";
 import ChapterClearStamp from "./tutorial/ChapterClearStamp.vue";
 import GameIcon from "../shared/GameIcon.vue";
 import { useSession } from "../shared/session";
+import { startPythonSession } from "../../../shared/pythonRunnerPool";
 import { ApiError, api, notify } from "../shared/api";
 import { travelMarket } from "../shared/marketApi";
 import type { MarketChangedPayload, MarketTravelResponse } from "../shared/marketTypes";
@@ -289,6 +290,19 @@ const session = useSession(),
   error = ref(""),
   joinCode = ref(""),
   canvas = ref<InstanceType<typeof WorldCanvas>>();
+
+// Never hold up arrival. Changing identity, leaving the town or losing the
+// world tears down the old session before another workspace can borrow it.
+watch(
+  () => entered.value && worldReady.value && session.world && session.user && session.classroomId
+    ? `${session.user.id}:${session.classroomId}` : null,
+  (identity, _, onCleanup) => {
+    if (identity) onCleanup(startPythonSession({
+      reuseStructured: import.meta.env.VITE_PYTHON_REUSE_STRUCTURED !== "false",
+    }));
+  },
+  { flush: "sync" },
+);
 
 const arrivalProgress = computed(() => {
   if (loading.value) return 0.12;

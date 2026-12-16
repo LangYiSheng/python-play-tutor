@@ -9,7 +9,7 @@ import type { Question } from "../../shared/types";
 
 export type RunStructured = (signal?: AbortSignal) => Promise<ComparisonAnswer | StructuredReceipt>;
 
-/** A mounted card owns its prewarm and cancels it on navigation. No code runs until submit. */
+/** Changing a card or revision cancels its lease. No code runs until submit. */
 export function useStructuredRun(props: {
   question: Question; answer: AnswerValue; readOnly: boolean; showSubmit: boolean; isAssessment: boolean; pendingMode?: "submit";
 }) {
@@ -20,8 +20,8 @@ export function useStructuredRun(props: {
   let active: AbortController | undefined;
   function stop() { active?.abort(); }
 
-  watch(() => needsStructuredRun(props.question) && !props.isAssessment && !props.readOnly && props.showSubmit && !props.pendingMode
-    ? props.question : undefined, (question, _, onCleanup) => {
+  watch([() => needsStructuredRun(props.question) && !props.isAssessment && !props.readOnly && props.showSubmit && !props.pendingMode
+    ? props.question : undefined, () => props.question.content_revision], ([question], _, onCleanup) => {
     const structure = question?.structure;
     if (!structure || unknownStructure(structure)) return;
     if (isStructuredV2(structure)) batch = createStructuredRunner(structure);

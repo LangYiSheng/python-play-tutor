@@ -5,6 +5,7 @@ import ArrivalWelcome from "../src/features/ArrivalWelcome.vue";
 import WorldPage from "../src/features/WorldPage.vue";
 import { api } from "../src/shared/api";
 import { useSession } from "../src/shared/session";
+import * as python from "../../shared/pythonRunnerPool";
 import {
   arrivalActive,
   arrivalCamera,
@@ -183,6 +184,8 @@ describe("arrival input gate and town loading progress bar", () => {
   });
 
   it("unblocks welcome screen with retry and direct-enter actions when WorldCanvas is ready but backdrop painting fails", async () => {
+    const leave = vi.fn();
+    const warm = vi.spyOn(python, "startPythonSession").mockReturnValue(leave);
     const pinia = createPinia();
     setActivePinia(pinia);
     const session = useSession();
@@ -250,6 +253,7 @@ describe("arrival input gate and town loading progress bar", () => {
       await flushPromises();
       const enterBtn = document.body.querySelector<HTMLButtonElement>(".welcome-enter-btn")!;
       expect(enterBtn.textContent).toContain("进入小镇");
+      expect(warm).not.toHaveBeenCalled();
       enterBtn.click();
       await flushPromises();
 
@@ -257,6 +261,12 @@ describe("arrival input gate and town loading progress bar", () => {
       expect(document.body.querySelector(".arrival-welcome")).toBeNull();
       expect(wrapper.find(".game-hud-stub").exists()).toBe(true);
       expect(wrapper.get(".world-canvas-stub").attributes("data-paused")).toBe("false");
+      expect(warm).toHaveBeenCalledTimes(1);
+      session.classroomId = 8;
+      expect(leave).toHaveBeenCalledTimes(1);
+      expect(warm).toHaveBeenCalledTimes(2);
+      session.user = null;
+      expect(leave).toHaveBeenCalledTimes(2);
     } finally {
       wrapper.unmount();
     }

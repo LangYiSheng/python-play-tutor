@@ -288,7 +288,7 @@ let runVersion = 0;
 let pythonRunner: ReturnType<typeof createPythonRunner> | undefined;
 function getPythonRunner() { return pythonRunner ??= createPythonRunner(props.question.samples.length); }
 onMounted(() => { if (!props.readOnly && props.question.samples.length) getPythonRunner(); });
-watch(() => props.question.id, () => {
+watch([() => props.question.id, () => props.question.content_revision], () => {
   fillPreviewOpen.value = false;
   runVersion++; running.value=false; emit('runningChange', false);
   controller?.abort(); pythonRunner?.dispose(); pythonRunner = undefined;
