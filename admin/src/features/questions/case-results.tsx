@@ -25,13 +25,14 @@ function matches(expected: ReturnValue, actual: ReturnValue, stdio: boolean) {
 
 /** Join by stable test IDs. A trial never sends these rows to the grading service. */
 export function trialReport(structure: StructuredV2, receipt?: StructuredReceipt, correct?: string) {
-  if (receipt?.results && (receipt.results.length !== structure.tests.length ||
-    new Set(receipt.results.map(item => item.id)).size !== structure.tests.length)) {
+  const tests = "blocks" in structure ? structure.tests : [];
+  if (receipt?.results && (receipt.results.length !== tests.length ||
+    new Set(receipt.results.map(item => item.id)).size !== tests.length)) {
     throw new Error("试答结果不完整，请重新运行");
   }
   const spec = structure.input;
   const stdio = spec.type === "stdin";
-  const rows = structure.tests.map<ResultRow>((test, i) => {
+  const rows = tests.map<ResultRow>((test, i) => {
     const row: ResultRow = {
       label: String(i + 1), input: spec.type === "stdin" ? showValue(test.input, true) : displayProbe(test.input, spec),
       expected: showValue(test.expected, stdio),
@@ -62,7 +63,7 @@ export function trialReport(structure: StructuredV2, receipt?: StructuredReceipt
       label: "自拟反例", input: displayProbe(probe.input, spec), expected: "两侧不同",
       outputs: [displayReturn(probe.A), displayReturn(probe.B)], passed: valid,
     });
-    summary += " · " + (selected ? "选项正确" : "选项错误") + " · " + (valid ? "反例有效" : "反例无效");
+    summary = (selected ? "选项正确" : "选项错误") + " · " + (valid ? "反例有效" : "反例无效");
     success = success && selected && valid;
   }
   return { rows, success, summary };

@@ -28,7 +28,6 @@ const order: OrderStructureV2 = {
 const compare: ComparisonStructureV2 = {
   version: 2, runner: "solve", input: { type: "integer_list" },
   programs: { A: "def solve(nums):\n    return nums[0] if nums else None", B: "def solve(nums):\n    return nums[-1] if nums else None" },
-  tests: [{ id: "t1", input: [], expected: null }, { id: "t2", input: [0], expected: 0 }],
 };
 const question: Question = {
   id: "q", title: "活动积分", prompt: "按得分计算积分。", status: "draft", source_type: "ai_generated",
@@ -38,7 +37,7 @@ const question: Question = {
 };
 const compareQuestion: Question = {
   ...question, kind: "code_compare", structure: compare, prompt: "返回栈顶元素。",
-  answer: { program: "B", example: { input: [2, 5], expected: 5, A: 2, B: 5 }, checks: [{ input: [-1, 8], expected: 8 }], verification: "proof" },
+  answer: { program: "B", example: { input: [2, 5], A: 2, B: 5 }, verification: "proof" },
 };
 
 function Host({ initial }: { initial: Question }) {
@@ -61,11 +60,11 @@ it("保留纯类型、测试标识、输入域默认值、参考顺序和签名�
   for (const [kind, q] of [["code_order", question], ["code_compare", compareQuestion]] as const) {
     const draft = readCasebook(kind, q)!;
     expect(casebookPayload(draft)).toEqual({ structure: q.structure, answer: q.answer });
-    expect(() => casebookPayload({ ...draft, tests: [draft.tests[0], draft.tests[0]] })).toThrow("重复");
-    if (draft.kind === "code_compare") {
-      expect(() => casebookPayload({ ...draft, checks: [draft.example] })).toThrow("附加验例 1");
+    if (draft.kind === "code_order") {
+      expect(() => casebookPayload({ ...draft, tests: [draft.tests[0], draft.tests[0]] })).toThrow("重复");
+    } else {
       expect(casebookPayload(draft, { forRun: true }).answer).toEqual({
-        program: "B", example: { input: [2, 5], expected: 5 }, checks: [{ input: [-1, 8], expected: 8 }],
+        program: "B", example: { input: [2, 5] },
       });
     }
   }
@@ -94,8 +93,8 @@ it("没有答案的草稿保留空答案，题面仍须包含所有程序与合�
   for (const [kind, q] of [["code_order", question], ["code_compare", compareQuestion]] as const) {
     const draft = readCasebook(kind, { ...q, answer: null })!;
     expect(casebookPayload(draft, { allowEmptyAnswer: true })).toEqual({ structure: q.structure, answer: null });
-    expect(() => casebookPayload({ ...draft, tests: [] }, { allowEmptyAnswer: true })).toThrow("公开用例");
     if (draft.kind === "code_order") {
+      expect(() => casebookPayload({ ...draft, tests: [] }, { allowEmptyAnswer: true })).toThrow("公开用例");
       const blocks = draft.blocks.map(block => ({ ...block, code: " " }));
       expect(() => casebookPayload({ ...draft, blocks }, { allowEmptyAnswer: true })).toThrow("代码块");
     }
@@ -106,7 +105,7 @@ it("学情作答记录使用当次判定并保留空值、布尔值、参考答�
   const { rerender } = render(<CaseSubmission receipt={{
     version: 2, revision: 1, program: "A", results: [{ id: "t1", A: null, B: null }, { id: "t2", A: 0, B: 0 }],
     probe: { input: [3, 7], A: false, B: 0 },
-  }} feedback={{ cases: compare.tests.map(test => ({ ...test, status: "accepted" })), program_correct: false, probe_valid: true }}/>);
+  }} feedback={{ cases: [{ id: "t1", input: [], expected: null }, { id: "t2", input: [0], expected: 0 }].map(test => ({ ...test, status: "accepted" })), program_correct: false, probe_valid: true }}/>);
   expect(screen.getByText(/选择程序 A.*选项错误.*反例有效/)).toBeVisible();
   const table = within(screen.getByRole("table", { name: "提交时的运行结果" }));
   expect(table.getAllByText("None")).toHaveLength(3);
@@ -143,14 +142,14 @@ it("排序试答接受未移动的另一正确排法，按测试 ID 展示回执
 
 it("辨析试答不预填私有反例，选对且有效才通过，试答不修改草稿或写入验题回执", async () => {
   const run = vi.spyOn(runner, "runStructuredTests").mockResolvedValue({
-    version: 2, revision: 1, program: "A", results: [{ id: "t1", A: null, B: null }, { id: "t2", A: 0, B: 0 }],
+    version: 2, revision: 1, program: "A",
     probe: { input: [3, 7], A: 3, B: 7 },
   });
   const put = vi.spyOn(api, "put").mockResolvedValue({});
   const post = vi.spyOn(api, "post").mockResolvedValue({});
   const user = await start(compareQuestion);
   expect(screen.getByLabelText("试答反例输入")).toHaveValue("");
-  expect(screen.getByLabelText("区分验例输入")).toHaveValue("[2, 5]");
+  expect(screen.getByLabelText("参考反例输入")).toHaveValue("[2, 5]");
   await user.click(screen.getByLabelText("试答选择程序 A"));
   fireEvent.change(screen.getByLabelText("试答反例输入"), { target: { value: "[3,7]" } });
   await user.click(screen.getByText("运行试答"));
@@ -169,21 +168,16 @@ it("旧辨析题升级时只迁移私有反例，另存会保留原题及其历�
     answer: { program: "B", example: { input: [2, 5], A: 2, B: 5 } },
   });
   expect(screen.getByLabelText("示例输入")).toHaveValue("[2, 5]");
-  await user.click(screen.getByText("升级为多用例题"));
-  expect(screen.getByLabelText("区分验例输入")).toHaveValue("[2, 5]");
-  expect(screen.getByLabelText("区分验例预期")).toHaveValue("5");
-  expect(screen.getByLabelText("公开用例 1 输入")).toHaveValue("");
-  await user.click(screen.getByLabelText("删除公开用例 3"));
-  for (const [i, row] of compare.tests.entries()) {
-    fireEvent.change(screen.getByLabelText("公开用例 " + (i + 1) + " 输入"), { target: { value: JSON.stringify(row.input) } });
-    fireEvent.change(screen.getByLabelText("公开用例 " + (i + 1) + " 预期"), { target: { value: JSON.stringify(row.expected) } });
-  }
+  await user.click(screen.getByText("升级辨析题"));
+  expect(screen.getByLabelText("参考反例输入")).toHaveValue("[2, 5]");
+  expect(screen.queryByLabelText("公开用例 1 输入")).toBeNull();
   await user.click(screen.getByText("另存为新题"));
   expect(put).not.toHaveBeenCalled();
   const data = post.mock.calls[0][1] as Question;
   expect(data.id).not.toBe("q");
-  expect(data.structure).toMatchObject({ version: 2, tests: [{ input: [], expected: null }, { input: [0], expected: 0 }] });
-  expect(data.answer).toEqual({ program: "B", example: { input: [2, 5], expected: 5 }, checks: [] });
+  expect(data.structure).toMatchObject(compare);
+  expect(data.structure).not.toHaveProperty("tests");
+  expect(data.answer).toEqual({ program: "B", example: { input: [2, 5] } });
 });
 
 it("旧排序题沿用备选顺序，主动升级后保留块 ID 和首组参考解", async () => {
@@ -214,7 +208,7 @@ it("验题失败保留输入，停止后丢弃迟到的结果", async () => {
 
 it("预览按授权显示参考解，批量审批只向服务端提交题号，单题失败可保留原因", async () => {
   const { rerender } = render(<StructuredPreview question={compareQuestion} showAnswer={false}/>);
-  expect(within(screen.getByRole("table", { name: "公开用例" })).getByText("None")).toBeVisible();
+  expect(screen.queryByRole("table", { name: "公开用例" })).toBeNull();
   expect(screen.queryByText(/教师验例/)).toBeNull();
   expect(screen.queryByText("[2, 5]")).toBeNull();
   rerender(<StructuredPreview question={compareQuestion} showAnswer/>);

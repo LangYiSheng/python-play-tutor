@@ -17,7 +17,7 @@ export function StructuredPreview({ question, showAnswer }: { question: PreviewQ
   if (unknownStructure(question.structure)) return <p role="alert">暂不支持此题目版本，请升级教师端。</p>;
   const structure = isStructuredV2(question.structure) ? question.structure : null;
   const secret = showAnswer && structure ? question.answer as ((OrderKeyV2 | CompareKeyV2) & { verification?: string }) | null : null;
-  const tests = structure && <>
+  const tests = structure && "blocks" in structure && <>
     <strong className="block">公开用例 · {structure.tests.length}</strong>
     <CaseResults rows={trialReport(structure).rows} label="公开用例"/>
     {secret && <p className="text-xs text-muted-foreground">{secret.verification
@@ -35,15 +35,11 @@ export function StructuredPreview({ question, showAnswer }: { question: PreviewQ
         <strong>程序 {id}</strong>
         <pre className="whitespace-pre-wrap break-all font-mono">{data.programs[id]}</pre>
       </div>)}
-      {tests}
       {compare && <div className="space-y-1 rounded bg-muted/50 p-2">
-        <strong>正确程序 {compare.program} · 教师验例</strong>
-        <p className="break-all">区分验例 <code>{displayProbe(compare.example.input, data.input)}</code>，预期 <code>{displayReturn(compare.example.expected)}</code></p>
+        <strong>正确程序 {compare.program} · 参考答案</strong>
+        <p className="break-all">参考反例 <code>{displayProbe(compare.example.input, data.input)}</code></p>
         {compare.example.A !== undefined && compare.example.B !== undefined &&
           <p className="break-all">A 返回 {displayReturn(compare.example.A)}，B 返回 {displayReturn(compare.example.B)}</p>}
-        {compare.checks?.map((row, i) => <p key={i} className="break-all">
-          附加验例 {i + 1} · <code>{displayProbe(row.input, data.input)}</code>，预期 <code>{displayReturn(row.expected)}</code>
-        </p>)}
       </div>}
       {showAnswer && !structure && <>
         {key?.program && <p>正确程序 {key.program}</p>}

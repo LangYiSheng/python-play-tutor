@@ -72,31 +72,29 @@ test("runs v2 classes, body permutations and isolated stdio cases in one browser
   expect(report.frames).toBe(0);
 });
 
-for (const cores of [2, 8]) test("runs all v2 A/B examples and one probe on " + cores + " cores", async ({ page }) => {
+for (const cores of [2, 8]) test("runs one v2 A/B probe on " + cores + " cores", async ({ page }) => {
   const result = await page.evaluate(async cpu => {
     Object.defineProperty(navigator, "hardwareConcurrency", { value: cpu });
     Object.defineProperty(navigator, "deviceMemory", { value: 8 });
     const path = "/src/features/practice/pythonRunner.ts";
     const { createStructuredRunner } = await import(/* @vite-ignore */ path);
-    const tests = [[], [4], [3, 7, 3], [0], [1, 1], [-1, 0, -1]].map((input, index) =>
-      ({ id: "t" + index, input, expected: input[0] ?? null }));
     const runner = createStructuredRunner({
-      version: 2, runner: "solve", input: { type: "integer_list" }, tests,
+      version: 2, runner: "solve", input: { type: "integer_list" },
       programs: { A: "def solve(nums):\n    return nums.pop(0) if nums else None", B: "def solve(nums):\n    return nums.pop() if nums else None" },
     });
     const cases: number[] = [];
     const frames = document.querySelectorAll("iframe").length;
     const controller = new AbortController();
     const attempt = { program: "B", input: [8, -3] };
-    const cancelled = await runner.run(3, attempt, controller.signal, (index: number) => {
-      if (index === 3) controller.abort();
-    }).catch(String);
+    const pending = runner.run(3, attempt, controller.signal);
+    controller.abort();
+    const cancelled = await pending.catch(String);
     const signal = new AbortController().signal;
     const answer = await runner.run(3, attempt, signal, (index: number) => cases.push(index));
     const started = performance.now();
     for (let index = 0; index < 20; index++) {
       const next = await runner.run(3, { program: "B", input: [index, 1] }, signal);
-      if (next.probe.A !== index || next.probe.B !== 1 || next.results.length !== 6) throw Error("leaked state");
+      if (next.probe.A !== index || next.probe.B !== 1 || "results" in next) throw Error("leaked state");
     }
     runner.dispose();
     return { answer, cancelled, cases, frames, elapsedMs: performance.now() - started, released: !document.querySelector("iframe") };
@@ -104,10 +102,9 @@ for (const cores of [2, 8]) test("runs all v2 A/B examples and one probe on " + 
   console.log("V2 comparison timings (ms)", JSON.stringify({ cores, twentyBatches: result.elapsedMs }));
   expect(result.frames).toBe(cores === 2 ? 1 : 2);
   expect(result.cancelled).toContain("已停止");
-  expect(result.cases).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  expect(result.cases).toEqual([]);
   expect(result.answer).toEqual({
     version: 2, revision: 3, program: "B", probe: { input: [8, -3], A: 8, B: -3 },
-    results: [null, 4, 3, 0, 1, -1].map((value, index) => ({ id: "t" + index, A: value, B: value })),
   });
   expect(result.released).toBe(true);
 });

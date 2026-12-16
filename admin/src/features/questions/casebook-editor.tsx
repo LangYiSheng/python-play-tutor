@@ -144,10 +144,11 @@ export function CasebookEditor({ draft, courseId, onChange, onRunning }: {
     </fieldset>
     <div className="flex flex-wrap items-center gap-2">
       {operation === "verify" ? stopButton : <Button type="button" size="sm" variant="secondary"
-        disabled={running} onClick={() => void run("verify")}><Play/>一键验证全部用例</Button>}
+        disabled={running} onClick={() => void run("verify")}><Play/>{draft.kind === "code_compare" ? "验证参考反例" : "一键验证全部用例"}</Button>}
       <span role="status" className="min-w-40 flex-1 text-xs text-muted-foreground">
-        {operation === "verify" ? "正在隔离环境验证全部用例…" : draft.verification && error?.action !== "verify"
-          ? "验题通过。运行结果符合预期，请核对题意。" : "设为可用时会自动验证。"}
+        {operation === "verify" ? "正在隔离环境验证…" : draft.verification && error?.action !== "verify"
+          ? draft.kind === "code_compare" ? "反例有效，请核对所选程序是否符合题意。" : "验题通过。运行结果符合预期，请核对题意。"
+          : "设为可用时会自动验证。"}
       </span>
     </div>
     {error?.action === "verify" && errorText}

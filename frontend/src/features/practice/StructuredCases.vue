@@ -1,12 +1,12 @@
 <template>
-  <section class="casebook" :aria-label="feedback ? '逐例运行结果' : '公开示例'">
-    <strong v-if="!feedback">{{ comparison ? "公开示例 · 两段程序都应符合这些结果" : "公开示例" }}</strong>
+  <section v-if="!comparison || feedback" class="casebook" :aria-label="feedback ? '逐例运行结果' : '公开示例'">
+    <strong v-if="!feedback">公开示例</strong>
     <strong v-else-if="compileError" role="status">编译失败（{{ compileError }}），请检查代码顺序与缩进。未执行用例。</strong>
     <strong v-else-if="!comparison">通过 {{ passed }} / {{ rows.length }} 个用例</strong>
     <strong v-else-if="feedback.program_correct !== undefined">
       {{ feedback.program_correct ? "程序选择正确" : "程序选择错误" }} · {{ validCounterexample ? "反例有效" : "反例无效" }}
     </strong>
-    <table v-if="!compileError" :aria-label="feedback ? '运行结果' : '输入和预期'">
+    <table v-if="!comparison && !compileError" :aria-label="feedback ? '运行结果' : '输入和预期'">
       <thead><tr><th v-for="label in headings" :key="label">{{ label }}</th></tr></thead>
       <tbody>
         <tr v-for="row in rows" :key="row.id">
@@ -43,8 +43,7 @@ const compileError = computed(() => receipt.value && "compile_error" in receipt.
 const probe = computed(() => receipt.value && "probe" in receipt.value ? receipt.value.probe : null);
 const validCounterexample = computed(() => props.feedback?.probe_valid ?? (probe.value && differentOutputs(probe.value)));
 const sides = ["A", "B"] as const;
-const headings = computed(() => ["输入", "预期", ...(!props.feedback ? [] : comparison.value
-  ? ["程序 A", "程序 B"] : ["实际", "结果"])]);
+const headings = computed(() => ["输入", "预期", ...(props.feedback ? ["实际", "结果"] : [])]);
 function inputText(value: Probe) {
   const spec = props.structure.input;
   return spec.type === "stdin" ? String(value) || "（空输入）" : displayProbe(value, spec);
@@ -53,15 +52,12 @@ function outputText(value: ReturnValue | undefined) {
   if (value === undefined) return "—";
   return props.structure.runner === "stdio" ? String(value) || "（空输出）" : displayReturn(value);
 }
-const rows = computed(() => props.structure.tests.map(test => {
+const rows = computed(() => ("blocks" in props.structure ? props.structure.tests : []).map(test => {
   const cells = [inputText(test.input), outputText(test.expected)];
   const saved = props.feedback?.cases?.find(row => row.id === test.id);
   const result = receipt.value?.results?.find(row => row.id === test.id);
   let failed = false;
-  if (props.feedback && comparison.value) {
-    const values = saved ?? (result && "A" in result ? result : undefined);
-    cells.push(outputText(values?.A), outputText(values?.B));
-  } else if (props.feedback) {
+  if (props.feedback) {
     const values = saved ?? (result && "status" in result ? result : undefined);
     const error = values && "error_type" in values ? values.error_type : undefined;
     const actual = values && "actual" in values ? values.actual : undefined;

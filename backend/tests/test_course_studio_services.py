@@ -1076,7 +1076,6 @@ def test_question_ai_edit_and_xuexitong_docx_endpoints(client, db, teacher, clas
 
 
 def test_generated_code_practice_validates_before_teacher_review(client, db, teacher, classroom, monkeypatch, tmp_path):
-    from app.case_contracts import output_pair_digest
     from app.case_evidence import prepared_answer, without_proof
     from app.course_studio import exercise_store
     from app.course_studio.engine.coding_exercises import GoJudgeCodingRunner
@@ -1136,7 +1135,8 @@ def test_generated_code_practice_validates_before_teacher_review(client, db, tea
             }]}, {}
         assert 'type 填 "code_compare"' in user
         assert "ordered_blocks" not in system and "def solve(" in system and "综合拔高" in user
-        assert set(sample["answer"]["example"]) == {"input", "expected"}
+        assert sample["answer"] == {"program": "B", "example": {"input": [0, -1]}}
+        assert "tests" not in sample["structure"]
         calls.append("code_compare")
         attempt = calls.count("code_compare")
         if attempt >= 2:
@@ -1147,14 +1147,10 @@ def test_generated_code_practice_validates_before_teacher_review(client, db, tea
         if attempt == 3:
             assert "格式不正确" in messages[-1]["content"]
         sample_input = [1, -1] if attempt == 1 else [0, -1]
-        # The first reply has no distinguishing case, even among the private checks.
-        check_input = [1, 2, 3] if attempt == 1 else [1, 0, 0]
         return {"questions": [{
             **item, "type": "code_compare", "question": "选择正确统计列表中非负整数个数的程序，并找出反例。",
-            "structure": {"version": 2, "runner": "solve", "input": domain, "programs": programs,
-                          "tests": [{"input": [], "expected": 0}, {"input": [-2, 3], "expected": 1}]},
-            "answer": {"program": "B", "example": {"input": sample_input, "expected": 1, "A": 999, "B": 888},
-                       "checks": [{"input": check_input, "expected": 3}], "verification": "forged"},
+            "structure": {"version": 2, "runner": "solve", "input": domain, "programs": programs},
+            "answer": {"program": "B", "example": {"input": sample_input, "A": 999, "B": 888}, "verification": "forged"},
             "explanation": "零是非负数，必须包含等于零的情况。",
         }]}, {}
 
@@ -1188,10 +1184,9 @@ def test_generated_code_practice_validates_before_teacher_review(client, db, tea
             assert list(blocks) != reference and [blocks[key] for key in reference] == order
         else:
             assert q.structure["programs"] == programs and q.structure["input"] == domain
+            assert "tests" not in q.structure
             assert without_proof(secret.answer) == {
-                "program": "B", "example": {"input": [0, -1], "expected": 1, "A": 0, "B": 1},
-                "checks": [{"input": [1, 0, 0], "expected": 3}],
-                "check_digests": [output_pair_digest({"A": 1, "B": 3})],
+                "program": "B", "example": {"input": [0, -1], "A": 0, "B": 1},
             }
         public = public_question(q)
         assert "answer" not in public and not any(name in json.dumps(public) for name in ("verification", "check_digests"))

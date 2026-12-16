@@ -207,6 +207,7 @@ def test_arena_replay_and_restored_feedback(client, db, classroom, student, teac
     assert opened["questions"][0]["id"] == qid
     session = opened["session"]
     answer = receipt(True)
+    answer.pop("results")
     answer["probe"] = {"input": -1, "A": False, "B": False}
     submit = f"{url}/{session['id']}/submit"
     body = {"classroom_id": cid, "answer": answer, "idempotency_key": "arena-structured", "round_item_id": session["items"][0]["id"]}
@@ -262,3 +263,25 @@ def test_chapter_approval_skips_incomplete_cases_and_verifies_filled_drafts(clie
     assert len(runs) == 2
     assert db.get(Question, ids["done"]).status == "ready"
     assert db.get(Question, ids["sort"]).status == db.get(Question, ids["compare"]).status == "draft"
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_student_submits_one_probe_for_new_and_existing_comparisons(client, db, classroom, student, teacher, runs, legacy):
+    value = definition(True)
+    if not legacy:
+        value["structure"].pop("tests")
+        value["answer"] = {"program": "B", "example": {"input": 1}}
+    body = open_question(client, db, teacher, student, classroom, value)
+    if not legacy:
+        assert runs == [("程序 A", [1]), ("程序 B", [1])]
+    auth = student["headers"]
+    view = client.get(f"/api/activities/ch1-practice?classroom_id={classroom['id']}", headers=auth).json()["questions"][0]
+    assert "tests" not in view["structure"] and "tests" not in view["definition"]["body"]
+    answer = receipt(True)
+    answer.pop("results")
+    result = client.post("/api/submissions", headers=auth, json={**body, "answer": answer})
+    assert result.status_code == 201, result.text
+    record = result.json()
+    assert record["status"] == "accepted" and record["stars_earned"] == 3
+    assert record["feedback"]["probe_valid"] and record["feedback"]["program_correct"]
+    assert "cases" not in record["feedback"]
+    assert len(runs) == 2

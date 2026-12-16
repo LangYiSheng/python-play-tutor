@@ -121,7 +121,6 @@ describe("multi-case objective submissions", () => {
     structure: {
       version: 2, runner: "solve", input: { type: "integer" },
       programs: { A: "def solve(x): return x > 0", B: "def solve(x): return x >= 0" },
-      tests: [{ id: "a", input: 1, expected: true }, { id: "b", input: -1, expected: false }],
     },
   };
   const orderResult = {
@@ -130,7 +129,6 @@ describe("multi-case objective submissions", () => {
   } as const;
   const pairResult = {
     version: 2, revision: 4, program: "B", probe: { input: 0, A: false, B: true },
-    results: [{ id: "a", A: true, B: true }, { id: "b", A: false, B: false }],
   };
   const item = {
     id: 301, position: 0, slot_index: 0, depth: 0, parent_item_id: null, question_id: "sort",
@@ -235,7 +233,7 @@ describe("multi-case objective submissions", () => {
     }
   });
 
-  it("refuses a public example conflict and settles an inline probe with one submission", async () => {
+  it("preserves the probe on runtime failure and settles it without public examples", async () => {
     const parent = { ...item, status: "wrong" as const, submission_id: "parent" };
     const extra = { ...item, id: 302, question_id: "pair", position: 1, depth: 1 as const, parent_item_id: 301 };
     const active = { ...round, items: [parent, extra], answered_count: 1, total_count: 2 };
@@ -248,7 +246,7 @@ describe("multi-case objective submissions", () => {
     const post = vi.spyOn(api, "post").mockResolvedValue({
       id: "new", mode: "submit", status: "accepted", feedback: { program_correct: true, probe_valid: true }, round_settled: true,
     });
-    runBatch.mockResolvedValueOnce({ ...pairResult, results: [{ id: "a", A: true, B: false }, pairResult.results[1]] })
+    runBatch.mockRejectedValueOnce(new Error("程序 B 运行失败"))
       .mockResolvedValueOnce(pairResult);
     const wrapper = await visit();
     const child = wrapper.get(".consolidation-followup-card");
@@ -257,7 +255,8 @@ describe("multi-case objective submissions", () => {
     await child.get(button).trigger("click");
     await flushPromises();
     expect(post).not.toHaveBeenCalled();
-    expect(wrapper.text()).toContain("公开示例与题目要求不一致");
+    expect(wrapper.text()).toContain("程序 B 运行失败");
+    expect(child.text()).not.toContain("公开示例");
     expect(child.get<HTMLInputElement>(".counterexample input").element.value).toBe("0");
     await child.get(button).trigger("click");
     await flushPromises();

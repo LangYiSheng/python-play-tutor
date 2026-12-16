@@ -448,9 +448,9 @@ export function QuestionDialog({
                     <p className="min-w-44 flex-1 text-xs text-muted-foreground">
                       {kind === "code_order"
                         ? "旧题按指定顺序判分。升级后保留第一组参考顺序，请补充公开用例，允许多种排法。"
-                        : "旧题使用单个示例。升级后示例仅作教师验例，请另填两段程序都通过的公开用例。"}
+                        : "升级后保留原有参考反例，支持辅助函数和类。"}
                     </p>
-                    <Button type="button" variant="outline" size="sm" onClick={editor.upgrade}>升级为多用例题</Button>
+                    <Button type="button" variant="outline" size="sm" onClick={editor.upgrade}>{kind === "code_order" ? "升级为多用例题" : "升级辨析题"}</Button>
                   </div>}
                   <TypeFields key={editor.id} {...editor} />
                 </>}

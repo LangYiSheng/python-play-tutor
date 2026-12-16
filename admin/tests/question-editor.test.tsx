@@ -334,31 +334,26 @@ it('shows and persists 教学用途 for non-python objective questions, normaliz
   await user.click(screen.getByLabelText('题型'));
   await user.click(await screen.findByRole('option', { name: '代码辨析题' }));
   expect(screen.queryByLabelText('教学用途')).not.toBeInTheDocument();
-  const verified = { program: 'B', example: { input: 0, expected: true, A: false, B: true }, checks: [], verification: 'proof' };
+  const verified = { program: 'B', example: { input: 0, A: false, B: true }, verification: 'proof' };
   const post = vi.spyOn(api, 'post').mockResolvedValue({
-    verified: true, answer: verified, rows: [{ A: false, B: false }, { A: true, B: true }, { A: true, B: true }, { A: false, B: true }],
+    verified: true, answer: verified, rows: [{ A: false, B: true }],
   });
   fireEvent.change(screen.getByRole('textbox', { name: '程序 A' }), { target: { value: 'def solve(x):\n    return x > 0' } });
   fireEvent.change(screen.getByRole('textbox', { name: '程序 B' }), { target: { value: 'def solve(x):\n    return x >= 0' } });
   await user.click(screen.getByLabelText('程序 B 正确'));
-  await user.type(screen.getByLabelText('区分验例输入'), '0');
-  await user.type(screen.getByLabelText('区分验例预期'), 'True');
-  await user.click(screen.getByText('保存题目'));
-  expect(put).not.toHaveBeenCalled();
-  for (const [i, value] of [-1, 1, 2].entries()) {
-    fireEvent.change(screen.getByLabelText('公开用例 ' + (i + 1) + ' 输入'), { target: { value: String(value) } });
-    fireEvent.change(screen.getByLabelText('公开用例 ' + (i + 1) + ' 预期'), { target: { value: value > 0 ? 'True' : 'False' } });
-  }
-  await user.click(screen.getByText('一键验证全部用例'));
-  await screen.findByText(/验题通过/);
+  expect(screen.queryByLabelText('公开用例 1 输入')).toBeNull();
+  expect(screen.queryByText('添加附加验例')).toBeNull();
+  await user.type(screen.getByLabelText('参考反例输入'), '0');
+  await user.click(screen.getByText('验证参考反例'));
+  await screen.findByText(/反例有效/);
   expect(post).toHaveBeenCalledWith('/teacher/courses/1/questions/verify-cases', expect.objectContaining({
-    kind: 'code_compare', answer: { program: 'B', example: { input: 0, expected: true }, checks: [] },
+    kind: 'code_compare', answer: { program: 'B', example: { input: 0 } },
   }), expect.any(AbortSignal));
   await user.click(screen.getByLabelText('程序 A 正确'));
-  expect(screen.queryByText(/验题通过/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/反例有效/)).not.toBeInTheDocument();
   await user.click(screen.getByLabelText('程序 B 正确'));
-  await user.click(screen.getByText('一键验证全部用例'));
-  await screen.findByText(/验题通过/);
+  await user.click(screen.getByText('验证参考反例'));
+  await screen.findByText(/反例有效/);
   await user.click(screen.getByText('保存题目'));
   expect(put).toHaveBeenCalledTimes(1);
   expect(put.mock.calls[0][1]).toMatchObject({ answer: verified, structure: { version: 2, runner: 'solve' } });

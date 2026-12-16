@@ -272,39 +272,20 @@ def _comparison_candidate(structure, answer):
     }, "code_compare", {1})
 
 
-def test_ai_candidate_keeps_all_cases_and_moves_disagreements_out_of_public_tests(remote):
+def test_ai_comparison_only_verifies_one_private_example(remote):
     structure, answer = _comparison()
-    structure["tests"].append({"id": "extra", "input": [1, 3], "expected": 3})
-    answer["example"] = {"input": [9], "expected": 9}
     candidate, reason = _comparison_candidate(structure, answer)
     assert candidate and not reason
-    public = candidate["structure"]["tests"]
-    assert public == structure["tests"][:2]
-    secret = candidate["answer"]
-    assert secret["example"] == {"input": [1, 3], "expected": 3, "A": 1, "B": 3}
-    assert secret["checks"] == [answer["example"], *answer["checks"]]
-    assert len(secret["check_digests"]) == 2
-    assert len(remote) == 4
-    assert len(structure["tests"]) == 3
-    with pytest.raises(ValueError, match="公开用例"):
-        verify_cases("code_compare", structure, answer)
+    assert "tests" not in candidate["structure"]
+    assert candidate["answer"] == {"program": "B", "example": {"input": [2, 5], "A": 2, "B": 5}}
+    assert [inputs for _, inputs in remote] == [[[2, 5]], [[2, 5]]]
 
 
-@pytest.mark.parametrize("problem", ["one_public", "bad_expected", "wrong_side", "no_difference"])
-def test_ai_regrouping_never_invents_or_drops_evidence(remote, problem):
+def test_ai_comparison_rejects_non_distinguishing_example_without_replacing_it(remote):
     structure, answer = _comparison()
-    if problem == "one_public":
-        structure["tests"].pop()
-        structure["tests"].append({"id": "diff", "input": [1, 3], "expected": 3})
-        answer["checks"] = [{"input": [9], "expected": 9}]
-    elif problem == "no_difference":
-        answer.update(example={"input": [1], "expected": 1}, checks=[])
-    elif problem == "bad_expected":
-        structure["tests"].append({"id": "wrong", "input": [1, 3], "expected": 1})
-    else:
-        answer["program"] = "A"
+    answer["example"] = {"input": [1]}
     candidate, reason = _comparison_candidate(structure, answer)
-    assert not candidate and reason
+    assert not candidate and "结果相同" in reason
     assert len(remote) == 2
 
 

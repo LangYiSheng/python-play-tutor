@@ -1700,7 +1700,7 @@ export function Questions({
                 )}
                 {approveAllTargets.approvable.some(row => row.kind === "code_order" || row.kind === "code_compare") && (
                   <p role="note" className="text-sm text-muted-foreground">
-                    多用例题将复用当前验题结果。尚未验证的题由服务器隔离运行，失败的题仍保留为草稿。
+                    代码排序题与辨析题将复用当前验题结果。尚未验证的题由服务器隔离运行，失败的题仍保留为草稿。
                   </p>
                 )}
                 {approveAllTargets.truncatedTotal !== null && (

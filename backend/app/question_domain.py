@@ -134,8 +134,11 @@ def validate_definition(q: Any) -> None:
         raise ValueError("单选题须使用非空且不重复的选项文本")
 
 
-def public_question(question: Any) -> dict[str, Any]:
-    definition = QuestionDefinition.of(question)
+def _question_payload(question: Any, *, student: bool) -> dict[str, Any]:
+    definition = asdict(QuestionDefinition.of(question))
+    if student and question.kind == "code_compare":
+        # Older records keep their original examples for authoring and history only.
+        definition["body"].pop("tests", None)
     return {
         "id": question.id,
         "title": question.title,
@@ -145,15 +148,19 @@ def public_question(question: Any) -> dict[str, Any]:
         "samples": _samples(question.samples or []),
         "hints": question.hints,
         "starter_code": question.starter_code,
-        **({"structure": question.structure} if question.kind in STRUCTURED_KINDS else {}),
-        **({"content_revision": definition.content_revision} if question.kind in STRUCTURED_KINDS and is_v2(question.structure) else {}),
+        **({"structure": definition["body"]} if question.kind in STRUCTURED_KINDS else {}),
+        **({"content_revision": definition["content_revision"]} if question.kind in STRUCTURED_KINDS and is_v2(question.structure) else {}),
         "source": public_source(question.source),
-        "definition": asdict(definition),
+        "definition": definition,
     }
 
 
+def public_question(question: Any) -> dict[str, Any]:
+    return _question_payload(question, student=True)
+
+
 def teacher_definition(q: Any, secret: Any, chapter_ids: list[int], knowledge_point_ids: list[int]) -> dict[str, Any]:
-    payload = public_question(q)
+    payload = _question_payload(q, student=False)
     payload["definition"].update(
         chapter_ids=chapter_ids, knowledge_point_ids=knowledge_point_ids, references=references(q.source),
     )

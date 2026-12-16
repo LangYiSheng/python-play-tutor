@@ -40,7 +40,7 @@
     </header>
     <section v-if="displayPrompt" class="problem-description"><p class="question-prompt">{{ displayPrompt }}</p></section>
     <p v-if="unknownStructure(question.structure)" role="alert">当前版本暂不支持这道题，请刷新页面后重试。</p>
-    <StructuredCases v-else-if="multi && !result" :structure="multi" />
+    <StructuredCases v-else-if="multi && !result && 'blocks' in multi" :structure="multi" />
     <component
       :is="view.input"
       :question="question"

@@ -12,8 +12,7 @@ export interface CaseRow { id: string; input: string; expected: string }
 type Check = Pick<PublicTest, "input" | "expected">;
 export interface CompareKeyV2 {
   program: "A" | "B";
-  example: Check & Partial<ComparisonOutputs>;
-  checks?: Check[];
+  example: { input: Probe } & Partial<ComparisonOutputs>;
 }
 export interface OrderKeyV2 { reference_order: string[] }
 type Key = CompareKeyV2 | OrderKeyV2;
@@ -24,11 +23,11 @@ export interface Verification {
 interface CasebookBase {
   domain: InputBounds;
   savedSpec?: ComparisonInput;
-  tests: CaseRow[];
   verification?: Verification;
 }
 export interface OrderCasebook extends CasebookBase {
   kind: "code_order";
+  tests: CaseRow[];
   mode: "body" | "module" | "stdio";
   parameter: string;
   blocks: CodeBlock[];
@@ -39,8 +38,7 @@ export interface CompareCasebook extends CasebookBase {
   kind: "code_compare";
   programs: { A: string; B: string };
   program: "A" | "B" | "";
-  example: CaseRow;
-  checks: CaseRow[];
+  example: string;
 }
 export type Casebook = OrderCasebook | CompareCasebook;
 export type CasebookKind = Casebook["kind"];
@@ -69,14 +67,12 @@ export function upgradeOrder(order: OrderDraft, mode: OrderCasebook["mode"] = "s
 }
 
 export function upgradeComparison(draft: ComparisonDraft): CompareCasebook {
-  const expected = draft.program && draft.verified ? JSON.stringify(draft.verified[draft.program]) : "";
   return {
     kind: "code_compare", programs: { A: draft.A, B: draft.B }, program: draft.program,
     domain: {
       type: draft.type, min: draft.min, max: draft.max, minLength: draft.minLength, maxLength: draft.maxLength,
     },
-    example: { ...newCase(), input: draft.example, expected }, checks: [],
-    tests: Array.from({ length: 3 }, newCase),
+    example: draft.example,
   };
 }
 
@@ -88,7 +84,6 @@ export function readCasebook(kind: CasebookKind, q?: Question | null): Casebook 
   const base: CasebookBase = {
     domain: domain(structure.input.type === "stdin" ? { type: "integer" } : structure.input),
     savedSpec: structure.input.type === "stdin" ? undefined : structure.input,
-    tests: structure.tests.map(row => restoreCase(row, structure, row.id)),
     verification: answer?.verification ? { answer } : undefined,
   };
   if ("blocks" in structure) {
@@ -97,6 +92,7 @@ export function readCasebook(kind: CasebookKind, q?: Question | null): Casebook 
     return {
       ...base, kind: "code_order", mode: structure.runner === "stdio" ? "stdio" : structure.layout,
       parameter: structure.layout === "body" ? structure.parameter : "x",
+      tests: structure.tests.map(row => restoreCase(row, structure, row.id)),
       initial, blocks: reference.map(id => structure.blocks.find(block => block.id === id)!),
       missingReference: !answer,
     };
@@ -104,8 +100,8 @@ export function readCasebook(kind: CasebookKind, q?: Question | null): Casebook 
   const key = answer && "program" in answer ? answer : undefined;
   return {
     ...base, kind: "code_compare", programs: structure.programs, program: key?.program ?? "",
-    example: key?.example ? restoreCase(key.example, structure) : newCase(),
-    checks: (key?.checks ?? []).map(item => restoreCase(item, structure)),
+    example: key?.example ? displayProbe(key.example.input, structure.input) : "",
+    verification: structure.tests ? undefined : base.verification,
   };
 }
 
@@ -137,18 +133,18 @@ export function casebookPayload(draft: Casebook, options: { forRun?: boolean; al
   const spec = stdio ? { type: "stdin" as const }
     : draft.savedSpec && JSON.stringify(draft.domain) === JSON.stringify(domain(draft.savedSpec))
       ? draft.savedSpec : inputSpec(draft.domain);
-  if (draft.tests.length < 2 || draft.tests.length > 6) throw new Error("请设置 2 至 6 个公开用例");
-  const seen = new Set<string>();
-  const tests = draft.tests.map((row, i) => {
-    const label = "公开用例 " + (i + 1);
-    const item = parseCase(row, spec, label);
-    const key = JSON.stringify(stdio ? String(item.input).replace(/\r\n?/g, "\n") : item.input);
-    if (seen.has(key)) throw new Error(label + "的输入与之前的用例重复");
-    seen.add(key);
-    return { id: row.id, ...item };
-  });
   const verified = options.forRun ? undefined : draft.verification?.answer;
   if (draft.kind === "code_order") {
+    if (draft.tests.length < 2 || draft.tests.length > 6) throw new Error("请设置 2 至 6 个公开用例");
+    const seen = new Set<string>();
+    const tests = draft.tests.map((row, i) => {
+      const label = "公开用例 " + (i + 1);
+      const item = parseCase(row, spec, label);
+      const key = JSON.stringify(stdio ? String(item.input).replace(/\r\n?/g, "\n") : item.input);
+      if (seen.has(key)) throw new Error(label + "的输入与之前的用例重复");
+      seen.add(key);
+      return { id: row.id, ...item };
+    });
     const blocks = draft.initial.map(id => draft.blocks.find(block => block.id === id)!);
     if (blocks.some(block => !block?.code.trim())) throw new Error("请填写每个代码块");
     const answer = verified ?? (draft.missingReference && options.allowEmptyAnswer
@@ -166,23 +162,10 @@ export function casebookPayload(draft: Casebook, options: { forRun?: boolean; al
   if (spec.type === "stdin") throw new Error("辨析题需要函数输入");
   if (!draft.programs.A.trim() || !draft.programs.B.trim()) throw new Error("请填写两段完整的 solve 函数");
   if (draft.programs.A.trim() === draft.programs.B.trim()) throw new Error("两段程序不能完全相同");
-  const structure = { version: 2, runner: "solve", programs: draft.programs, input: spec, tests } as const;
-  if (options.allowEmptyAnswer && !draft.program && !draft.example.input.trim() &&
-      !draft.example.expected.trim() && !draft.checks.length) return { structure, answer: null };
+  const structure = { version: 2, runner: "solve", programs: draft.programs, input: spec } as const;
+  if (options.allowEmptyAnswer && !draft.program && !draft.example.trim()) return { structure, answer: null };
   if (!draft.program) throw new Error("请指定符合题意的程序");
-  const example = parseCase(draft.example, spec, "区分验例");
-  if (seen.has(JSON.stringify(example.input))) throw new Error("区分验例的输入不能与公开用例相同");
-  seen.add(JSON.stringify(example.input));
-  const checks = draft.checks.map((row, i) => {
-    const label = "附加验例 " + (i + 1);
-    const check = parseCase(row, spec, label);
-    const key = JSON.stringify(check.input);
-    if (seen.has(key)) throw new Error(label + "的输入与之前的用例重复");
-    seen.add(key);
-    return check;
-  });
-  return {
-    structure,
-    answer: verified ?? { program: draft.program, example, checks },
-  };
+  const input = parseProbe(draft.example, spec);
+  if (input === null) throw new Error("请填写符合输入范围的参考反例");
+  return { structure, answer: verified ?? { program: draft.program, example: { input } } };
 }

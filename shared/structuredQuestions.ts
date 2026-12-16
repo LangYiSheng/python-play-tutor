@@ -23,7 +23,8 @@ export type OrderStructureV2 = OrderStructure & { version: 2; tests: PublicTest[
 export interface ComparisonStructureV2 extends ComparisonStructure {
   version: 2;
   runner: 'solve';
-  tests: PublicTest[];
+  /** Older v2 questions may still carry examples. Never run these for comparison. */
+  tests?: PublicTest[];
 }
 export type StructuredV2 = OrderStructureV2 | ComparisonStructureV2;
 export type QuestionStructure = OrderStructure | ComparisonStructure | StructuredV2;
@@ -38,7 +39,7 @@ export interface ComparisonReceiptV2 {
   version: 2;
   revision: number;
   program: 'A' | 'B';
-  results: ComparisonTestResult[];
+  results?: ComparisonTestResult[];
   probe: { input: Probe } & ComparisonOutputs;
 }
 export type StructuredReceipt = OrderReceiptV2 | ComparisonReceiptV2;
@@ -195,15 +196,16 @@ export function isStructuredReceipt(value: unknown): value is StructuredReceipt 
     !('revision' in value) || typeof value.revision !== 'number' || !Number.isSafeInteger(value.revision) || value.revision < 1) return false;
   const errorName = (name: unknown) => typeof name === 'string' && /^[a-zA-Z][a-zA-Z0-9_]{0,79}$/.test(name);
   if ('compile_error' in value) return !!restoreOrder(value) && errorName(value.compile_error) && !('results' in value);
-  if (!('results' in value) || !Array.isArray(value.results) || value.results.length < 2 || value.results.length > 6 ||
-    !value.results.every(r => r && typeof r.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(r.id)) ||
-    new Set(value.results.map(r => r.id)).size !== value.results.length) return false;
-  if ('order' in value) return !!restoreOrder(value) && value.results.every(r =>
+  const results = 'results' in value ? value.results : undefined;
+  if ('results' in value && (!Array.isArray(results) || results.length < 2 || results.length > 6 ||
+    !results.every(r => r && typeof r.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(r.id)) ||
+    new Set(results.map(r => r.id)).size !== results.length)) return false;
+  if ('order' in value) return !!restoreOrder(value) && Array.isArray(results) && results.every(r =>
     (r.status === 'ok' && (validCaseText(r.actual) || isReturnValue(r.actual))) ||
     (r.status === 'runtime_error' && errorName(r.error_type)));
   const pair = (item: unknown) => !!item && typeof item === 'object' && 'A' in item && 'B' in item &&
     isReturnValue(item.A) && isReturnValue(item.B);
-  return 'program' in value && (value.program === 'A' || value.program === 'B') && value.results.every(pair)
+  return 'program' in value && (value.program === 'A' || value.program === 'B') && (results === undefined || (Array.isArray(results) && results.every(pair)))
     && 'probe' in value && !!value.probe && typeof value.probe === 'object' && 'input' in value.probe
     && (validProbe(value.probe.input, { type: 'integer' }) || validProbe(value.probe.input, { type: 'integer_list' })
       || validProbe(value.probe.input, { type: 'string' })) && pair(value.probe);

@@ -1,7 +1,7 @@
 import type { PythonRequest, PythonResult } from './pythonRunnerContext';
 import {
   isReturnValue, orderSelection, orderSource, validCaseText, validProbe,
-  type ComparisonAnswer, type ComparisonTestResult, type OrderAnswer, type OrderTestResult,
+  type ComparisonAnswer, type OrderAnswer, type OrderTestResult,
   type Probe, type ReturnValue, type StructuredReceipt, type StructuredV2,
 } from './structuredQuestions';
 
@@ -23,10 +23,33 @@ export async function executeTests(
   schedule: Schedule, structure: StructuredV2, revision: number, selection: OrderAnswer | ComparisonAnswer,
   signal: AbortSignal, onProgress?: TestProgress,
 ): Promise<StructuredReceipt> {
-  const { runner, tests, input } = structure;
+  const { runner, input } = structure;
+  if (structure.version !== 2 || !Number.isSafeInteger(revision) || revision < 1) {
+    throw new Error('题目版本无效，请刷新题目');
+  }
+  const pair = input.type === 'integer_pair';
+  if ('programs' in structure) {
+    if (runner !== 'solve' || !('program' in selection) || !selection.program || !validProbe(selection.input, input)) {
+      throw new Error('请先选择程序并填写有效输入');
+    }
+    const probe = Array.isArray(selection.input) ? Array.from(selection.input) : selection.input;
+    const payload = JSON.stringify(probe);
+    signal.throwIfAborted();
+    const output = await schedule((['A', 'B'] as const).map(side => ({
+      code: structure.programs[side], input: payload, side, runner, pair,
+    })), signal);
+    signal.throwIfAborted();
+    const actual = (side: 'A' | 'B') => {
+      const item = decode(output[side === 'A' ? 0 : 1]!, false);
+      if (item.status !== 'ok') throw new Error('程序 ' + side + ' 运行失败（' + item.error_type + '）');
+      return item.actual;
+    };
+    return { version: 2, revision, program: selection.program, probe: { input: probe, A: actual('A'), B: actual('B') } };
+  }
+
+  const { tests } = structure;
   const stdio = runner === 'stdio';
-  if (structure.version !== 2 || !Number.isSafeInteger(revision) || revision < 1 ||
-    !Array.isArray(tests) || tests.length < 2 || tests.length > 6 ||
+  if (!Array.isArray(tests) || tests.length < 2 || tests.length > 6 ||
     !tests.every(t => t && typeof t.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(t.id) &&
       (input.type === 'stdin' ? stdio && validCaseText(t.input) && validCaseText(t.expected)
         : runner === 'solve' && validProbe(t.input, input) && isReturnValue(t.expected))) ||
@@ -36,52 +59,20 @@ export async function executeTests(
   }
   const payload = (value: Probe) => stdio ? String(value) : JSON.stringify(value);
   const cases = tests.map(t => ({ id: t.id, input: payload(t.input) }));
-  const pair = input.type === 'integer_pair';
-  if ('blocks' in structure) {
-    const answer = orderSelection(structure, selection);
-    if (!answer) throw new Error('请完整排列所有代码块');
-    const code = orderSource(structure, answer.order);
-    const base = { version: 2 as const, revision, order: answer.order };
-    const results: OrderTestResult[] = [];
-    for (const [index, test] of cases.entries()) {
-      signal.throwIfAborted();
-      onProgress?.(index + 1, cases.length);
-      const output = await schedule([{ code, input: test.input, runner, pair }], signal);
-      signal.throwIfAborted();
-      const value = decode(output[0]!, stdio);
-      if (value.status === 'compile_error') return { ...base, compile_error: value.error_type };
-      results.push(value.status === 'ok' ? { id: test.id, status: 'ok', actual: value.actual }
-        : { id: test.id, status: 'runtime_error', error_type: value.error_type });
-    }
-    return { ...base, results };
-  }
-  if (!('program' in selection) || !selection.program || !validProbe(selection.input, structure.input)) {
-    throw new Error('请先选择程序并填写有效输入');
-  }
-  const { A, B } = structure.programs;
-  const program = selection.program;
-  const probe = Array.isArray(selection.input) ? Array.from(selection.input) : selection.input;
-  const runPair = async (value: string, index: number) => {
-    signal.throwIfAborted();
-    onProgress?.(index + 1, cases.length + 1);
-    const output = await schedule([
-      { code: A, input: value, side: 'A', runner, pair },
-      { code: B, input: value, side: 'B', runner, pair },
-    ], signal);
-    signal.throwIfAborted();
-    const actual = (side: 'A' | 'B') => {
-      const item = decode(output[side === 'A' ? 0 : 1]!, false);
-      if (item.status !== 'ok') {
-        const label = index === cases.length ? '自拟输入' : '公开示例 ' + (index + 1);
-        throw new Error(label + '，程序 ' + side + ' 运行失败（' + item.error_type + '）');
-      }
-      return item.actual;
-    };
-    return { A: actual('A'), B: actual('B') };
-  };
-  const results: ComparisonTestResult[] = [];
+  const answer = orderSelection(structure, selection);
+  if (!answer) throw new Error('请完整排列所有代码块');
+  const code = orderSource(structure, answer.order);
+  const base = { version: 2 as const, revision, order: answer.order };
+  const results: OrderTestResult[] = [];
   for (const [index, test] of cases.entries()) {
-    results.push({ id: test.id, ...await runPair(test.input, index) });
+    signal.throwIfAborted();
+    onProgress?.(index + 1, cases.length);
+    const output = await schedule([{ code, input: test.input, runner, pair }], signal);
+    signal.throwIfAborted();
+    const value = decode(output[0]!, stdio);
+    if (value.status === 'compile_error') return { ...base, compile_error: value.error_type };
+    results.push(value.status === 'ok' ? { id: test.id, status: 'ok', actual: value.actual }
+      : { id: test.id, status: 'runtime_error', error_type: value.error_type });
   }
-  return { version: 2, revision, program, results, probe: { input: probe, ...await runPair(payload(probe), cases.length) } };
+  return { ...base, results };
 }

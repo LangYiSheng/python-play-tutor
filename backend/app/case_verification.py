@@ -110,7 +110,7 @@ def verify_cases(
     result = deepcopy(answer)
     result.pop("verification", None)
     runner = structure["runner"]
-    public = structure["tests"]
+    public = structure.get("tests", [])
     tests = list(public)
     labels = [f"公开用例 {i}" for i in range(1, len(public) + 1)]
     compare = kind == "code_compare"
@@ -148,6 +148,9 @@ def verify_cases(
                 errors.append(f"{label} 输入 {_preview(case['input'])}，{name} {location}{reason}")
                 continue
             actual = observed[side] = value["actual"]
+            # A single counterexample has no public tests or model-predicted outputs.
+            if compare and not public:
+                continue
             expected = case["expected"]
             matches = (actual.replace("\r\n", "\n").rstrip() == expected.replace("\r\n", "\n").rstrip()
                        if runner == "stdio" else same_json(actual, expected))

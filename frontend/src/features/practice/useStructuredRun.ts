@@ -51,10 +51,6 @@ export function useStructuredRun(props: {
           progress.value = index + "/" + total;
         });
         controller.signal.throwIfAborted();
-        if ('probe' in receipt && receipt.results.some((result, i) => {
-          const expected = JSON.stringify(structure.tests[i]?.expected);
-          return JSON.stringify(result.A) !== expected || JSON.stringify(result.B) !== expected;
-        })) throw new Error("公开示例与题目要求不一致，请联系教师");
         if (new TextEncoder().encode(JSON.stringify(receipt)).length > 65536) throw new Error("运行结果过长，请联系教师");
         return receipt;
       }

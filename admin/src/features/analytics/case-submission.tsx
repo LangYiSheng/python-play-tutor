@@ -47,6 +47,7 @@ export function CaseSubmission({ receipt, feedback }: { receipt: StructuredRecei
       </p>}
     {"compile_error" in receipt
       ? <p className="text-destructive">排列后的程序无法编译（{receipt.compile_error}）</p>
+      : "probe" in receipt && !cases.length ? <CaseResults label="提交时的运行结果" rows={rows}/>
       : complete ? <>
         <p className="text-muted-foreground">{passed} / {cases.length} 个公开用例通过</p>
         <CaseResults label="提交时的运行结果" rows={rows}/>

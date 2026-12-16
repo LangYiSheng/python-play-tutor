@@ -55,7 +55,7 @@ def _order(structure: dict[str, Any], answer: dict[str, Any]) -> list[dict[str, 
 
 
 def _comparison(structure: dict[str, Any], answer: dict[str, Any], key: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    require_fields(answer, {"version", "revision", "program", "results", "probe"})
+    require_fields(answer, {"version", "revision", "program", "probe"}, ("results",) if "tests" in structure else ())
     if answer["program"] not in ("A", "B"):
         raise ValueError("请选择程序 A 或 B")
     probe = answer["probe"]
@@ -63,10 +63,11 @@ def _comparison(structure: dict[str, Any], answer: dict[str, Any], key: dict[str
     validate_comparison_input(structure["input"], probe["input"])
     for side in ("A", "B"):
         check_output("solve", probe[side])
-    tests = structure["tests"]
+    # A cached client can still submit a full receipt for older questions.
+    tests = structure["tests"] if "results" in answer else []
     cases = []
     mismatch = "程序结果与已验证的题目不一致，请刷新或联系教师"
-    for row, test in zip(_ordered_results(answer, tests), tests, strict=True):
+    for row, test in zip(_ordered_results(answer, tests) if tests else [], tests, strict=True):
         require_fields(row, {"id", "A", "B"})
         for side in ("A", "B"):
             check_output("solve", row[side])
@@ -100,6 +101,8 @@ def grade_cases(question: Any, answer: Any, key: dict[str, Any]) -> tuple[bool, 
             cases = _order(question.structure, answer)
         else:
             cases, flags = _comparison(question.structure, answer, key)
+            if not cases:
+                return all(flags.values()), flags
     except (ValueError, TypeError, RecursionError) as exc:
         raise HTTPException(422, str(exc)) from exc
     passed = sum(case["status"] == "accepted" for case in cases)

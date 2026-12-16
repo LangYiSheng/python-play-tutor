@@ -1776,7 +1776,7 @@ def _generation_messages(kind: str, blocks: str, knowledge: str, notes: str) -> 
 
 def _retry_guidance(kind: str) -> str:
     if kind == "code_compare":
-        return "公开用例两侧均须符合预期，answer.example 须有 input 和 expected，正确程序符合预期且另一侧返回不同结果。"
+        return "answer 只填正确选项 program 和一个 example.input，两段程序必须正常返回不同的结果。"
     if kind == "code_order":
         return "请按题意核对每条公开用例的 expected，确保 ordered_blocks 的参考顺序全部通过，允许其他顺序也通过。"
     return (

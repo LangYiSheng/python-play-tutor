@@ -57,7 +57,10 @@ def open_question(client, db, teacher, student, classroom, definition):
     db.commit()
     opened = open_standard(client, student["headers"], classroom["id"])
     public = client.get(f"/api/activities/ch1-practice?classroom_id={classroom['id']}", headers=student["headers"]).json()["questions"][0]
-    assert public["structure"] == definition["structure"]
+    expected = dict(definition["structure"])
+    if definition["kind"] == "code_compare":
+        expected.pop("tests", None)
+    assert public["structure"] == expected
     assert not {"answer", "hidden_cases"} & set(public)
     assert "orders" not in question_text(public)
     return dict(classroom_id=classroom["id"], activity_id="ch1-practice", question_id=qid,

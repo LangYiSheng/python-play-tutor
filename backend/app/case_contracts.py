@@ -110,15 +110,21 @@ def _comparison(structure: dict[str, Any], answer: dict[str, Any] | None, seen: 
         raise ValueError("两个程序不能完全相同")
     if answer is None:
         return
-    require_fields(answer, {"program", "example"}, ("checks", "verification", "check_digests"))
+    legacy = "tests" in structure
+    extras = ("checks", "verification", "check_digests") if legacy else ("verification",)
+    require_fields(answer, {"program", "example"}, extras)
     if answer["program"] not in ("A", "B"):
         raise ValueError("请选择正确的程序")
     example = answer["example"]
-    require_fields(example, {"input", "expected"}, ("A", "B"))
+    fields = {"input", "expected"} if legacy else {"input"}
+    require_fields(example, fields, ("A", "B"))
     if "A" in example or "B" in example:
-        require_fields(example, {"input", "expected", "A", "B"})
+        require_fields(example, fields | {"A", "B"})
         for side in ("A", "B"):
             check_output("solve", example[side])
+    if not legacy:
+        validate_comparison_input(structure["input"], example["input"])
+        return
     _check_example(structure, example, seen)
     checks = answer.get("checks", [])
     if not isinstance(checks, list) or len(checks) > 5:
@@ -138,11 +144,11 @@ def validate_cases(kind: str, structure: dict[str, Any], answer: dict[str, Any] 
         raise ValueError("不支持的代码练习版本或题型")
     check_question_size(structure)
     check_question_size(answer)
-    common = {"version", "runner", "input", "tests"}
+    common = {"version", "runner", "input"}
     if kind == "code_order":
-        require_fields(structure, common | {"layout", "blocks"}, ("parameter",))
+        require_fields(structure, common | {"layout", "blocks", "tests"}, ("parameter",))
     else:
-        require_fields(structure, common | {"programs"})
+        require_fields(structure, common | {"programs"}, ("tests",))
     if answer is None and not draft:
         raise ValueError("请提供参考答案")
     if answer is not None:
@@ -155,6 +161,9 @@ def validate_cases(kind: str, structure: dict[str, Any], answer: dict[str, Any] 
         validate_domain(spec)
     elif not (kind == "code_order" and structure["runner"] == "stdio" and spec == {"type": "stdin"}):
         raise ValueError("运行方式与输入类型不匹配")
+    if "tests" not in structure:
+        _comparison(structure, answer, set())
+        return
     _ids(structure["tests"], 2, 6, "公开用例")
     seen: set[str] = set()
     for i, row in enumerate(structure["tests"], 1):

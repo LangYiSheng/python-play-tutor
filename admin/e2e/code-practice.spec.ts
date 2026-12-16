@@ -33,21 +33,21 @@ async function author(page: Page, kind: "代码排序题" | "代码辨析题") {
       "def solve(nums):\n    for n in nums:\n        if n % 2 == 0:\n            nums.remove(n)\n    return nums");
     await modal.getByLabel("程序 B", { exact: true }).fill("def solve(nums):\n    return [n for n in nums if n % 2 != 0]");
     await modal.getByLabel("程序 B 正确").check();
-    await modal.getByLabel("区分验例输入").fill("[1, 2, 4]");
-    await modal.getByLabel("区分验例预期").fill("[1]");
+    await modal.getByLabel("参考反例输入").fill("[1, 2, 4]");
+    await expect(modal.getByLabel("公开用例", { exact: true })).toHaveCount(0);
     await modal.getByLabel("试答选择程序 B").check();
     await modal.getByLabel("试答反例输入").fill("[2, 4]");
   }
-  const tests = sorting ? [["0", "2"], ["-2", "0"], ["3", "5"]] : [["[]", "[]"], ["[1, 2]", "[1]"], ["[4]", "[]"]];
+  const tests = sorting ? [["0", "2"], ["-2", "0"], ["3", "5"]] : [];
   for (const [i, row] of tests.entries()) {
     await modal.getByLabel("公开用例 " + (i + 1) + " 输入", { exact: true }).fill(row[0]!);
     await modal.getByLabel("公开用例 " + (i + 1) + " 预期", { exact: true }).fill(row[1]!);
   }
   const verified = page.waitForResponse(r => r.url().endsWith("/questions/verify-cases"));
-  await modal.getByRole("button", { name: "一键验证全部用例" }).click();
+  await modal.getByRole("button", { name: sorting ? "一键验证全部用例" : "验证参考反例" }).click();
   const result = await verified;
   expect(result.ok(), await result.text()).toBeTruthy();
-  await expect(modal.getByText(/验题通过/)).toBeVisible();
+  await expect(modal.getByText(sorting ? /验题通过/ : /反例有效/)).toBeVisible();
   await modal.getByRole("button", { name: "运行试答", exact: true }).click();
   await expect(modal.getByText(/试答通过/)).toBeVisible({ timeout: 60000 });
   await modal.screenshot({ path: test.info().outputPath(sorting ? "teacher-order.png" : "teacher-compare.png"), animations: "disabled" });
@@ -82,8 +82,8 @@ test("教师录入并试答两类代码题，发布固定练习，章节测验�
   expect(invalid.status()).toBe(422);
   await page.getByLabel("编辑删除偶数").click();
   await expect(page.getByLabel("程序 B 正确")).toBeChecked();
-  await expect(page.getByLabel("区分验例输入")).toHaveValue(/\[1,\s*2,\s*4\]/);
-  await expect(page.getByText(/验题通过/)).toBeVisible();
+  await expect(page.getByLabel("参考反例输入")).toHaveValue(/\[1,\s*2,\s*4\]/);
+  await expect(page.getByText(/反例有效/)).toBeVisible();
 });
 
 for (const multi of [false, true]) {
@@ -116,13 +116,12 @@ async function studentJourney(browser: Browser, page: Page, request: APIRequestC
     structure: { blocks: [{ id: "k", code: steps[2] }, { id: "z", code: "# 初始化总数\n" + steps[0] }, { id: "n", code: steps[1] }] },
     answer: { orders: [["z", "n", "k"]] },
   });
-  const tests = [-1, 2, 3].map((x, i) => ({ id: "t" + i, input: x, expected: x >= 0 }));
   const compare = await create({
     id: "compare", title: "判断非负数", prompt: "判断 x 是否非负，并举出一个反例。", kind: "code_compare",
-    structure: { ...(multi ? { version: 2, runner: "solve", tests } : {}), input: { type: "integer", min: -3, max: 3 }, programs: {
+    structure: { ...(multi ? { version: 2, runner: "solve" } : {}), input: { type: "integer", min: -3, max: 3 }, programs: {
       A: "def solve(x):\n    return x > 1", B: "def solve(x):\n    return x >= 0",
     } },
-    answer: { program: "B", example: multi ? { input: 1, expected: true } : { input: 1, A: false, B: true } },
+    answer: { program: "B", example: multi ? { input: 1 } : { input: 1, A: false, B: true } },
   });
   const activity = await json<{ id: string }>(await request.post(scoped("/teacher/activities"), {
     headers, data: { id: "code-practice", title: "代码理解练习", kind: "practice", practice_kind: "objective",
@@ -286,7 +285,6 @@ async function studentJourney(browser: Browser, page: Page, request: APIRequestC
     await expect(pupil.getByLabel("本轮结算")).toBeVisible({ timeout: 60000 });
     const receipt = multi ? {
       version: 2, revision: 1, program: "B", probe: { input: 0, A: false, B: true },
-      results: tests.map(t => ({ id: t.id, A: t.expected, B: t.expected })),
     } : { program: "B", input: 0, A: false, B: true };
     const submission = { schema_version: 1, revision: 1, kind: "code_compare", response: receipt };
     expect(comparisons).toEqual([submission]);

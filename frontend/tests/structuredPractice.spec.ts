@@ -121,6 +121,22 @@ it("rejects missing or duplicate cases before execution and does not score an ex
     { stdout: '{"status":"runtime_error","error_type":"ValueError"}' },
   ]);
   await expect(executeTests(schedule, compare, 1, { program: "A", input: 2 }, signal))
-    .rejects.toThrow("公开示例 1，程序 B 运行失败（ValueError）");
+    .rejects.toThrow("程序 B 运行失败（ValueError）");
   expect(schedule).toHaveBeenCalledOnce();
+});
+
+it("runs only the learner's input once per side and restores a probe-only comparison receipt", async () => {
+  const schedule = vi.fn().mockResolvedValue([
+    { stdout: '{"status":"ok","actual":false}' },
+    { stdout: '{"status":"ok","actual":0}' },
+  ]);
+  const structure: ComparisonStructureV2 = {
+    version: 2, runner: "solve", programs: { A: "A", B: "B" }, input: { type: "integer" },
+  };
+  const receipt = await executeTests(schedule, structure, 1, { program: "B", input: 0 }, new AbortController().signal);
+  expect(schedule).toHaveBeenCalledOnce();
+  expect(schedule.mock.calls[0]![0]).toMatchObject([{ side: "A", input: "0" }, { side: "B", input: "0" }]);
+  expect(receipt).toEqual({ version: 2, revision: 1, program: "B", probe: { input: 0, A: false, B: 0 } });
+  expect(isStructuredReceipt(receipt)).toBe(true);
+  expect(questionType("code_compare").restore(receipt)).toEqual(receipt);
 });
