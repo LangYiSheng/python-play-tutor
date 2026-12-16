@@ -140,3 +140,26 @@ it("runs only the learner's input once per side and restores a probe-only compar
   expect(isStructuredReceipt(receipt)).toBe(true);
   expect(questionType("code_compare").restore(receipt)).toEqual(receipt);
 });
+
+it("runs only the displayed statements with the given setup and reads result", async () => {
+  const body: OrderStructureV2 = {
+    version: 2, layout: "body", runner: "solve", parameter: "nums", setup: "result = nums[:]",
+    blocks: [{ id: "a", code: "result.pop()" }, { id: "b", code: "result.sort()" }],
+    input: { type: "integer_list" }, tests: [],
+  };
+  expect(orderSource(body, ["a", "b"])).toBe("def solve(nums):\n    result = nums[:]\n    result.pop()\n    result.sort()\n    return result");
+  const wrapper = mount(CodeOrderAnswer, { props: {
+    question: { ...orderQuestion, structure: body }, disabled: false, answer: null, headingId: "test",
+  } });
+  expect(wrapper.text()).toContain("result = nums[:]");
+  expect(wrapper.text()).not.toContain("def solve");
+  const pair: ComparisonStructureV2 = {
+    version: 2, runner: "solve", parameter: "x", setup: "",
+    programs: { A: "result = x", B: "result = -x" }, input: { type: "integer" },
+  };
+  await executeTests(async requests => {
+    expect(requests.map(r => r.code)).toEqual(["def solve(x):\n    result = x\n    return result",
+      "def solve(x):\n    result = -x\n    return result"]);
+    return [2, -2].map(actual => ({ stdout: JSON.stringify({ status: "ok", actual }), stderr: "" }));
+  }, pair, 1, { program: "A", input: 2 }, new AbortController().signal);
+});

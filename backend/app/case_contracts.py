@@ -1,5 +1,6 @@
 """Pure, closed contracts shared by teacher input, Lectio, packages and practice."""
 
+import ast
 import json
 import keyword
 import re
@@ -64,14 +65,44 @@ def _ids(rows: Any, low: int, high: int, label: str) -> None:
         seen.add(key)
 
 
+def program_source(structure: dict[str, Any], code: str) -> str:
+    """Use the same isolated solve call for visible statements and full modules."""
+    if "setup" in structure:
+        code = "\n".join(filter(None, [structure["setup"], code, "return result"]))
+    elif structure.get("layout") != "body":
+        return code
+    body = code.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\n    ")
+    source = f"def solve({structure['parameter']}):\n    {body}"
+    if len(source) > 12000:
+        raise ValueError("拼接后的程序最多 12000 字")
+    return source
+
+
+def _check_statements(structure: dict[str, Any]) -> None:
+    name = structure.get("parameter")
+    if (not isinstance(name, str) or not name.isascii() or not name.isidentifier() or keyword.iskeyword(name)
+            or name.startswith("_") or len(name) > 40 or name in ("solve", "result")):
+        raise ValueError("请指定有效的输入变量名，不能用 result 或 solve")
+    _text(structure["setup"], 2000, empty=True)
+    parts = ([row["code"] for row in structure["blocks"]] if "blocks" in structure
+             else list(structure["programs"].values()))
+    for part in [structure["setup"], *parts]:
+        try:
+            tree = ast.parse(part)
+        except (SyntaxError, RecursionError, ValueError) as exc:
+            raise ValueError("已给代码和每块代码都要能单独解析，请检查缩进和语法") from exc
+        if any(isinstance(node, (ast.Return, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+               for node in ast.walk(tree)):
+            raise ValueError("基础代码请直接把结果存入 result，不要写函数定义、类或 return")
+
+
 def order_source(structure: dict[str, Any], order: list[str]) -> str:
     blocks = {block["id"]: block["code"] for block in structure["blocks"]}
     if (not isinstance(order, list) or len(order) != len(blocks)
             or not all(isinstance(key, str) for key in order) or set(order) != blocks.keys()):
         raise ValueError("每个代码块必须且只能使用一次")
     code = "\n".join(blocks[key] for key in order).replace("\r\n", "\n").replace("\r", "\n")
-    if structure["layout"] == "body":
-        code = f"def solve({structure['parameter']}):\n    " + code.replace("\n", "\n    ")
+    code = program_source(structure, code)
     if len(code) > 12000:
         raise ValueError("拼接后的程序最多 12000 字")
     return code
@@ -89,6 +120,8 @@ def _order(structure: dict[str, Any], answer: dict[str, Any] | None) -> None:
     for block in structure["blocks"]:
         require_fields(block, {"id", "code"})
         _text(block["code"], 2000)
+    if "setup" in structure:
+        _check_statements(structure)
     if answer is not None:
         require_fields(answer, {"reference_order"}, ("verification",))
         order_source(structure, answer["reference_order"])
@@ -122,9 +155,11 @@ def validate_cases(kind: str, structure: dict[str, Any], answer: dict[str, Any] 
     check_question_size(answer)
     common = {"version", "runner", "input"}
     if kind == "code_order":
-        require_fields(structure, common | {"layout", "blocks", "tests"}, ("parameter",))
+        require_fields(structure, common | {"layout", "blocks", "tests"}, ("parameter", "setup"))
+        if "setup" in structure and structure["layout"] != "body":
+            raise ValueError("只有函数体布局可使用已给代码")
     else:
-        require_fields(structure, common | {"programs"})
+        require_fields(structure, common | {"programs"} | ({"parameter", "setup"} if "setup" in structure else set()))
     if answer is None and not draft:
         raise ValueError("请提供参考答案")
     if answer is not None:
@@ -139,6 +174,8 @@ def validate_cases(kind: str, structure: dict[str, Any], answer: dict[str, Any] 
         raise ValueError("运行方式与输入类型不匹配")
     if kind == "code_compare":
         _comparison(structure, answer)
+        if "setup" in structure:
+            _check_statements(structure)
         return
     _ids(structure["tests"], 2, 6, "公开用例")
     seen: set[str] = set()

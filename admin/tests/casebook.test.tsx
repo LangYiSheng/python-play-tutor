@@ -223,3 +223,13 @@ it("预览按授权显示参考解，批量审批只向服务端提交题号，�
   expect(post).toHaveBeenCalledExactlyOnceWith("/teacher/courses/1/questions/batch-approve",
     { question_ids: ["q", "bad"], expected_status: "draft" }, expect.any(AbortSignal));
 });
+
+it("编辑已给代码时保留输入变量和空前置代码", () => {
+  for (const [kind, q, setup] of [["code_order", question, "result = nums[:]"], ["code_compare", compareQuestion, ""]] as const) {
+    const structure = { ...q.structure!, parameter: "nums", setup };
+    const draft = readCasebook(kind, { ...q, structure })!;
+    expect(casebookPayload(draft).structure).toEqual(structure);
+    draft.parameter = "result";
+    expect(() => casebookPayload(draft)).toThrow("变量名");
+  }
+});

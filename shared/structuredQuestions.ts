@@ -5,7 +5,7 @@ export { validProbe, type ComparisonInput, type ComparisonOutputs, type InputTyp
 export interface CodeBlock { id: string; code: string }
 export interface OrderStructure { blocks: CodeBlock[] }
 export interface OrderAnswer { order: string[] }
-export interface ComparisonStructure { programs: { A: string; B: string }; input: ComparisonInput }
+export interface ComparisonStructure { setup?: string; parameter?: string; programs: { A: string; B: string }; input: ComparisonInput }
 export interface ComparisonAnswer {
   program: 'A' | 'B' | null;
   input: Probe | null;
@@ -16,7 +16,7 @@ export interface ComparisonAnswer {
 }
 export interface PublicTest { id: string; input: Probe; expected: ReturnValue }
 export type OrderStructureV2 = OrderStructure & { version: 2; tests: PublicTest[] } & (
-  | { runner: 'solve'; layout: 'body'; parameter: string; input: ComparisonInput }
+  | { runner: 'solve'; layout: 'body'; parameter: string; setup?: string; input: ComparisonInput }
   | { runner: 'solve'; layout: 'module'; parameter?: never; input: ComparisonInput }
   | { runner: 'stdio'; layout: 'module'; parameter?: never; input: { type: 'stdin' } }
 );
@@ -182,8 +182,16 @@ export function orderSource(structure: OrderStructureV2, order: readonly string[
   const blocks = new Map(structure.blocks.map(block => [block.id, block.code]));
   const source = order.map(id => blocks.get(id)!).join('\n').replace(/\r\n?/g, '\n');
   if (structure.layout === 'module') return source;
-  if (!/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(structure.parameter) || structure.parameter === 'solve') {
+  return programSource(structure, source);
+}
+
+export function programSource(structure: { parameter?: string; setup?: string }, source: string): string {
+  if (structure.parameter === undefined && structure.setup === undefined) return source;
+  if (!structure.parameter || !/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(structure.parameter) || structure.parameter === 'solve') {
     throw new Error('函数参数无效，请联系教师');
+  }
+  if (structure.setup !== undefined) {
+    source = [structure.setup, source, 'return result'].filter(Boolean).join('\n').replace(/\r\n?/g, '\n');
   }
   return 'def solve(' + structure.parameter + '):\n' + source.split('\n').map(line => '    ' + line).join('\n');
 }

@@ -4,7 +4,11 @@
     <p class="question-answer-hint">
       {{ disabled ? "已提交的代码顺序" : "把代码块拖到留出的空位，或用上下按钮调整。缩进随代码块一起移动。" }}
     </p>
-    <code v-if="signature" class="order-signature">{{ signature }}</code>
+    <template v-if="setup">
+      <strong>已给代码</strong>
+      <pre><code>{{ setup }}</code></pre>
+    </template>
+    <code v-else-if="signature" class="order-signature">{{ signature }}</code>
     <div ref="stack" class="order-stack" :class="{ 'is-dragging': preview }">
       <ol>
         <li
@@ -71,7 +75,12 @@ const steps = [-1, 1];
 const stack = ref<HTMLElement>();
 const picked = ref<number | null>(null);
 const notice = ref("");
+const setup = computed(() => {
+  const data = props.question.structure;
+  return isStructuredV2(data) && "blocks" in data && data.layout === "body" ? data.setup : undefined;
+});
 const signature = computed(() => {
+  if (setup.value !== undefined) return "";
   const data = props.question.structure;
   return isStructuredV2(data) && "blocks" in data && data.layout === "body" ? `def solve(${data.parameter}):` : "";
 });
@@ -160,6 +169,7 @@ function shift(from: number, to: number, event?: MouseEvent | KeyboardEvent) {
   margin: 0;
   border: 0;
 }
+.order-answer pre { margin: 4px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .order-stack { position: relative; isolation: isolate; }
 .order-answer ol { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .order-answer li {

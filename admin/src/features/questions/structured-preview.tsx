@@ -30,7 +30,8 @@ export function StructuredPreview({ question, showAnswer }: { question: PreviewQ
     const example = key?.example;
     const compare = secret && "example" in secret ? secret : undefined;
     return <div className="space-y-2">
-      <p>{inputHint(data.input)}</p>
+      <p>{data.parameter && <code>{data.parameter} · </code>}{inputHint(data.input)}</p>
+      {data.setup && <pre className="whitespace-pre-wrap font-mono">{data.setup}</pre>}
       {(["A", "B"] as const).map(id => <div key={id} className="rounded bg-muted p-2">
         <strong>程序 {id}</strong>
         <pre className="whitespace-pre-wrap break-all font-mono">{data.programs[id]}</pre>
@@ -59,7 +60,9 @@ export function StructuredPreview({ question, showAnswer }: { question: PreviewQ
     </p>}
     <strong>初始代码块</strong>
     {structure && "blocks" in structure && structure.layout === "body" &&
-      <code className="block">def solve({structure.parameter}):</code>}
+      (structure.setup !== undefined
+        ? <><p>输入变量 {structure.parameter}，检查 result</p><pre className="whitespace-pre-wrap font-mono">{structure.setup}</pre></>
+        : <code className="block">def solve({structure.parameter}):</code>)}
     {blocks.map((block, i) => <div className="flex gap-3 rounded bg-muted p-2" key={block.id}>
       <span className="text-muted-foreground">{i + 1}</span>
       <pre className="min-w-0 whitespace-pre-wrap break-all font-mono">{block.code}</pre>
@@ -67,7 +70,9 @@ export function StructuredPreview({ question, showAnswer }: { question: PreviewQ
     {tests}
     {reference && structure && "blocks" in structure && <div className="space-y-1 rounded bg-muted/50 p-2">
       <strong>一种参考解 · {reference.map(id => blocks.findIndex(block => block.id === id) + 1).join(" → ")}</strong>
-      <pre className="whitespace-pre-wrap break-all font-mono">{orderSource(structure, reference)}</pre>
+      <pre className="whitespace-pre-wrap break-all font-mono">{"setup" in structure
+        ? [structure.setup, ...reference.map(id => blocks.find(b => b.id === id)?.code)].filter(Boolean).join("\n")
+        : orderSource(structure, reference)}</pre>
       <p className="text-xs text-muted-foreground">通过全部公开用例的其他排法也算正确。</p>
     </div>}
     {!structure && showAnswer && readOrders(question.answer).map(row => <p key={row.join()}>

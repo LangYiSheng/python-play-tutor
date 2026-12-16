@@ -10,7 +10,7 @@ from typing import Any
 
 from .answer_values import same_json
 from .authoring_runner import GoJudgeCodingRunner
-from .case_contracts import check_question_size, order_source, validate_cases
+from .case_contracts import check_question_size, order_source, program_source, validate_cases
 from .code_compare import encode_output, validate_module
 from .config import ROOT
 
@@ -113,7 +113,7 @@ def verify_cases(
     compare = kind == "code_compare"
     if compare:
         tests = [result["example"]]
-        sources = structure["programs"]
+        sources = {k: program_source(structure, code) for k, code in structure["programs"].items()}
     else:
         tests = structure["tests"]
         sources = {"actual": order_source(structure, answer["reference_order"])}

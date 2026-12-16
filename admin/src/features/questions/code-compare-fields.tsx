@@ -110,13 +110,14 @@ export function InputBoundsFields({ data, update }: { data: InputBounds; update:
   </div>;
 }
 
-export function ComparisonPrograms({ programs, onChange, maxLength }: {
+export function ComparisonPrograms({ programs, onChange, maxLength, statements }: {
+  statements?: boolean;
   programs: { A: string; B: string }; onChange: (change: Partial<{ A: string; B: string }>) => void; maxLength: number;
 }) {
   return (["A", "B"] as const).map(key => <div key={key} className="space-y-1.5">
       <Label htmlFor={"compare-" + key}>程序 {key}</Label>
       <Textarea id={"compare-" + key} spellCheck={false} rows={4} maxLength={maxLength}
-        className="min-h-24 font-mono" value={programs[key]} placeholder={"def solve(x):\n    return ..."}
+        className="min-h-24 font-mono" value={programs[key]} placeholder={statements ? "result = ..." : "def solve(x):\n    return ..."}
         onChange={event => onChange({ [key]: event.target.value })} />
     </div>);
 }

@@ -21,6 +21,7 @@ export interface Verification {
   rows?: ({ actual: ReturnValue } | ComparisonOutputs)[];
 }
 interface CasebookBase {
+  setup?: string;
   domain: InputBounds;
   savedSpec?: ComparisonInput;
   verification?: Verification;
@@ -36,6 +37,7 @@ export interface OrderCasebook extends CasebookBase {
 }
 export interface CompareCasebook extends CasebookBase {
   kind: "code_compare";
+  parameter?: string;
   programs: { A: string; B: string };
   program: "A" | "B" | "";
   example: string;
@@ -82,6 +84,7 @@ export function readCasebook(kind: CasebookKind, q?: Question | null): Casebook 
   if (!isStructuredV2(structure)) return undefined;
   const answer = q.answer as Verification["answer"] | null;
   const base: CasebookBase = {
+    setup: "setup" in structure ? structure.setup : undefined,
     domain: domain(structure.input.type === "stdin" ? { type: "integer" } : structure.input),
     savedSpec: structure.input.type === "stdin" ? undefined : structure.input,
     verification: answer?.verification ? { answer } : undefined,
@@ -99,7 +102,7 @@ export function readCasebook(kind: CasebookKind, q?: Question | null): Casebook 
   }
   const key = answer && "program" in answer ? answer : undefined;
   return {
-    ...base, kind: "code_compare", programs: structure.programs, program: key?.program ?? "",
+    ...base, kind: "code_compare", parameter: structure.parameter, programs: structure.programs, program: key?.program ?? "",
     example: key?.example ? displayProbe(key.example.input, structure.input) : "",
   };
 }
@@ -132,6 +135,9 @@ export function casebookPayload(draft: Casebook, options: { forRun?: boolean; al
   const spec = stdio ? { type: "stdin" as const }
     : draft.savedSpec && JSON.stringify(draft.domain) === JSON.stringify(domain(draft.savedSpec))
       ? draft.savedSpec : inputSpec(draft.domain);
+  const statements = draft.setup === undefined ? {} : { setup: draft.setup, parameter: draft.parameter?.trim() };
+  if (draft.setup !== undefined && (!statements.parameter || !/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(statements.parameter)
+      || ["solve", "result"].includes(statements.parameter))) throw new Error("请填写有效的输入变量名，不能用 solve 或 result");
   const verified = options.forRun ? undefined : draft.verification?.answer;
   if (draft.kind === "code_order") {
     if (draft.tests.length < 2 || draft.tests.length > 6) throw new Error("请设置 2 至 6 个公开用例");
@@ -156,12 +162,12 @@ export function casebookPayload(draft: Casebook, options: { forRun?: boolean; al
     if (!/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(draft.parameter.trim()) || draft.parameter.trim() === "solve") {
       throw new Error("参数名须以英文字母开头，只能含字母、数字和下划线，最多 40 位，不能使用 solve");
     }
-    return { structure: { ...common, layout: "body", parameter: draft.parameter.trim() }, answer };
+    return { structure: { ...common, ...statements, layout: "body", parameter: draft.parameter.trim() }, answer };
   }
   if (spec.type === "stdin") throw new Error("辨析题需要函数输入");
-  if (!draft.programs.A.trim() || !draft.programs.B.trim()) throw new Error("请填写两段完整的 solve 函数");
+  if (!draft.programs.A.trim() || !draft.programs.B.trim()) throw new Error("请填写两段程序");
   if (draft.programs.A.trim() === draft.programs.B.trim()) throw new Error("两段程序不能完全相同");
-  const structure = { version: 2, runner: "solve", programs: draft.programs, input: spec } as const;
+  const structure = { version: 2, runner: "solve", ...statements, programs: draft.programs, input: spec } as const;
   if (options.allowEmptyAnswer && !draft.program && !draft.example.trim()) return { structure, answer: null };
   if (!draft.program) throw new Error("请指定符合题意的程序");
   const input = parseProbe(draft.example, spec);

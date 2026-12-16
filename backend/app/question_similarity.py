@@ -292,8 +292,10 @@ def _structure_key(kind: str, structure: Any) -> tuple[str, ...]:
     """Ignore random block IDs, presentation order, and program labels."""
     if not isinstance(structure, dict):
         return ()
+    context = (_program_key(str(structure["setup"])),) if "setup" in structure else ()
     if kind == "code_order" and isinstance(structure.get("blocks"), list):
-        return tuple(sorted(str(row.get("code", "")).rstrip() for row in structure["blocks"] if isinstance(row, dict)))
+        codes = sorted(str(row.get("code", "")).rstrip() for row in structure["blocks"] if isinstance(row, dict))
+        return (*context, *codes)
     if kind == "code_compare" and isinstance(structure.get("programs"), dict) and isinstance(structure.get("input"), dict):
         spec = structure["input"]
         domain = [str(spec.get("type"))]
@@ -303,7 +305,7 @@ def _structure_key(kind: str, structure: Any) -> tuple[str, ...]:
             limit = 100 if domain[0] == "string" else 20
             domain.extend((str(spec.get("min_length", 0)), str(spec.get("max_length", limit))))
         programs = sorted(_program_key(str(source)) for source in structure["programs"].values())
-        return (*domain, *programs)
+        return (*domain, *context, *programs)
     return ()
 
 

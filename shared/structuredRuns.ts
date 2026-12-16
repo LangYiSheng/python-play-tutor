@@ -1,6 +1,6 @@
 import type { PythonRequest, PythonResult } from './pythonRunnerContext';
 import {
-  isReturnValue, orderSelection, orderSource, validCaseText, validProbe,
+  isReturnValue, orderSelection, orderSource, programSource, validCaseText, validProbe,
   type ComparisonAnswer, type OrderAnswer, type OrderTestResult,
   type Probe, type ReturnValue, type StructuredReceipt, type StructuredV2,
 } from './structuredQuestions';
@@ -36,7 +36,7 @@ export async function executeTests(
     const payload = JSON.stringify(probe);
     signal.throwIfAborted();
     const output = await schedule((['A', 'B'] as const).map(side => ({
-      code: structure.programs[side], input: payload, side, runner, pair,
+      code: programSource(structure, structure.programs[side]), input: payload, side, runner, pair,
     })), signal);
     signal.throwIfAborted();
     const actual = (side: 'A' | 'B') => {

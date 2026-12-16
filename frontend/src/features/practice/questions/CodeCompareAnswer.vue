@@ -1,6 +1,10 @@
 <template>
   <fieldset v-if="data" class="question-options compare-answer" :disabled="disabled" :aria-labelledby="headingId">
-    <p class="question-answer-hint">选出符合题意的程序，再构造一个输入，使两段程序的返回值或类型不同。</p>
+    <p class="question-answer-hint">选出符合题意的程序，再填一组让两段程序结果不同的数据。</p>
+    <template v-if="data.setup">
+      <strong>两段程序都会先运行这段代码</strong>
+      <pre><code>{{ data.setup }}</code></pre>
+    </template>
     <div class="programs">
       <label v-for="key in keys" :key="key" class="answer-option program">
         <span>
@@ -12,9 +16,9 @@
       </label>
     </div>
     <label class="counterexample">
-      <strong>反例输入</strong>
+      <strong>你的输入</strong><code v-if="data.parameter">{{ data.parameter }} =</code>
       <input :value="raw" type="text" maxlength="1024" autocomplete="off" spellcheck="false"
-        :placeholder="'格式示例 ' + inputExamples[data.input.type]" aria-label="反例输入"
+        :placeholder="'格式示例 ' + inputExamples[data.input.type]" aria-label="你的输入"
         :aria-invalid="invalid" :aria-describedby="headingId + '-input'" @input="setInput" />
     </label>
     <small :id="headingId + '-input'">{{ inputHint(data.input) }}。</small>
@@ -49,6 +53,7 @@ function setInput(event: Event) {
 .program span, .compare-answer label.counterexample {
   display: flex; align-items: center; gap: 8px; flex-flow: row wrap; text-align: left; justify-content: flex-start;
 }
+.compare-answer > pre { margin: 4px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .program pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
 .program code, .counterexample input { font: .9375rem/1.6 "JetBrains Mono", Consolas, monospace; }
 .counterexample input { width: min(100%, 24rem); min-width: 0; }

@@ -262,7 +262,7 @@ describe("multi-case objective submissions", () => {
     await flushPromises();
     expect(post).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[0]?.[1]).toMatchObject({ round_item_id: 302, answer: pairResult });
-    expect(wrapper.get(".round-settlement-card").text()).toContain("程序选择正确 · 反例有效");
+    expect(wrapper.get(".round-settlement-card").text()).toContain("程序选择正确 · 两段结果不同");
     expect(wrapper.get(".case-probe").text()).toContain("输入 0");
     expect(wrapper.get(".casebook").text()).toContain("False");
   });

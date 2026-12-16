@@ -104,10 +104,10 @@ async function studentJourney(browser: Browser, page: Page, request: APIRequestC
     }));
     return item.id;
   };
-  const steps = multi ? ["total = x", "bonus = 2", "return total + bonus"] : legacySteps;
+  const steps = multi ? ["result += 1", "result += 3", "result //= 2"] : legacySteps;
   const order = await create(multi ? {
     id: "order", title: "累计总数", prompt: "返回 x 加 2。", kind: "code_order",
-    structure: { version: 2, runner: "solve", layout: "body", parameter: "x", input: { type: "integer" },
+    structure: { version: 2, runner: "solve", layout: "body", parameter: "x", setup: "result = x * 2", input: { type: "integer" },
       tests: [0, -5, 7].map((x, i) => ({ id: "t" + i, input: x, expected: x + 2 })),
       blocks: [{ id: "k", code: steps[2] }, { id: "z", code: steps[0] }, { id: "n", code: steps[1] }] },
     answer: { reference_order: ["n", "z", "k"] },
@@ -118,7 +118,10 @@ async function studentJourney(browser: Browser, page: Page, request: APIRequestC
   });
   const compare = await create({
     id: "compare", title: "判断非负数", prompt: "判断 x 是否非负，并举出一个反例。", kind: "code_compare",
-    structure: { ...(multi ? { version: 2, runner: "solve" } : {}), input: { type: "integer", min: -3, max: 3 }, programs: {
+    structure: { ...(multi ? { version: 2, runner: "solve", setup: "score = x", parameter: "x" } : {}),
+      input: { type: "integer", min: -3, max: 3 }, programs: multi ? {
+        A: "result = score > 1", B: "result = score >= 0",
+      } : {
       A: "def solve(x):\n    return x > 1", B: "def solve(x):\n    return x >= 0",
     } },
     answer: { program: "B", example: multi ? { input: 1 } : { input: 1, A: false, B: true } },
@@ -185,6 +188,11 @@ async function studentJourney(browser: Browser, page: Page, request: APIRequestC
     const progress = pupil.locator(".practice-goal-summary .objective-progress");
     await expect(progress.locator(".tick")).toHaveText(["30%", "60%", "80%"]);
     await expect(progress.locator(".count")).toHaveText(["答对 0", "答错 0", "未答 2"]);
+    if (multi) {
+      await expect(card).toContainText("x = 0 → result = 2");
+      await expect(card).toContainText("result = x");
+      await expect(card).not.toContainText("def solve");
+    }
     const first = await blocks.first().locator(".order-grab").boundingBox();
     const second = await blocks.nth(1).locator(".order-grab").boundingBox();
     if (!first || !second) throw new Error("没有可拖动的代码块");
@@ -215,7 +223,8 @@ async function studentJourney(browser: Browser, page: Page, request: APIRequestC
     await card.getByRole("button", { name: "下一题", exact: true }).first().click();
     await expect(card).toContainText("客观题 · 代码辨析题");
     await card.getByRole("radio", { name: /程序 B/ }).check();
-    const probe = card.getByRole("textbox", { name: "反例输入" });
+    if (multi) await expect(card).toContainText("score = x");
+    const probe = card.getByRole("textbox", { name: "你的输入" });
     await probe.fill("1.5");
     await expect(card.getByText(/请按上面的格式和范围填写/)).toBeVisible();
     await expect(submit).toBeDisabled();
@@ -289,7 +298,7 @@ async function studentJourney(browser: Browser, page: Page, request: APIRequestC
     const submission = { schema_version: 1, revision: 1, kind: "code_compare", response: receipt };
     expect(comparisons).toEqual([submission]);
     await expect(pupil.getByLabel("本题运行结果")).toContainText("回答正确");
-    if (multi) await expect(pupil.getByLabel("逐例运行结果")).toContainText("反例有效");
+    if (multi) await expect(pupil.getByLabel("逐例运行结果")).toContainText("两段结果不同");
     else await expect(pupil.getByLabel("运行对比结果").locator("pre")).toHaveText(["False", "True"]);
     await expect.poll(async () => {
       const result = await json<{ best_stars: number }>(await request.get(
@@ -325,7 +334,7 @@ async function studentJourney(browser: Browser, page: Page, request: APIRequestC
     expect(await (await response).json()).toMatchObject({ status: "accepted", grants_stars: false });
     await expect(card.locator(".submission-result")).toHaveAttribute("data-status", "accepted");
     expect(comparisons).toEqual([submission, submission]);
-    if (multi) await expect(card.getByLabel("你的反例")).toContainText("两段程序返回不同结果");
+    if (multi) await expect(card.locator(".case-probe")).toContainText("两段程序返回不同结果");
     else await expect(card.getByLabel("运行对比结果").locator("pre")).toHaveText(["False", "True"]);
     await expect(card.getByRole("button", { name: "继续抽下一批" })).toHaveCount(1);
     await pupil.screenshot({ path: test.info().outputPath("arena.png"), animations: "disabled" });

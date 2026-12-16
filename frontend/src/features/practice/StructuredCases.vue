@@ -1,12 +1,22 @@
 <template>
   <section v-if="!comparison || feedback" class="casebook" :aria-label="feedback ? '逐例运行结果' : '公开示例'">
-    <strong v-if="!feedback">公开示例</strong>
+    <template v-if="!feedback && 'blocks' in structure && structure.layout === 'body' && structure.setup !== undefined">
+      <strong>示例</strong>
+      <div><code>{{ structure.parameter }} = {{ rows[0]?.cells[0] }} → result = {{ rows[0]?.cells[1] }}</code></div>
+      <details>
+        <summary>其余 {{ rows.length - 1 }} 组测试数据</summary>
+        <div v-for="row in rows.slice(1)" :key="row.id">
+          <code>{{ structure.parameter }} = {{ row.cells[0] }} → result = {{ row.cells[1] }}</code>
+        </div>
+      </details>
+    </template>
+    <strong v-else-if="!feedback">公开示例</strong>
     <strong v-else-if="compileError" role="status">编译失败（{{ compileError }}），请检查代码顺序与缩进。未执行用例。</strong>
     <strong v-else-if="!comparison">通过 {{ passed }} / {{ rows.length }} 个用例</strong>
     <strong v-else-if="feedback.program_correct !== undefined">
-      {{ feedback.program_correct ? "程序选择正确" : "程序选择错误" }} · {{ validCounterexample ? "反例有效" : "反例无效" }}
+      {{ feedback.program_correct ? "程序选择正确" : "程序选择错误" }} · {{ validCounterexample ? "两段结果不同" : "两段结果相同" }}
     </strong>
-    <table v-if="!comparison && !compileError" :aria-label="feedback ? '运行结果' : '输入和预期'">
+    <table v-if="!comparison && !compileError && (feedback || !('setup' in structure))" :aria-label="feedback ? '运行结果' : '输入和预期'">
       <thead><tr><th v-for="label in headings" :key="label">{{ label }}</th></tr></thead>
       <tbody>
         <tr v-for="row in rows" :key="row.id">
@@ -17,8 +27,8 @@
         </tr>
       </tbody>
     </table>
-    <section v-if="probe" class="case-probe" aria-label="你的反例">
-      <strong>你的反例</strong>
+    <section v-if="probe" class="case-probe" aria-label="你的输入">
+      <strong>你的输入</strong>
       <p>输入 <code>{{ inputText(probe.input) }}</code>，{{ validCounterexample ? "两段程序返回不同结果" : "两段程序返回相同结果" }}。</p>
       <div class="probe-pair">
         <span v-for="side in sides" :key="side">程序 {{ side }} 返回 <code>{{ displayReturn(probe[side]) }}</code></span>
@@ -74,6 +84,7 @@ const passed = computed(() => rows.value.filter(row => !row.failed).length);
 
 <style scoped>
 .casebook { container-type: inline-size; min-width: 0; margin: 12px 0; font-size: .9rem; }
+.casebook summary { cursor: pointer; color: var(--game-forest); }
 .casebook table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 6px; }
 .casebook th, .casebook td { text-align: left; padding: 6px 9px; border: 1px solid var(--game-line); }
 .casebook th { color: var(--game-forest); background: var(--game-paper-raised); }

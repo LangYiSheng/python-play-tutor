@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Play, RotateCcw, Shuffle, Square } from "lucide-react";
 import { SelectField } from "@/components/select-field";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, errorMessage, scoped } from "@/lib/api";
@@ -127,7 +128,17 @@ export function CasebookEditor({ draft, courseId, onChange, onRunning }: {
   const stdio = draft.kind === "code_order" && draft.mode === "stdio";
   return <div className="space-y-3">
     <fieldset className="min-w-0 space-y-3" disabled={running}>
-      {draft.kind === "code_order" && <OrderSetup draft={draft} change={change}/>}
+      {draft.setup !== undefined ? <div className="space-y-2">
+        <div className="flex items-center gap-2">
+          <Label htmlFor="input-name">输入变量</Label>
+          <Input className="h-8 w-28 font-mono" id="input-name" value={draft.parameter}
+            onChange={e => change({ ...draft, parameter: e.target.value })}/>
+          <span className="text-xs text-muted-foreground">运行后检查 result 的值，无需写函数头或 return。</span>
+        </div>
+        <Label htmlFor="given-code">已给代码（可留空，学生可见）</Label>
+        <Textarea id="given-code" rows={3} maxLength={2000} spellCheck={false} className="font-mono"
+          value={draft.setup} onChange={e => change({ ...draft, setup: e.target.value })}/>
+      </div> : draft.kind === "code_order" && <OrderSetup draft={draft} change={change}/>}
       {draft.kind === "code_order" && draft.missingReference &&
         <p className="text-xs text-muted-foreground">草稿还没有参考顺序。下方暂按题面显示，请排好后验证用例。</p>}
       {!stdio && <InputBoundsFields data={draft.domain} update={delta => change({ ...draft, domain: { ...draft.domain, ...delta } })}/>}
@@ -136,8 +147,8 @@ export function CasebookEditor({ draft, courseId, onChange, onRunning }: {
         if (resized) setOrder(undefined);
         change({ ...draft, blocks, missingReference: false, initial: resized ? shuffleOrder(ids, [ids]) : draft.initial });
       }}/> : <>
-        <p className="text-xs text-muted-foreground">每段程序都须包含一个单参数 solve 函数，用 return 返回结果。可定义辅助函数和类。</p>
-        <ComparisonPrograms programs={draft.programs} maxLength={12000}
+        {draft.setup === undefined && <p className="text-xs text-muted-foreground">每段程序都须包含一个单参数 solve 函数，用 return 返回结果。可定义辅助函数和类。</p>}
+        <ComparisonPrograms statements={draft.setup !== undefined} programs={draft.programs} maxLength={12000}
           onChange={delta => change({ ...draft, programs: { ...draft.programs, ...delta } })}/>
       </>}
       <CaseFields draft={draft} change={change}/>
@@ -161,7 +172,8 @@ export function CasebookEditor({ draft, courseId, onChange, onRunning }: {
           change({ ...draft, initial: shuffleOrder(ids, [ids]) });
         }}><Shuffle/>重新打乱题面</Button>}
       </div>
-      {draft.kind === "code_order" && draft.mode === "body" && <code className="text-sm">def solve({draft.parameter}):</code>}
+      {draft.setup && <pre className="whitespace-pre-wrap font-mono">{draft.setup}</pre>}
+      {draft.setup === undefined && draft.kind === "code_order" && draft.mode === "body" && <code className="text-sm">def solve({draft.parameter}):</code>}
       <fieldset className="min-w-0 space-y-2" disabled={running}
         onChange={e => e.stopPropagation()} onKeyDown={e => {
           if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
