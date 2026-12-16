@@ -305,7 +305,11 @@ async function studentJourney(browser: Browser, page: Page, request: APIRequestC
     } : { program: "B", input: 0, A: false, B: true };
     const submission = { schema_version: 1, revision: 1, kind: "code_compare", response: receipt };
     expect(comparisons).toEqual([submission]);
-    await expect(pupil.getByLabel("本题运行结果")).toContainText("回答正确");
+    const summary = pupil.getByLabel("本轮结算");
+    await expect(summary.getByLabel("本题运行结果")).toHaveCount(0);
+    await expect(summary.locator(".casebook, .solution-code, .round-mistakes")).toHaveCount(0);
+    await summary.getByRole("button", { name: "返回题目", exact: true }).click();
+    await expect(card).toContainText("客观题 · 代码辨析题");
     if (multi) await expect(pupil.getByLabel("逐例运行结果")).toContainText("两段结果不同");
     else await expect(pupil.getByLabel("运行对比结果").locator("pre")).toHaveText(["False", "True"]);
     await expect.poll(async () => {

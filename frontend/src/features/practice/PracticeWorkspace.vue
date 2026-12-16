@@ -227,19 +227,19 @@
           </div>
         </div>
 
-        <section v-if="lastRun" aria-label="本题运行结果">
-          <h4>{{ lastRun.program ? "代码辨析题" : "代码排序题" }} · {{ lastRun.correct ? "回答正确" : "回答错误" }}</h4>
-          <p v-if="lastRun.program">你选择了程序 {{ lastRun.program }}，输入 <code>{{ lastRun.input }}</code></p>
-          <StructuredCases v-if="lastRun.structure" :structure="lastRun.structure" :answer="lastRun.answer" :feedback="lastRun.feedback" />
-          <ComparisonResult v-else :answer="lastRun.answer" />
-          <template v-if="lastRun.feedback.correct_answer">
-            <details v-if="!lastRun.program"><summary>一种参考解</summary><pre class="solution-code">{{ displayOrderSolution(lastRun.structure, lastRun.feedback.correct_answer) }}</pre></details>
-            <p v-else-if="!lastRun.correct">{{ lastRun.feedback.correct_answer }}</p>
-          </template>
-          <p v-if="lastRun.feedback.explanation">{{ lastRun.feedback.explanation }}</p>
+        <section v-if="roundMistakes.length" class="round-mistakes" aria-label="本轮错题">
+          <strong>本轮错题</strong>
+          <button
+            v-for="entry in roundMistakes"
+            :key="entry.key"
+            type="button"
+            class="town-secondary"
+            :title="entry.question.title"
+            @click="selectEntryByKey(entry.key)"
+          >第 {{ entry.index + 1 }} 题{{ entry.isInlineConsolidation ? " · 巩固" : "" }}</button>
         </section>
-        <section v-if="weakKnowledgePoints.length > 0" class="round-weak-kps" aria-label="薄弱知识点清单">
-          <h4>薄弱知识点清单</h4>
+        <section v-if="roundSummarySyncState === 'ready' && weakKnowledgePoints.length > 0" class="round-weak-kps" aria-label="薄弱知识点清单">
+          <h4>{{ settledRound.mode === "weak_recovery" ? "仍需巩固的知识点" : "薄弱知识点" }}</h4>
           <ul>
             <li v-for="kp in weakKnowledgePoints" :key="kp.id">
               <span class="round-weak-kp-name">{{ kp.title }}</span>
@@ -256,21 +256,21 @@
         </section>
 
         <p
-          v-if="activity?.practice_mode === 'knowledge' && roundSummarySyncState === 'loading'"
+          v-if="roundSummarySyncState === 'loading'"
           class="round-recovery-exhausted-note"
           role="status"
         >
           <GameIcon name="spinner" class="is-spinning" />
-          <span>正在同步本轮结算与可补星状态…</span>
+          <span>正在整理本轮练习结果…</span>
         </p>
 
         <p
-          v-else-if="activity?.practice_mode === 'knowledge' && roundSummarySyncState === 'error'"
+          v-else-if="roundSummarySyncState === 'error'"
           class="round-recovery-exhausted-note"
           role="status"
         >
           <GameIcon name="alertCircle" />
-          <span>结算状态同步失败，请重新同步后再确认可补星或重刷状态。</span>
+          <span>结算状态同步失败，请重新同步以查看完整的练习结果。</span>
           <button type="button" class="town-secondary" @click="retryRefreshActivitySummary">
             重新同步
           </button>
@@ -322,9 +322,9 @@
             v-if="displayEntries.length > 0"
             type="button"
             class="town-secondary"
-            @click="showRoundSummary = false"
+            @click="selectEntryByIndex(questionIndex)"
           >
-            查看本轮逐题解析
+            返回题目
           </button>
         </div>
       </section>
@@ -744,12 +744,9 @@ import PracticeQuestionGroups, {
   type PracticeRoundGroup,
 } from "./PracticeQuestionGroups.vue";
 import ObjectiveProgressBar from "./ObjectiveProgressBar.vue";
-import ComparisonResult from "./ComparisonResult.vue";
-import StructuredCases from "./StructuredCases.vue";
 import type { RunStructured } from "./useStructuredRun";
 import {
-  comparisonData, comparisonSelection, displayOrderSolution, displayProbe, isStructuredV2, needsStructuredRun,
-  isStructuredReceipt, type StructuredV2,
+  isStructuredV2, needsStructuredRun, isStructuredReceipt,
 } from "../../../../shared/structuredQuestions";
 import PracticeQuestionCard from "./PracticeQuestionCard.vue";
 import type { QuestionOutlineItem } from "../support/questionOutline";
@@ -940,10 +937,6 @@ const settledRound = computed<PracticeRoundPayload | null>(() => {
   if (latestRound.value?.status === "completed") return latestRound.value;
   return null;
 });
-const lastRun = ref<{
-  answer: AnswerValue; program?: string | null; input?: string; correct: boolean;
-  structure?: StructuredV2; feedback: Submission["feedback"];
-} | null>(null);
 const isRoundSettled = computed(() => Boolean(settledRound.value && !activeRound.value));
 
 // Deterministic option shuffling for fixed objective re-challenges (round_no > 1)
@@ -1089,6 +1082,8 @@ const allEntries = computed<DisplayEntry[]>(() => {
     question: q,
   }));
 });
+
+const roundMistakes = computed(() => allEntries.value.filter(entry => entry.roundItem?.status === "wrong"));
 
 const displayEntries = computed<DisplayEntry[]>(() =>
   allEntries.value.filter((entry) => !entry.isInlineConsolidation),
@@ -2286,7 +2281,6 @@ async function load() {
   readController?.abort();
   readController = new AbortController();
   requestBusy.value = false;
-  lastRun.value = null;
   busyEntryKey.value = "";
   const ticket = ++generation;
   const signal = readController.signal;
@@ -2900,15 +2894,6 @@ async function handleEntryResult(
   try {
     if (settled) {
       roundSummarySyncState.value = "loading";
-      const answer = drafts.value[entry.draftKey]?.answer ?? null;
-      const spec = comparisonData(entry.question.structure)?.input;
-      const selection = comparisonSelection(answer);
-      lastRun.value = needsStructuredRun(entry.question) ? {
-        answer, program: selection?.program,
-        input: spec && selection ? displayProbe(selection.input, spec) : undefined,
-        structure: isStructuredV2(entry.question.structure) ? entry.question.structure : undefined,
-        correct: result.status === "accepted", feedback: result.feedback,
-      } : null;
       showRoundSummary.value = true;
       await refreshActivitySummary(ticket);
       await advanceTask();

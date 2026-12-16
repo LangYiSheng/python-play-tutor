@@ -344,7 +344,7 @@ describe("assessment and practice presentation", () => {
 
       const settlement = wrapper.get(".round-settlement-card");
       expect(settlement.text()).toContain("50%");
-      expect(settlement.text()).toContain("薄弱知识点清单");
+      expect(settlement.text()).toContain("薄弱知识点");
       expect(settlement.text()).toContain("条件判断");
       expect(settlement.text()).toContain("薄弱点补星（修复 1 道错题 → 冲更高星）");
     } finally {
@@ -1008,7 +1008,7 @@ describe("assessment and practice presentation", () => {
       expect(settlementBeforeRefresh.text()).toContain("修复后星级");
       expect(settlementBeforeRefresh.text()).toContain("基准轮累计答对");
       expect(settlementBeforeRefresh.text()).toContain("2 / 6 题");
-      expect(settlementBeforeRefresh.text()).toContain("正在同步本轮结算与可补星状态");
+      expect(settlementBeforeRefresh.text()).toContain("正在整理本轮练习结果");
       expect(settlementBeforeRefresh.text()).not.toContain("已无未见过的新题可抽");
 
       resolveSummary({
@@ -1044,7 +1044,7 @@ describe("assessment and practice presentation", () => {
       // Switch back to question review -> top review bar shows "修复后 1★ · 历史最高 1★"
       await settlement
         .findAll(".round-settlement-actions button")
-        .find((b) => b.text().includes("查看本轮逐题解析"))!
+        .find((b) => b.text().includes("返回题目"))!
         .trigger("click");
       await flushPromises();
       expect(wrapper.get(".round-review-bar").text()).toContain("修复后 1★ · 历史最高 1★");
@@ -1112,7 +1112,7 @@ describe("assessment and practice presentation", () => {
 
       await settlement
         .findAll(".round-settlement-actions button")
-        .find((b) => b.text().includes("查看本轮逐题解析"))!
+        .find((b) => b.text().includes("返回题目"))!
         .trigger("click");
       await flushPromises();
       expect(wrapper.get(".round-review-bar").text()).toContain("星级无法核算 · 历史最高 0★");

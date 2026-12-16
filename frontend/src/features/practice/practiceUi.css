@@ -1031,6 +1031,17 @@
   font-variant-numeric: tabular-nums;
 }
 
+.game-workspace .round-mistakes {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--game-forest);
+}
+.game-workspace .round-mistakes button {
+  min-height: var(--game-control-height);
+  padding: 4px 10px;
+}
 .game-workspace .round-weak-kps h4 {
   margin: 0 0 8px;
   font-size: 0.9375rem;
@@ -1238,8 +1249,7 @@
   }
 }
 
-.practice-question-card .solution-code,
-.round-settlement-card .solution-code {
+.practice-question-card .solution-code {
   display: block;
   margin: 6px 0 0;
   white-space: pre-wrap;

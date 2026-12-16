@@ -120,6 +120,10 @@ def create_activity(db, room, aid, kind="practice", **content):
 def test_fixed_restarts_and_assistant_isolation(db, client, student, teacher, bank):
     room, question = bank
     q = question("fixed-repeat")
+    kp = KnowledgePoint(chapter_id=179, course_instance_id=room.course_id, title="字典计数", owner_id=room.teacher_id)
+    db.add(kp)
+    db.flush()
+    db.add(QuestionKnowledgePoint(question_id=q.id, knowledge_point_id=kp.id))
     a = create_activity(db, room, "fixed-rounds")
     db.add(ActivityQuestion(activity_id=a.id, question_id=q.id, order_index=0))
     db.commit()
@@ -145,9 +149,13 @@ def test_fixed_restarts_and_assistant_isolation(db, client, student, teacher, ba
     assert response.json()["feedback"]["correct_answer"] == "A"
     assert response.json()["round_settled"] and response.json()["best_stars"] == 0
     assert client.post("/api/submissions", headers=headers, json=body).status_code == 409
+    settled = client.get(f"/api/activities/{a.id}", params={"classroom_id": room.id}, headers=headers).json()
+    assert settled["weak_knowledge_points"] == [{"id": kp.id, "title": kp.title, "wrong_count": 1}]
+    assert not settled["can_weak_recovery"]
     second = start()
     detail = client.get(f"/api/activities/{a.id}", params={"classroom_id": room.id}, headers=headers).json()
     assert "resources" not in detail and detail["active_round"]["id"] == second["id"]
+    assert detail["weak_knowledge_points"] == []
     session = SimpleNamespace(classroom_id=room.id, material_id=None)
     state = {"question_id": q.id, "round_item_id": second["items"][0]["id"]}
     ctx = build_context(db, db.get(User, student["id"]), session, a, MessageInput(message="提示", state=state))

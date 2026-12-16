@@ -262,9 +262,14 @@ describe("multi-case objective submissions", () => {
     await flushPromises();
     expect(post).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[0]?.[1]).toMatchObject({ round_item_id: 302, answer: pairResult });
-    expect(wrapper.get(".round-settlement-card").text()).toContain("程序选择正确 · 两段结果不同");
+    const summary = wrapper.get(".round-settlement-card");
+    expect(summary.text()).not.toContain("程序选择正确");
+    expect(summary.get(".round-mistakes button").text()).toBe("第 1 题");
+    await summary.get(".round-mistakes button").trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".round-settlement-card").exists()).toBe(false);
     expect(wrapper.get(".case-probe").text()).toContain("输入 0");
-    expect(wrapper.get(".casebook").text()).toContain("False");
+    expect(wrapper.get(".case-probe").text()).toContain("False");
   });
 
   it("uses the server's submitted attempt on a conflict and never forwards test outputs to the tutor", async () => {

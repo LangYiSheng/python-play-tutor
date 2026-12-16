@@ -14,7 +14,7 @@ from app.course_content.page_references import source_pages_batch
 from app.question_similarity import is_near_duplicate_question, question_fingerprint
 from app.public_questions import public_question
 from app.question_domain import decode_response, is_envelope
-from app.question_history import issued_grading_pair, issued_questions, require_version, statement
+from app.question_history import issued_grading_pair, issued_questions, load_versions, require_version, statement
 from app.models import (
     Chapter,
     Classroom,
@@ -407,13 +407,41 @@ def recovery_status(db, uid, cid, activity):
     return RecoveryStatus(base, gaps, draws, current_best, can_raise_stars, reason)
 
 
+def _round_weak_points(db, cid, activity, view, recovery):
+    # A fixed sheet has no draw point. Use the tags at issue time for each visible
+    # mistake, including when the teacher has since edited the question.
+    if not view or view["status"] != "completed":
+        return []
+    counts = Counter()
+    if activity.content.get("practice_rules"):
+        counts.update(gap.knowledge_point_id for gap in recovery.gaps if gap.knowledge_point_id is not None)
+    else:
+        refs = [(slot["question_id"], slot["question_revision"]) for slot in view["items"] if slot["status"] == "wrong"]
+        versions = load_versions(db, refs)
+        for ref in refs:
+            if ref in versions:
+                counts.update(set(versions[ref].knowledge_point_ids))
+    if not counts:
+        return []
+    room = db.get(Classroom, cid)
+    query = (
+        select(KnowledgePoint.id, KnowledgePoint.title)
+        .join(Chapter, Chapter.id == KnowledgePoint.chapter_id)
+        .where(
+            KnowledgePoint.id.in_(counts),
+            KnowledgePoint.course_instance_id == activity.course_instance_id,
+            Chapter.course_instance_id == activity.course_instance_id,
+            (KnowledgePoint.owner_id == room.teacher_id) | KnowledgePoint.owner_id.is_(None),
+            (Chapter.owner_id == room.teacher_id) | Chapter.owner_id.is_(None),
+        )
+    )
+    points = [{"id": key, "title": title, "wrong_count": counts[key]} for key, title in db.execute(query)]
+    return sorted(points, key=lambda point: (-point["wrong_count"], point["id"]))
+
+
 def activity_detail(db, user, cid, activity, row, questions):
     active = row if row and row.status == "in_progress" else None
     recovery = recovery_status(db, user.id, cid, activity)
-    counts = Counter(i.knowledge_point_id for i in recovery.gaps)
-    points = [
-        {"id": k.id, "title": k.title, "wrong_count": counts[k.id]} for k in db.scalars(select(KnowledgePoint).where(KnowledgePoint.id.in_(counts)))
-    ]
     view = payload(db, row, visible_questions={q.id for q in questions})
     return {
         "practice_mode": "knowledge" if activity.content.get("practice_rules") else "fixed",
@@ -425,7 +453,7 @@ def activity_detail(db, user, cid, activity, row, questions):
         "repairable_count": 0 if active else recovery.repairable_count,
         "recovery_unavailable_reason": None if active else recovery.blocked_reason,
         "recovery_unseen_count": 0 if active else len(recovery.draws),
-        "weak_knowledge_points": points,
+        "weak_knowledge_points": _round_weak_points(db, cid, activity, view, recovery),
     }
 
 
