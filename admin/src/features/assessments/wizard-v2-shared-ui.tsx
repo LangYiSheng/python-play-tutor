@@ -475,6 +475,7 @@ export async function submitBatchedPointQuotas(
 }
 
 export function WizardStudioHeader({
+  controls,
   editing,
   category,
   chapterTitle,
@@ -496,6 +497,7 @@ export function WizardStudioHeader({
   runningCount: number;
   onTitleChange: (next: string) => void;
   onRequiredChange: (next: boolean) => void;
+  controls?: ReactNode;
 }) {
   return (
     <DialogHeader className="shrink-0 gap-1.5 border-b border-border bg-popover px-5 py-3 pr-12">
@@ -532,6 +534,7 @@ export function WizardStudioHeader({
             <span className="whitespace-nowrap">必做任务（计入星级门槛）</span>
           </label>
         )}
+        {controls}
         {isChapterFillRunning && (
           <Badge variant="info" className="h-6 gap-1 px-2 text-xs">
             <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
@@ -542,9 +545,9 @@ export function WizardStudioHeader({
       <DialogDescription className="text-xs text-muted-foreground">
         {chapterTitle || `第 ${chapterId} 章`} ·{" "}
         {category === "assessment"
-          ? "左侧选套卷规模或补题配方，右侧实时核卷、换题与审校。"
+          ? "优先使用测验专用题，审核新题后即可发布。"
           : category === "programming_practice"
-            ? "左侧选题量与编程子类，右侧实时核对题单与公开样例。"
+            ? "可安排程序填空、程序改错和程序设计，学生在浏览器运行公开样例。"
             : "可按知识点为每位学生抽题，也可以编排全班共用的固定题单。"}
       </DialogDescription>
     </DialogHeader>

@@ -453,6 +453,39 @@ class ActivityInventoryResponse(BaseModel):
     untagged_draft_by_slot: dict[str, int]
     points: list[ActivityInventoryPointItem]
     existing_activities: list[ActivityInventoryExistingItem]
+    seconds_by_slot: dict[str, tuple[int, int, int]]
+
+
+class ActivityPlanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    chapter_id: StrictPositiveInt
+    category: ActivityAssemblyCategory
+    mode: ActivityAssemblyMode
+    minutes: Literal[10, 20, 30]
+    difficulty: Literal["易", "中", "难"] = "中"
+    assessment_only: bool = True
+
+    @model_validator(mode="after")
+    def check_mode(self) -> ActivityPlanRequest:
+        if self.mode == "goals" and self.category != "objective_practice":
+            raise ValueError("仅客观练习支持按知识点抽题")
+        return self
+
+
+class ActivityPlanRow(BaseModel):
+    knowledge_point_id: int
+    slots: list[str]
+    reserve: int
+    reason: str
+    pages: list[int]
+
+
+class ActivityPlanResponse(BaseModel):
+    strategy: str
+    rows: list[ActivityPlanRow]
+    estimated_seconds: int
+    trimmed: int
 
 
 class ActivityAssemblyGoalInput(PracticeGoal):

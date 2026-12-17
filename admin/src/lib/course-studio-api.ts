@@ -274,6 +274,7 @@ export interface ActivitySummaryItem {
 }
 
 export interface ActivityInventoryResponse {
+  seconds_by_slot?: Record<string, [number, number, number]>;
   chapter_id: number;
   chapter_title: string;
   category: ActivityAssemblyCategory;
@@ -289,6 +290,19 @@ export interface ActivityInventoryResponse {
   untagged_draft_by_slot: Record<string, number>;
   points: ActivityInventoryPoint[];
   existing_activities: ActivitySummaryItem[];
+}
+
+export interface ActivityPlan {
+  strategy: string;
+  estimated_seconds: number;
+  trimmed: number;
+  rows: Array<{
+    knowledge_point_id: number;
+    slots: string[];
+    reserve: number;
+    reason: string;
+    pages: number[];
+  }>;
 }
 
 export interface ActivityPreviewSlotRow {
@@ -630,6 +644,15 @@ export const courseStudioApi = {
       `${root(courseId)}/activity-assembly/inventory?chapter_id=${chapterId}&category=${category}&difficulty=${encodeURIComponent(difficulty)}${assessmentOnly ? "&assessment_only=true" : ""}`,
       signal,
     ),
+  planActivity: (courseId: number, body: {
+    chapter_id: number;
+    category: ActivityAssemblyCategory;
+    mode: ActivityAssemblyMode;
+    difficulty: "易" | "中" | "难";
+    assessment_only: boolean;
+    minutes: 10 | 20 | 30;
+  }, signal?: AbortSignal) =>
+    api.post<ActivityPlan>(`${root(courseId)}/activity-assembly/plan`, body, signal),
   previewActivityAssembly: (
     courseId: number,
     body: ActivityAssemblyPreviewPayload,

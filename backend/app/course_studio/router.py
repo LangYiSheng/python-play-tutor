@@ -16,6 +16,7 @@ from ..models import User, uid
 from ..teacher_scope import teacher_instance_id
 from . import (
     activity_assembly_service,
+    activity_plan,
     exam_service,
     exercise_service,
     jobs,
@@ -33,6 +34,8 @@ from .contracts import (
     ActivityAssemblyPreviewResponse,
     ActivityDifficultyFilter,
     ActivityInventoryResponse,
+    ActivityPlanRequest,
+    ActivityPlanResponse,
     ActivityReplacementCandidatesRequest,
     ActivityReplacementCandidatesResponse,
     CodingExerciseGenerateRequest,
@@ -422,6 +425,11 @@ def get_activity_assembly_inventory(
         difficulty=difficulty,
         assessment_only=assessment_only,
     )
+
+
+@router.post("/activity-assembly/plan", response_model=ActivityPlanResponse)
+def plan_activity(course_id: int, body: ActivityPlanRequest, db: Db, user: Teacher) -> ActivityPlanResponse:
+    return activity_plan.plan_activity(db, user, course_id, body)
 
 
 @router.post("/activity-assembly/preview", response_model=ActivityAssemblyPreviewResponse)

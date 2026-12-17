@@ -660,6 +660,7 @@ export function FixedActivityLeftRail({
 }
 
 export interface FixedRightCanvasProps {
+  estimatedMinutes?: number;
   paper?: AssessmentPaper;
   courseId: number;
   category: ActivityAssemblyCategory;
@@ -706,6 +707,7 @@ export interface FixedRightCanvasProps {
 }
 
 export function FixedActivityRightCanvas({
+  estimatedMinutes,
   paper,
   courseId,
   category,
@@ -789,8 +791,8 @@ export function FixedActivityRightCanvas({
     [quotaRows],
   );
   const targetMinutes = useMemo(
-    () => estimateMinutesFromQuotas(quotas, splitCoding),
-    [quotas, splitCoding],
+    () => estimatedMinutes ?? estimateMinutesFromQuotas(quotas, splitCoding),
+    [estimatedMinutes, quotas, splitCoding],
   );
 
   // The programming practice blueprint remains separate from the assessment paper.

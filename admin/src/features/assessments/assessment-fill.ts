@@ -72,6 +72,7 @@ export function planAssessmentFill(
 export function submitAssessmentJobs(
   courseId: number, chapterId: number, plan: AssessmentFillPlan,
   kpIds: number[], difficulty: "易" | "中" | "难",
+  allocation?: { quotas: PointQuotaPayload[]; coding: number[] },
 ) {
   const { objectiveCounts, objectiveTotal, codingCounts, codingTotal } = plan;
   const requests: Promise<CourseStudioJob>[] = [];
@@ -85,16 +86,17 @@ export function submitAssessmentJobs(
       id, count: Math.min(20, count - i * 20),
     })));
     requests.push(courseStudioApi.generateExercises(courseId, chapterId, {
-      ...(entries.length
+      ...(allocation ? { point_quotas: allocation.quotas } : entries.length
         ? { point_quotas: buildStudioPointQuotaPlan(entries, objectiveCounts).quotas }
         : { counts: objectiveCounts }),
       difficulty: mapObjectiveDifficulty(difficulty), usage: "assessment",
     }));
   }
   if (codingTotal > 0) {
+    const codingPoints = allocation?.coding ?? kpIds;
     requests.push(courseStudioApi.generateCodingExercises(courseId, chapterId, {
       counts: codingCounts, difficulty, usage: "assessment",
-      ...(kpIds.length ? { knowledge_point_ids: kpIds.slice(0, 20) } : {}),
+      ...(codingPoints.length ? { knowledge_point_ids: codingPoints.slice(0, 20) } : {}),
       enable_blind_solve: true,
     }));
   }
@@ -183,6 +185,7 @@ export function practiceBatches(entries: PracticeEntry[], ratios: PracticeCounts
 export function submitPracticeJobs(
   courseId: number, chapterId: number, activityId: string | undefined,
   difficulty: "易" | "中" | "难", plan: PracticeCounts | PointQuotaPayload[][],
+  mode: "fixed" | "goals" = Array.isArray(plan) ? "goals" : "fixed",
 ) {
   const goals = Array.isArray(plan);
   const payloads: ExerciseGeneratePayload[] = [];
@@ -200,6 +203,6 @@ export function submitPracticeJobs(
   }
   return Promise.allSettled(payloads.map((body) => courseStudioApi.generateExercises(courseId, chapterId, {
     ...body, difficulty: mapObjectiveDifficulty(difficulty), usage: "both",
-    paper_mode: goals ? "goals" : "fixed", paper_activity_id: activityId, paper_batch_id: newId("batch"),
+    paper_mode: mode, paper_activity_id: activityId, paper_batch_id: newId("batch"),
   })));
 }

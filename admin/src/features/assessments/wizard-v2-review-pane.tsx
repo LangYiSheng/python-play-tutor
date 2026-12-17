@@ -93,6 +93,7 @@ export function useDraftReviewSession({
   allChapterKpIds,
   reloadSignal,
   onInventoryMutated,
+  onReviewed,
   paper,
 }: {
   enabled: boolean;
@@ -102,6 +103,7 @@ export function useDraftReviewSession({
   allChapterKpIds: readonly number[];
   reloadSignal: number;
   onInventoryMutated: () => void;
+  onReviewed?: (items: ActivityPreviewQuestion[], status: DraftReviewStatus) => void;
   paper?: PaperDraftReview;
 }): UseDraftReviewSessionResult {
   const [chapterItems, setChapterItems] = useState<ActivityPreviewQuestion[]>([]);
@@ -226,13 +228,14 @@ export function useDraftReviewSession({
         return next;
       });
       paper?.onStatus(ids, status);
+      onReviewed?.(items.filter(item => ids.includes(item.id)), status);
       onMutatedRef.current();
       if (paper?.scope === "paper" && status === "approved"
         && (paper.focusId ? ids.includes(paper.focusId) : paper.draftIds.every((id) => ids.includes(id)))) {
         paper.onBack();
       }
     },
-    [paper],
+    [paper, onReviewed, items],
   );
 
   const updateQuestionStatus = useCallback(

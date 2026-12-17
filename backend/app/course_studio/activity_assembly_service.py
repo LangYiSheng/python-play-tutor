@@ -42,6 +42,19 @@ from .engine import coding_exercises as coding_exercises_engine
 from .engine import exercises as exercises_engine
 
 OBJECTIVE_SLOTS = OBJECTIVE_KINDS
+# 初学者作答时间估计，依次为易、中、难。配题和教师预览共用一份。
+SLOT_SECONDS = {
+    "single_choice": (30, 45, 60),
+    "multiple_choice": (45, 75, 120),
+    "boolean": (20, 30, 45),
+    "fill": (30, 60, 90),
+    "code_order": (60, 90, 150),
+    "code_compare": (90, 150, 210),
+    "code_input": (60, 120, 180),
+    "fill_code": (120, 180, 300),
+    "debug": (180, 300, 480),
+    "design": (300, 600, 900),
+}
 CODING_SUBTYPE_SLOTS: tuple[str, ...] = CODING_TYPES
 CODING_SLOTS: tuple[str, ...] = ("python", *CODING_SUBTYPE_SLOTS)
 
@@ -798,6 +811,7 @@ def get_inventory(
         "untagged_ready_by_slot": untagged_ready_by_slot,
         "untagged_draft_by_slot": untagged_draft_by_slot,
         "points": [point_stats[pt.id] for pt in points],
+        "seconds_by_slot": SLOT_SECONDS,
         "existing_activities": _load_existing_activities(db, user, instance_id, chapter_id),
     }
 
