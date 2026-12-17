@@ -288,3 +288,9 @@ GET /teacher/course/packages 返回个人导出及历史共享目录。DELETE /t
 - 教师详情额外包含章节、知识点和资料页引用，`answer_key` 承载私有答案、隐藏用例与解析。学生题面只给公开字段。浏览器练习使用现行公开样例，正式测验继续走原有提交与判题通道。
 - 客观练习和训练场在原 `answer` 字段提交 `{schema_version:1, revision, kind, response}`。单选提交 `{choice_id}`，多选提交 `{choice_ids}`，判断提交 `{value}`，填空提交 `{blanks:{b1:内容}}`。排序与辨析的 `response` 使用该题原有作答或多用例回执。服务端按所领题位版本解析，版本冲突返回 409，格式不符返回 422。旧作答格式仍可用。
 - 新提交记录 `question_revision`。`grading` 包含版本、题目 ID、状态和旧记录标记。`GET /submissions/{submission_id}?classroom_id=…&include_question=true` 在原有授权范围内附加该次提交的公开题面。旧记录版本为空时使用升级时留存的首版作为回看基线，真实历史版本未知。旧回执不强制补写字段。
+
+## 学生创作与反馈
+
+以下接口以 `/api/creation/{cid}` 为前缀。学生经 `GET /studio` 查看解锁章节、自己的作品及退回意见，经 `PUT /draft/{wid}` 保存草稿，主动 `POST /submit/{wid}` 投稿。课件页图 `GET /page/{chapter}/{mid}/{page}` 不产生阅读证据。作品展 `GET /gallery` 不携带题干与答案，`POST /trial/{wid}` 首次打开即标记已看过，试答后返回解析。
+
+学生可经 `GET /feedback/mine/{sid}` 和 `PUT /feedback/{sid}` 读取和修改已有作答的评价，问题报告另存原因及说明。教师经 `GET /reviews`、`GET /feedback`、`GET /statistics` 查看本班记录。教师页图 `GET /review-page/{mid}/{page}` 校验班级和课程归属。`POST /review/{wid}?action=return` 要求非空的 `note`，退回后教师仅能查看该次投稿快照。`POST /moderate` 按题号及指定版本处理反馈，暂停投放作用于题目本身。

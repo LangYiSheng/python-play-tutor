@@ -69,3 +69,27 @@ class WorkshopTests(unittest.TestCase):
                     reward(db, w, "recognition", voter)
                 db.flush()
             self.assertEqual(sum(db.scalars(select(CurrencyLedger.amount))), 45)
+
+    def test_return_keeps_unsubmitted_edits_private(self):
+        from app.creation import Decision, Review, review, reviews
+        from app.models import KnowledgePoint
+        from fastapi import HTTPException
+
+        engine = create_engine("sqlite://")
+        for table in (Work.__table__, Review.__table__, KnowledgePoint.__table__):
+            table.create(engine)
+        with Session(engine) as db, patch("app.creation.own_classroom", return_value=SimpleNamespace(course_id=7)):
+            teacher = SimpleNamespace(id=9)
+            work = Work(id="w", room=2, author=3, chapter=1, state="review", data=self.draft.model_dump())
+            db.add(work)
+            db.commit()
+            with self.assertRaises(HTTPException):
+                review(2, "w", "return", db, teacher, Decision(note=" "))
+            review(2, "w", "return", db, teacher, Decision(note="请写明判断条件"))
+            work.data = {**work.data, "title": "未提交的新题"}
+            db.commit()
+            rows = reviews(2, db, teacher)
+            self.assertEqual(rows[0]["state"], "returned")
+            self.assertEqual(rows[0]["data"]["title"], self.draft.title)
+            self.assertEqual(rows[0]["note"], "请写明判断条件")
+            self.assertEqual(reviews(3, db, teacher), [])

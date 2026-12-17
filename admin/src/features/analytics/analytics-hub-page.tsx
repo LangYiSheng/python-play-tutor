@@ -1,4 +1,3 @@
-import { PracticeRatings } from "./practice-ratings";
 import { Suspense, useCallback, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
@@ -483,7 +482,6 @@ export function AnalyticsHubPage({
             </TabsTrigger>
           ))}
         </TabsList>
-        {resolvedRoom && <PracticeRatings key={resolvedRoom.id} cid={resolvedRoom.id} roomName={resolvedRoom.name} />}
 
         <TabsContent value="insights" className="pt-4">
           {activeTab === "insights" &&

@@ -19,6 +19,7 @@ import {
   LogOut,
   Menu,
   Mic,
+  NotebookPen,
   Package,
   Plus,
   School,
@@ -130,6 +131,7 @@ const ClassesHubPage = lazyRoute(() =>
     default: m.ClassesHubPage,
   })),
 );
+const StudentCreation = lazyRoute(() => import("@/features/creation/student-creation").then(m => ({default:m.StudentCreation})));
 const AnalyticsHubPage = lazyRoute(() =>
   import("@/features/analytics/analytics-hub-page").then((m) => ({
     default: m.AnalyticsHubPage,
@@ -200,6 +202,7 @@ const coursePrimaryNav = [
   { key: "courseware", title: "备课与章节", icon: Layers, group: "备课" },
   { key: "assessments", title: "题库与试卷", icon: FileQuestionMark, group: "备课" },
   { key: "classes", title: "班级与安排", icon: Users, group: "教学" },
+  { key: "student-creation", title: "学生创作", icon: NotebookPen, group: "教学" },
   { key: "insights", title: "学期统计", icon: ChartNoAxesCombined, group: "教学" },
 ] as const;
 
@@ -572,6 +575,7 @@ function Workbench() {
     useState<AnalyticsScope | null>(() =>
       readHistoryAnalyticsScope(history.state),
     );
+  const [creationCount, setCreationCount] = useState(0);
   const [analyticsScopeNotice, setAnalyticsScopeNotice] = useState("");
   const [hubCreateOpen, setHubCreateOpen] = useState(false);
   const [hubPackageCount, setHubPackageCount] = useState<number | null>(null);
@@ -773,7 +777,7 @@ function Workbench() {
   const guideClassroomId = isArchivedClassroom
     ? (inCourseActive[0]?.id ?? null)
     : classroomId;
-  const classPage = ["students", "teaching", "judge", "details", "grades"].includes(
+  const classPage = ["student-creation", "students", "teaching", "judge", "details", "grades"].includes(
     page,
   );
   const usesClassPicker = classPage || page === "activities" || page === "classes";
@@ -909,6 +913,7 @@ function Workbench() {
       const params = new URLSearchParams();
       params.set("course", String(cid));
       const roomScoped = [
+        "student-creation",
         "students",
         "teaching",
         "judge",
@@ -1695,6 +1700,9 @@ function Workbench() {
       );
     }
 
+    if (page === "student-creation") {
+      return <StudentCreation onCount={setCreationCount} rooms={inCourseActive} cid={guideClassroomId} change={changeClass} error={classError} loading={classes === null && !classError} />;
+    }
     if (isAnalyticsHubRoute(page)) {
       return (
         <AnalyticsHubPage
@@ -1870,6 +1878,7 @@ function Workbench() {
     if (key === "courseware") return isStudioRoute(page);
     if (key === "assessments") return page === "assessments";
     if (key === "classes") return isClassesRoute(page);
+    if (key === "student-creation") return page === key;
     if (key === "insights") return isAnalyticsHubRoute(page);
     return false;
   }
@@ -2231,6 +2240,9 @@ function Workbench() {
                               badgeText = `${inCourseActive.length} 班`;
                               badgeVariant = "secondary";
                             }
+                          } else if (item.key === "student-creation" && active && creationCount > 0) {
+                            badgeText = String(creationCount);
+                            badgeVariant = "secondary";
                           } else if (item.key === "insights") {
                             if (judgeStatus.paused) {
                               badgeText = "判题暂停";
