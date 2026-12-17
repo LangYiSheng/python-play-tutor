@@ -474,6 +474,7 @@ class Review(Base):
     created: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=now)
     note: Mapped[str] = mapped_column(default="")
     snapshot: Mapped[dict | None] = mapped_column(JSON)
+    findings: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     revision: Mapped[int | None]
 
 
@@ -585,7 +586,7 @@ def submit(cid: int, wid: str, db: Db, user: Actor):
         from app.course_studio.adapter import material_pages
 
         page = next((p.get("text") for p in material_pages(db, m) if p.get("page_no") == d.citation), "")
-        approved, result = independent_review(db, d, page, options, answer)
+        approved, result, findings = independent_review(db, d, page, options, answer)
         if approved and not w.question:
             adopt(db, room, w, result)
         else:
@@ -594,7 +595,8 @@ def submit(cid: int, wid: str, db: Db, user: Actor):
         if approved and w.state == "review":
             note += "，请教师确认修订"
         db.add(Review(work=wid, actor=user.id, result=w.state + ":" + result, note=note,
-                      snapshot=w.data, revision=db.get(Question, w.question).definition_revision if w.question else None))
+                      snapshot=w.data, findings=findings,
+                      revision=db.get(Question, w.question).definition_revision if w.question else None))
     db.commit()
     return {"state": w.state}
 
@@ -672,6 +674,7 @@ def reviews(cid: int, db: Db, user: Teacher):
                 point=points.get(data["point"], "知识点不可用"),
                 author=nickname(db, w),
                 audit=audit,
+                findings=check.findings if check else None,
                 suggestion=correction.note if correction and w.state == "review" else "",
                 note=r.note if r and r != check else "",
                 updated=r.created if r else None,
@@ -783,9 +786,9 @@ def independent_review(db, d, page, options, answer):
 
     settings = authoring_settings(db)
     if not all(settings.get(k) for k in ("base_url", "api_key", "model")):
-        return False, "未配置审核模型，等待教师复核"
+        return False, "未配置审核模型，等待教师复核", None
     if not (page or "").strip():
-        return False, "引用页缺少文字，等待教师复核"
+        return False, "引用页缺少文字，等待教师复核", None
     client = LLMClient({**settings, "max_tokens": 900})
 
     def ask(instruction, content):
@@ -804,7 +807,10 @@ def independent_review(db, d, page, options, answer):
         blind = ask("独立解题。answer 为选项原文、多选字符串数组、判断布尔值或填空字符串。", public)
         report = ask(
             "逐项审核合规 safe、依据课件 grounded、无歧义 solvable、答案正确 correct、解析正确 explained，"
-            "各字段为布尔值，难度 difficulty 为 easy/medium/hard。",
+            "各字段为布尔值，难度 difficulty 为 easy/medium/hard。"
+            "另给出 reasons 对象，仅对不通过项用对应英文字段名作键，值为一句简短中文，"
+            "指出哪处与事实冲突、缺少什么条件或应如何核对，避免空泛评价。"
+            "evidence 为 page 中最相关的连续原文，不超过120字，找不到则为空字符串。",
             dict(**public, answer=answer, explanation=d.explanation),
         )
         solved = blind["answer"]
@@ -814,13 +820,29 @@ def independent_review(db, d, page, options, answer):
             else solved == answer
         )
         checks = dict(safe="内容合规", grounded="课件依据", solvable="可解性", correct="答案", explained="解析")
-        doubts = [label for key, label in checks.items() if report[key] is not True]
+        failed = [key for key in checks if report[key] is not True]
+        doubts = [checks[key] for key in failed]
         level = report["difficulty"]
         if level not in ("easy", "medium", "hard"):
             raise ValueError()
         if not agrees or type(solved) is not type(answer):
             doubts.insert(0, "盲答不一致")
-        return (False, "AI 建议复核 · " + "、".join(doubts)) if doubts else (True, level)
+        if not doubts:
+            return True, level, None
+        reasons = report.get("reasons")
+        issues = []
+        for key in failed:
+            detail = reasons.get(key) if isinstance(reasons, dict) else None
+            if isinstance(detail, str) and detail.strip():
+                issues.append(dict(label=checks[key], detail=detail.strip()[:180]))
+        quote = report.get("evidence")
+        evidence = quote.strip()[:120] if isinstance(quote, str) else ""
+        if not isinstance(solved, (str, bool)) and not (
+            isinstance(solved, list) and all(isinstance(v, str) for v in solved)
+        ):
+            solved = None
+        findings = dict(blind=solved, issues=issues, evidence=evidence if evidence in public["page"] else "")
+        return False, "AI 建议复核 · " + "、".join(doubts), findings
     except Exception as exc:
         raise HTTPException(503, "审核服务暂不可用，草稿已保留") from exc
 

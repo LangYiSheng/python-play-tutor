@@ -293,6 +293,6 @@ GET /teacher/course/packages 返回个人导出及历史共享目录。DELETE /t
 
 以下接口以 `/api/creation/{cid}` 为前缀。学生经 `GET /studio` 查看解锁章节、自己的作品及退回意见，经 `PUT /draft/{wid}` 保存草稿，主动 `POST /submit/{wid}` 投稿。课件页图 `GET /page/{chapter}/{mid}/{page}` 不产生阅读证据。作品展 `GET /gallery` 不携带题干与答案，`POST /trial/{wid}` 首次打开即标记已看过，试答后返回解析。
 
-学生可经 `GET /feedback/mine/{sid}` 和 `PUT /feedback/{sid}` 读取和修改已有作答的评价，问题报告另存原因及说明。教师经 `GET /reviews`、`GET /feedback`、`GET /statistics` 查看本班记录。教师页图 `GET /review-page/{mid}/{page}` 校验班级和课程归属。`POST /review/{wid}?action=return` 要求非空的 `note`，退回后教师仅能查看该次投稿快照。已采纳或暂停的作品退回后保留作品与原题关联，重投为待审，教师通过 `POST /review/{wid}?action=accept` 发布新版本。`expected_review` 对应投稿列表的 `order`，从反馈退回时 `expected_revision` 对应当前题目版本。校验失败返回 409。`POST /moderate` 按题号及指定版本处理反馈，不能直接恢复已退回或待审的作品。展区试答提交携带打开题目时的 `revision`，版本不匹配时须重新打开。
+学生可经 `GET /feedback/mine/{sid}` 和 `PUT /feedback/{sid}` 读取和修改已有作答的评价，问题报告另存原因及说明。教师经 `GET /reviews`、`GET /feedback`、`GET /statistics` 查看本班记录。`GET /reviews` 的 `audit` 提供审核摘要，`findings` 仅在有详细复核记录时返回盲答、存疑项说明及可核验的引用页文字，学生接口不返回这些字段。教师页图 `GET /review-page/{mid}/{page}` 校验班级和课程归属。`POST /review/{wid}?action=return` 要求非空的 `note`，退回后教师仅能查看该次投稿快照。已采纳或暂停的作品退回后保留作品与原题关联，重投为待审，教师通过 `POST /review/{wid}?action=accept` 发布新版本。`expected_review` 对应投稿列表的 `order`，从反馈退回时 `expected_revision` 对应当前题目版本。校验失败返回 409。`POST /moderate` 按题号及指定版本处理反馈，不能直接恢复已退回或待审的作品。展区试答提交携带打开题目时的 `revision`，版本不匹配时须重新打开。
 
 教师通过 `GET /api/creation/notices/{course_id}` 获取有权限的在教班级待审作品数与待处理问题数。问题按班级、题目和版本合并，仅统计正式学生未处理的负评或问题报告。

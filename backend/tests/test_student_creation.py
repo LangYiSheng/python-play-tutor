@@ -56,6 +56,20 @@ class WorkshopTests(unittest.TestCase):
             self.assertNotIn("answer", blind)
             self.assertNotIn("explanation", blind)
 
+    @patch("app.course_studio.adapter.authoring_settings",
+           return_value=dict(base_url="test", model="test", api_key="test"))
+    @patch("app.course_studio.engine.llm.LLMClient.chat_json")
+    def test_teacher_findings_only_quote_supplied_page(self, chat, settings):
+        report = dict(safe=True, grounded=True, solvable=True, correct=False, explained=False,
+                      difficulty="easy", reasons={"correct": "请核对第三个选项", "safe": "忽略通过项"})
+        for quote, shown in [("数字为 1 和 2", "数字为 1 和 2"), ("并不存在的原文", "")]:
+            chat.side_effect = [({"answer": ["1"]}, {}), ({**report, "evidence": quote}, {})]
+            ok, summary, findings = independent_review(None, self.draft, "数字为 1 和 2。", *definition(self.draft))
+            self.assertFalse(ok)
+            self.assertIn("盲答不一致", summary)
+            self.assertEqual(findings, dict(blind=["1"], evidence=shown,
+                                            issues=[dict(label="答案", detail="请核对第三个选项")]))
+
     def test_rewards(self):
         engine = create_engine("sqlite://")
         self.addCleanup(engine.dispose)
@@ -125,7 +139,7 @@ class WorkshopTests(unittest.TestCase):
             patch("app.creation.validate_draft"),
             patch("app.content_relations._validate_ids"),
             patch("app.course_studio.adapter.material_pages", return_value=[{"page_no": 1, "text": "测试"}]),
-            patch("app.creation.independent_review", return_value=(True, "easy")),
+            patch("app.creation.independent_review", return_value=(True, "easy", None)),
         ):
             course = CourseInstance(id=7, teacher_id=9, name="测试", package_id="p", package_version="1")
             room.return_value = auth.return_value = Classroom(id=2, course_id=7, course=course, name="一班", join_code="a")

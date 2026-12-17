@@ -48,6 +48,11 @@ type Entry = {
   published: boolean;
   order: number;
   audit: string;
+  findings?: {
+    blind: string | boolean | string[] | null;
+    issues: { label: string; detail: string }[];
+    evidence: string;
+  } | null;
   suggestion: string;
   featured: boolean;
   author: string;
@@ -314,6 +319,33 @@ function Reports({ rows }: { rows: Rating[] }) {
     </div>
   );
 }
+function ReviewReasons({ work }: { work: Entry }) {
+  const f = work.findings;
+  return (
+    <div className={"rounded-lg border p-3 space-y-2 text-sm " +
+      (f ? "bg-amber-50/60 border-amber-200" : "bg-muted/30")}>
+      {work.suggestion && <p><b className="mr-3">上次退回</b>{work.suggestion}</p>}
+      {work.audit && <p><b className="mr-3">投稿审核</b>{work.audit}</p>}
+      {f && (
+        <>
+          <div className="flex gap-x-6 gap-y-1 flex-wrap">
+            <span>作者答案　<b>{renderAnswer(work.data.answer)}</b></span>
+            <span>AI 盲答　<b>{renderAnswer(f.blind) || "未得出答案"}</b></span>
+          </div>
+          {f.issues.map(issue => (
+            <p key={issue.label}><b className="mr-3">{issue.label}</b>{issue.detail}</p>
+          ))}
+          {f.evidence && (
+            <blockquote className="border-l-2 border-amber-400 pl-3 text-muted-foreground">
+              引用页摘录　{f.evidence}
+            </blockquote>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function Detail({
   item,
   base,
@@ -435,12 +467,7 @@ function Detail({
             {item.time && " · " + new Date(item.time).toLocaleString("zh-CN")}
           </p>
         </div>
-        {w && (w.audit || w.suggestion) && (
-          <div className="rounded-lg border bg-muted/30 p-3 space-y-1.5 text-sm">
-            {w.suggestion && <p><b className="mr-3">上次退回</b>{w.suggestion}</p>}
-            {w.audit && <p><b className="mr-3">投稿审核</b>{w.audit}</p>}
-          </div>
-        )}
+        {w && (w.audit || w.suggestion) && <ReviewReasons work={w} />}
         {ratings && <Reports rows={ratings} />}
         {r && !current && (
           <p className="text-xs text-muted-foreground">
@@ -462,14 +489,14 @@ function Detail({
                   className={
                     "border px-3 py-2 rounded-lg flex items-center gap-3 " +
                     (ok
-                      ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                      ? w?.state === "review" ? "bg-muted/50 border-muted-foreground/40" : "bg-emerald-50 text-emerald-800 border-emerald-200"
                       : "")
                   }
                   key={i}
                 >
                   <b className="text-xs">{String.fromCharCode(65 + i)}</b>
                   <span className="min-w-0">{o}</span>
-                  {ok && <Check className="size-4 ml-auto shrink-0" />}
+                  {ok && (w?.state === "review" ? <Badge variant="outline" className="ml-auto">作者选择</Badge> : <Check className="size-4 ml-auto shrink-0" />)}
                 </div>
               );
             })}
