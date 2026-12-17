@@ -467,6 +467,7 @@
               </button>
             </template>
           </PracticeQuestionCard>
+          <PracticeRating v-if="!isAssessment && entryResult(entry)?.mode==='submit'" :key="entryResult(entry)!.id" :cid="contextClassroomId" :sid="entryResult(entry)!.id" />
 
           <!-- Smooth inline Depth-1 Consolidation Follow-Up right below wrong Depth-0 parent -->
           <section
@@ -748,6 +749,7 @@ import type { RunStructured } from "./useStructuredRun";
 import {
   isStructuredV2, needsStructuredRun, isStructuredReceipt,
 } from "../../../../shared/structuredQuestions";
+import PracticeRating from "./PracticeRating.vue";
 import PracticeQuestionCard from "./PracticeQuestionCard.vue";
 import type { QuestionOutlineItem } from "../support/questionOutline";
 import "../support/learningUi.css";
