@@ -29,6 +29,34 @@ class WorkshopTests(unittest.TestCase):
             explanation="数字为 1 和 2。",
         )
 
+    def test_workshop_locations_resolve_authorized_studio_and_imported_pages(self):
+        from app.creation import resources
+        from app.models import Chapter, KnowledgePoint, Material, MaterialChapter, User
+
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        for model in (User, Chapter, KnowledgePoint, Material, MaterialChapter):
+            model.__table__.create(engine)
+        room = SimpleNamespace(id=1, course_id=7, teacher_id=9)
+        with Session(engine) as db, patch("app.creation.authorize_material") as authorize:
+            db.add(User(id=9, name="教师", role="teacher", password_hash="unused"))
+            db.add(Chapter(id=1, course_instance_id=7, title="数据结构", order_index=5))
+            for mid in (1, 2, 3):
+                db.add(Material(id=mid, title=str(mid), owner_id=9, course_instance_id=7, stable_id=str(mid),
+                                content={"pages": [{"id": 100 if mid == 1 else 1, "page_no": 1},
+                                                   {"id": 2, "page_no": 2}]}))
+                db.add(MaterialChapter(material_id=mid, chapter_id=1))
+            sources = [{"material_stable_id": "2", "pages": [2, 2, 105]},
+                       {"material_stable_id": "3", "pages": [1]}]
+            db.add(KnowledgePoint(id=1, title="交集", chapter_id=1, course_instance_id=7,
+                                  content={"page_refs": [100, 2], "course_studio": {"sources": sources}}))
+            db.flush()
+            authorize.side_effect = [None, None, HTTPException(403)]
+            chapter = resources(db, SimpleNamespace(id=4, role="student"), room, 1)
+            self.assertEqual(chapter["points"][0]["locations"], [
+                {"material_id": 1, "page": 1}, {"material_id": 2, "page": 2},
+            ])
+
     def test_new_drafts_require_authored_content(self):
         from app.creation import save
         from uuid import uuid4

@@ -99,13 +99,12 @@ function locate() {
   const x = d.value,
     c = chapter.value;
   if (!x || !c) return;
-  for (const r of c.points.find((p) => p.id === x.point)?.refs || []) {
-    const file = c.docs.find((m) => m.refs[r] && (!x.citation || x.material === m.id));
-    if (file) {
-      x.material = file.id;
-      x.page = file.refs[r]!;
-      return;
-    }
+  const target = c.points
+    .find((p) => p.id === x.point)
+    ?.locations.find((loc) => !x.citation || x.material === loc.material_id);
+  if (target) {
+    x.material = target.material_id;
+    x.page = target.page;
   }
 }
 function begin(c: Chapter) {

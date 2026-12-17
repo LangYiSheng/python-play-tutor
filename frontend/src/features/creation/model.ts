@@ -8,12 +8,15 @@ export type Kind = keyof typeof kinds;
 export type Chapter = {
   id: number;
   title: string;
-  points: { id: number; title: string; refs: number[] }[];
+  points: {
+    id: number;
+    title: string;
+    locations: { material_id: number; page: number }[];
+  }[];
   docs: {
     id: number;
     title: string;
     count: number;
-    refs: Record<string, number>;
   }[];
 };
 export type Question = {

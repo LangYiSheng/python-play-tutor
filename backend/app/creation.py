@@ -382,14 +382,18 @@ def unlocked(db, user, room):
 
 
 def resources(db, user, room, chapter):
+    from app.course_content.page_references import page_refs, source_pages
+    from app.course_studio.knowledge_service import resolved_point_sources
+
     points = list(
         db.scalars(
             select(KnowledgePoint).filter_by(
                 course_instance_id=room.course_id, chapter_id=chapter, deleted_at=None
-            )
+            ).order_by(KnowledgePoint.id)
         )
     )
     docs = []
+    materials = {}
     for m in db.scalars(
         select(Material)
         .join(MaterialChapter)
@@ -404,6 +408,7 @@ def resources(db, user, room, chapter):
             authorize_material(db, user, room.id, m.id)
         except HTTPException:
             continue
+        materials[m.id] = m
         pages = m.content.get("pages", [])
         docs.append(
             dict(
@@ -413,11 +418,29 @@ def resources(db, user, room, chapter):
                 refs={str(p["id"]): p["page_no"] for p in pages if "id" in p and "page_no" in p},
             )
         )
+    # Imported references are global IDs. Studio extractions use per-file page numbers.
+    by_stable = {m.stable_id: m for m in materials.values() if m.stable_id}
+    counts = {doc["id"]: doc["count"] for doc in docs}
+    refs = {ref for p in points for ref in page_refs(p.content.get("page_refs"))}
+    resolved = source_pages(db, room.course_id, db.get(User, room.teacher_id), refs) if refs else {}
+
+    def locations(point):
+        sources = resolved_point_sources(
+            db, room.course_id, user, point, by_stable, materials, resolved_refs=resolved
+        )
+        return [
+            dict(material_id=s["material_id"], page=n)
+            for s in sources for n in s["pages"] if n <= counts[s["material_id"]]
+        ]
+
     return dict(
         id=chapter,
         title=db.get(Chapter, chapter).title,
         docs=docs,
-        points=[dict(id=p.id, title=p.title, refs=p.content.get("page_refs", [])) for p in points],
+        points=[
+            dict(id=p.id, title=p.title, refs=p.content.get("page_refs", []), locations=locations(p))
+            for p in points
+        ],
     )
 
 
