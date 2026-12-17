@@ -4,16 +4,11 @@
       <button v-if="!target.center && view !== 'works'" @click="show('works')">
         <GameIcon name="journal" />我的作品
       </button>
-      <button
-        v-if="!target.center && view !== 'gallery'"
-        @click="show('gallery')"
-      >
+      <button v-if="!target.center && view !== 'gallery'" @click="show('gallery')">
         <GameIcon name="award" />本班作品展
       </button>
       <button v-if="view !== 'editor'" @click="start">
-        <GameIcon :name="target.center ? 'compass' : 'practice'" />{{
-          target.center ? "去出题" : "写题"
-        }}
+        <GameIcon :name="target.center ? 'compass' : 'practice'" />{{ target.center ? "去出题" : "写题" }}
       </button>
     </Teleport>
     <p v-if="loading" class="cr-empty cr-panel">正在读取创作记录…</p>
@@ -37,25 +32,11 @@
       <div v-if="error" class="cr-hint" role="alert">
         {{ error }} <button class="cr-icon" @click="load(false)">重试</button>
       </div>
-      <ClassExhibition v-if="view === 'gallery'" :room="room" :items="items" :base="base" />
-      <CreationShelf
-        v-else
-        :room="room"
-        :base="base"
-        :chapters="chapters"
-        :works="works"
-        @resume="resume"
-        @changed="load(false, true)"
-      />
+      <ClassExhibition v-if="view === 'gallery'" :room="room" :base="base" />
+      <CreationShelf v-else :room="room" :base="base" :chapters="chapters" @resume="resume" />
     </template>
-    <CreationDialog
-      v-if="choosing"
-      title="选择出题章节"
-      @close="choosing = false"
-    >
-      <p v-if="!chapters.length">
-        完成一轮正式客观练习后，即可为该章出题。训练场不计入解锁。
-      </p>
+    <CreationDialog v-if="choosing" title="选择出题章节" @close="choosing = false">
+      <p v-if="!chapters.length">完成一轮正式客观练习后，即可为该章出题。训练场不计入解锁。</p>
       <button
         v-for="c in chapters"
         :key="c.id"
@@ -63,8 +44,7 @@
         :disabled="!c.points.length"
         @click="begin(c)"
       >
-        {{ c.title }}<small>{{ c.points.length }} 个知识点</small
-        ><GameIcon name="chevron" />
+        {{ c.title }}<small>{{ c.points.length }} 个知识点</small><GameIcon name="chevron" />
       </button>
     </CreationDialog>
   </section>
@@ -80,13 +60,7 @@ import DraftEditor from "./creation/DraftEditor.vue";
 import CreationDialog from "./creation/CreationDialog.vue";
 import ClassExhibition from "./creation/ClassExhibition.vue";
 import CreationShelf from "./creation/CreationShelf.vue";
-import {
-  states,
-  type Work,
-  type Chapter,
-  type Draft,
-  type Exhibit,
-} from "./creation/model";
+import { states, type Work, type Chapter, type Draft } from "./creation/model";
 const props = defineProps<{
   target: { center?: boolean; chapter?: number; draft?: string };
 }>();
@@ -98,16 +72,12 @@ const session = useSession(),
   cid = session.classroomId,
   token = api.token(),
   base = "/creation/" + cid;
-const room = computed(
-  () => session.classes.find((c) => c.id === cid)?.name || "我的班级",
-);
-const view = ref<"works" | "gallery" | "editor">(
-  props.target.center ? "works" : "gallery",
-);
+const room = computed(() => session.classes.find((c) => c.id === cid)?.name || "我的班级");
+const view = ref<"works" | "gallery" | "editor">(props.target.center ? "works" : "gallery");
 const chapters = ref<Chapter[]>([]),
   awarded = ref<number[]>([]),
   works = ref<Work[]>([]),
-  items = ref<Exhibit[]>([]);
+  ready = ref(false);
 const choosing = ref(false),
   loading = ref(true),
   sending = ref(false),
@@ -115,9 +85,7 @@ const choosing = ref(false),
   message = ref("");
 const d = ref<Draft>(),
   id = ref("");
-const chapter = computed(() =>
-  chapters.value.find((c) => c.id === d.value?.chapter),
-);
+const chapter = computed(() => chapters.value.find((c) => c.id === d.value?.chapter));
 function travel(key: string) {
   if (isMarketMap(session.world?.player.map_key)) {
     session.open(null);
@@ -132,9 +100,7 @@ function locate() {
     c = chapter.value;
   if (!x || !c) return;
   for (const r of c.points.find((p) => p.id === x.point)?.refs || []) {
-    const file = c.docs.find(
-      (m) => m.refs[r] && (!x.citation || x.material === m.id),
-    );
+    const file = c.docs.find((m) => m.refs[r] && (!x.citation || x.material === m.id));
     if (file) {
       x.material = file.id;
       x.page = file.refs[r]!;
@@ -167,6 +133,12 @@ function begin(c: Chapter) {
 }
 function start() {
   if (loading.value) return;
+  if (!ready.value) {
+    void getStudio()
+      .then(start)
+      .catch((e) => (error.value = String(e)));
+    return;
+  }
   if (props.target.center) return travel("new");
   if (chapters.value.length === 1) begin(chapters.value[0]!);
   else choosing.value = true;
@@ -177,6 +149,7 @@ function resume(w: Work) {
     notify("原章节暂不可用，草稿仍保留");
     return;
   }
+  works.value = [w];
   id.value = w.id;
   d.value = { ...w.data, options: w.data.options || "\n\n\n" };
   view.value = "editor";
@@ -231,10 +204,7 @@ async function submit() {
   error.value = "";
   try {
     if (!(await flush())) return;
-    const result = await api.post<{ state: keyof typeof states }>(
-      base + "/submit/" + id.value,
-      {},
-    );
+    const result = await api.post<{ state: keyof typeof states }>(base + "/submit/" + id.value, {});
     notify(states[result.state]);
     d.value = undefined;
     view.value = "works";
@@ -255,30 +225,34 @@ async function show(next: "works" | "gallery") {
   view.value = next;
   await load(false);
 }
-async function load(initial: boolean, preserve = false) {
-  if (!preserve) loading.value = true;
+async function getStudio() {
+  const data = await api.get<{ chapters: Chapter[]; awarded: number[] }>(base + "/studio");
+  awarded.value = data.awarded;
+  chapters.value = data.chapters;
+  ready.value = true;
+}
+async function load(initial: boolean) {
+  loading.value = true;
   error.value = "";
   try {
-    const data = await api.get<{ works: Work[]; chapters: Chapter[]; awarded: number[] }>(
-      base + "/studio",
-    );
-    awarded.value = data.awarded;
-    works.value = data.works;
-    chapters.value = data.chapters;
-    if (initial && !props.target.center) {
-      const w = works.value.find(
-        (w) => w.id === props.target.draft && w.state === "draft" && !w.request,
-      );
-      const c = chapters.value.find((c) => c.id === props.target.chapter);
-      if (w) resume(w);
-      else if (c) begin(c);
-      else if (props.target.draft === "new") {
+    const target = initial && !props.target.center && (props.target.draft || props.target.chapter);
+    if (view.value === "works" || target) await getStudio();
+    if (target) {
+      if (props.target.draft === "new") {
         loading.value = false;
         start();
+      } else if (props.target.draft) {
+        const { items } = await api.get<{ items: Work[] }>(
+          base + "/works?wid=" + encodeURIComponent(props.target.draft),
+        );
+        const w = items[0];
+        if (w?.state === "draft" && !w.request) resume(w);
+        else notify("草稿已变更，请到我的作品查看");
+      } else {
+        const c = chapters.value.find((c) => c.id === props.target.chapter);
+        if (c) begin(c);
       }
     }
-    if (view.value === "gallery")
-      items.value = await api.get<Exhibit[]>(base + "/gallery");
   } catch (e) {
     error.value = String(e);
   } finally {

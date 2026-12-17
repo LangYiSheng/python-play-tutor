@@ -2,6 +2,7 @@
   <dialog
     ref="modal"
     class="creation-modal"
+    data-escape-layer="true"
     @keydown.stop
     @cancel.prevent="!busy && emit('close')"
     @click.self="!busy && emit('close')"

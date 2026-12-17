@@ -48,7 +48,7 @@ type Entry = {
   published: boolean;
   request: string;
   author_note: string;
-  history: {action: string; note: string; time: string | null}[];
+  history: { revision: number | null; action: string; note: string; time: string | null }[];
   order: number;
   audit: string;
   findings?: {
@@ -100,6 +100,7 @@ type Item = {
   time: string | null;
   work?: Entry;
   ratings?: Rating[];
+  summary?: Summary;
 };
 const kinds: Record<string, string> = {
   single_choice: "单选题",
@@ -146,12 +147,7 @@ function submission(w: Entry): Item {
     meta: w.author + " · " + w.point,
     data: {
       ...d,
-      options:
-        d.kind === "boolean"
-          ? ["对", "错"]
-          : d.kind.endsWith("choice")
-            ? d.options.split("\n")
-            : [],
+      options: d.kind === "boolean" ? ["对", "错"] : d.kind.endsWith("choice") ? d.options.split("\n") : [],
       page: d.material && d.citation ? [d.material, d.citation] : null,
     },
     work: w,
@@ -180,19 +176,26 @@ function groupFeedback(rows: Rating[]): Item[] {
       id,
       ratings,
       pending,
-      status: r.status === "deleted" ? "已删除" : ["retired","archived"].includes(r.work_state ?? "") ? "已下架" : r.work_state === "draft" ? "已退回"
-        : r.work_state === "review" ? "修订待审"
-        : r.status === "disabled" ? "已暂停"
-        : pending ? "待处理"
-        : ratings.every(x => x.vote > 0 && !x.report) ? "获认可" : "已复核",
+      status:
+        r.status === "deleted"
+          ? "已删除"
+          : ["retired", "archived"].includes(r.work_state ?? "")
+            ? "已下架"
+            : r.work_state === "draft"
+              ? "已退回"
+              : r.work_state === "review"
+                ? "修订待审"
+                : r.status === "disabled"
+                  ? "已暂停"
+                  : pending
+                    ? "待处理"
+                    : ratings.every((x) => x.vote > 0 && !x.report)
+                      ? "获认可"
+                      : "已复核",
       data: r,
       note: r.decision,
       meta:
-        (r.origin === "student"
-          ? "学生题"
-          : r.origin === "ai_generated"
-            ? "AI 题"
-            : "教师题") +
+        (r.origin === "student" ? "学生题" : r.origin === "ai_generated" ? "AI 题" : "教师题") +
         " · v" +
         (r.revision ?? 1) +
         " · " +
@@ -258,20 +261,12 @@ function SourcePage({ base, page }: { base: string; page: [number, number] }) {
           <Maximize2 className="absolute bottom-2 right-2 bg-black/60 text-white rounded p-1 size-6" />
         </button>
       ) : (
-        <span className="text-muted-foreground">
-          {failed ? "课件暂不可用" : "正在载入课件…"}
-        </span>
+        <span className="text-muted-foreground">{failed ? "课件暂不可用" : "正在载入课件…"}</span>
       )}
       <Dialog open={open} onOpenChange={toggle}>
         <DialogContent className="sm:max-w-5xl">
           <DialogTitle>{label}</DialogTitle>
-          {url && (
-            <img
-              src={url}
-              alt={label}
-              className="max-h-[78vh] object-contain w-full"
-            />
-          )}
+          {url && <img src={url} alt={label} className="max-h-[78vh] object-contain w-full" />}
         </DialogContent>
       </Dialog>
     </div>
@@ -282,7 +277,24 @@ function renderAnswer(a: unknown): string {
   if (typeof a === "boolean") return a ? "对" : "错";
   return typeof a === "string" || typeof a === "number" ? String(a) : "";
 }
-function Reports({ rows }: { rows: Rating[] }) {
+function Reports({ rows, summary, base }: { rows: Rating[]; summary: Summary; base: string }) {
+  const [page, setPage] = useState(1),
+    [more, setMore] = useState<Rating[]>([]),
+    [error, setError] = useState("");
+  useEffect(() => {
+    if (page === 1) return;
+    const c = new AbortController();
+    setError("");
+    setMore([]);
+    request<Rating[]>(feedbackUrl(base, summary, page), { signal: c.signal })
+      .then((r) => {
+        if (!c.signal.aborted) setMore(r);
+      })
+      .catch((e) => {
+        if (!c.signal.aborted) setError(errorMessage(e));
+      });
+    return () => c.abort();
+  }, [page, summary, base]);
   const [open, toggle] = useState(false);
   const first = rows[0];
   return (
@@ -290,8 +302,7 @@ function Reports({ rows }: { rows: Rating[] }) {
       <div className="flex gap-2 items-center flex-wrap">
         <b>学生反馈</b>
         <span className="text-xs ml-auto">
-          {rows.length} 份　·　{rows.filter((r) => r.vote > 0).length}{" "}
-          人认可　·　{rows.filter((r) => r.vote < 0).length} 人点踩
+          {summary.samples} 份　·　{summary.likes} 人认可　·　{summary.dislikes} 人点踩
         </span>
         <Button variant="ghost" size="sm" onClick={() => toggle(true)}>
           查看全部
@@ -308,17 +319,13 @@ function Reports({ rows }: { rows: Rating[] }) {
       <Dialog open={open} onOpenChange={toggle}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>全部反馈 · {rows.length} 份</DialogTitle>
+            <DialogTitle>全部反馈 · {summary.samples} 份</DialogTitle>
             <DialogDescription>{first.title}</DialogDescription>
           </DialogHeader>
           <div className="divide-y max-h-[65vh] overflow-auto">
-            {rows.map((r, i) => (
+            {(page === 1 ? rows : more).map((r, i) => (
               <div key={i} className="py-3 space-y-2 break-words">
-                {r.vote !== 0 && (
-                  <Badge variant="secondary">
-                    {r.vote === 1 ? "有帮助" : "没帮助"}
-                  </Badge>
-                )}{" "}
+                {r.vote !== 0 && <Badge variant="secondary">{r.vote === 1 ? "有帮助" : "没帮助"}</Badge>}{" "}
                 {r.reason}
                 <p>{r.note}</p>
                 {r.report && (
@@ -329,6 +336,8 @@ function Reports({ rows }: { rows: Rating[] }) {
               </div>
             ))}
           </div>
+          {error && <p role="alert">{error}</p>}
+          <Pages page={page} size={10} total={summary.samples} move={setPage} />
         </DialogContent>
       </Dialog>
     </div>
@@ -337,18 +346,38 @@ function Reports({ rows }: { rows: Rating[] }) {
 function ReviewReasons({ work }: { work: Entry }) {
   const f = work.findings;
   return (
-    <div className={"rounded-lg border p-3 space-y-2 text-sm " +
-      (f ? "bg-amber-50/60 border-amber-200" : "bg-muted/30")}>
-      {work.suggestion && <p><b className="mr-3">上次退回</b>{work.suggestion}</p>}
-      {work.audit && <p><b className="mr-3">投稿审核</b>{work.audit}</p>}
+    <div
+      className={
+        "rounded-lg border p-3 space-y-2 text-sm " + (f ? "bg-amber-50/60 border-amber-200" : "bg-muted/30")
+      }
+    >
+      {work.suggestion && (
+        <p>
+          <b className="mr-3">上次退回</b>
+          {work.suggestion}
+        </p>
+      )}
+      {work.audit && (
+        <p>
+          <b className="mr-3">投稿审核</b>
+          {work.audit}
+        </p>
+      )}
       {f && (
         <>
           <div className="flex gap-x-6 gap-y-1 flex-wrap">
-            <span>作者答案　<b>{renderAnswer(work.data.answer)}</b></span>
-            <span>AI 盲答　<b>{renderAnswer(f.blind) || "未得出答案"}</b></span>
+            <span>
+              作者答案　<b>{renderAnswer(work.data.answer)}</b>
+            </span>
+            <span>
+              AI 盲答　<b>{renderAnswer(f.blind) || "未得出答案"}</b>
+            </span>
           </div>
-          {f.issues.map(issue => (
-            <p key={issue.label}><b className="mr-3">{issue.label}</b>{issue.detail}</p>
+          {f.issues.map((issue) => (
+            <p key={issue.label}>
+              <b className="mr-3">{issue.label}</b>
+              {issue.detail}
+            </p>
           ))}
           {f.evidence && (
             <blockquote className="border-l-2 border-amber-400 pl-3 text-muted-foreground">
@@ -376,6 +405,7 @@ function Detail({
   index: number;
   total: number;
 }) {
+  const [managing, manageCurrent] = useState(false);
   const [action, setAction] = useState(""),
     [note, setNote] = useState(""),
     [error, setError] = useState(""),
@@ -384,13 +414,15 @@ function Detail({
     [manage, setManage] = useState<"edit" | "delete" | null>(null);
   const { data: q, work: w, ratings } = item,
     r = ratings?.[0];
-  const answers = (Array.isArray(q.answer) ? q.answer : [q.answer]).map(
-    renderAnswer,
-  );
+  const answers = (Array.isArray(q.answer) ? q.answer : [q.answer]).map(renderAnswer);
   const options = q.kind === "boolean" ? ["对", "错"] : q.options;
   const current = r && (r.revision ?? 1) === r.current_revision;
   const correcting = w?.published || !!r?.work_id;
-  const canModerate = current && !r.pending_request && r.status !== "draft" && (r.editable || ["accepted", "paused"].includes(r.work_state ?? ""));
+  const canModerate =
+    current &&
+    !r.pending_request &&
+    r.status !== "draft" &&
+    (r.editable || ["accepted", "paused"].includes(r.work_state ?? ""));
   const label = (key: string) =>
     key === "accept" && w?.published ? (w.state === "review" ? "通过并恢复投放" : "复核并恢复") : verbs[key];
   function ask(key: string) {
@@ -416,6 +448,7 @@ function Detail({
         method: "POST",
         body: JSON.stringify({
           note: note.trim(),
+          share_reason: correcting && (verb === "pause" || verb === "error"),
           expected_review: w?.order,
           expected_revision: workId && r ? r.current_revision : undefined,
         }),
@@ -429,18 +462,27 @@ function Detail({
       setBusy(false);
     }
   }
+  const readOnly = !!item.summary?.history || (!item.pending && !managing);
   const buttons = w
-    ? w.request === "remove" || w.request === "abandon" ? ["decline_removal", "approve_removal"]
-      : w.request === "explain" ? ["respond", "return", "accept"]
-      : w.state === "review" ? ["return", "accept"]
-      : w.state === "accepted" ? ["return", "pause", w.featured ? "unfeature" : "feature"]
-      : w.state === "paused" ? ["return", "accept"] : []
-    : r?.status === "deleted" ? [] : [
-        ...(canModerate && r?.work_id ? ["return"] : []),
-        ...(canModerate && r?.status === "ready" ? ["pause"] : []),
-        ...(item.pending ? ["resolve"] : ratings?.some(x => x.vote < 0 || x.report) ? ["reopen"] : []),
-        ...(canModerate && r?.status === "disabled" && !item.pending ? ["resume"] : []),
-      ];
+    ? w.request === "remove" || w.request === "abandon"
+      ? ["decline_removal", "approve_removal"]
+      : w.request === "explain"
+        ? ["respond", "return", "accept"]
+        : w.state === "review"
+          ? ["return", "accept"]
+          : w.state === "accepted"
+            ? ["return", "pause", w.featured ? "unfeature" : "feature"]
+            : w.state === "paused"
+              ? ["return", "accept"]
+              : []
+    : r?.status === "deleted"
+      ? []
+      : [
+          ...(canModerate && r?.work_id ? ["return"] : []),
+          ...(canModerate && r?.status === "ready" ? ["pause"] : []),
+          ...(item.pending ? ["resolve"] : item.summary?.dislikes || item.summary?.reports ? ["reopen"] : []),
+          ...(canModerate && r?.status === "disabled" && !item.pending ? ["resume"] : []),
+        ];
   return (
     <section className="rounded-xl border min-w-0 flex flex-col overflow-hidden">
       <div className="flex-1 overflow-auto p-5 break-words space-y-4">
@@ -458,20 +500,10 @@ function Detail({
           </span>
           {total > 1 && (
             <>
-              <Button
-                size="icon-sm"
-                variant="outline"
-                aria-label="上一条"
-                onClick={() => move(-1)}
-              >
+              <Button size="icon-sm" variant="outline" aria-label="上一条" onClick={() => move(-1)}>
                 <ChevronLeft />
               </Button>
-              <Button
-                size="icon-sm"
-                variant="outline"
-                aria-label="下一条"
-                onClick={() => move(1)}
-              >
+              <Button size="icon-sm" variant="outline" aria-label="下一条" onClick={() => move(1)}>
                 <ChevronRight />
               </Button>
             </>
@@ -480,26 +512,24 @@ function Detail({
         <div>
           <h2 className="text-xl font-semibold mb-1">{q.title}</h2>
           <p className="text-muted-foreground text-xs">
-            {item.meta}{" "}
-            {item.time && " · " + new Date(item.time).toLocaleString("zh-CN")}
+            {item.meta} {item.time && " · " + new Date(item.time).toLocaleString("zh-CN")}
           </p>
         </div>
-        {w?.request && <div className="rounded-lg border bg-amber-50/60 p-3 space-y-1">
-          <b>{verbs[w.request]}</b>
-          <p className="whitespace-pre-wrap">{w.author_note || "作者未补充理由"}</p>
-        </div>}
+        {w?.request && (
+          <div className="rounded-lg border bg-amber-50/60 p-3 space-y-1">
+            <b>{verbs[w.request]}</b>
+            <p className="whitespace-pre-wrap">{w.author_note || "作者未补充理由"}</p>
+          </div>
+        )}
         {w && (w.audit || w.suggestion) && <ReviewReasons work={w} />}
-        {ratings && <Reports rows={ratings} />}
+        {ratings && item.summary && <Reports rows={ratings} summary={item.summary} base={base} />}
         {r && !current && (
           <p className="text-xs text-muted-foreground">
-            反馈对应旧版 v{r.revision ?? 1}，当前为 v{r.current_revision}。{r.editable ? "编辑和删除作用于当前版本。" : ""}
+            反馈对应旧版 v{r.revision ?? 1}，当前为 v{r.current_revision}。
+            {r.editable ? "编辑和删除作用于当前版本。" : ""}
           </p>
         )}
-        <div
-          className={
-            "grid gap-5 border-t pt-5 " + (q.page ? "xl:grid-cols-2" : "")
-          }
-        >
+        <div className={"grid gap-5 border-t pt-5 " + (q.page ? "xl:grid-cols-2" : "")}>
           <div className="min-w-0 space-y-2">
             <b>题目内容</b>
             <p className="whitespace-pre-wrap">{q.prompt}</p>
@@ -510,14 +540,23 @@ function Detail({
                   className={
                     "border px-3 py-2 rounded-lg flex items-center gap-3 " +
                     (ok
-                      ? w?.state === "review" ? "bg-muted/50 border-muted-foreground/40" : "bg-emerald-50 text-emerald-800 border-emerald-200"
+                      ? w?.state === "review"
+                        ? "bg-muted/50 border-muted-foreground/40"
+                        : "bg-emerald-50 text-emerald-800 border-emerald-200"
                       : "")
                   }
                   key={i}
                 >
                   <b className="text-xs">{String.fromCharCode(65 + i)}</b>
                   <span className="min-w-0">{o}</span>
-                  {ok && (w?.state === "review" ? <Badge variant="outline" className="ml-auto">作者选择</Badge> : <Check className="size-4 ml-auto shrink-0" />)}
+                  {ok &&
+                    (w?.state === "review" ? (
+                      <Badge variant="outline" className="ml-auto">
+                        作者选择
+                      </Badge>
+                    ) : (
+                      <Check className="size-4 ml-auto shrink-0" />
+                    ))}
                 </div>
               );
             })}
@@ -532,52 +571,67 @@ function Detail({
           {q.page && <SourcePage base={base} page={q.page} />}
         </div>
         {item.note && <p className="border-t pt-4">处理意见　{item.note}</p>}
-        {!!w?.history.length && <details className="border-t pt-4">
-          <summary className="cursor-pointer font-medium">处理记录（{w.history.length}）</summary>
-          {w.history.map((entry, i) => <div key={i} className="py-2">
-            <b>{verbs[entry.action] || entry.action}</b>
-            <span className="ml-3 text-xs text-muted-foreground">{entry.time && new Date(entry.time).toLocaleString("zh-CN")}</span>
-            {entry.note && <p className="whitespace-pre-wrap">{entry.note}</p>}
-          </div>)}
-        </details>}
+        {!!w?.history.length && (
+          <details className="border-t pt-4">
+            <summary className="cursor-pointer font-medium">处理记录（{w.history.length}）</summary>
+            {w.history.map((entry, i) => (
+              <div key={i} className="py-2">
+                <b>{verbs[entry.action] || entry.action}</b>
+                {entry.revision && <span> · v{entry.revision}</span>}
+                <span className="ml-3 text-xs text-muted-foreground">
+                  {entry.time && new Date(entry.time).toLocaleString("zh-CN")}
+                </span>
+                {entry.note && <p className="whitespace-pre-wrap">{entry.note}</p>}
+              </div>
+            ))}
+          </details>
+        )}
       </div>
       <div className="border-t p-3 flex gap-2 items-center justify-end flex-wrap">
-        {r?.editable && (
+        {readOnly && !item.summary?.history && (buttons.length > 0 || r?.editable) && (
+          <Button variant="outline" onClick={() => manageCurrent(true)}>
+            管理当前题目
+          </Button>
+        )}
+        {!readOnly && r?.editable && (
           <div className="mr-auto flex gap-2">
-            <Button variant="outline" onClick={() => setManage("edit")}>编辑题目</Button>
-            <Button variant="ghost" className="text-destructive" onClick={() => setManage("delete")}>删除题目</Button>
+            <Button variant="outline" onClick={() => setManage("edit")}>
+              编辑题目
+            </Button>
+            <Button variant="ghost" className="text-destructive" onClick={() => setManage("delete")}>
+              删除题目
+            </Button>
           </div>
         )}
-        {buttons.map((a, i) => (
-          <Button
-            key={a}
-            variant={i === buttons.length - 1 ? "default" : "outline"}
-            onClick={() => ask(a)}
-          >
-            {a === "feature" ? (
-              <Star />
-            ) : a === "accept" || a === "resolve" ? (
-              <Check />
-            ) : null}
-            {label(a)}
-          </Button>
-        ))}
+        {!readOnly &&
+          buttons.map((a, i) => (
+            <Button key={a} variant={i === buttons.length - 1 ? "default" : "outline"} onClick={() => ask(a)}>
+              {a === "feature" ? <Star /> : a === "accept" || a === "resolve" ? <Check /> : null}
+              {label(a)}
+            </Button>
+          ))}
       </div>
       {r?.editable && manage === "edit" && (
-        <ContentActionDialog courseId={r.course_id} action={{ kind: "question", mode: "edit", id: r.question }}
-          onClose={saved => {
+        <ContentActionDialog
+          courseId={r.course_id}
+          action={{ kind: "question", mode: "edit", id: r.question }}
+          onClose={(saved) => {
             setManage(null);
             if (saved) onChange();
-          }} />
+          }}
+        />
       )}
       {r?.editable && manage === "delete" && (
-        <ContentDeleteDialog courseId={r.course_id} targets={[{ kind: "question", id: r.question }]}
+        <ContentDeleteDialog
+          courseId={r.course_id}
+          targets={[{ kind: "question", id: r.question }]}
           onClose={() => setManage(null)}
           onDone={() => {
             setManage(null);
             toast.add({ title: "题目已删除", type: "success" });
             onChange();
-          }} />
+          }}
+        />
       )}
       <Dialog
         open={!!action}
@@ -591,38 +645,50 @@ function Detail({
               {label(action)} · {q.title}
             </DialogTitle>
             <DialogDescription>
-              {action === "approve_removal" ? "停止抽题并撤展，结束受影响的在途练习。保留原有作答、成绩和松果流水。"
-                : action === "decline_removal" ? "请向作者说明原因，作品维持原状态。"
-                : action === "respond" ? "回复将显示在作者的作品中心，作品继续暂停。"
-                : action === "return"
-                ? correcting ? "停止投放并撤展，结束受影响的在途练习。原作者修改后须由教师复核通过才能重新投放。" : "请给出具体修改建议，学生可在原稿上继续编辑。"
-                : action === "pause" || confirmed
-                  ? "暂停将结束包含该题的在途练习轮次，已完成成绩保留。" +
-                    (r && r.origin !== "student"
-                      ? "此操作影响同课程所有班级。"
-                      : "作品将同步撤展。")
-                  : action === "accept"
-                    ? correcting ? "恢复本班投放与展示，保留原有奖励记录。" : "仅向本班其他学生投放，每名学生每章首次采纳奖励 10 松果。"
-                    : "处理结果会保存在本班记录中。"}
+              {action === "approve_removal"
+                ? "停止抽题并撤展，结束受影响的在途练习。保留原有作答、成绩和松果流水。"
+                : action === "decline_removal"
+                  ? "请向作者说明原因，作品维持原状态。"
+                  : action === "respond"
+                    ? "回复将显示在作者的作品中心，作品继续暂停。"
+                    : action === "return"
+                      ? correcting
+                        ? "停止投放并撤展，结束受影响的在途练习。原作者修改后须由教师复核通过才能重新投放。"
+                        : "请给出具体修改建议，学生可在原稿上继续编辑。"
+                      : action === "pause" || confirmed
+                        ? "暂停将结束包含该题的在途练习轮次，已完成成绩保留。" +
+                          (r && r.origin !== "student" ? "此操作影响同课程所有班级。" : "作品将同步撤展。")
+                        : action === "accept"
+                          ? correcting
+                            ? "恢复本班投放与展示，保留原有奖励记录。"
+                            : "仅向本班其他学生投放，每名学生每章首次采纳奖励 10 松果。"
+                          : "处理结果会保存在本班记录中。"}
             </DialogDescription>
           </DialogHeader>
-          {["return", "pause", "resolve", "approve_removal", "decline_removal", "respond"].includes(action) && (
+          {["return", "pause", "resolve", "approve_removal", "decline_removal", "respond"].includes(
+            action,
+          ) && (
             <Textarea
               value={note}
               maxLength={500}
               onChange={(e) => setNote(e.target.value)}
               placeholder={
-                action === "return" ? "修改建议（必填）" : ["decline_removal","respond"].includes(action) ? "给作者的回复（必填）" : "处理意见（可选）"
+                action === "return"
+                  ? "修改建议（必填）"
+                  : ["decline_removal", "respond"].includes(action)
+                    ? "给作者的回复（必填）"
+                    : "处理意见（可选）"
               }
             />
           )}
+          {correcting && (action === "pause" || confirmed) && (
+            <p className="text-sm text-amber-800">
+              处理意见将展示给原作者，请勿包含反馈同学的身份或个人作答。
+            </p>
+          )}
           {action === "resolve" && canModerate && (
             <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={confirmed}
-                onChange={(e) => confirm(e.target.checked)}
-              />
+              <input type="checkbox" checked={confirmed} onChange={(e) => confirm(e.target.checked)} />
               确认错误并暂停投放
             </label>
           )}
@@ -632,15 +698,11 @@ function Detail({
             </p>
           )}
           <DialogFooter>
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => setAction("")}
-            >
+            <Button variant="outline" disabled={busy} onClick={() => setAction("")}>
               取消
             </Button>
             <Button
-              disabled={busy || (["return","decline_removal","respond"].includes(action) && !note.trim())}
+              disabled={busy || (["return", "decline_removal", "respond"].includes(action) && !note.trim())}
               onClick={() => void decide()}
             >
               {busy ? "保存中…" : label(action)}
@@ -649,113 +711,6 @@ function Detail({
         </DialogContent>
       </Dialog>
     </section>
-  );
-}
-function Queue({
-  initialScope,
-  recent,
-  items,
-  base,
-  reload,
-}: {
-  initialScope: string;
-  recent: boolean;
-  items: Item[];
-  base: string;
-  reload: () => void;
-}) {
-  const [scope, setScope] = useState(initialScope),
-    [search, find] = useState(""),
-    [id, select] = useState("");
-  const visible = items.filter(
-    (x) =>
-      (scope === "all" || (scope === "reviews") === !!x.work) &&
-      [
-        x.data.title, x.data.prompt, x.meta, x.status, x.note,
-        x.work?.audit, x.work?.author_note,
-        ...(x.work?.history || []).flatMap(h => [h.note, verbs[h.action]]),
-        ...(x.ratings || []).flatMap(r => [r.reason, r.note, r.report_reason, r.report_note, r.decision]),
-      ].join(" ").toLowerCase().includes(search.trim().toLowerCase()),
-  );
-  const index = Math.max(
-      0,
-      visible.findIndex((x) => x.id === id),
-    ),
-    current = visible[index];
-  return (
-    <div className="grid gap-4 lg:grid-cols-[clamp(285px,30%,380px)_minmax(0,1fr)] lg:h-[max(490px,calc(100dvh-225px))] text-sm">
-      <section className="flex flex-col min-h-0 overflow-hidden rounded-xl border">
-        <div className="space-y-3 p-3">
-          <Tabs
-            value={scope}
-            onValueChange={(v) => {setScope(String(v)); select("");}}
-          >
-            <TabsList variant="default" className="w-full">
-              <TabsTrigger value="all">全部 {items.length}</TabsTrigger>
-              <TabsTrigger value="reviews"><NotebookPen />学生投稿 {items.filter(x=>x.work).length}</TabsTrigger>
-              <TabsTrigger value="feedback"><MessageSquare />练习反馈 {items.filter(x=>x.ratings).length}</TabsTrigger>
-            </TabsList>
-          </Tabs>
-          <label className="relative block">
-            <Search className="absolute size-4 left-2 top-2 text-muted-foreground" />
-            <Input
-              className="pl-8"
-              type="search"
-              value={search}
-              onChange={(e) => find(e.target.value)}
-              placeholder="搜索题目、作者、原因或处理意见"
-            />
-          </label>
-        </div>
-        <div className="overflow-y-auto border-t max-lg:max-h-48">
-          {visible.map((x) => (
-            <button
-              key={x.id}
-              type="button"
-              aria-pressed={x.id === current?.id}
-              className="w-full p-4 border-b text-left hover:bg-muted/50 aria-pressed:bg-muted aria-pressed:shadow-[inset_3px_0_currentColor]"
-              onClick={() => select(x.id)}
-            >
-              <span className="flex gap-2 justify-between">
-                <b className="truncate">{x.data.title}</b>
-                {statusBadge(x)}
-              </span>
-              <span className="mt-2 flex gap-2 justify-between text-xs text-muted-foreground">
-                <span className="truncate">{x.work ? "投稿 · " : "反馈 · "}{x.meta}</span>
-                <span className="shrink-0">
-                  {x.ratings ? x.ratings.length + " 份" : kinds[x.data.kind]}
-                </span>
-              </span>
-            </button>
-          ))}
-          {!visible.length && (
-            <p className="p-8 text-center text-muted-foreground">
-              {search ? "没有匹配项" : recent ? "暂无处理记录" : "当前没有待办"}
-            </p>
-          )}
-        </div>
-      </section>
-      {current ? (
-        <Detail
-          key={current.id}
-          base={base}
-          item={current}
-          index={index}
-          total={visible.length}
-          move={(n) =>
-            select(visible[(index + n + visible.length) % visible.length].id)
-          }
-          onChange={() => {
-            select("");
-            reload();
-          }}
-        />
-      ) : (
-        <div className="border rounded-xl grid place-items-center text-muted-foreground p-8">
-          暂无可查看的记录
-        </div>
-      )}
-    </div>
   );
 }
 type Props = {
@@ -767,16 +722,9 @@ type Props = {
   error: string;
   loading: boolean;
 };
-export function StudentCreation({
-  rooms,
-  cid,
-  change,
-  error,
-  loading,
-  initialTab,
-  onUpdate,
-}: Props) {
+export function StudentCreation({ rooms, cid, change, error, loading, initialTab, onUpdate }: Props) {
   const [tab, set] = useState("pending");
+  const memory = useRef<Record<string, Filters>>({});
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
@@ -784,11 +732,7 @@ export function StudentCreation({
         {cid !== null && (
           <div className="flex items-center gap-2 text-sm">
             教学班
-            <SelectField
-              aria-label="教学班"
-              value={cid}
-              onValueChange={(v) => change(+v)}
-            >
+            <SelectField aria-label="教学班" value={cid} onValueChange={(v) => change(+v)}>
               {rooms.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.name}
@@ -801,18 +745,28 @@ export function StudentCreation({
       {cid === null ? (
         <p>{error || (loading ? "正在加载班级…" : "请先创建在教班级")}</p>
       ) : (
-        <Room initialTab={initialTab} onUpdate={onUpdate} key={cid} cid={cid} tab={tab} set={set} />
+        <Room
+          memory={memory.current}
+          initialTab={initialTab}
+          onUpdate={onUpdate}
+          key={cid}
+          cid={cid}
+          tab={tab}
+          set={set}
+        />
       )}
     </div>
   );
 }
 function Room({
+  memory,
   initialTab,
   onUpdate,
   cid,
   tab,
   set,
 }: {
+  memory: Record<string, Filters>;
   onUpdate: () => void;
   initialTab: string;
   cid: number;
@@ -820,86 +774,468 @@ function Room({
   set: (s: string) => void;
 }) {
   const base = "/creation/" + cid;
-  const [jobs, jobsSet] = useState<Item[]>([]),
-    [reports, reportsSet] = useState<Item[]>([]),
-    [err, fail] = useState(""),
-    [busy, loading] = useState(true);
-  const controller = useRef<AbortController | null>(null);
-  function load() {
-    controller.current?.abort();
-    const c = new AbortController();
-    controller.current = c;
-    loading(true);
-    fail("");
-    Promise.all([
-      request<Entry[]>(base + "/reviews", { signal: c.signal }),
-      request<Rating[]>(base + "/feedback", { signal: c.signal }),
-    ])
-      .then(([a, b]) => {
-        if (!c.signal.aborted) {
-          const tasks = a.map(submission),
-            feedback = groupFeedback(b);
-          jobsSet(tasks);
-          reportsSet(feedback);
-        }
-      })
-      .catch((e) => {
-        if (!c.signal.aborted) fail(errorMessage(e));
-      })
-      .finally(() => {
-        if (!c.signal.aborted) loading(false);
-      });
-  }
-  useEffect(() => {
-    load();
-    return () => {
-      controller.current?.abort();
+  const [tick, refresh] = useState(0);
+  const [counts, update] = useState({ pending: 0, handled: 0 });
+  const key = cid + ":" + tab;
+  function jump(row: Summary, current: boolean) {
+    const next = current ? "pending" : tab;
+    memory[cid + ":" + next] = {
+      ...defaults(next),
+      target: current ? row.id : "",
+      related: current ? "" : row.question || "",
     };
-  }, [base]);
-  const all = [...jobs, ...reports].sort((a,b) => (b.time || "").localeCompare(a.time || ""));
-  const pending = all.filter(x => x.pending);
-  const handled = all.filter(x => !x.pending || x.work?.history.some(h =>
-    ["accept","return","approve_removal","decline_removal","respond","feature","unfeature","pause","error"].includes(h.action)
-  ) || x.ratings?.some(r => r.resolved && (r.report || r.vote < 0)));
+    if (next === tab) refresh((n) => n + 1);
+    else set(next);
+  }
   return (
     <>
       <div className="flex items-center gap-2">
-        <Tabs
-          className="min-w-0 flex-1"
-          value={tab}
-          onValueChange={(v) => set(String(v))}
-        >
+        <Tabs className="min-w-0 flex-1" value={tab} onValueChange={(v) => set(String(v))}>
           <TabsList variant="line">
-            <TabsTrigger value="pending">需要处理 <Badge variant="secondary">{pending.length}</Badge></TabsTrigger>
-            <TabsTrigger value="handled">已处理 <Badge variant="secondary">{handled.length}</Badge></TabsTrigger>
-            <TabsTrigger value="stats"><ChartColumn />创作统计</TabsTrigger>
+            <TabsTrigger value="pending">
+              需要处理 <Badge variant="secondary">{counts.pending}</Badge>
+            </TabsTrigger>
+            <TabsTrigger value="handled">
+              已处理 <Badge variant="secondary">{counts.handled}</Badge>
+            </TabsTrigger>
+            <TabsTrigger value="stats">
+              <ChartColumn />
+              创作统计
+            </TabsTrigger>
           </TabsList>
         </Tabs>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="刷新记录"
-          onClick={load}
-        >
+        <Button size="icon-sm" variant="ghost" aria-label="刷新记录" onClick={() => refresh((n) => n + 1)}>
           <RefreshCw />
         </Button>
       </div>
-      {err ? (
-        <p role="alert">{err}</p>
-      ) : busy && !all.length ? (
-        <p>正在读取记录…</p>
-      ) : tab === "stats" ? (
-        <CreationStatistics cid={cid} />
+      {tab === "stats" ? (
+        <CreationStatistics key={tick} cid={cid} />
       ) : (
         <Queue
-          key={tab}
-          recent={tab === "handled"}
-          initialScope={tab === "pending" && initialTab === "1" ? "feedback" : "all"}
-          items={tab === "handled" ? handled : pending}
+          key={key + ":" + tick}
           base={base}
-          reload={() => { onUpdate(); load(); }}
+          tab={tab}
+          initial={memory[key] ?? defaults(tab, initialTab)}
+          remember={(f) => {
+            memory[key] = f;
+          }}
+          update={update}
+          onUpdate={onUpdate}
+          jump={jump}
         />
       )}
     </>
+  );
+}
+
+type Summary = {
+  id: string;
+  type: "reviews" | "feedback";
+  title: string;
+  status: string;
+  category: string;
+  author: string;
+  point: string;
+  reason: string;
+  time: string | null;
+  history: number;
+  question: string | null;
+  version: number;
+  samples: number;
+  likes: number;
+  dislikes: number;
+  issues: number;
+  reports: number;
+  origin: string;
+};
+type Inbox = {
+  items: Summary[];
+  page: number;
+  total: number;
+  counts: { reviews?: number; feedback?: number };
+  opposite: number;
+};
+type Filters = {
+  search: string;
+  category: string;
+  scope: string;
+  order: string;
+  page: number;
+  index: number;
+  related: string;
+  target: string;
+};
+function defaults(tab: string, initialTab = ""): Filters {
+  return {
+    search: "",
+    category: "",
+    scope: tab === "pending" && initialTab === "1" ? "feedback" : "all",
+    order: tab === "pending" ? "risk" : "new",
+    page: 1,
+    index: 0,
+    related: "",
+    target: "",
+  };
+}
+function feedbackUrl(base: string, row: Summary, page: number) {
+  return (
+    base +
+    "/feedback?" +
+    new URLSearchParams({ qid: row.id, version: String(row.version), page: String(page) })
+  );
+}
+function Pages({
+  page,
+  total,
+  size,
+  move,
+}: {
+  page: number;
+  total: number;
+  size: number;
+  move: (p: number) => void;
+}) {
+  if (total <= size) return null;
+  return (
+    <div className="flex justify-center items-center gap-3 p-2 border-t">
+      <Button size="sm" variant="ghost" disabled={page === 1} onClick={() => move(page - 1)}>
+        上一页
+      </Button>
+      <span className="text-xs">
+        {page} / {Math.ceil(total / size)}
+      </span>
+      <Button size="sm" variant="ghost" disabled={page * size >= total} onClick={() => move(page + 1)}>
+        下一页
+      </Button>
+    </div>
+  );
+}
+const labels: Record<string, string> = {
+  ...states,
+  ...verbs,
+  pending: "待处理",
+  resolved: "已复核",
+  liked: "获认可",
+  deleted: "已删除",
+};
+function rowStatus(row: Summary) {
+  if (row.category === "auto_pause") return "自动暂停";
+  if (row.history) return "上次 · " + (labels[row.status] || "处理");
+  if (row.category === "revision") return "修订待审";
+  return labels[row.status] || row.status;
+}
+function Queue({
+  base,
+  tab,
+  initial,
+  remember,
+  update,
+  onUpdate,
+  jump,
+}: {
+  base: string;
+  tab: string;
+  initial: Filters;
+  remember: (f: Filters) => void;
+  update: (c: { pending: number; handled: number }) => void;
+  onUpdate: () => void;
+  jump: (r: Summary, current: boolean) => void;
+}) {
+  const [f, change] = useState(initial);
+  const [data, setData] = useState<Inbox>(),
+    [detail, show] = useState<Item>();
+  const [tick, reload] = useState(0),
+    [loading, wait] = useState(true),
+    [error, fail] = useState("");
+  const list = useRef<HTMLDivElement>(null);
+  const params = new URLSearchParams({
+    tab,
+    scope: f.scope,
+    category: f.category,
+    search: f.search.trim(),
+    page: String(f.page),
+    order: f.order,
+    related: f.related,
+    target: f.target,
+  }).toString();
+  const total = data?.total ?? 0,
+    rows = data?.items ?? [];
+  const page = data?.page ?? 1,
+    index = Math.min(f.index, Math.max(0, rows.length - 1)),
+    current = rows[index];
+  const counts = data?.counts ?? {},
+    all = (counts.reviews ?? 0) + (counts.feedback ?? 0);
+  useEffect(() => {
+    remember(f);
+  }, [f, remember]);
+  useEffect(() => {
+    const c = new AbortController();
+    wait(true);
+    fail("");
+    show(undefined);
+    const timer = setTimeout(
+      () => {
+        request<Inbox>(base + "/inbox?" + params, { signal: c.signal })
+          .then((r) => {
+            if (c.signal.aborted) return;
+            setData(r);
+            const n = (r.counts.reviews ?? 0) + (r.counts.feedback ?? 0);
+            update(
+              tab === "pending" ? { pending: n, handled: r.opposite } : { pending: r.opposite, handled: n },
+            );
+            wait(false);
+          })
+          .catch((e) => {
+            if (!c.signal.aborted) {
+              fail(errorMessage(e));
+              setData(undefined);
+              wait(false);
+            }
+          });
+      },
+      f.search ? 180 : 0,
+    );
+    return () => {
+      clearTimeout(timer);
+      c.abort();
+    };
+  }, [base, params, tick, tab, update]);
+  useEffect(() => {
+    show(undefined);
+    if (!current || loading) return;
+    const c = new AbortController();
+    fail("");
+    list.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest" });
+    async function load(row: Summary) {
+      const item =
+        row.type === "reviews"
+          ? submission(
+              await request<Entry>(
+                base + "/record/" + encodeURIComponent(row.id) + "?history=" + row.history,
+                { signal: c.signal },
+              ),
+            )
+          : groupFeedback(await request<Rating[]>(feedbackUrl(base, row, 1), { signal: c.signal }))[0];
+      if (!item) throw Error("记录已更新，请刷新列表");
+      if (!c.signal.aborted)
+        show({ ...item, summary: row, ...(row.history ? { pending: false, status: rowStatus(row) } : {}) });
+    }
+    load(current).catch((e) => {
+      if (!c.signal.aborted) fail(errorMessage(e));
+    });
+    return () => c.abort();
+  }, [base, current, loading]);
+  function filter(patch: Partial<Filters>) {
+    change({ ...f, page: 1, index: 0, ...patch });
+  }
+  function move(delta: number) {
+    if (loading || total < 2) return;
+    const pos = ((page - 1) * 20 + index + delta + total) % total;
+    change({ ...f, page: Math.floor(pos / 20) + 1, index: pos % 20 });
+  }
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.shiftKey ||
+        e.defaultPrevented ||
+        document.querySelector('[role="dialog"],[role="listbox"]') ||
+        (e.target instanceof HTMLElement &&
+          e.target.closest('input,textarea,select,[contenteditable],[role="combobox"],[role="tablist"]'))
+      )
+        return;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        move(e.key === "ArrowDown" ? 1 : -1);
+      }
+    }
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+  return (
+    <div className="grid gap-4 lg:grid-cols-[clamp(305px,32%,410px)_minmax(0,1fr)] lg:h-[max(530px,calc(100dvh-225px))] text-sm">
+      <section className="flex flex-col min-h-0 overflow-hidden rounded-xl border">
+        <div className="space-y-2 p-3">
+          <Tabs value={f.scope} onValueChange={(v) => filter({ scope: String(v), category: "" })}>
+            <TabsList variant="default" className="w-full">
+              <TabsTrigger value="all">全部 {all}</TabsTrigger>
+              <TabsTrigger value="reviews">
+                <NotebookPen />
+                学生投稿 {counts.reviews ?? 0}
+              </TabsTrigger>
+              <TabsTrigger value="feedback">
+                <MessageSquare />
+                练习反馈 {counts.feedback ?? 0}
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <label className="relative block">
+            <Search className="absolute size-4 left-2 top-2 text-muted-foreground" />
+            <Input
+              className="pl-8"
+              type="search"
+              value={f.search}
+              onChange={(e) => filter({ search: e.target.value })}
+              placeholder="搜索题目、作者、原因或处理意见"
+            />
+          </label>
+          <div className="flex gap-2">
+            <SelectField
+              aria-label="筛选事项"
+              value={f.category || "all"}
+              onValueChange={(v) => filter({ category: v === "all" ? "" : String(v) })}
+            >
+              <option value="all">全部事项</option>
+              <option value="paused">暂停投放</option>
+              {f.scope !== "reviews" && <option value="auto_pause">自动暂停</option>}
+              {f.scope !== "reviews" && <option value="report">问题报告</option>}
+              {tab === "pending" &&
+                f.scope !== "feedback" && [
+                  <option key="audit" value="audit">
+                    投稿复核
+                  </option>,
+                  <option key="revision" value="revision">
+                    修订复核
+                  </option>,
+                  <option key="remove" value="remove">
+                    下架申请
+                  </option>,
+                  <option key="explain" value="explain">
+                    补充说明
+                  </option>,
+                ]}
+            </SelectField>
+            <SelectField
+              aria-label="排序"
+              value={f.order}
+              onValueChange={(v) => filter({ order: String(v) })}
+            >
+              <option value="risk">风险优先</option>
+              <option value="old">最早优先</option>
+              <option value="new">最新优先</option>
+            </SelectField>
+          </div>
+          {(f.related || f.target || f.search || f.category) && (
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              {f.related ? "关联记录" : f.target ? "当前投稿" : "匹配"} {total} /{" "}
+              {f.related ? all + (data?.opposite ?? 0) : all}
+              <button className="underline" onClick={() => change(defaults(tab))}>
+                清除筛选
+              </button>
+            </div>
+          )}
+        </div>
+        <div ref={list} className="overflow-y-auto flex-1 border-t max-lg:max-h-56" aria-busy={loading}>
+          {rows.map((x, i) => (
+            <button
+              key={x.type + x.id + x.version}
+              type="button"
+              aria-pressed={i === index}
+              className="w-full p-3 border-b text-left hover:bg-muted/50 aria-pressed:bg-muted aria-pressed:shadow-[inset_3px_0_currentColor]"
+              onClick={() => change({ ...f, index: i })}
+            >
+              <span className="flex gap-2 justify-between items-center">
+                <b className="truncate">{x.title}</b>
+                <Badge
+                  variant="outline"
+                  className={
+                    ["auto_pause", "paused"].includes(x.category)
+                      ? "text-destructive"
+                      : tab === "pending"
+                        ? "text-amber-800"
+                        : "text-muted-foreground"
+                  }
+                >
+                  {rowStatus(x)}
+                </Badge>
+              </span>
+              <span className="block truncate mt-1" title={x.reason}>
+                {x.issues > 0 && x.type === "feedback" ? x.issues + " 人反馈 · " : ""}
+                {x.reason ||
+                  (x.history ? "已重新提交" : x.type === "reviews" ? x.point : x.samples + " 份评价")}
+              </span>
+              <span className="mt-1 flex gap-2 justify-between text-xs text-muted-foreground">
+                <span className="truncate">
+                  {x.author
+                    ? x.author + " · " + (x.point || "学生投稿")
+                    : (x.origin === "student" ? "学生题" : x.origin === "ai_generated" ? "AI 题" : "教师题") +
+                      " · v" +
+                      x.version}
+                </span>
+                <span className="shrink-0">
+                  {x.time &&
+                    new Date(x.time).toLocaleString("zh-CN", {
+                      month: "numeric",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                </span>
+              </span>
+            </button>
+          ))}
+          {!rows.length && (
+            <p className="text-center text-muted-foreground p-6">
+              {loading
+                ? "读取中…"
+                : f.search || f.category || f.related
+                  ? "没有匹配项"
+                  : tab === "pending"
+                    ? "当前没有待办"
+                    : "暂无处理记录"}
+            </p>
+          )}
+        </div>
+        <Pages page={page} total={total} size={20} move={(page) => filter({ page })} />
+      </section>
+      <div className="flex flex-col gap-2 min-w-0 min-h-0 [&>section]:min-h-0 [&>section]:flex-1">
+        {current &&
+        !loading &&
+        (current.history || (current.question && (current.author || current.origin === "student"))) ? (
+          <div className="flex gap-3 items-center text-xs text-muted-foreground">
+            {!!current.history && (
+              <>
+                已有新的待办，当前显示上次处理记录。
+                <Button size="sm" variant="outline" onClick={() => jump(current, true)}>
+                  查看当前投稿
+                </Button>
+              </>
+            )}
+            {current.question && !f.related && (
+              <Button variant="ghost" size="sm" onClick={() => jump(current, false)}>
+                查看关联记录
+              </Button>
+            )}
+          </div>
+        ) : null}
+        {error ? (
+          <p role="alert">{error}</p>
+        ) : !loading && current && detail?.summary === current ? (
+          <Detail
+            key={current.type + current.id + current.version}
+            item={detail}
+            base={base}
+            index={(page - 1) * 20 + index}
+            total={total}
+            move={move}
+            onChange={() => {
+              onUpdate();
+              if (f.target) {
+                change(defaults(tab));
+              } else if (total === 1 && f.related) {
+                change(defaults(tab));
+              }
+              reload((t) => t + 1);
+            }}
+          />
+        ) : (
+          <div className="border rounded-xl grid place-items-center flex-1 text-muted-foreground">
+            {loading || current ? "正在读取…" : "暂无可查看的记录"}
+          </div>
+        )}
+      </div>
+    </div>
   );
 }

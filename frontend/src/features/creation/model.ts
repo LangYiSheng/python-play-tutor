@@ -46,6 +46,8 @@ export type Work = {
   id: string;
   data: Draft;
   state: keyof typeof states;
+  pause: string;
+  updated: string | null;
   note: string;
   returned: boolean;
   published: boolean;
@@ -59,9 +61,9 @@ export type Work = {
     reach: number;
     accuracy: number | null;
     likes: number;
-    reasons: string[];
+    reasons: Record<string,number>;
     featured: boolean;
-    ledger: { amount: number; kind: string }[];
+    reward: number;
   };
 };
 export type Exhibit = {

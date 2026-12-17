@@ -147,8 +147,10 @@ def create_app() -> FastAPI:
     from app.experience.router import router as experience_router
 
     app.include_router(experience_router, prefix="/api/teacher-town")
-    from app import creation
+    from app import creation, creation_lists, creation_inbox
     app.include_router(creation.router, prefix="/api")
+    app.include_router(creation_lists.router, prefix="/api")
+    app.include_router(creation_inbox.router, prefix="/api")
     app.include_router(judge_management.router, prefix="/api")
     app.include_router(content_deletions.router, prefix="/api")
     app.include_router(assistant_settings.router, prefix="/api")

@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import JSON, DateTime, delete, func, select
+from sqlalchemy import JSON, DateTime, delete, func, select, or_
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.auth import as_utc, current_user, require_teacher
@@ -146,16 +146,22 @@ def rate(cid: int, sid: str, body: Feedback, db: Db, user: Actor):
 
 
 @router.get("/{cid}/feedback")
-def feedback(cid: int, db: Db, user: Teacher):
+def feedback(cid: int, db: Db, user: Teacher, qid: str | None = None, version: int = 1, page: int = 1):
     room = own_classroom(db, user, cid)
-    works = {w.question: w for w in db.scalars(select(Work).filter_by(room=cid).where(Work.question.is_not(None)))}
-    rows = db.execute(
+    scope = (Work.question == qid,) if qid else ()
+    works = {w.question: w for w in db.scalars(select(Work).filter_by(room=cid).where(*scope, Work.question.is_not(None)))}
+    query = (
         select(Rating, Question)
         .join(Question, Question.id == Rating.question)
         .where(Rating.room == cid, Rating.preview.is_(False), Question.course_instance_id == room.course_id)
         .execution_options(include_deleted=True)
     )
-    pairs = rows.all()
+    if qid:
+        issue = (~Rating.resolved) & ((Rating.vote < 0) | Rating.report)
+        query = query.where(Rating.question == qid, func.coalesce(Rating.revision, 1) == version).order_by(
+            issue.desc(), Rating.report.desc(), Rating.updated.desc().nulls_last(), Rating.learner
+        ).offset(max(0, page - 1) * 10).limit(10)
+    pairs = db.execute(query).all()
     versions = load_versions(db, [(r.question, r.revision) for r, q in pairs], private=True)
     result = []
     for r, q in pairs:
@@ -207,9 +213,17 @@ def feedback(cid: int, db: Db, user: Teacher):
 
 
 class Decision(BaseModel):
+    share_reason: bool = False
     expected_review: int | None = None
     expected_revision: int | None = None
     note: str = Field(default="", max_length=500)
+
+
+def public_reason(body):
+    # Older moderation notes were private. Share only newly disclosed reasons.
+    if body and body.share_reason and body.note.strip():
+        return {"author_message": body.note.strip()}
+    return None
 
 
 @router.post("/{cid}/moderate")
@@ -254,7 +268,8 @@ def moderate(
                     work=w.id,
                     actor=user.id,
                     result=action,
-                    revision=q.content_revision,
+                    findings=public_reason(body),
+                    revision=q.definition_revision,
                     note=body.note if body else "",
                 )
             )
@@ -287,6 +302,7 @@ def moderate(
 
 class Work(Base):
     __tablename__ = "student_works"
+    updated: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
     id: Mapped[str] = mapped_column(primary_key=True)
     room: Mapped[int]
     author: Mapped[int]
@@ -408,37 +424,12 @@ def resources(db, user, room, chapter):
 @router.get("/{cid}/studio")
 def studio(cid: int, db: Db, user: Actor):
     room = authorize_classroom(db, user, cid)
-    latest = latest_reviews(db, cid)
-    corrections = latest_reviews(db, cid, Review.result == "return")
-    awarded = list(db.scalars(select(CurrencyLedger.adoption_chapter).where(
-        CurrencyLedger.user_id == user.id, CurrencyLedger.classroom_id == cid,
-        CurrencyLedger.adoption_chapter.is_not(None),
-    )))
     return dict(
-        awarded=awarded,
+        awarded=list(db.scalars(select(CurrencyLedger.adoption_chapter).where(
+            CurrencyLedger.user_id == user.id, CurrencyLedger.classroom_id == cid,
+            CurrencyLedger.adoption_chapter.is_not(None),
+        ))),
         chapters=[resources(db, user, room, c) for c in sorted(unlocked(db, user, room))],
-        works=[
-            dict(
-                id=w.id,
-                data=w.data,
-                state=w.state,
-                published=bool(w.question),
-                stats=metrics(db, w),
-                version=w.version,
-                request=w.request,
-                author_note=w.author_note,
-                expires=w.expires,
-                empty=empty_draft(w),
-                returned=w.state == "draft" and w.id in corrections,
-                note=corrections[w.id].note if w.id in corrections and w.state == "draft" else "",
-                reply=latest[w.id].note if w.id in latest and latest[w.id].result in (
-                    "decline_removal", "approve_removal", "respond"
-                ) else "",
-            )
-            for w in db.scalars(select(Work).filter_by(room=cid, author=user.id).where(
-                Work.state != "deleted", Work.expires.is_(None) | (Work.expires > now())
-            ))
-        ],
     )
 
 
@@ -766,26 +757,27 @@ def teacher_snapshot(w, correction):
 
 
 @router.get("/{cid}/reviews")
-def reviews(cid: int, db: Db, user: Teacher):
+def reviews(cid: int, db: Db, user: Teacher, wid: str | None = None):
     room = own_classroom(db, user, cid)
-    latest = latest_reviews(db, cid)
-    checks = latest_reviews(db, cid, Review.result.startswith("review:") | Review.result.startswith("accepted:"))
-    corrections = latest_reviews(db, cid, Review.result == "return")
+    scope = (Work.id == wid,) if wid else ()
+    latest = latest_reviews(db, cid, *scope)
+    checks = latest_reviews(db, cid, *scope, Review.result.startswith("review:") | Review.result.startswith("accepted:"))
+    corrections = latest_reviews(db, cid, *scope, Review.result == "return")
     timeline = {}
     for entry in db.scalars(select(Review).join(Work, Work.id == Review.work).where(
-        Work.room == cid, Work.state.not_in(("preview", "deleted")), Review.result.in_((
+        *scope, Work.room == cid, Work.state.not_in(("preview", "deleted")), Review.result.in_((
             "accept", "return", "pause", "feature", "unfeature", "error", "approve_removal",
             "decline_removal", "respond", "auto_pause", "withdraw", "cancel", "remove", "abandon", "explain"
         ))
     ).order_by(Review.id.desc())):
-        timeline.setdefault(entry.work, []).append(dict(action=entry.result, note=entry.note, time=entry.created))
+        timeline.setdefault(entry.work, []).append(dict(action=entry.result, note=entry.note, time=entry.created, revision=entry.revision, id=entry.id))
     points = dict(
         db.execute(
             select(KnowledgePoint.id, KnowledgePoint.title).filter_by(course_instance_id=room.course_id)
         ).all()
     )
     result = []
-    for w in db.scalars(select(Work).where(Work.room == cid, Work.state.not_in(("preview", "deleted", "trash")))):
+    for w in db.scalars(select(Work).where(*scope, Work.room == cid, Work.state.not_in(("preview", "deleted", "trash")))):
         r = latest.get(w.id)
         # Only expose a submitted snapshot when the author has a private revision.
         correction = corrections.get(w.id)
@@ -898,8 +890,9 @@ def review(
             actor=user.id,
             result=action,
             note=body.note if body else "",
-            snapshot=w.data if action == "return" else None,
-            revision=db.get(Question, w.question).content_revision if w.question else None,
+            findings=public_reason(body) if action in ("pause", "error") else None,
+            snapshot=w.data if action != "decline_removal" or w.state != "draft" else None,
+            revision=db.get(Question, w.question).definition_revision if w.question else None,
         )
     )
     db.commit()
@@ -1017,70 +1010,30 @@ class Viewed(Base):
     first_correct: Mapped[bool | None]
 
 
-def metrics(db, w):
-    voters = (
-        list(db.scalars(select(Rating).filter_by(room=w.room, question=w.question, preview=False)))
-        if w.question
-        else []
-    )
-    attempts = {}
-    if w.question:
-        rows = db.scalars(
-            select(Submission)
-            .filter_by(classroom_id=w.room, question_id=w.question, mode="submit")
-            .order_by(Submission.created_at)
-        )
-        for s in rows:
-            if s.status in ("accepted", "wrong_answer") and not db.get(TownPreviewStudent, s.user_id):
-                attempts.setdefault(s.user_id, s.status == "accepted")
-    for seen in db.scalars(select(Viewed).filter_by(work=w.id)):
-        if seen.first_correct is not None:
-            attempts.setdefault(seen.learner, seen.first_correct)
-    coins = list(
-        db.scalars(
-            select(CurrencyLedger).where(
-                CurrencyLedger.classroom_id == w.room,
-                CurrencyLedger.user_id == w.author,
-                CurrencyLedger.source_type.in_(("recognition", "adoption", "featured")),
-                CurrencyLedger.source_key.startswith(w.id),
-            )
-        )
-    )
-    return dict(
-        reach=len(attempts),
-        accuracy=round(sum(attempts.values()) * 100 / len(attempts)) if attempts else None,
-        likes=sum(r.vote == 1 for r in voters),
-        samples=len(voters),
-        reports=sum(r.report for r in voters),
-        reasons=[
-            r.reason
-            for r in voters
-            if r.reason in ("解析清楚", "贴合课件", "题意不清", "答案有误", "难度不合适", "难度合适", "解析难懂")
-        ],
-        featured=w.featured,
-        ledger=[dict(amount=c.amount, kind=c.source_type) for c in coins],
-    )
-
-
 def nickname(db, w):
+    return alias(w.room, w.author)
+
+
+def alias(room, author):
     from hashlib import sha256
 
-    return "松友" + sha256(f"{w.room}:{w.author}".encode()).hexdigest()[:5]
+    return "松友" + sha256(f"{room}:{author}".encode()).hexdigest()[:5]
 
 
 @router.get("/{cid}/gallery")
-def gallery(cid: int, db: Db, user: Actor):
+def gallery(cid: int, db: Db, user: Actor, page: int = 1, category: int = 0,
+            chapter: int | None = None, search: str = ""):
     room = authorize_classroom(db, user, cid)
     chapters = accessible_chapter_ids(db, user, room)
     if user.role != "student" or db.get(TownPreviewStudent, user.id):
-        return []
+        return dict(items=[], counts=[0] * 4, chapters=[], page=1, total=0)
     likes = (
         select(Rating.question, func.count().label("total"))
         .where(Rating.room == cid, Rating.preview.is_(False), Rating.vote == 1)
         .group_by(Rating.question)
         .subquery()
     )
-    rows = db.execute(
+    query = (
         select(Work, KnowledgePoint.title, Viewed.correct, likes.c.total, Chapter.title, Chapter.order_index)
         .join(Question, Question.id == Work.question)
         .join(Chapter, (Chapter.id == Work.chapter) & (Chapter.course_instance_id == room.course_id))
@@ -1099,11 +1052,34 @@ def gallery(cid: int, db: Db, user: Actor):
             Question.status == "ready",
             Question.course_instance_id == room.course_id,
         )
-        .order_by(
-            select(Review.id).where(Review.work == Work.id).order_by(Review.id).limit(1).scalar_subquery().desc()
-        )
     )
-    return [
+    available = [dict(id=i, title=t, order=o) for i, t, o in db.execute(
+        query.with_only_columns(Chapter.id, Chapter.title, Chapter.order_index, maintain_column_froms=True)
+        .distinct().order_by(Chapter.order_index, Chapter.id)
+    )]
+    if chapter is not None:
+        query = query.where(Work.chapter == chapter)
+    term = search.strip().lower()
+    if term:
+        authors = [a for a in db.scalars(select(Work.author).where(Work.room == cid).distinct())
+                   if term in alias(cid, a).lower()]
+        query = query.where(or_(
+            func.lower(Work.data["title"].as_string()).contains(term, autoescape=True),
+            func.lower(KnowledgePoint.title).contains(term, autoescape=True), Work.author.in_(authors),
+        ))
+    tests = [Work.id.is_not(None), Work.featured.is_(True), likes.c.total > 0, Viewed.correct.is_not(None)]
+    counts = list(db.execute(query.with_only_columns(
+        *[func.count().filter(test) for test in tests], maintain_column_froms=True
+    )).one())
+    category = category if category in range(4) else 0
+    total = counts[category]
+    page = max(1, min(page, (total + 23) // 24))
+    order = [likes.c.total.desc()] if category == 2 else []
+    first = select(func.min(Review.id)).where(Review.work == Work.id).scalar_subquery()
+    rows = db.execute(query.where(tests[category]).order_by(
+        *order, first.desc().nulls_last(), Work.id
+    ).offset((page - 1) * 24).limit(24))
+    items = [
         dict(
             id=w.id,
             author=nickname(db, w),
@@ -1120,6 +1096,7 @@ def gallery(cid: int, db: Db, user: Actor):
         )
         for w, point, correct, count, chapter_title, chapter_order in rows
     ]
+    return dict(items=items, total=total, page=page, chapters=available, counts=counts)
 
 
 class Trial(BaseModel):
@@ -1181,30 +1158,3 @@ def trial(cid: int, wid: str, body: Trial, db: Db, user: Actor):
         result.update(correct=seen.correct, answer=w.data["answer"], explanation=w.data["explanation"])
     db.commit()
     return result
-
-
-@router.get("/{cid}/statistics")
-def statistics(cid: int, db: Db, user: Teacher):
-    own_classroom(db, user, cid)
-    rows = []
-    history = latest_reviews(db, cid, Review.result == "return")
-    for w in db.scalars(select(Work).where(Work.room == cid, Work.state.not_in(("preview", "deleted", "trash")))):
-        if w.state == "draft" and (w.id not in history or history[w.id].result != "return"):
-            continue
-        m = metrics(db, w)
-        rows.append(
-            {
-                "作者": nickname(db, w),
-                "学号": db.get(User, w.author).student_id,
-                "作品": teacher_snapshot(w, history.get(w.id))["title"],
-                "投稿": 1,
-                "采纳": int(bool(w.question)),
-                "触达": m["reach"],
-                "评价样本": m["samples"],
-                "认可": m["likes"],
-                "精选": int(w.featured),
-                "报告": m["reports"],
-                "确认错误": int(bool(db.scalar(select(Review.id).filter_by(work=w.id, result="error")))),
-            }
-        )
-    return rows

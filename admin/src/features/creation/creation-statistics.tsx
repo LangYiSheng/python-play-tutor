@@ -1,59 +1,71 @@
 import { useState, useEffect } from "react";
 import { Download, Settings2 } from "lucide-react";
 import { request, errorMessage } from "@/lib/api";
+import { SelectField } from "@/components/select-field";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import {
-  Table,
-  TableHeader,
-  TableBody,
-  TableHead,
-  TableRow,
-  TableCell,
-} from "@/components/ui/table";
+import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "@/components/ui/table";
 type Row = Record<string, string | number>;
-const columns = [
-  "投稿",
-  "采纳",
-  "触达",
-  "评价样本",
-  "认可",
-  "精选",
-  "确认错误",
-];
-function group(rows: Row[]) {
-  const result = new Map<string, Row>();
-  for (const r of rows) {
-    const id = String(r.学号 ?? r.作者);
-    const current = result.get(id) ?? { 作者: r.作者, 学号: r.学号 };
-    for (const c of columns)
-      current[c] = Number(current[c] || 0) + Number(r[c]);
-    result.set(id, current);
-  }
-  return Array.from(result.values());
-}
+const columns = ["投稿", "采纳", "触达", "评价样本", "认可", "精选", "确认错误"];
+type Stats = { items: Row[]; sums: Row; authors: number; enrolled: number; total: number };
+type StudentWork = { title: string; accepted: boolean; likes: number; reach: number; featured: boolean };
 export function CreationStatistics({ cid }: { cid: number }) {
-  const [rows, set] = useState<Row[]>([]),
+  const [data, set] = useState<Stats>(),
     [search, find] = useState(""),
+    [scope, filter] = useState("all"),
+    [student, select] = useState<Row>(),
+    [works, show] = useState<StudentWork[]>([]),
+    [workPage, flip] = useState(1),
     [error, fail] = useState(""),
     [hidden, hide] = useState<string[]>([]),
     [open, toggle] = useState(false),
     [page, move] = useState(0);
+  const url = "/creation/" + cid + "/statistics?" + new URLSearchParams({ search, scope });
   useEffect(() => {
     const c = new AbortController();
-    request<Row[]>("/creation/" + cid + "/statistics", { signal: c.signal })
-      .then((data) => set(group(data)))
+    fail("");
+    const timer = setTimeout(() => {
+      request<Stats>(url + "&page=" + (page + 1), { signal: c.signal })
+        .then((r) => {
+          if (!c.signal.aborted) set(r);
+        })
+        .catch((e) => {
+          if (!c.signal.aborted) fail(errorMessage(e));
+        });
+    }, 160);
+    return () => {
+      clearTimeout(timer);
+      c.abort();
+    };
+  }, [url, page]);
+  useEffect(() => {
+    if (!student) return;
+    const c = new AbortController();
+    show([]);
+    request<{ items: StudentWork[] }>(
+      url + "&student=" + encodeURIComponent(student.学号!) + "&page=" + workPage,
+      { signal: c.signal },
+    )
+      .then((r) => {
+        if (!c.signal.aborted) show(r.items);
+      })
       .catch((e) => {
         if (!c.signal.aborted) fail(errorMessage(e));
       });
     return () => c.abort();
-  }, [cid]);
-  const visible = rows.filter((r) =>
-      (r.作者 + " " + r.学号).includes(search.trim()),
-    ),
+  }, [student, workPage, url]);
+  const visible = data?.items ?? [],
+    total = data?.total ?? 0,
     cols = columns.filter((c) => !hidden.includes(c));
-  function download() {
+  async function download() {
+    let records: Row[];
+    try {
+      records = (await request<Stats>(url + "&export=true")).items;
+    } catch (e) {
+      fail(errorMessage(e));
+      return;
+    }
     const keys = ["作者", "学号", ...cols];
     const quote = (x: unknown) =>
       '"' +
@@ -61,27 +73,27 @@ export function CreationStatistics({ cid }: { cid: number }) {
         .replace(/^[=+@\-\s]/, "'$&")
         .replaceAll('"', '""') +
       '"';
-    const csv = [keys, ...visible.map((r) => keys.map((c) => r[c]))]
+    const csv = [keys, ...records.map((r) => keys.map((c) => r[c]))]
       .map((r) => r.map(quote).join(","))
       .join("\r\n");
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(
-      new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }),
-    );
+    a.href = URL.createObjectURL(new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }));
     a.download = "班级创作统计-" + cid + ".csv";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 3000);
   }
-  if (error) return <p role="alert">{error}</p>;
+
   return (
     <div className="space-y-4">
+      {error && <p role="alert">{error}</p>}
+      <p className="text-sm text-muted-foreground">
+        {data ? data.authors + " / " + data.enrolled + " 人已投稿" : "正在统计…"}　·　匹配 {total} 人
+      </p>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {["投稿", "采纳", "认可", "确认错误"].map((c) => (
           <div key={c} className="rounded-xl border p-4">
             <p className="text-muted-foreground text-sm">{c}</p>
-            <b className="text-2xl">
-              {visible.reduce((n, r) => n + Number(r[c]), 0)}
-            </b>
+            <b className="text-2xl">{data?.sums[c] ?? 0}</b>
           </div>
         ))}
       </div>
@@ -97,6 +109,18 @@ export function CreationStatistics({ cid }: { cid: number }) {
               move(0);
             }}
           />
+          <SelectField
+            aria-label="投稿状态"
+            value={scope}
+            onValueChange={(v) => {
+              filter(String(v));
+              move(0);
+            }}
+          >
+            <option value="all">全班学生</option>
+            <option value="submitted">已投稿</option>
+            <option value="none">未投稿</option>
+          </SelectField>
           <Button variant="outline" onClick={() => toggle(true)}>
             <Settings2 />
             列设置
@@ -117,10 +141,22 @@ export function CreationStatistics({ cid }: { cid: number }) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {visible.slice(page * 10, page * 10 + 10).map((r) => (
+              {visible.map((r) => (
                 <TableRow key={String(r.学号 ?? r.作者)}>
                   <TableCell>
-                    {r.作者}
+                    {Number(r.投稿) > 0 ? (
+                      <button
+                        className="font-medium underline underline-offset-4"
+                        onClick={() => {
+                          select(r);
+                          flip(1);
+                        }}
+                      >
+                        {r.作者}
+                      </button>
+                    ) : (
+                      r.作者
+                    )}
                     <p className="text-muted-foreground text-xs">{r.学号}</p>
                   </TableCell>
                   {cols.map((c) => (
@@ -131,30 +167,55 @@ export function CreationStatistics({ cid }: { cid: number }) {
             </TableBody>
           </Table>
         ) : (
-          <p className="p-8 text-center text-muted-foreground">
-            暂无符合条件的学生
-          </p>
+          <p className="p-8 text-center text-muted-foreground">暂无符合条件的学生</p>
         )}
       </div>
-      {visible.length > 10 && (
+      {total > 10 && (
         <div className="flex justify-end items-center gap-2">
-          <Button
-            variant="outline"
-            disabled={!page}
-            onClick={() => move(page - 1)}
-          >
+          <Button variant="outline" disabled={!page} onClick={() => move(page - 1)}>
             上一页
           </Button>
-          {page + 1} / {Math.ceil(visible.length / 10)}
-          <Button
-            variant="outline"
-            disabled={(page + 1) * 10 >= visible.length}
-            onClick={() => move(page + 1)}
-          >
+          {page + 1} / {Math.ceil(total / 10)}
+          <Button variant="outline" disabled={(page + 1) * 10 >= total} onClick={() => move(page + 1)}>
             下一页
           </Button>
         </div>
       )}
+      <Dialog
+        open={!!student}
+        onOpenChange={(v) => {
+          if (!v) select(undefined);
+        }}
+      >
+        <DialogContent>
+          <DialogTitle>{student?.作者} · 投稿作品</DialogTitle>
+          <div className="max-h-[60vh] overflow-auto divide-y">
+            {works.map((w, i) => (
+              <div key={i} className="py-2">
+                <b className="break-words">{w.title}</b>
+                <p className="text-sm text-muted-foreground">
+                  {w.accepted ? "已采纳" : "未采纳"}　触达 {w.reach} 人　认可 {w.likes} 人{" "}
+                  {w.featured ? " · 教师精选" : ""}
+                </p>
+              </div>
+            ))}
+          </div>
+          {Number(student?.投稿) > 10 && (
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" disabled={workPage === 1} onClick={() => flip(workPage - 1)}>
+                上一页
+              </Button>
+              <Button
+                variant="outline"
+                disabled={workPage * 10 >= Number(student?.投稿)}
+                onClick={() => flip(workPage + 1)}
+              >
+                下一页
+              </Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
       <Dialog open={open} onOpenChange={toggle}>
         <DialogContent>
           <DialogTitle>显示列</DialogTitle>
@@ -163,13 +224,7 @@ export function CreationStatistics({ cid }: { cid: number }) {
               <input
                 type="checkbox"
                 checked={!hidden.includes(c)}
-                onChange={(e) =>
-                  hide(
-                    e.target.checked
-                      ? hidden.filter((x) => x !== c)
-                      : [...hidden, c],
-                  )
-                }
+                onChange={(e) => hide(e.target.checked ? hidden.filter((x) => x !== c) : [...hidden, c])}
               />
               {c}
             </label>

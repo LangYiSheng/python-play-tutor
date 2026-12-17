@@ -95,7 +95,7 @@ class WorkshopTests(unittest.TestCase):
                 db.add(Work(id=key, question=key, author=3, room=room, chapter=chapter, state="accepted",
                             data=dict(point=chapter, kind="boolean", title=key, answer="对")))
             db.commit()
-            rows = gallery(1, db, SimpleNamespace(id=4, role="student"))
+            rows = gallery(1, db, SimpleNamespace(id=4, role="student"))["items"]
             self.assertEqual(sorted((r["chapter"], r["chapter_title"], r["chapter_order"]) for r in rows),
                              [(1, "章节1", 3), (2, "章节2", 2)])
             for row in rows:
