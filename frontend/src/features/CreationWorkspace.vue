@@ -1,409 +1,126 @@
 <template>
-  <section class="studio">
-    <header>
-      <button class="town-secondary" @click="home()">我的作品</button>
-      <button v-if="target.center" class="primary" @click="travel('new')">
-        去出题
+  <section class="creation-root">
+    <Teleport v-if="mounted" to="#creation-toolbar">
+      <button v-if="!target.center && view !== 'works'" @click="show('works')">
+        <GameIcon name="journal" />我的作品
       </button>
-      <template v-else-if="!d">
-        <button
-          v-for="c in chapters"
-          :key="c.id"
-          class="primary"
-          @click="begin(c)"
-        >
-          写题 · {{ c.title }}
-        </button> </template
-      ><span role="status">{{ status }}</span>
-    </header>
-    <template v-if="!d">
-      <section v-if="!target.center" class="gallery">
-        <header>
-          <strong>本班作品展</strong>
-          <button
-            v-for="k in ['教师精选', '新作品', '获认可']"
-            :key="k"
-            :aria-pressed="sort === k"
-            @click="sort = k"
-          >
-            {{ k }}
-          </button>
-        </header>
-        <p>试答不计星。查看过的作品不再用于你的正式抽题。</p>
-        <article v-for="g in visible" :key="g.id">
-          <strong>{{ g.title }}</strong
-          ><span
-            >{{ g.author }} · {{ g.point }} · {{ g.likes }} 人认可
-            {{ g.featured ? "★ 教师精选" : "" }}</span
-          >
-          <button v-if="!g.own" @click="attempt(g.id)">试答</button>
-          <div v-if="opened === g.id && question" style="width: 100%">
-            <p>{{ question.prompt }}</p>
-            <p v-for="opt in question.options" :key="opt">{{ opt }}</p>
-            <template v-if="question.correct == null"
-              ><input
-                v-model="response"
-                placeholder="选项原文，判断填对或错"
-              /><button @click="attempt(g.id, response)">
-                提交试答
-              </button></template
-            >
-            <p v-else>
-              {{ question.correct ? "答对了" : "再想一想" }} ·
-              {{ question.answer }} · {{ question.explanation }}
-            </p>
-          </div>
-        </article>
-      </section>
-      <p v-if="!chapters.length">
-        完成一轮正式客观练习后即可为该章出题。训练场不计入解锁。
-      </p>
-      <article v-for="w in works" :key="w.id">
-        <span>{{ states[w.state] }}</span
-        ><strong>{{ w.data.title || "未命名题目" }}</strong>
-        <button
-          v-if="w.state === 'draft'"
-          class="town-secondary"
-          @click="target.center ? travel(w.id) : resume(w)"
-        >
-          续写
-        </button>
-        <span v-if="w.state !== 'draft'"
-          >{{ w.stats.reach }} 人作答 · 正确率
-          {{ w.stats.accuracy == null ? "—" : w.stats.accuracy + "%" }} ·
-          {{ w.stats.likes }} 人认可
-          {{ w.stats.featured ? "★ 教师精选" : "" }}</span
-        >
-        <details>
-          <summary>作品详情</summary>
-          {{ w.data.prompt }} · {{ w.data.answer }} · {{ w.data.explanation }}
-          <p>反馈 · {{ w.stats.reasons.join("、") || "暂无" }}</p>
-          <p v-for="(l, i) in w.stats.ledger" :key="i">
-            {{
-              l.kind === "featured"
-                ? "精选"
-                : l.kind === "adoption"
-                  ? "采纳"
-                  : "同学认可"
-            }}
-            +{{ l.amount }} 松果
-          </p>
-        </details>
-      </article>
-    </template>
+      <button
+        v-if="!target.center && view !== 'gallery'"
+        @click="show('gallery')"
+      >
+        <GameIcon name="award" />本班作品展
+      </button>
+      <button v-if="view !== 'editor'" @click="start">
+        <GameIcon :name="target.center ? 'compass' : 'practice'" />{{
+          target.center ? "去出题" : "写题"
+        }}
+      </button>
+    </Teleport>
+    <p v-if="loading" class="cr-empty cr-panel">正在读取创作记录…</p>
+    <DraftEditor
+      v-else-if="d && chapter && view === 'editor'"
+      :key="id"
+      :d="d"
+      :chapter="chapter"
+      :base="base"
+      :room="room"
+      :busy="sending"
+      :message="message"
+      :error="error"
+      :note="works.find((w) => w.id === id)?.note || ''"
+      @locate="locate"
+      @submit="submit"
+    />
     <template v-else>
-      <button class="switch" @click="reading = !reading">
-        {{ reading ? "编辑题目" : "查看课件" }}
+      <div v-if="error" class="cr-hint" role="alert">
+        {{ error }} <button class="cr-icon" @click="load(false)">重试</button>
+      </div>
+      <CreationShelf
+        :key="view"
+        :room="room"
+        :gallery="view === 'gallery'"
+        :items="items"
+        :base="base"
+        :chapters="chapters"
+        :works="works"
+        @resume="resume"
+      />
+    </template>
+    <CreationDialog
+      v-if="choosing"
+      title="选择出题章节"
+      @close="choosing = false"
+    >
+      <p v-if="!chapters.length">
+        完成一轮正式客观练习后，即可为该章出题。训练场不计入解锁。
+      </p>
+      <button
+        v-for="c in chapters"
+        :key="c.id"
+        class="cr-answer"
+        :disabled="!c.points.length"
+        @click="begin(c)"
+      >
+        {{ c.title }}<small>{{ c.points.length }} 个知识点</small
+        ><GameIcon name="chevron" />
       </button>
-      <div class="spread" :class="{ reading }">
-        <article>
-          <header>
-            <select
-              v-model="d.material"
-              @change="
-                d.page = 1;
-                d.citation = null;
-              "
-            >
-              <option v-for="m in chapter?.docs" :key="m.id" :value="m.id">
-                {{ m.title }}
-              </option>
-            </select>
-            <button :disabled="d.page <= 1" @click="d.page--">上页</button>
-            <input
-              type="number"
-              min="1"
-              :max="doc?.count"
-              :value="d.page"
-              @change="
-                d.page = Math.min(
-                  doc?.count || 1,
-                  Math.max(
-                    1,
-                    Number(($event.target as HTMLInputElement).value) || 1,
-                  ),
-                )
-              "
-            />
-            / {{ doc?.count }}
-            <button :disabled="d.page >= (doc?.count || 1)" @click="d.page++">
-              下页
-            </button>
-            <input
-              aria-label="缩放"
-              type="range"
-              min="75"
-              max="250"
-              v-model="zoom"
-            />
-            <button :disabled="!image" @click="d.citation = d.page">
-              引用本页
-            </button>
-          </header>
-          <div class="paper">
-            <img
-              v-if="image"
-              :src="image"
-              :style="{ width: zoom + '%' }"
-              alt="原课件页面"
-            />
-            <p v-else>
-              {{ loading ? "正在加载课件" : "课件暂不可用，仍可编辑草稿" }}
-            </p>
-          </div>
-        </article>
-        <article>
-          <header>
-            <button class="primary" :disabled="sending" @click="send">
-              {{ sending ? "审核中…" : "投稿审核" }}</button
-            ><button
-              @click="
-                preview = !preview;
-                trial = '';
-              "
-            >
-              {{ preview ? "继续编辑" : "试答预览" }}
-            </button>
-            <button
-              v-if="d.citation"
-              @click="
-                d.page = d.citation;
-                reading = true;
-              "
-            >
-              已引用第 {{ d.citation }} 页 ↗
-            </button>
-          </header>
-          <template v-if="preview"
-            ><h3>{{ d.title }}</h3>
-            <p>{{ d.prompt }}</p>
-            <button
-              v-for="opt in d.kind === 'boolean'
-                ? ['对', '错']
-                : d.kind.includes('choice')
-                  ? d.options.split('\n').filter(Boolean)
-                  : []"
-              :key="opt"
-              @click="pick(opt)"
-            >
-              {{ opt }}
-            </button>
-            <input v-model="trial" placeholder="输入答案" />
-            <p v-if="trial">
-              {{
-                (
-                  d.kind === "multiple_choice"
-                    ? trial
-                        .split(/[,，]/)
-                        .map((x) => x.trim())
-                        .sort()
-                        .join(",") ===
-                      d.answer
-                        .split(/[,，]/)
-                        .map((x) => x.trim())
-                        .sort()
-                        .join(",")
-                    : trial.trim() === d.answer.trim()
-                )
-                  ? "答对了"
-                  : "再想想"
-              }}
-              · {{ d.explanation }}
-            </p></template
-          >
-          <template v-else>
-            <label
-              >知识点<select v-model="d.point" @change="locate">
-                <option v-for="k in chapter?.points" :value="k.id" :key="k.id">
-                  {{ k.title }}
-                </option>
-              </select></label
-            >
-            <label
-              >题型<select v-model="d.kind">
-                <option v-for="(name, k) in kinds" :value="k" :key="k">
-                  {{ name }}
-                </option>
-              </select></label
-            >
-            <label
-              >标题<input
-                maxlength="80"
-                v-model="d.title"
-                placeholder="用一句话介绍考点"
-            /></label>
-            <label>题干<textarea maxlength="2000" v-model="d.prompt" /></label>
-            <label v-if="d.kind.includes('choice')"
-              >选项，每行一项<textarea maxlength="1600" v-model="d.options" />
-            </label>
-            <label
-              >答案<input
-                maxlength="500"
-                v-model="d.answer"
-                placeholder="填写选项原文，多选用逗号分隔，判断填对或错"
-            /></label>
-            <label
-              >解析<textarea maxlength="2000" v-model="d.explanation" />
-            </label>
-          </template>
-        </article></div
-    ></template>
+    </CreationDialog>
   </section>
 </template>
 <script setup lang="ts">
-import { ref, computed, watch, onUnmounted } from "vue";
-import { api } from "../shared/api";
+import { computed, ref, watch, onBeforeUnmount, onMounted } from "vue";
+import { api, notify } from "../shared/api";
 import { useSession } from "../shared/session";
+import { randomUUID } from "../shared/uuid";
 import { isMarketMap } from "../game/config/worldConfig";
+import GameIcon from "../shared/GameIcon.vue";
+import DraftEditor from "./creation/DraftEditor.vue";
+import CreationDialog from "./creation/CreationDialog.vue";
+import CreationShelf from "./creation/CreationShelf.vue";
+import {
+  states,
+  type Work,
+  type Chapter,
+  type Draft,
+  type Exhibit,
+} from "./creation/model";
 const props = defineProps<{
   target: { center?: boolean; chapter?: number; draft?: string };
 }>();
+const mounted = ref(false);
+onMounted(() => {
+  mounted.value = true;
+});
 const session = useSession(),
-  base = "/creation/" + session.classroomId;
-type Item = {
-  id: string;
-  title: string;
-  point: string;
-  likes: number;
-  featured: boolean;
-  own: boolean;
-  author: string;
-};
-type Trial = {
-  prompt: string;
-  options: string[];
-  correct?: boolean;
-  explanation?: string;
-  answer?: string;
-};
-const gallery = ref<Item[]>([]),
-  sort = ref("新作品"),
-  response = ref(""),
-  opened = ref(""),
-  question = ref<Trial>();
-const visible = computed(() =>
-  sort.value === "教师精选"
-    ? gallery.value.filter((g) => g.featured)
-    : sort.value === "获认可"
-      ? gallery.value.filter((g) => g.likes).sort((a, b) => b.likes - a.likes)
-      : gallery.value,
+  cid = session.classroomId,
+  token = api.token(),
+  base = "/creation/" + cid;
+const room = computed(
+  () => session.classes.find((c) => c.id === cid)?.name || "我的班级",
 );
-async function attempt(key: string, answer?: string) {
-  try {
-    question.value = await api.post<Trial>(base + "/trial/" + key, { answer });
-    opened.value = key;
-    response.value = "";
-  } catch (e) {
-    status.value = String(e);
-  }
-}
-const states: Record<string, string> = {
-  draft: "草稿",
-  review: "待教师复核",
-  accepted: "已采纳",
-  paused: "暂停投放",
-  preview: "体验投稿",
-};
-const sending = ref(false);
-async function send() {
-  if (sending.value) return;
-  sending.value = true;
-  try {
-    await flush();
-    if (status.value.startsWith("未保存")) return;
-    const result = await api.post<{ state: string }>(
-      base + "/submit/" + id.value,
-      {},
-    );
-    d.value = undefined;
-    status.value = states[result.state] || "";
-    await home();
-  } catch (e) {
-    status.value = String(e);
-  } finally {
-    sending.value = false;
-  }
-}
-const kinds = {
-  single_choice: "单选",
-  multiple_choice: "多选",
-  boolean: "判断",
-  fill: "填空",
-};
-type Chapter = {
-  id: number;
-  title: string;
-  points: { id: number; title: string; refs: number[] }[];
-  docs: {
-    id: number;
-    title: string;
-    count: number;
-    refs: Record<string, number>;
-  }[];
-};
-type Data = {
-  chapter: number;
-  point: number;
-  material: number | null;
-  page: number;
-  citation: number | null;
-  title: string;
-  prompt: string;
-  kind: string;
-  options: string;
-  answer: string;
-  explanation: string;
-};
-type Work = {
-  stats: {
-    reach: number;
-    accuracy: number | null;
-    likes: number;
-    reasons: string[];
-    featured: boolean;
-    ledger: { kind: string; amount: number }[];
-  };
-  id: string;
-  data: Data;
-  state: string;
-};
+const view = ref<"works" | "gallery" | "editor">(
+  props.target.center ? "works" : "gallery",
+);
 const chapters = ref<Chapter[]>([]),
   works = ref<Work[]>([]),
-  d = ref<Data>(),
-  id = ref(""),
-  status = ref(""),
-  preview = ref(false),
-  reading = ref(false),
-  trial = ref(""),
-  zoom = ref(100),
-  image = ref(""),
-  loading = ref(false);
+  items = ref<Exhibit[]>([]);
+const choosing = ref(false),
+  loading = ref(true),
+  sending = ref(false),
+  error = ref(""),
+  message = ref("");
+const d = ref<Draft>(),
+  id = ref("");
 const chapter = computed(() =>
-    chapters.value.find((c) => c.id === d.value?.chapter),
-  ),
-  doc = computed(() =>
-    chapter.value?.docs.find((m) => m.id === d.value?.material),
-  );
-function pick(opt: string) {
-  if (d.value?.kind !== "multiple_choice") {
-    trial.value = opt;
-    return;
-  }
-  const chosen = new Set(trial.value.split(",").filter(Boolean));
-  if (chosen.has(opt)) chosen.delete(opt);
-  else chosen.add(opt);
-  trial.value = [...chosen].join(",");
-}
+  chapters.value.find((c) => c.id === d.value?.chapter),
+);
 function travel(key: string) {
   if (isMarketMap(session.world?.player.map_key)) {
     session.open(null);
     queueMicrotask(() => session.open({ kind: "creation", draft: key }));
     return;
   }
-  sessionStorage.setItem(
-    "create:" + session.user?.id + ":" + session.classroomId,
-    key,
-  );
+  sessionStorage.setItem("create:" + session.user?.id + ":" + cid, key);
   session.guideTo("professor");
 }
 function locate() {
@@ -411,20 +128,23 @@ function locate() {
     c = chapter.value;
   if (!x || !c) return;
   for (const r of c.points.find((p) => p.id === x.point)?.refs || []) {
-    const m = c.docs.find((m) => m.refs[r]);
-    if (m && (!x.citation || m.id === x.material)) {
-      x.material = m.id;
-      x.page = m.refs[r]!;
+    const file = c.docs.find(
+      (m) => m.refs[r] && (!x.citation || x.material === m.id),
+    );
+    if (file) {
+      x.material = file.id;
+      x.page = file.refs[r]!;
       return;
     }
   }
 }
 function begin(c: Chapter) {
   if (!c.points.length) {
-    status.value = "本章暂无可用知识点";
+    notify("本章暂无可用知识点");
     return;
   }
-  id.value = crypto.randomUUID();
+  choosing.value = false;
+  id.value = randomUUID();
   d.value = {
     chapter: c.id,
     point: c.points[0]!.id,
@@ -433,31 +153,55 @@ function begin(c: Chapter) {
     citation: null,
     title: "",
     prompt: "",
-    options: "",
+    options: "\n\n\n",
     answer: "",
     explanation: "",
     kind: "single_choice",
   };
   locate();
+  view.value = "editor";
+}
+function start() {
+  if (loading.value) return;
+  if (props.target.center) return travel("new");
+  if (chapters.value.length === 1) begin(chapters.value[0]!);
+  else choosing.value = true;
 }
 function resume(w: Work) {
+  if (props.target.center) return travel(w.id);
+  if (!chapters.value.some((c) => c.id === w.data.chapter)) {
+    notify("原章节暂不可用，草稿仍保留");
+    return;
+  }
   id.value = w.id;
-  d.value = { ...w.data };
+  d.value = { ...w.data, options: w.data.options || "\n\n\n" };
+  view.value = "editor";
 }
-let queue = Promise.resolve(),
-  timer: ReturnType<typeof setTimeout> | undefined;
+let timer: ReturnType<typeof setTimeout> | undefined,
+  queue = Promise.resolve(true),
+  revision = 0;
 function flush() {
   clearTimeout(timer);
   timer = undefined;
   if (!d.value) return queue;
   const data = { ...d.value },
-    key = id.value;
+    key = id.value,
+    version = revision;
   queue = queue.then(async () => {
+    if (token !== api.token() || cid !== session.classroomId) return false;
     try {
       await api.put(base + "/draft/" + key, data);
-      status.value = "已保存";
+      if (version === revision) {
+        message.value = "已保存";
+        error.value = "";
+      }
+      return true;
     } catch (e) {
-      status.value = "未保存 " + String(e);
+      if (version === revision) {
+        message.value = "未保存";
+        error.value = String(e);
+      }
+      return false;
     }
   });
   return queue;
@@ -465,54 +209,55 @@ function flush() {
 watch(
   d,
   (x) => {
-    if (x) {
-      status.value = "保存中…";
-      clearTimeout(timer);
-      timer = setTimeout(flush, 450);
-    }
+    if (!x) return;
+    revision++;
+    error.value = "";
+    message.value = "保存中…";
+    clearTimeout(timer);
+    timer = setTimeout(flush, 500);
   },
   { deep: true },
 );
-watch(
-  () => [d.value?.page, d.value?.material, d.value?.chapter],
-  async (_, __, cleanup) => {
-    let active = true;
-    cleanup(() => {
-      active = false;
-      if (image.value) URL.revokeObjectURL(image.value);
-    });
-    image.value = "";
-    loading.value = false;
-    const x = d.value;
-    if (!x?.material) return;
-    loading.value = true;
-    try {
-      const blob = await api.blob(
-        base + "/page/" + x.chapter + "/" + x.material + "/" + x.page,
-      );
-      if (active) image.value = URL.createObjectURL(blob);
-    } catch {
-    } finally {
-      if (active) loading.value = false;
-    }
-  },
-);
-onUnmounted(() => {
+onBeforeUnmount(() => {
   if (timer) void flush();
 });
-async function home(initial = false) {
+async function submit() {
+  if (!d.value || sending.value) return;
+  sending.value = true;
+  error.value = "";
+  try {
+    if (!(await flush())) return;
+    const result = await api.post<{ state: keyof typeof states }>(
+      base + "/submit/" + id.value,
+      {},
+    );
+    notify(states[result.state]);
+    d.value = undefined;
+    view.value = "works";
+    await load(false);
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    sending.value = false;
+  }
+}
+async function show(next: "works" | "gallery") {
+  if (sending.value || loading.value) return;
   if (d.value) {
-    await flush();
-    if (status.value.startsWith("未保存")) return;
+    const version = revision;
+    if (!(await flush()) || version !== revision) return;
   }
   d.value = undefined;
-  preview.value = false;
+  view.value = next;
+  await load(false);
+}
+async function load(initial: boolean) {
+  loading.value = true;
+  error.value = "";
   try {
     const data = await api.get<{ works: Work[]; chapters: Chapter[] }>(
       base + "/studio",
     );
-    if (!props.target.center)
-      gallery.value = await api.get<Item[]>(base + "/gallery");
     works.value = data.works;
     chapters.value = data.chapters;
     if (initial && !props.target.center) {
@@ -522,120 +267,100 @@ async function home(initial = false) {
       const c = chapters.value.find((c) => c.id === props.target.chapter);
       if (w) resume(w);
       else if (c) begin(c);
+      else if (props.target.draft === "new") {
+        loading.value = false;
+        start();
+      }
     }
+    if (view.value === "gallery")
+      items.value = await api.get<Exhibit[]>(base + "/gallery");
   } catch (e) {
-    status.value = String(e);
+    error.value = String(e);
+  } finally {
+    loading.value = false;
   }
 }
-void home(true);
+void load(true);
 </script>
-<style scoped>
-.studio > header,
-.studio > p {
-  color: #fff5df;
-  margin-bottom: 12px;
-}
-.studio > header button {
-  color: #403429;
-  background: #fffaed;
-}
-.spread textarea {
-  resize: vertical;
-}
-.studio {
-  height: 100%;
-  overflow: auto;
-  padding: 14px;
-  color: #473926;
-}
-header,
-article {
+<style>
+.creation-root {
+  min-height: 0;
+  flex: 1;
   display: flex;
+  flex-direction: column;
   gap: 10px;
-  flex-wrap: wrap;
-  align-items: center;
+  color: var(--game-ink);
+  font-size: var(--game-body-size);
 }
-article {
-  background: #fff8e6;
-  border: 2px solid #c5a477;
-  border-radius: 14px;
-  padding: 14px;
-  margin-top: 12px;
-  min-width: 0;
-}
-.spread {
+.creation-root .cr-layout {
   display: grid;
-  grid-template-columns: 55fr 45fr;
-  gap: 14px;
-  height: 88%;
-}
-.spread article {
-  display: block;
-  overflow: auto;
-}
-.paper {
-  overflow: auto;
-  background: #283e39;
-  margin-top: 14px;
-  color: white;
-  padding: 8px;
-}
-.paper img {
-  max-width: none;
-  display: block;
-}
-label {
-  display: grid;
-  gap: 4px;
-  margin-top: 10px;
-}
-input,
-select,
-textarea,
-button {
-  background: white;
-  color: #433721;
-  border: 1px solid #bca377;
-  border-radius: 7px;
-  padding: 7px;
+  min-height: 0;
   min-width: 0;
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--game-gap);
 }
-button {
+.creation-root .cr-panel {
+  background: var(--game-paper);
+  border-radius: var(--game-radius);
+  border: 1px solid var(--game-line);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  flex: 1;
+}
+.creation-root .cr-segments {
+  display: flex;
+  gap: 3px;
+  background: #eae5d8;
+  border: 1px solid var(--game-line);
+  padding: 3px;
+  border-radius: 8px;
+}
+.creation-root .cr-segments button {
+  background: transparent;
+  color: var(--game-ink);
+  height: 29px;
+  flex: 1;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: 0.875rem;
   cursor: pointer;
 }
-button[aria-pressed="true"] {
-  background: #225c46;
-  color: white;
+.creation-root .cr-segments button[aria-pressed="true"] {
+  background: var(--game-paper-raised);
+  border-color: var(--game-line);
+  color: var(--game-forest);
+  font-weight: 600;
 }
-.gallery {
-  padding: 12px;
-  background: #efe3c6;
-  border-radius: 12px;
+.creation-root .cr-empty {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  color: var(--game-muted);
 }
-textarea {
-  min-height: 74px;
-}
-input[type="number"] {
-  width: 58px;
-}
-input[type="range"] {
-  width: 85px;
-}
-p {
-  white-space: pre-wrap;
-}
-.switch {
-  display: none;
+.creation-root button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 @media (max-width: 850px) {
-  .spread {
-    display: block;
+  .creation-root .cr-layout {
+    display: flex;
   }
-  .switch {
-    display: block;
+  .workspace-creation .workspace-topbar {
+    flex-wrap: wrap;
+    gap: 4px;
   }
-  .reading article:last-child,
-  .spread:not(.reading) article:first-child {
+  .workspace-creation .workspace-actions {
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .workspace-creation #creation-toolbar button {
+    padding: 0 7px;
+  }
+  .workspace-creation #creation-toolbar svg {
     display: none;
   }
 }

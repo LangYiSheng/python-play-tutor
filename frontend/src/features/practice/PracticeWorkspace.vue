@@ -467,8 +467,11 @@
                 <span>下一题</span><GameIcon name="arrowRight" />
               </button>
             </template>
+            <template v-if="!isAssessment && entry.question.kind==='python' && entryResult(entry)?.mode==='submit'" #rating>
+              <PracticeRating :key="entryResult(entry)!.id" :cid="contextClassroomId" :sid="entryResult(entry)!.id" />
+            </template>
           </PracticeQuestionCard>
-          <PracticeRating v-if="!isAssessment && entryResult(entry)?.mode==='submit'" :key="entryResult(entry)!.id" :cid="contextClassroomId" :sid="entryResult(entry)!.id" />
+          <PracticeRating v-if="!isAssessment && entry.question.kind!=='python' && entryResult(entry)?.mode==='submit'" :key="entryResult(entry)!.id" :cid="contextClassroomId" :sid="entryResult(entry)!.id" />
 
           <!-- Smooth inline Depth-1 Consolidation Follow-Up right below wrong Depth-0 parent -->
           <section
@@ -528,6 +531,7 @@
                 </button>
               </template>
             </PracticeQuestionCard>
+            <PracticeRating v-if="entryResult(inlineConsolidationEntry)?.mode==='submit'" :key="entryResult(inlineConsolidationEntry)!.id" :cid="contextClassroomId" :sid="entryResult(inlineConsolidationEntry)!.id" />
           </section>
         </template>
       </div>

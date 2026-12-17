@@ -20,6 +20,7 @@
         `workspace-${session.workspace.kind}`,
         {
           'workspace-compact': ![
+            'creation',
             'material',
             'practice',
             'arena',
@@ -35,6 +36,7 @@
         <div class="game-workspace-title"><GameIcon :name="icon"/><h2>{{ title }}</h2></div>
         <div v-if="session.workspace.kind === 'practice'" id="practice-toolbar" class="practice-toolbar"></div>
         <div class="workspace-actions">
+          <div v-if="session.workspace.kind === 'creation'" id="creation-toolbar" style="display:flex;gap:8px"></div>
           <button
             v-if="subviewBack"
             class="workspace-back"
@@ -104,7 +106,7 @@
       /><MapWorkspace
         v-else-if="session.workspace.kind === 'map'"
         @subview-back="subviewBack = $event"
-      /><CreationWorkspace v-else-if="session.workspace.kind==='creation'" :target="session.workspace" /><ClassroomPanel
+      /><CreationWorkspace v-else-if="session.workspace.kind==='creation'" :key="String(session.classroomId)+'-'+String(session.workspace.center)+'-'+session.workspace.draft" :target="session.workspace" /><ClassroomPanel
         v-else-if="session.workspace.kind === 'classroom'"
       /><SettingsPanel v-else-if="session.workspace.kind === 'settings'" />
       <DeveloperWorkspace v-else-if="session.workspace.kind === 'developer' && canUseDevTools(session.user)" />
@@ -242,6 +244,7 @@ const titles = {
   };
 function workspaceTitle(workspace?: Workspace) {
   if (!workspace) return "";
+  if (workspace.kind === "creation" && workspace.center) return "我的创作";
   if (workspace.kind === "taskList") return workspace.category === "assessment" ? taskRoles.assessment.label : "章节练习";
   if (workspace.kind === "library" && workspace.scope === "chapter") return "学习资料";
   return titles[workspace.kind];

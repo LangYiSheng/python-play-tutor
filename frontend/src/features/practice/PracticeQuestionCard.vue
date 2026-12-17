@@ -20,6 +20,7 @@
     @update:code="$emit('update:code', $event)"
     @submit="(mode: 'submit', runSample?: RunPythonSample) => $emit('submit', mode, runSample)"
   >
+    <template v-if="$slots.rating" #rating><slot name="rating" /></template>
     <template v-if="$slots.next" #next><slot name="next" /></template>
     <template v-if="$slots.metadata" #metadata><slot name="metadata" /></template>
   </component>
