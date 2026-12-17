@@ -65,6 +65,9 @@ export type Work = {
   };
 };
 export type Exhibit = {
+  chapter: number;
+  chapter_title: string;
+  chapter_order: number;
   id: string;
   author: string;
   title: string;

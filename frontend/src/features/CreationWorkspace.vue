@@ -37,11 +37,10 @@
       <div v-if="error" class="cr-hint" role="alert">
         {{ error }} <button class="cr-icon" @click="load(false)">重试</button>
       </div>
+      <ClassExhibition v-if="view === 'gallery'" :room="room" :items="items" :base="base" />
       <CreationShelf
-        :key="view"
+        v-else
         :room="room"
-        :gallery="view === 'gallery'"
-        :items="items"
         :base="base"
         :chapters="chapters"
         :works="works"
@@ -79,6 +78,7 @@ import { isMarketMap } from "../game/config/worldConfig";
 import GameIcon from "../shared/GameIcon.vue";
 import DraftEditor from "./creation/DraftEditor.vue";
 import CreationDialog from "./creation/CreationDialog.vue";
+import ClassExhibition from "./creation/ClassExhibition.vue";
 import CreationShelf from "./creation/CreationShelf.vue";
 import {
   states,

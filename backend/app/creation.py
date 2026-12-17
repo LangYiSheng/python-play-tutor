@@ -1081,8 +1081,9 @@ def gallery(cid: int, db: Db, user: Actor):
         .subquery()
     )
     rows = db.execute(
-        select(Work, KnowledgePoint.title, Viewed.correct, likes.c.total)
+        select(Work, KnowledgePoint.title, Viewed.correct, likes.c.total, Chapter.title, Chapter.order_index)
         .join(Question, Question.id == Work.question)
+        .join(Chapter, (Chapter.id == Work.chapter) & (Chapter.course_instance_id == room.course_id))
         .join(
             KnowledgePoint,
             (KnowledgePoint.id == Work.data["point"].as_integer())
@@ -1111,10 +1112,13 @@ def gallery(cid: int, db: Db, user: Actor):
             title=w.data["title"],
             featured=w.featured,
             point=point,
+            chapter=w.chapter,
+            chapter_title=chapter_title,
+            chapter_order=chapter_order,
             likes=count or 0,
             own=w.author == user.id,
         )
-        for w, point, correct, count in rows
+        for w, point, correct, count, chapter_title, chapter_order in rows
     ]
 
 

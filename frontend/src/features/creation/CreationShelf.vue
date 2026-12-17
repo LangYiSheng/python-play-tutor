@@ -15,37 +15,8 @@
       </nav>
     </aside>
     <section class="cr-panel">
-      <GamePanelHeader
-        :icon="gallery ? 'people' : 'journal'"
-        :title="gallery ? room : categories[selected]?.title"
-        :detail="gallery ? visible.length + ' 份作品' : room"
-      />
-      <div v-if="gallery" class="content">
-        <div class="shelf-grid">
-          <article v-for="g in visible" :key="g.id">
-            <div class="cr-row">
-              <span class="stamp"><GameIcon name="practice" /></span
-              ><b>{{ g.title }}</b
-              ><span v-if="g.featured" class="cr-tag amber"
-                ><GameIcon name="star" />教师精选</span
-              >
-            </div>
-            <small>{{ g.author }}　·　{{ g.point }}</small>
-            <div class="cr-row bottom">
-              <small class="cr-row"
-                ><GameIcon name="like" />{{ g.likes }} 人认可</small
-              >
-              <span v-if="g.own" class="cr-tag">我的作品</span
-              ><button v-else class="cr-icon" @click="trial = g">
-                {{ g.answered ? "查看解析" : "试答"
-                }}<GameIcon name="arrowRight" />
-              </button>
-            </div>
-          </article>
-        </div>
-        <p v-if="!visible.length" class="cr-empty">这里暂时没有作品</p>
-      </div>
-      <div v-else class="content">
+      <GamePanelHeader icon="journal" :title="categories[selected]?.title" :detail="room" />
+      <div class="content">
         <div class="cr-row income">
           <img class="cr-coin" :src="coin" alt="" />创作奖励
           <strong>{{ total }}</strong> 松果
@@ -148,12 +119,6 @@
   </div>
   <WorkDecision v-if="decision" v-bind="decision" :base="base" @close="decision = undefined"
     @changed="decision = undefined; emit('changed')" />
-  <QuestionTrial
-    v-if="trial"
-    :path="base + '/trial/' + trial.id"
-    @close="trial = undefined"
-    @answered="markAnswered"
-  />
   <CreationDialog
     v-if="detail"
     :title="detail.data.title"
@@ -219,7 +184,6 @@ import { computed, ref } from "vue";
 import GamePanelHeader from "../../shared/GamePanelHeader.vue";
 import GameIcon from "../../shared/GameIcon.vue";
 import CreationDialog from "./CreationDialog.vue";
-import QuestionTrial from "./QuestionTrial.vue";
 import WorkDecision from "./WorkDecision.vue";
 import {
   options,
@@ -231,21 +195,17 @@ import {
   kinds,
   type Work,
   type Chapter,
-  type Exhibit,
 } from "./model";
 const props = defineProps<{
   room: string;
-  gallery: boolean;
   works: Work[];
   chapters: Chapter[];
-  items: Exhibit[];
   base: string;
 }>();
 const emit = defineEmits<{ resume: [w: Work]; changed: [] }>();
 const decision = ref<{work: Work; action: AuthorAction}>();
 const selected = ref(0),
   detail = ref<Work>(),
-  trial = ref<Exhibit>(),
   ledger = ref(false);
 const coin = "/assets/pixel/props/market/pinecone_coin.png";
 const reward = (w: Work) => w.stats.ledger.reduce((n, c) => n + c.amount, 0);
@@ -269,7 +229,6 @@ const workKeys = [
   "trash",
   "preview",
 ] as const;
-const tabs = ["新作品", "教师精选", "获认可"];
 const icons = [
   "grid",
   "description",
@@ -282,31 +241,17 @@ const icons = [
   "reset",
   "play",
 ] as const;
-const exhibitIcons = ["clock", "star", "like"] as const;
-const lists = computed(() => [
-  props.items,
-  props.items.filter((x) => x.featured),
-  props.items.filter((x) => x.likes).sort((a, b) => b.likes - a.likes),
-]);
-const visible = computed(() => lists.value[selected.value] || []);
 function matches(w: Work, key: string | undefined) {
   return key === "all" ? !["trash", "archived"].includes(w.state) : status(w) === key;
 }
 const categories = computed(() =>
-  props.gallery
-    ? tabs.map((title, i) => ({
-        title,
-        icon: exhibitIcons[i]!,
-        count: lists.value[i]!.length,
-      }))
-    : workKeys
-        .map((key, i) => ({
-          title: key === "all" ? "全部作品" : states[key],
-          icon: icons[i]!,
-          count: props.works.filter((w) => matches(w, key))
-            .length,
-        }))
-        .filter((x, i) => workKeys[i] !== "preview" || x.count),
+  workKeys
+    .map((key, i) => ({
+      title: key === "all" ? "全部作品" : states[key],
+      icon: icons[i]!,
+      count: props.works.filter((w) => matches(w, key)).length,
+    }))
+    .filter((x, i) => workKeys[i] !== "preview" || x.count),
 );
 const groups = computed(() => {
   const key = workKeys[selected.value];
@@ -316,9 +261,6 @@ const groups = computed(() => {
     list.filter((w) => w.state !== "draft"),
   ];
 });
-function markAnswered() {
-  if (trial.value) trial.value.answered = true;
-}
 </script>
 <style scoped>
 .shelf {
