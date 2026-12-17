@@ -129,7 +129,6 @@ const SLOT_LABELS: Record<string, string> = {
   fill_code: "程序填空",
   debug: "程序改错",
   design: "程序设计",
-  unspecified: "未分类编程题",
 };
 
 const MAX_KP_SELECTION = 65;
@@ -156,7 +155,6 @@ function defaultQuotasFor(category: ActivityAssemblyCategory): Record<string, nu
       fill_code: 0,
       debug: 0,
       design: 0,
-      unspecified: 0,
     };
   }
   if (category === "objective_practice") {
@@ -175,7 +173,6 @@ function defaultQuotasFor(category: ActivityAssemblyCategory): Record<string, nu
     fill_code: 1,
     debug: 1,
     design: 1,
-    unspecified: 0,
   };
 }
 
@@ -184,10 +181,10 @@ function visibleSlotsFor(category: ActivityAssemblyCategory, splitCoding: boolea
     return [...objectivePracticeKinds];
   }
   if (category === "programming_practice") {
-    return splitCoding ? ["fill_code", "debug", "design", "unspecified"] : ["python"];
+    return splitCoding ? ["fill_code", "debug", "design"] : ["python"];
   }
   return splitCoding
-    ? ["single_choice", "multiple_choice", "boolean", "fill", "fill_code", "debug", "design", "unspecified"]
+    ? ["single_choice", "multiple_choice", "boolean", "fill", "fill_code", "debug", "design"]
     : ["single_choice", "multiple_choice", "boolean", "fill", "python"];
 }
 

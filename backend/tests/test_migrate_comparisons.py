@@ -208,3 +208,47 @@ def test_migrate_input_programs_keeps_prior_editions(comparison_db):
         secrets = tables["question_secrets"]
         assert conn.scalar(sa.select(secrets.c.answer).where(secrets.c.question_id == "target")) == {
             "witness": 60, "observed": {"actual": False}}
+
+def test_program_design_migration_keeps_existing_subtypes_and_revisions(comparison_db):
+    engine = comparison_db
+    tables = _seed(engine)
+    command.upgrade(_alembic(), "fa261215aa03")
+    with engine.begin() as conn:
+        for key in ("generic", "typed"):
+            _put(conn, tables, key, "draft", None, None, "python")
+        q = tables["questions"]
+        conn.execute(q.update().where(q.c.id == "generic").values(source={"difficulty": "难"}))
+        conn.execute(q.update().where(q.c.id == "typed").values(source={"coding_type": "debug"}))
+    command.upgrade(_alembic(), "fa261217aa01")
+    with engine.begin() as conn:
+        chapters = sa.Table("chapters", sa.MetaData(), autoload_with=conn)
+        papers = sa.Table("course_studio_papers", sa.MetaData(), autoload_with=conn)
+        conn.execute(chapters.insert().values(
+            id=1, stable_id="c", course_instance_id=1, course_id=43, title="章", order_index=1,
+        ))
+        for space, state in [
+            ("fixed", {"fixedTarget": {"total": 10, "preset": "code", "by_kind": {}}}),
+            ("goals", {"fillPreset": "single_tf", "fillRatios": {"single": 80, "true_false": 20}}),
+            ("assessment", {"quotas": {"design": 2, "unspecified": 1}}),
+        ]:
+            conn.execute(papers.insert().values(
+                course_instance_id=1, teacher_id=1, chapter_id=1, activity_key="", workspace=space,
+                revision=1, paper={"state": state, "question_ids": ["generic"], "job_ids": []},
+            ))
+    command.upgrade(_alembic(), "head")
+    versions = sa.Table("question_versions", sa.MetaData(), autoload_with=engine)
+    with engine.connect() as conn:
+        assert conn.scalar(sa.select(q.c.source).where(q.c.id == "generic")) == {"difficulty": "难", "coding_type": "design"}
+        assert conn.scalar(sa.select(q.c.source).where(q.c.id == "typed")) == {"coding_type": "debug"}
+        old, new = conn.execute(sa.select(versions).where(versions.c.question_id == "generic").order_by(versions.c.revision))
+        assert "coding_type" not in old.public_payload["source"]
+        assert new.private_payload["source"]["coding_type"] == new.public_payload["source"]["coding_type"] == "design"
+        assert new.public_payload["content_revision"] == old.public_payload["content_revision"]
+
+        drafts = {row.workspace: row.paper for row in conn.execute(sa.select(papers))}
+        target = drafts["fixed"]["state"]["fixedTarget"]
+        assert drafts["fixed"]["question_ids"] == ["generic"]
+        assert target["total"] == 10 and target["preset"] == "custom"
+        assert target["custom"]["code_order"] == target["custom"]["code_compare"] == 50
+        assert drafts["goals"]["state"] == {"fillPreset": "custom", "fillRatios": {"single": 80, "true_false": 20}}
+        assert drafts["assessment"]["state"]["quotas"] == {"design": 3}

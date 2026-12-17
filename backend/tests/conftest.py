@@ -309,7 +309,7 @@ def branching_course(db, teacher):
                 else:
                     source = problems[key]
                     question = make_question(db, id=key, chapter_ids=[activity["chapter_id"]], title=source["title"],
-                        kind="python", prompt=source["statement_markdown"], options=[], samples=source["samples"], source={"reviewed": True})
+                        kind="python", prompt=source["statement_markdown"], options=[], samples=source["samples"], source={"reviewed": True, "coding_type": "design"})
                     secret = QuestionSecret(question_id=question.id, answer=None, hidden_cases=[
                         {"input": case["input"], "expected_output": case["expected_output"]}
                         for case in source["test_cases"] if not case.get("is_sample")])

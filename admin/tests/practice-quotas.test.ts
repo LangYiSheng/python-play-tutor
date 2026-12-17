@@ -1,61 +1,27 @@
 import { expect, it } from "vitest";
-import { fixedPracticeQuotas, restoredFixedTarget } from "@/features/activities/practice-quotas";
+import { fixedPracticeQuotas } from "@/features/activities/practice-quotas";
+import { practiceBatches } from "@/features/assessments/assessment-fill";
+import { PRACTICE_PRESETS } from "@/features/assessments/studio-v2-shared";
+import { SLOT_TO_OBJECTIVE_API } from "@/features/assessments/wizard-v2-shared-ui";
 
-it("retains explicit shortages and spends automatic places on available kinds", () => {
-  const quotas = fixedPracticeQuotas({ total: 10, by_kind: { code_compare: 1, code_order: 2 }, preset: "inventory" }, { single_choice: 12 });
-  expect(quotas).toMatchObject({ single_choice: 7, code_order: 2, code_compare: 1 });
-  expect(Object.values(quotas).reduce((a, b) => a + b, 0)).toBe(10);
-});
-
-it("allows minima alone and never treats the input as mutable state", () => {
-  const target = { total: 0, by_kind: { code_order: 2, code_compare: 3 } };
-  expect(fixedPracticeQuotas(target, { boolean: 10 })).toMatchObject({ ...target.by_kind, boolean: 0 });
-  expect(target.by_kind).toEqual({ code_order: 2, code_compare: 3 });
-});
-
-it("plans all places even for an empty bank", () => {
-  const quotas = fixedPracticeQuotas({ total: 10, by_kind: {}, preset: "inventory" }, {});
-  expect(Object.values(quotas).reduce((a, b) => a + b, 0)).toBe(10);
-  expect(quotas.code_order).toBeGreaterThan(0);
-  expect(quotas.code_compare).toBeGreaterThan(0);
-  expect(quotas.code_input).toBeGreaterThan(0);
-});
-
-it("默认预设不随库存改成两种代码题，也不会因没有题而改变", () => {
-  const target = { total: 10, by_kind: {} };
-  const expected = { single_choice: 4, multiple_choice: 2, boolean: 2, fill: 2, code_order: 0, code_compare: 0, code_input: 0 };
-  expect(fixedPracticeQuotas(target, { code_order: 9, code_compare: 9 })).toEqual(expected);
-  expect(fixedPracticeQuotas(target, {})).toEqual(expected);
-  expect(fixedPracticeQuotas(target, { multiple_choice: 10 })).toEqual(expected);
-});
-
-it("旧固定工作稿优先恢复原题库分配或明确数量，新预设可跨次编辑", () => {
-  const previous = { single_choice: 4, multiple_choice: 2, boolean: 2, fill: 2 };
-  const original = restoredFixedTarget({ total: 10, by_kind: {} }, previous);
-  expect(original.preset).toBe("inventory");
-  expect(fixedPracticeQuotas(original, { code_order: 6, code_compare: 6 })).toMatchObject({ code_order: 5, code_compare: 5 });
-  expect(restoredFixedTarget(undefined, previous)).toMatchObject({ total: 10, by_kind: previous });
-  const saved = { total: 8, by_kind: { code_order: 1 }, preset: "choice_mix" } as const;
-  expect(restoredFixedTarget(saved, previous)).toEqual(saved);
-});
-
-it("三种常用配比、代码理解配比与小题单都按题量精确分配", () => {
+it("固定题单与按知识点补题使用相同的权重和取整方式", () => {
   for (const [preset, expected] of [
-    ["balanced", [4, 2, 2, 2, 0, 0, 0]],
-    ["choice_mix", [6, 2, 2, 0, 0, 0, 0]],
-    ["single_tf", [8, 0, 2, 0, 0, 0, 0]],
-    ["code", [0, 0, 0, 0, 5, 5, 0]],
+    ["choice_mix", [3,1,1,0,0,0,0]],
+    ["balanced", [2,1,1,1,0,0,0]],
+    ["program", [2,0,1,0,1,1,2]],
   ] as const) {
-    let previous = [0, 0, 0, 0, 0, 0, 0];
-    for (let total = 1; total <= 10; total++) {
-      const counts = Object.values(fixedPracticeQuotas({ total, by_kind: {}, preset }, {}));
-      expect(counts.reduce((sum, count) => sum + count, 0)).toBe(total);
-      expect(counts.every((n, i) => n >= previous[i])).toBe(true);
-      previous = counts;
+    const cycle = expected.reduce<number>((sum, n) => sum + n, 0);
+    expect(Object.values(fixedPracticeQuotas({total: cycle, preset}))).toEqual(expected);
+    for (const total of [1,3,5,7,10,14,21,80,500]) {
+      const counts = fixedPracticeQuotas({total, preset});
+      expect(Object.values(counts).reduce((sum, n) => sum + n, 0)).toBe(total);
+      const plan = practiceBatches([{id: 1, count: total}], PRACTICE_PRESETS[preset].ratios);
+      for (const [kind,n] of Object.entries(counts)) expect(plan.totals[SLOT_TO_OBJECTIVE_API[kind]] ?? 0).toBe(n);
     }
-    expect(previous).toEqual(expected);
   }
-  expect(fixedPracticeQuotas({ total: 7, by_kind: {}, preset: "code" }, {})).toMatchObject({ code_order: 4, code_compare: 3 });
-  expect(fixedPracticeQuotas({ total: 7, by_kind: { fill: 3 }, preset: "code" }, {}))
-    .toMatchObject({ fill: 3, code_order: 2, code_compare: 2 });
+});
+
+it("自定义仅出输入构造题", () => {
+  expect(fixedPracticeQuotas({total:9, preset:"custom",
+    custom:{single:0, multiple:0, true_false:0, fill_blank:0, code_input:100}}).code_input).toBe(9);
 });

@@ -21,7 +21,7 @@ from app.course_content.question_contracts import CodingBatchImportInput, Questi
 from app.course_content.review_catalog import mark_unverified_comparisons, question_scope, visible
 from app.material_blocks.models import MaterialExerciseAttempt, MaterialInsertedPage
 from app.practice_changes import affected_rounds, end_rounds, pause_practice, practice_shortage
-from app.question_types import PRACTICE_ONLY_KINDS
+from app.question_types import OBJECTIVE_KINDS, PRACTICE_ONLY_KINDS
 from app.models import (
     Activity,
     ActivityQuestion,
@@ -722,16 +722,18 @@ def question_page(
     if search.strip():
         term = search.strip()
         query = query.where(Question.title.icontains(term, autoescape=True) | Question.prompt.icontains(term, autoescape=True))
-    for column, value in ((Question.kind, kind), (Question.status, status), (Question.source_type, source)):
+    if kind == "objective":
+        query = query.where(Question.kind.in_(OBJECTIVE_KINDS))
+    elif kind is not None:
+        query = query.where(Question.kind == kind)
+    for column, value in ((Question.status, status), (Question.source_type, source)):
         if value is not None:
             query = query.where(column == value)
     if difficulty == "unset":
         query = query.where(difficulty_col.is_(None) | (difficulty_col == ""))
     elif difficulty in {"易", "中", "难"}:
         query = query.where(difficulty_col == difficulty)
-    if coding_type == "unset":
-        query = query.where(Question.kind == "python", coding_type_col.is_(None) | (coding_type_col == ""))
-    elif coding_type in CODING_TYPES:
+    if coding_type in CODING_TYPES:
         query = query.where(Question.kind == "python", coding_type_col == coding_type)
     if usage == "assessment":
         query = query.where(usage_col == "assessment")

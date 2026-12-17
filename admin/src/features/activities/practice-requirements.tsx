@@ -12,23 +12,16 @@ interface Props {
   disabled?: boolean;
   scope?: string;
   limit?: number;
-  fixed?: boolean;
 }
 
 /** Only explicitly chosen constraints occupy rows. Zero while editing keeps the field focused. */
-export function PracticeRequirements({ target, onChange, available, disabled, scope = "", limit = 500, fixed }: Props) {
+export function PracticeRequirements({ target, onChange, available, disabled, scope = "", limit = 500 }: Props) {
   const { total, by_kind: counts } = target;
   const specified = objectivePracticeKinds.filter(kind => counts[kind] !== undefined);
   const other = objectivePracticeKinds.filter(kind => counts[kind] === undefined);
   const required = minimumCount(counts);
   const excess = total > 0 && required > total;
   return <div className="min-w-0 space-y-2 text-xs">
-    {fixed && <label className="flex items-center justify-between gap-2 text-sm">
-      题单总题数
-      <Input type="number" min={0} max={limit} className="h-8 w-20 text-center" value={total || ""}
-        placeholder="按分项" disabled={disabled}
-        onChange={e => onChange({ ...target, total: Math.max(0, Math.min(limit, Math.floor(Number(e.target.value)))) })}/>
-    </label>}
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className={excess ? "text-destructive" : "text-muted-foreground"}>
         {excess ? "分项超出总数，实际按 " + required + " 题计算" :

@@ -1,4 +1,4 @@
-import { fixedPracticeQuotas, restoredFixedTarget, type PracticeTarget } from "@/features/activities/practice-quotas";
+import { fixedPracticeQuotas, type FixedTarget } from "@/features/activities/practice-quotas";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -892,7 +892,7 @@ function ActivityWizardBody({
     return map;
   });
 
-  const [fixedTarget, setFixedTarget] = useState<PracticeTarget>({ total: 10, by_kind: {}, preset: "balanced" });
+  const [fixedTarget, setFixedTarget] = useState<FixedTarget>({ total: 10, preset: "balanced" });
   const [quotas, setQuotas] = useState<Record<string, number>>(() =>
     defaultQuotasForCategory(initialCategory),
   );
@@ -978,7 +978,7 @@ function ActivityWizardBody({
     restore: (saved, restoredMode) => {
       if (isObjective) {
         setMode(restoredMode);
-        if (restoredMode === "fixed") setFixedTarget(restoredFixedTarget(saved.fixedTarget, saved.quotas));
+        if (restoredMode === "fixed" && saved.fixedTarget) setFixedTarget(saved.fixedTarget);
         setRequired(editing?.published === false ? editing.required !== false : (saved.required ?? editing?.required !== false));
         if (saved.goalsMap) setGoalsMap(saved.goalsMap);
         setFillScale(saved.fillScale ?? "full");
@@ -1291,12 +1291,8 @@ function ActivityWizardBody({
     });
   }, [eligibleAll, difficulty, points.length, selectedKpSet, includeUntagged]);
 
-  const paperQuotas = useMemo(() => {
-    if (!isObjective) return quotas;
-    const available: Record<string, number> = {};
-    for (const q of eligibleScoped) available[q.kind] = (available[q.kind] ?? 0) + 1;
-    return fixedPracticeQuotas(fixedTarget, available);
-  }, [isObjective, quotas, fixedTarget, eligibleScoped]);
+  const paperQuotas = useMemo(() => isObjective ? fixedPracticeQuotas(fixedTarget) : quotas,
+    [isObjective, quotas, fixedTarget]);
 
   const inventoryRows = useMemo<QuotaRowView[]>(() => {
     return activeSlots.map((slot) => {
@@ -1315,8 +1311,8 @@ function ActivityWizardBody({
       return item ? slotForQuestion(item, splitCoding) : "";
     });
     for (const item of work.drafts) occupied.push(slotForQuestion(item, splitCoding));
-    return paperGaps(inventoryRows, occupied, isObjective ? fixedTarget.by_kind : undefined);
-  }, [isAssessment, isObjective, fixedTarget.by_kind, selectedQuestionIds, work.drafts, candidateById, extraQuestionsById, splitCoding, inventoryRows]);
+    return paperGaps(inventoryRows, occupied);
+  }, [isAssessment, isObjective, selectedQuestionIds, work.drafts, candidateById, extraQuestionsById, splitCoding, inventoryRows]);
 
   const totalTargetCount =
     mode === "goals"
@@ -1958,12 +1954,6 @@ function ActivityWizardBody({
   }
 
   function handleQuotaChange(slot: string, value: number) {
-    if (isObjective) {
-      const by_kind = { ...paperQuotas, [slot]: value };
-      const total = Object.values(by_kind).reduce((sum, n) => sum + n, 0);
-      setFixedTarget((previous) => ({ ...previous, total, by_kind }));
-      return;
-    }
     setQuotas((prev) => ({ ...prev, [slot]: value }));
     if (category === "assessment") setAssessmentTier("custom");
     if (category === "programming_practice") setProgrammingTier("custom");

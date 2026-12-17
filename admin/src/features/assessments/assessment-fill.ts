@@ -2,7 +2,7 @@ import { courseStudioApi, type CourseStudioJob, type ExerciseGeneratePayload, ty
 import { newId } from "@/lib/id";
 import {
   allocateStudioCounts, buildStudioPointQuotaPlan, MAX_POINT_QUOTAS_PER_BATCH,
-  STUDIO_OBJ_KEYS, PRACTICE_OBJ_KEYS, practiceTotal, type PracticeCounts, type StudioMixPresetKey, type StudioMixRatios,
+  STUDIO_OBJ_KEYS, PRACTICE_OBJ_KEYS, practiceTotal, practiceCounts, type PracticeCounts, type StudioMixPresetKey, type StudioMixRatios,
 } from "./studio-v2-shared";
 import {
   CODING_SLOTS, SLOT_TO_OBJECTIVE_API, mapObjectiveDifficulty, type CodingSlotKey, type GoalRowView, type QuotaRowView,
@@ -33,24 +33,15 @@ export function sortPracticeSelection(
 // When a teacher intentionally keeps more questions of one kind, scale the
 // remaining deficits to the number of actual spaces on the paper.
 export function paperGaps(
-  rows: QuotaRowView[], occupied: string[], minima: Partial<Record<string, number>> = {},
+  rows: QuotaRowView[], occupied: string[],
 ): QuotaRowView[] {
   const spaces = Math.max(0, rows.reduce((n, row) => n + row.need, 0) - occupied.length);
   const slots = rows.map((r) => r.slot);
-  const reserved: Record<string, number> = {};
-  const flexible: Record<string, number> = {};
-  for (const { slot, need } of rows) {
-    const filled = occupied.filter((s) => s === slot).length;
-    const missing = Math.max(0, need - filled);
-    reserved[slot] = Math.min(missing, Math.max(0, (minima[slot] ?? 0) - filled));
-    flexible[slot] = missing - reserved[slot];
-  }
-  // A manual selection may consume an automatically allocated place of another
-  // kind. Keep explicit minima ahead of automatic allocation in the remaining slots.
-  const priority = Math.min(spaces, Object.values(reserved).reduce((sum, n) => sum + n, 0));
-  const required = allocateStudioCounts(priority, reserved, slots);
-  const remaining = allocateStudioCounts(spaces - priority, flexible, slots);
-  return rows.map((row) => ({ ...row, gap: required[row.slot] + remaining[row.slot] }));
+  const deficits = Object.fromEntries(rows.map(({ slot, need }) => [
+    slot, Math.max(0, need - occupied.filter(s => s === slot).length),
+  ]));
+  const gaps = allocateStudioCounts(spaces, deficits, slots);
+  return rows.map(row => ({ ...row, gap: gaps[row.slot] }));
 }
 
 export function planAssessmentFill(
@@ -143,10 +134,7 @@ export function practiceBatches(entries: PracticeEntry[], ratios: PracticeCounts
       return { id, count: free, reserved };
     });
   });
-  const flexible = allocateStudioCounts(
-    chunks.reduce((sum, chunk) => sum + chunk.count, 0),
-    { code_order: 0, code_compare: 0, code_input: 0, ...ratios }, PRACTICE_OBJ_KEYS,
-  );
+  const flexible = practiceCounts(chunks.reduce((sum, chunk) => sum + chunk.count, 0), ratios);
   const quotas: PointQuotaPayload[] = [];
   const quotaByKpId = new Map<number, PointQuotaPayload>();
   const totals: PracticeCounts = { single: 0, multiple: 0, true_false: 0, fill_blank: 0 };

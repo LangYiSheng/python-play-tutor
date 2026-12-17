@@ -676,7 +676,7 @@ describe("Round 5 UX polish — Question bank 1280px widths/tooltip/time, New Qu
     expect(tooltip).toHaveAttribute("data-align", "start");
   });
 
-  it("opens 新建题目 with default ready status, 4 A-D options, concise 通用编程题 label, while preserving AI draft editing", async () => {
+  it("opens 新建题目 with default ready status, 4 A-D options, concise 程序设计 label, while preserving AI draft editing", async () => {
     vi.spyOn(api, "get").mockResolvedValue({ page: 1, total: 0, items: [] });
     const post = vi.spyOn(api, "post").mockResolvedValue({});
 
@@ -752,14 +752,14 @@ describe("Round 5 UX polish — Question bank 1280px widths/tooltip/time, New Qu
       }),
     );
 
-    // Re-open New Question and switch to Python coding -> concise 通用编程题 option
+    // Re-open New Question and switch to Python coding -> concise 程序设计 option
     await user.click(screen.getByRole("button", { name: "新建题目入口" }));
     const dialog2 = screen.getByRole("dialog");
     await user.click(within(dialog2).getByLabelText("题型"));
-    await user.click(await screen.findByRole("option", { name: "通用编程题" }));
+    await user.click(await screen.findByRole("option", { name: "程序设计" }));
     const codingTypeCombo = within(dialog2).getByLabelText("题型");
-    expect(codingTypeCombo).toHaveTextContent("通用编程题");
-    expect(codingTypeCombo.textContent).not.toContain("未细分（通用编程题）");
+    expect(codingTypeCombo).toHaveTextContent("程序设计");
+    expect(codingTypeCombo.textContent).not.toContain("未细分");
     await user.click(within(dialog2).getByRole("button", { name: "取消" }));
 
     // Editing an existing AI draft preserves draft status

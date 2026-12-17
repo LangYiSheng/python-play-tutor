@@ -432,8 +432,14 @@ it("filters Questions page by coding_type and usage, renders 通用/测验专用
   expect(within(list).getByText("客观题")).toBeVisible();
   expect(within(list).getByText("编程题")).toBeVisible();
   expect(within(list).getAllByRole("option").map(option => option.textContent)).toEqual([
-    "全部题型", "单选题", "多选题", "判断题", "填空题", "代码排序题", "代码辨析题", "全部编程题", "程序填空", "程序改错", "程序设计", "未细分",
+    "全部题型", "客观题", "单选题", "多选题", "判断题", "填空题", "代码排序题", "代码辨析题", "输入构造题", "编程题", "程序填空", "程序改错", "程序设计",
   ]);
+  for (const [label, filter] of [["客观题", "objective"], ["编程题", "python"]]) {
+    await user.click(await screen.findByRole("option", {name: label}));
+    await waitFor(() => expect(requests.at(-1)?.get("kind")).toBe(filter));
+    expect(requests.at(-1)?.has("coding_type")).toBe(false);
+    await user.click(screen.getByRole("combobox", { name: "题目类型" }));
+  }
   await user.click(await screen.findByRole("option", { name: "程序填空" }));
   await waitFor(() => expect(requests.at(-1)?.get("coding_type")).toBe("fill_code"));
   expect(requests.at(-1)?.get("kind")).toBe("python");
@@ -2880,12 +2886,11 @@ it("defaults goals pool to 1+4 and supports 1+4 / 2+6 quick presets and three-ti
   await user.click(await screen.findByRole("button", { name: "加入" }));
   expect(screen.getByRole("button", { name: "按现有题池发布" })).toBeEnabled();
 
-  // One fixed place with an explicit single-choice minimum.
+  // One fixed place uses the preset without manual minima.
   const total = screen.getByRole("spinbutton", { name: "题单总题数" });
   await user.clear(total);
   await user.type(total, "1");
-  await user.type(screen.getByRole("spinbutton", { name: "单选题至少" }), "1");
-  expect(screen.getByRole("spinbutton", { name: "单选题至少" })).toHaveValue(1);
+  expect(screen.queryByLabelText("单选题至少")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "创建并发布" })).toBeEnabled();
   w3.unmount();
 });
@@ -3951,9 +3956,8 @@ it("supports 0-question cold start, 1/5 base-vs-full fill scale toggle, and 80% 
   await user.click(screen.getByRole("radio", { name: "一次补满 10 题" }));
   expect(screen.getByRole("button", { name: "开始 AI 补 10 题" })).toBeEnabled();
 
-  // Select 80% 单选 + 20% 判断 preset -> right canvas live-updates each KP to 4 单 1 判
-  await user.click(screen.getByRole("radio", { name: /单选\+判断/ }));
-  expect(screen.getAllByText("4 单 1 判")).toHaveLength(2);
+  await user.click(screen.getByRole("radio", { name: /基础综合/ }));
+  expect(screen.getAllByText("2 单 1 多 1 判 1 填")).toHaveLength(2);
 
   // Verify custom % auto-remainder calculation as well
   await user.click(screen.getByRole("radio", { name: /自定义/ }));

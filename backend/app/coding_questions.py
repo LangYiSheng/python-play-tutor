@@ -390,7 +390,7 @@ def validate_coding_metadata(
     answer: Any,
     source: dict[str, Any],
 ) -> None:
-    """Validate optional coding_type/usage/reference_solution rules without breaking legacy python questions."""
+    """Validate programming subtypes, usage and private reference solutions."""
     leaked = FORBIDDEN_PUBLIC_SOURCE_KEYS.intersection(source.keys())
     if leaked:
         raise ValueError(f"题目公开来源字段不得包含私有键值：{', '.join(sorted(leaked))}")
@@ -413,10 +413,10 @@ def validate_coding_metadata(
 
     coding_type = source.get("coding_type")
     usage = source.get("usage")
-    if coding_type is not None:
+    if kind == "python" or coding_type is not None:
         if kind != "python":
             raise ValueError("只有编程题可以设置编程形式（coding_type）")
-        if coding_type not in CODING_TYPES:
+        if not isinstance(coding_type, str) or coding_type not in CODING_TYPES:
             raise ValueError("编程形式必须为 fill_code、debug 或 design")
     if usage is not None:
         if usage in LEGACY_GENERAL_USAGES:

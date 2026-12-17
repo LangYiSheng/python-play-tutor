@@ -321,33 +321,35 @@ it("固定题位和知识点优先补齐指定的代码题，超限按题型拆�
   expect(goals.totals).toEqual({ single: 3, multiple: 2, true_false: 0, fill_blank: 0, code_compare: 22, code_order: 2 });
 });
 
-it("固定题单从同一处指定六类数量，沿用知识点的自定义比例也只补实际缺口", async () => {
+it("固定题单复用百分比控件，按实际空位补齐", async () => {
   const server = practiceServer(0, "failure");
   const user = userEvent.setup();
   openPractice();
   await user.click(await screen.findByRole("radio", { name: /自定义/ }));
   expect(screen.getByLabelText("代码排序题百分比")).toBeVisible();
   await openFixed(user);
-  expect(screen.queryByRole("radiogroup", { name: "出题题型配方" })).toBeNull();
+  await user.click(screen.getByRole("radio", { name: /自定义/ }));
   expect(screen.getByRole("combobox", { name: "补题目标难度" })).toBeEnabled();
   const total = screen.getByRole("spinbutton", { name: "题单总题数" });
   await user.clear(total);
   await user.type(total, "8");
-  for (const [kind, count] of [["单选题", 1], ["多选题", 3], ["判断题", 1], ["填空题", 1], ["代码排序题", 1], ["代码辨析题", 1]] as const) {
-    await user.type(screen.getByLabelText(kind + "至少"), String(count));
+  for (const [kind, count] of [["多选题", 0], ["判断题", 0], ["填空题", 0], ["代码排序题", 25], ["代码辨析题", 25], ["输入构造题", 25]] as const) {
+    const input = screen.getByLabelText(kind + "百分比");
+    await user.clear(input);
+    if (count) await user.type(input, String(count));
   }
   await user.click(screen.getByRole("button", { name: "开始 AI 补 8 题" }));
   await waitFor(() => expect(server.generations).toHaveLength(1));
   expect(server.generations[0]).toMatchObject({ paper_mode: "fixed", difficulty: "balanced",
-    counts: { single: 1, multiple: 3, true_false: 1, fill_blank: 1, code_order: 1, code_compare: 1 } });
+    counts: { single: 2, multiple: 0, true_false: 0, fill_blank: 0, code_order: 2, code_compare: 2, code_input: 2 } });
 });
 
-it("按知识点细调直接展示六题型，题库普通题已充足时仍为缺少的代码题出题", async () => {
+it("按知识点细调展示各题型，题库普通题已充足时仍为缺少的代码题出题", async () => {
   const server = practiceServer(5, "failure");
   const user = userEvent.setup();
   openPractice();
   await user.click(await screen.findByRole("button", { name: "按知识点设置题型" }));
-  for (const kind of ["单选题", "多选题", "判断题", "填空题", "代码排序题", "代码辨析题"]) {
+  for (const kind of ["单选题", "多选题", "判断题", "填空题", "代码排序题", "代码辨析题", "输入构造题"]) {
     expect(screen.getByLabelText("表达式" + kind + "至少")).toBeVisible();
   }
   await user.type(screen.getByLabelText("表达式代码排序题至少"), "1");
@@ -378,14 +380,13 @@ it("知识点补题自定义代码题比例可真正进入 AI 任务，单选自
   ] });
 });
 
-it("已选和待审题占位后优先满足明确指定的题型，再自动分配", () => {
+it("已选和待审题占位后按缺口比例分配", () => {
   const rows = [["single_choice", 4], ["multiple_choice", 3], ["code_compare", 3]] as const;
   const counts = paperGaps(
     rows.map(([slot, need]) => ({ slot, label: slot, need, avail: 0, gap: 0, draft: 0 })),
     ["single_choice", "multiple_choice", "fill", "fill", "boolean", "boolean", "boolean"],
-    { code_compare: 3 },
   );
-  expect(counts.map((row) => row.gap)).toEqual([0, 0, 3]);
+  expect(counts.map((row) => row.gap)).toEqual([1, 1, 1]);
 });
 
 it("题型与知识点按章内顺序稳定排序，未关联知识点的题放在末尾，不移动不可用题", () => {
@@ -426,7 +427,7 @@ it("恢复旧固定题单后排序保留待审位置，AI 忽略旧比例并按�
       question_ids: ["q4", "before", "q2", "q7"], job_ids: [],
       state: {
         title: "旧版练习", quotas: {}, fixedTarget: {
-          total: 6, by_kind: { single_choice: 2, multiple_choice: 1, boolean: 2, code_compare: 1 },
+          total: 6, preset: "custom", custom: { single: 33, multiple: 17, true_false: 33, fill_blank: 0, code_compare: 17 },
         },
         selectedKpIds: [81], includeUntagged: false, splitCoding: false, assessmentOnly: false,
         difficulty: "all", fillPreset: "custom", fillRatios: { single: 0, multiple: 100, true_false: 0, fill_blank: 0 },
@@ -445,45 +446,34 @@ it("恢复旧固定题单后排序保留待审位置，AI 忽略旧比例并按�
 
 const codeBank = [...Array<string>(5).fill("code_order"), ...Array<string>(5).fill("code_compare")];
 
-function targetCount(label: string) {
-  return Number(screen.getByLabelText(label + "至少").nextElementSibling?.textContent);
-}
-
-it("固定题单预设独立于库存，切换方案保留手填最低数，按目标实际空位生成", async () => {
+it("两种练习共享预设，程序锻炼按 2:1:1:1:2 生成，切换不触发抽题", async () => {
   const server = practiceServer(10, "failure", codeBank);
   const user = userEvent.setup();
   openPractice();
   await openFixed(user);
-  expect(screen.getByRole("radio", { name: "四种都有" })).toBeChecked();
-  expect(screen.getByText(/本章可用题与当前题型不匹配/)).toBeVisible();
-  expect(["单选题", "多选题", "判断题", "填空题", "代码排序题", "代码辨析题"].map(targetCount)).toEqual([4, 2, 2, 2, 0, 0]);
-  await user.click(screen.getByRole("radio", { name: "单选+多选+判断" }));
-  expect(targetCount("单选题")).toBe(6);
-  await user.click(screen.getByRole("radio", { name: "单选+判断" }));
-  expect(targetCount("单选题")).toBe(8);
-  await user.type(screen.getByLabelText("填空题至少"), "3");
-  await user.click(screen.getByRole("radio", { name: "代码理解" }));
-  expect(screen.getByLabelText("填空题至少")).toHaveValue(3);
-  expect(["填空题", "代码排序题", "代码辨析题"].map(targetCount)).toEqual([3, 4, 3]);
-  await user.click(screen.getByRole("button", { name: "清空最低数" }));
+  expect(screen.getByRole("radio", { name: /基础综合/ })).toHaveAttribute("aria-checked", "true");
+  expect(screen.queryByLabelText("单选题至少")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("radio", { name: /传统练习/ }));
+  expect(screen.getByText(/单选 6 · 多选 2 · 判断 2/)).toBeVisible();
+  await user.click(screen.getByRole("radio", { name: /程序锻炼/ }));
   const total = screen.getByLabelText("题单总题数");
   await user.clear(total);
   await user.type(total, "7");
-  expect(["代码排序题", "代码辨析题"].map(targetCount)).toEqual([4, 3]);
+  expect(screen.getByText(/单选 2 · 判断 1 · 排序 1 · 辨析 1 · 构造 2/)).toBeVisible();
   expect(server.draws()).toBe(0);
   await user.click(screen.getByRole("button", { name: "开始 AI 补 7 题" }));
   await waitFor(() => expect(server.generations).toHaveLength(1));
-  expect(server.generations[0].counts).toEqual({ single: 0, multiple: 0, true_false: 0, fill_blank: 0, code_order: 4, code_compare: 3 });
+  expect(server.generations[0].counts).toEqual({ single: 2, multiple: 0, true_false: 1, fill_blank: 0, code_order: 1, code_compare: 1, code_input: 2 });
 });
 
-it("旧工作稿正在生成时恢复题库分配，忽略旧四类配额和 AI 自定义比例", async () => {
+it("迁移后的工作稿恢复自定义配比，生成期间禁止调整", async () => {
   const server = practiceServer(10, "running", codeBank);
   server.papers.set("fixed", {
     revision: 1,
     paper: {
       question_ids: [], job_ids: ["practice-job"],
       state: {
-        title: "代码理解", fixedTarget: { total: 10, by_kind: {} },
+        title: "代码理解", fixedTarget: { total: 10, preset: "custom", custom: { single: 0, multiple: 0, true_false: 0, fill_blank: 0, code_order: 50, code_compare: 50 } },
         quotas: { single_choice: 4, multiple_choice: 2, boolean: 2, fill: 2 },
         selectedKpIds: [81], includeUntagged: false, splitCoding: false, assessmentOnly: false,
         difficulty: "all", fillPreset: "custom", fillRatios: { single: 60, multiple: 20, true_false: 20, fill_blank: 0 },
@@ -493,11 +483,11 @@ it("旧工作稿正在生成时恢复题库分配，忽略旧四类配额和 AI 
   });
   render(<ActivityWizardModal open courseId={12} chapterId={17} initialKind="objective"
     onOpenChange={vi.fn()} onSaved={vi.fn()} />);
-  const current = await screen.findByRole("radio", { name: "按题库分布" });
+  const current = await screen.findByRole("radio", { name: /自定义/ });
   await waitFor(() => expect(server.polls.length).toBeGreaterThan(0));
-  expect(current).toBeChecked();
+  expect(current).toHaveAttribute("aria-checked", "true");
   expect(current).toBeDisabled();
-  expect(["单选题", "多选题", "判断题", "填空题", "代码排序题", "代码辨析题"].map(targetCount)).toEqual([0, 0, 0, 0, 5, 5]);
+  expect(screen.getByText(/排序 5 · 辨析 5/)).toBeVisible();
   expect(screen.getByText("生成中 10 道")).toBeVisible();
   expect(server.generations).toHaveLength(0);
 });
@@ -508,7 +498,7 @@ it("切换预设不移除已选与待审，保存工作稿时一并记录新预�
   const close = editFixedPractice();
   await user.click(await screen.findByRole("button", { name: "开始 AI 补 2 题" }));
   await screen.findByRole("button", { name: "审核本题单 2 道题" });
-  await user.click(screen.getByRole("radio", { name: "代码理解" }));
+  await user.click(screen.getByRole("radio", { name: /程序锻炼/ }));
   const total = screen.getByLabelText("题单总题数");
   await user.clear(total);
   await user.type(total, "12");
@@ -517,7 +507,7 @@ it("切换预设不移除已选与待审，保存工作稿时一并记录新预�
   await waitFor(() => expect(close).toHaveBeenCalledWith(false));
   const paper = server.papers.get("fixed")?.paper;
   expect(paper?.question_ids).toEqual(["q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "x", "y"]);
-  expect(paper?.state.fixedTarget).toMatchObject({ total: 12, preset: "code" });
+  expect(paper?.state.fixedTarget).toMatchObject({ total: 12, preset: "program" });
   expect(server.generations).toHaveLength(1);
 });
 
@@ -543,7 +533,7 @@ it("读取草稿报错后只能重读，恢复上轮部分成果并展示原因�
     paper: {
       question_ids: [], job_ids: ["practice-job"],
       state: {
-        title: "分支练习", quotas: {}, fixedTarget: { total: 4, by_kind: { single_choice: 4 } },
+        title: "分支练习", quotas: {}, fixedTarget: { total: 4, preset: "custom", custom: {single: 100, multiple: 0, true_false: 0, fill_blank: 0} },
         selectedKpIds: [81], includeUntagged: false, splitCoding: false, assessmentOnly: false,
         difficulty: "all", fillPreset: "choice_mix", fillRatios: { single: 60, multiple: 20, true_false: 20, fill_blank: 0 },
         fillDiff: "中", reassembled: true, round: { pending: true, requested: 4, created: 0, message: "" },

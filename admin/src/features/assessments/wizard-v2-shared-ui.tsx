@@ -64,7 +64,6 @@ export const SLOT_LABELS: Record<string, string> = {
   fill_code: "程序填空",
   debug: "程序改错",
   design: "程序设计",
-  unspecified: "未分类编程题",
 };
 
 export const SLOT_TO_OBJECTIVE_API: Record<string, PracticeObjectiveKey> = {
@@ -286,7 +285,7 @@ export function slotForQuestion(
   if (q.coding_type === "fill_code" || q.coding_type === "debug" || q.coding_type === "design") {
     return q.coding_type;
   }
-  return "unspecified";
+  return q.kind;
 }
 
 export function checkCandidateEligibility(

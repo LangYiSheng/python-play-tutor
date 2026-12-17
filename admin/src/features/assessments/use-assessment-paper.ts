@@ -1,4 +1,4 @@
-import type { PracticeTarget } from "@/features/activities/practice-quotas";
+import type { FixedTarget } from "@/features/activities/practice-quotas";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { useVisibilityPoll } from "@/lib/use-visibility-poll";
@@ -11,7 +11,7 @@ import type { AssessmentTierKey } from "./wizard-v2-shared-ui";
 export interface PaperSettings {
   title: string;
   quotas: Record<string, number>;
-  fixedTarget?: PracticeTarget;
+  fixedTarget?: FixedTarget;
   assessmentTier: AssessmentTierKey;
   splitCoding: boolean;
   assessmentOnly: boolean;

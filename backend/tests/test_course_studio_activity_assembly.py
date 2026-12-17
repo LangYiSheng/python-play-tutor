@@ -59,7 +59,7 @@ def _seed_question(
         samples=samples or [],
         starter_code=starter_code,
         structure=structure,
-        source=source or {},
+        source={"coding_type": "design", **(source or {})} if kind == "python" else source or {},
         deleted_at=now() if deleted else None,
     )
     db.add(q)
@@ -280,7 +280,7 @@ def test_inventory_eligibility_difficulty_and_existing_activities(client: Any, d
         source={"coding_type": "design", "difficulty": "难", "usage": "assessment"},
         answer={"reference_solution": "CANARY_REF_CODE"},
     )
-    # 9) python unspecified coding_type ready WITH samples untagged
+    # 9) python design ready WITH samples untagged
     _seed_question(
         db,
         instance_id=cid,
@@ -381,15 +381,14 @@ def test_inventory_eligibility_difficulty_and_existing_activities(client: Any, d
         "python": 4,
         "fill_code": 1,
         "debug": 1,
-        "design": 1,
-        "unspecified": 1,
+        "design": 2,
     }
     assert inv_a["draft_by_slot"]["single_choice"] == 1
     assert inv_a["draft_by_slot"]["python"] == 1
     assert inv_a["draft_by_slot"]["fill_code"] == 1
     assert inv_a["untagged_ready_by_slot"]["single_choice"] == 1
     assert inv_a["untagged_ready_by_slot"]["python"] == 1
-    assert inv_a["untagged_ready_by_slot"]["unspecified"] == 1
+    assert inv_a["untagged_ready_by_slot"]["design"] == 1
 
     pts = {p["id"]: p for p in inv_a["points"]}
     assert pts[kp1]["section"] == "1.1"
@@ -444,8 +443,7 @@ def test_inventory_eligibility_difficulty_and_existing_activities(client: Any, d
         "python": 1,
         "fill_code": 0,
         "debug": 0,
-        "design": 0,
-        "unspecified": 1,
+        "design": 1,
     }
 
     # Check difficulty filter
@@ -682,7 +680,7 @@ def test_fixed_preview_sampling_dedup_reroll_ai_hints_and_reborn_parity(
         {"counts": py_short["ai_coding_counts"], "knowledge_point_ids": py_short["ai_knowledge_point_ids"]}
     )
 
-    # Subtype coding shortage scaling (8+8+8=24 -> capped to sum<=12) + unspecified ai_supported=False
+    # Subtype coding shortage scaling (8+8+8=24 -> capped to sum<=12)
     res_sub_short = client.post(
         f"{ws['base_url']}/preview",
         json={
@@ -690,14 +688,14 @@ def test_fixed_preview_sampling_dedup_reroll_ai_hints_and_reborn_parity(
             "category": "programming_practice",
             "mode": "fixed",
             "knowledge_point_ids": [kp1, kp2],
-            "quotas": {"fill_code": 9, "debug": 8, "design": 8, "unspecified": 3},
+            "quotas": {"fill_code": 9, "debug": 8, "design": 8},
         },
         headers=teacher["headers"],
     )
     assert res_sub_short.status_code == 200, res_sub_short.text
     sub_short = res_sub_short.json()
     sub_rows = {row["slot"]: row for row in sub_short["slot_rows"]}
-    assert sub_rows["unspecified"]["ai_supported"] is False
+    assert "unspecified" not in sub_rows
     assert sum(sub_short["ai_coding_counts"].values()) == 12
     assert set(sub_short["ai_coding_counts"].keys()) == {"fill_code", "debug", "design"}
     CodingExerciseGenerateRequest.model_validate(
@@ -1370,7 +1368,7 @@ def test_activity_assembly_drafts_endpoint_filtering_sorting_admin_parity_and_pr
         f"c{cid}-d-b",
     ]
     slots_by_id = {it["id"]: it["slot"] for it in data_a["items"]}
-    assert slots_by_id[f"c{cid}-d-py-nosamples"] == "unspecified"
+    assert slots_by_id[f"c{cid}-d-py-nosamples"] == "design"
     assert slots_by_id[f"c{cid}-d-new-1"] == "fill_code"
     assert slots_by_id[f"c{cid}-d-new-2"] == "single_choice"
     # Shared (owner_id=None) drafts are marked can_approve=False for non-admin teachers.

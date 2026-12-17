@@ -9,6 +9,9 @@ from app.practice import SubmissionInput
 def test_programming_fields_and_private_boundary():
     data = dict(id="q", title="echo", kind="python", prompt="echo input", hints=["Use input()"], starter_code="print(input())",
                 samples=[{"input": "a", "output": "a"}], hidden_cases=[{"input": "secret", "output": "secret"}])
+    with pytest.raises(ValidationError, match="编程形式"):
+        QuestionInput(**data)
+    data["source"] = {"coding_type": "design"}
     body = QuestionInput(**data)
     public = public_question(Question(**body.model_dump(exclude={"hidden_cases", "answer", "chapter_ids", "knowledge_point_ids"})))
     assert public["hints"] == ["Use input()"]
@@ -26,7 +29,7 @@ def test_old_server_run_is_rejected():
 
 def test_authoring_persists_programming_metadata(client, teacher, student, classroom):
     url = f"/api/teacher/courses/{classroom['course_id']}/questions"
-    body = dict(id="python-echo", title="Echo", kind="python", prompt="Print input", hints=["Read a line"],
+    body = dict(id="python-echo", title="Echo", kind="python", source={"coding_type": "design"}, prompt="Print input", hints=["Read a line"],
                 starter_code="name = input()", chapter_ids=[179], status="ready",
                 samples=[{"input": "hello", "output": "hello"}], hidden_cases=[{"input": "private", "output": "private"}])
     result = client.post(url, headers=teacher["headers"], json=body)
@@ -305,7 +308,7 @@ def test_fill_code_lexical_bypass_duplicate_slots_and_source_privacy(client, db,
             kind="python",
             prompt="existing",
             samples=[{"input": "1\n", "output": "1\n"}],
-            source={},
+            source={"coding_type": "design"},
         )
     )
     db.commit()
@@ -320,6 +323,7 @@ def test_fill_code_lexical_bypass_duplicate_slots_and_source_privacy(client, db,
                 {
                     "id": "pkg-python-01",
                     "title": "与课程包同稳定ID",
+                    "coding_type": "design",
                     "prompt": "应跳过",
                     "samples": [{"input": "1\n", "expected_output": "1\n"}],
                     "hidden_cases": [{"input": "2\n", "expected_output": "2\n"}],
@@ -511,3 +515,18 @@ def test_diagnose_coding_feedback_and_browser_practice_explanation(client, db, s
     ok_fb = ok_res.json()["feedback"]
     assert ok_fb["explanation"] == "解题思路：用无参 input() 读入后直接 print() 输出。"
     assert "detail" not in ok_fb
+
+def test_bank_category_filters_before_pagination(client, teacher, classroom):
+    url = f"/api/teacher/courses/{classroom['course_id']}/questions"
+    headers = teacher["headers"]
+    for i, kind in enumerate(("boolean", "fill", "python")):
+        source = {"coding_type": "design"} if kind == "python" else {}
+        resp = client.post(url, headers=headers, json=dict(
+            id=f"group-{i}", title=f"filter-group-{i}", kind=kind, prompt="练习", source=source))
+        assert resp.status_code == 201, resp.text
+    for kind, total in [("objective", 2), ("python", 1)]:
+        result = client.get(url, headers=headers, params={"kind": kind, "size": 1, "page": 1, "search": "filter-group"})
+        assert result.status_code == 200
+        assert result.json()["total"] == total
+        assert (result.json()["items"][0]["kind"] == "python") == (kind == "python")
+    assert client.get(url, headers=headers, params={"coding_type": "unset"}).status_code == 422

@@ -42,7 +42,7 @@ from .engine import coding_exercises as coding_exercises_engine
 from .engine import exercises as exercises_engine
 
 OBJECTIVE_SLOTS = OBJECTIVE_KINDS
-CODING_SUBTYPE_SLOTS: tuple[str, ...] = ("fill_code", "debug", "design", "unspecified")
+CODING_SUBTYPE_SLOTS: tuple[str, ...] = CODING_TYPES
 CODING_SLOTS: tuple[str, ...] = ("python", *CODING_SUBTYPE_SLOTS)
 
 SLOT_ORDER: tuple[str, ...] = (*OBJECTIVE_SLOTS, *CODING_SLOTS)
@@ -65,7 +65,6 @@ SLOT_LABELS: dict[str, str] = {
     "fill_code": "程序填空",
     "debug": "程序改错",
     "design": "程序设计",
-    "unspecified": "未分类编程题",
 }
 
 AI_SUPPORTED_SLOTS: frozenset[str] = frozenset(
@@ -121,17 +120,10 @@ def _kp_section(point: KnowledgePoint) -> str:
     return ""
 
 
-def _coding_subtype(record: _QuestionRecord) -> str:
-    if record.coding_type in CODING_TYPES:
-        return record.coding_type
-    return "unspecified"
-
-
 def _slots_for_record(record: _QuestionRecord, category: ActivityAssemblyCategory) -> tuple[str, ...]:
     allowed = CATEGORY_SLOTS[category]
     if record.kind == "python":
-        subtype = _coding_subtype(record)
-        return tuple(slot for slot in ("python", subtype) if slot in allowed)
+        return tuple(slot for slot in ("python", record.coding_type) if slot in allowed)
     return (record.kind,) if record.kind in allowed else ()
 
 
@@ -142,8 +134,6 @@ def _matches_slot(record: _QuestionRecord, slot: str) -> bool:
         return record.kind == "python"
     if slot in CODING_TYPES:
         return record.kind == "python" and record.coding_type == slot
-    if slot == "unspecified":
-        return record.kind == "python" and record.coding_type not in CODING_TYPES
     return False
 
 
@@ -1382,7 +1372,7 @@ def list_scoped_drafts(
         "items": [
             dict(_serialize_question(
                 rec,
-                slot=_coding_subtype(rec) if rec.kind == "python" else rec.kind,
+                slot=rec.coding_type if rec.kind == "python" else rec.kind,
                 can_approve=(user.role == "admin") or (rec.owner_id == user.id),
             ), needs_example_run=rec.needs_example_run)
             for rec in matched[:100]

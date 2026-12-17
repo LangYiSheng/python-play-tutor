@@ -100,7 +100,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     [prompt, setPrompt] = useState(""),
     [explanation, setExplanation] = useState(""),
     [difficulty, setDifficulty] = useState(""),
-    [codingType, setCodingType] = useState<CodingType | "">(""),
+    [codingType, setCodingType] = useState<CodingType>("design"),
     [usage, setUsage] = useState<QuestionUsage>("both"),
     [hints, setHints] = useState(""),
     [starterCode, setStarterCode] = useState(""),
@@ -161,7 +161,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
         ? q.source.difficulty
         : "",
     );
-    setCodingType(q?.kind === "python" ? readCodingType(q.source) : "");
+    setCodingType(q?.kind === "python" ? readCodingType(q.source) || "design" : "design");
     setUsage(readQuestionUsage(q?.source));
     setHints(q?.hints?.join("\n") ?? "");
     setStarterCode(q?.starter_code ?? "");
@@ -310,7 +310,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
       else delete source.explanation;
       if (["易", "中", "难"].includes(difficulty)) source.difficulty = difficulty;
       else delete source.difficulty;
-      if (kind === "python" && codingType) source.coding_type = codingType;
+      if (kind === "python") source.coding_type = codingType;
       else delete source.coding_type;
       if (!isStructuredKind(kind)) {
         if (usage === "assessment") source.usage = "assessment";

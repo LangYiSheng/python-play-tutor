@@ -1,4 +1,4 @@
-import { minimumCount, type PracticeTarget } from "@/features/activities/practice-quotas";
+import type { FixedTarget, PracticeTarget } from "@/features/activities/practice-quotas";
 import { Fragment, useMemo, useState } from "react";
 import {
   CheckSquare,
@@ -41,7 +41,7 @@ import type {
 import type { QuestionCandidate } from "@/lib/types";
 import { cn } from "cn";
 import { AssessmentPaperSummary, usePaperConfirmation, type AssessmentPaper } from "./assessment-paper-preview";
-import { PracticeQuotaInputs } from "./objective-practice-controls";
+import { FixedDistribution, PracticeQuotaInputs } from "./objective-practice-controls";
 import type { AssessmentFillPlan } from "./wizard-v2-assessment-pane";
 import { DraftQuestionDetail } from "./activity-draft-review-dialog";
 import {
@@ -124,8 +124,8 @@ export interface ObjectiveLeftRailProps {
   onResetKpFillOverrides: () => void;
   onSubmitAiFill: () => void;
   onAutoAssembleFixed: (reroll: boolean) => void;
-  fixedTarget: PracticeTarget;
-  onTargetChange: (target: PracticeTarget) => void;
+  fixedTarget: FixedTarget;
+  onTargetChange: (target: FixedTarget) => void;
   onOpenFullAiDialog: () => void;
 }
 
@@ -177,7 +177,7 @@ export function ObjectiveLeftRail({
   const tierKpCount = enabledRows.length || allGoalRows.length;
 
   const fixedFillTotal = fixedPlan.total;
-  const fixedSize = Math.max(fixedTarget.total, minimumCount(fixedTarget.by_kind));
+  const fixedSize = fixedTarget.total;
   const invalidSize = fixedSize < 1 || fixedSize > 500;
   const locked = paper.busy || isChapterFillRunning;
   const { confirm, dialog } = usePaperConfirmation(locked);
@@ -295,7 +295,7 @@ export function ObjectiveLeftRail({
             按知识点设置题型
             <ChevronRight aria-hidden="true" />
           </Button>
-          <p className="-mt-1.5 text-xs text-muted-foreground">可指定代码排序题、代码辨析题等六种题型的每轮数量。</p>
+          <p className="-mt-1.5 text-xs text-muted-foreground">可为每个知识点单独设置每轮各题型的最低题数。</p>
         </>
       ) : (
         <div className="space-y-2.5 rounded-lg border border-border bg-card p-3">
@@ -310,9 +310,8 @@ export function ObjectiveLeftRail({
               <ChevronRight className="size-3.5" aria-hidden="true" />
             </button>
           </div>
-          <PracticeQuotaInputs
+          <FixedDistribution
             disabled={locked || assembling} target={fixedTarget} onChange={onTargetChange}
-            rows={quotaRows} generating={paper.generating > 0}
           />
           <div className="flex items-center justify-between gap-1 border-t pt-2 text-xs text-muted-foreground">
             <span>题库可用 {quotaRows.reduce((sum, row) => sum + row.avail, 0)} 题</span>
@@ -444,8 +443,8 @@ export function ObjectiveLeftRail({
             onChangeCodeField={onFillCustomFieldChange}
           /> : (
             <p className="text-xs leading-relaxed text-muted-foreground">
-              {!fixedSize ? "请先填写题单总数或各题型数量。"
-                : fixedFillTotal ? "按上方待补数量生成草稿，保留已选题和待审题。"
+              {!fixedSize ? "请先填写题单总数。"
+                : fixedFillTotal ? "按题型配比补齐空位，保留已选题和待审题。"
                 : "当前题单没有空位。提高目标或移出题目后可继续补题。"}
             </p>
           )}

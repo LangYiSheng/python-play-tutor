@@ -268,7 +268,7 @@ export function QuestionDialog({
         onValueChange={(value) => {
           const subtype = isCodingType(value) ? value : "";
           setKind(subtype ? "python" : value as Question["kind"]);
-          if (subtype || value === "python") setCodingType(subtype);
+          if (subtype) setCodingType(subtype);
           setDirty(true);
         }}
       />

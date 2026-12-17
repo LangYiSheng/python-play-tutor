@@ -7,6 +7,7 @@ import { cn } from "cn";
 export type StudioObjectiveKey = "single" | "multiple" | "true_false" | "fill_blank";
 
 export type StudioMixPresetKey =
+  | "program"
   | "choice_mix"
   | "single_tf"
   | "balanced"
@@ -87,7 +88,7 @@ export const STUDIO_OBJ_META: Record<
 };
 
 export const STUDIO_MIX_PRESETS: Record<
-  Exclude<StudioMixPresetKey, "custom" | "match_paper">,
+  Exclude<StudioMixPresetKey, "custom" | "match_paper" | "program">,
   { label: string; sub: string; ratios: StudioMixRatios }
 > = {
   choice_mix: {
@@ -106,6 +107,23 @@ export const STUDIO_MIX_PRESETS: Record<
     ratios: { single: 40, multiple: 20, true_false: 20, fill_blank: 20 },
   },
 };
+
+export type PracticePreset = Exclude<StudioMixPresetKey, "single_tf" | "match_paper">;
+
+export const PRACTICE_PRESETS: Record<Exclude<PracticePreset, "custom">, {
+  label: string; sub: string; ratios: PracticeCounts;
+}> = {
+  choice_mix: { label: "传统练习", sub: "3 : 1 : 1", ratios: STUDIO_MIX_PRESETS.choice_mix.ratios },
+  balanced: { label: "基础综合", sub: "2 : 1 : 1 : 1", ratios: STUDIO_MIX_PRESETS.balanced.ratios },
+  program: {
+    label: "程序锻炼", sub: "2 : 1 : 1 : 1 : 2",
+    ratios: {single: 2, multiple: 0, true_false: 1, fill_blank: 0, code_order: 1, code_compare: 1, code_input: 2},
+  },
+};
+
+export function practiceCounts(total: number, ratios: PracticeCounts) {
+  return allocateStudioCounts(total, { code_order: 0, code_compare: 0, code_input: 0, ...ratios }, PRACTICE_OBJ_KEYS);
+}
 
 export const MAX_POINT_QUOTAS_PER_BATCH = 60;
 
@@ -519,7 +537,12 @@ export function QuestionMixRecipeControl({
     label: string;
     sub: string;
     ratios?: StudioMixRatios;
-  }[] = includeMatchPaper
+  }[] = onChangeCodeField
+    ? [
+        ...Object.entries(PRACTICE_PRESETS).map(([key, value]) => ({key: key as PracticePreset, ...value})),
+        {key: "custom", label: "自定义", sub: "按百分比设置"},
+      ]
+    : includeMatchPaper
     ? [
         {
           key: "match_paper",
@@ -570,11 +593,9 @@ export function QuestionMixRecipeControl({
         },
       ];
 
-  const previewCounts = plannedCounts ?? allocateStudioCounts(
-    totalObjectiveCount,
-    ratios,
-    STUDIO_OBJ_KEYS,
-  );
+  const previewCounts = plannedCounts ?? (onChangeCodeField
+    ? practiceCounts(totalObjectiveCount, ratios)
+    : allocateStudioCounts(totalObjectiveCount, ratios, STUDIO_OBJ_KEYS));
   const summaryText = formatMixBreakdown(previewCounts, codingCount);
 
   return (
@@ -605,13 +626,18 @@ export function QuestionMixRecipeControl({
                 {opt.label}
               </span>
               <span className="mt-0.5 whitespace-nowrap text-[11px] leading-tight text-muted-foreground tabular-nums">
-                {opt.key === "custom" && onChangeCodeField ? "含排序、辨析题" : opt.sub}
+                {opt.sub}
               </span>
             </button>
           );
         })}
       </div>
 
+      {onChangeCodeField && preset !== "custom" && (
+        <p className="text-xs text-muted-foreground">
+          {PRACTICE_OBJ_KEYS.filter(key => ratios[key]).map(key => STUDIO_OBJ_META[key].label).join(" · ")}
+        </p>
+      )}
       {preset === "custom" && (
         <div className="rounded-lg border border-border bg-muted/30 p-2.5 space-y-2">
           <div className={cn("grid gap-1.5", onChangeCodeField ? "grid-cols-3" : "grid-cols-4")}>
@@ -669,7 +695,7 @@ export function QuestionMixRecipeControl({
       {totalObjectiveCount + codingCount > 0 && (
         <div className="space-y-1.5 pt-0.5">
           <QuestionMixBar counts={previewCounts} codingCount={codingCount} />
-          <p className="text-xs text-muted-foreground tabular-nums">
+          <p className="text-xs text-muted-foreground tabular-nums" aria-live="polite">
             共 <strong className="font-semibold text-foreground">{totalObjectiveCount + codingCount}</strong> 题：
             {summaryText || "暂无"}
           </p>

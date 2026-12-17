@@ -180,12 +180,13 @@ def batch_update_question_usage(
 def list_questions(db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)], course_id: int | None = None,
                    page: int | None = Query(None, ge=1), size: int = Query(10, ge=1, le=100), search: str = "",
                    kind: str | None = None, status: str | None = None, source: str | None = None,
-                   difficulty: str | None = None, coding_type: str | None = None, usage: str | None = None,
+                   difficulty: str | None = None, coding_type: Literal["fill_code", "debug", "design"] | None = None, usage: str | None = None,
                    usage_state: Literal["used", "unused"] | None = None,
                    knowledge_point_id: int | None = None, chapter_id: int | None = None, reviewable: bool = False,
                    projection: Literal["list", "approval"] = "list"):
     if (
         page is not None
+        or kind is not None
         or knowledge_point_id is not None
         or chapter_id is not None
         or reviewable

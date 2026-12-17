@@ -1067,7 +1067,7 @@ export function Questions({
             className="h-8 bg-background text-xs"
             value={kindFilter === "python" && codingTypeFilter !== "all" ? codingTypeFilter : kindFilter}
             onValueChange={(value) => {
-              const subtype = isCodingType(value) || value === "unset";
+              const subtype = isCodingType(value);
               setKindFilter(subtype ? "python" : value);
               setCodingTypeFilter(subtype ? value : "all");
               clearSelectionAndFirstPage();

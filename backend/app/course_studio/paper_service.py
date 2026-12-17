@@ -189,7 +189,7 @@ def _questions(db: Session, user: User, scope: PaperScope, ids: list[str]) -> li
             "id": q.id,
             "title": q.title,
             "kind": q.kind,
-            "slot": (coding_type or "unspecified") if q.kind == "python" else q.kind,
+            "slot": coding_type if q.kind == "python" else q.kind,
             "status": q.status,
             "coding_type": coding_type,
             "difficulty": str(source.get("difficulty") or ""),
