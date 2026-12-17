@@ -282,9 +282,9 @@ GET /teacher/course/packages 返回个人导出及历史共享目录。DELETE /t
 
 ## 统一题目定义与历史回执
 
-完整题目附带 `definition`，兼容已有平面字段。教师题库分页摘要附带 `origin,definition_revision`，筛选候选和离线交换文件继续使用各自的轻量形式。`schema_version: 1` 标识定义格式，`revision` 标识本题不可变版本，`content_revision` 用于判分内容及测验增量重发。排序与辨析题自身的 `structure.version` 仍标识代码用例格式。
+完整题目附带 `definition`，兼容已有平面字段。教师题库分页摘要附带 `origin,definition_revision`。智能题库列表和详情使用 `bank=true`，该列表按 `origin` 筛选来源，学生题摘要附带 `student_work` 的班级、作者昵称和状态，仅返回已发表题面。普通选题接口仍排除学生题。筛选候选和离线交换文件继续使用各自的轻量形式。`schema_version: 1` 标识定义格式，`revision` 标识本题不可变版本，`content_revision` 用于判分内容及测验增量重发。排序与辨析题自身的 `structure.version` 仍标识代码用例格式。
 
-- 共同字段包括 `kind,origin,usage,difficulty,body`。来源标记教师手工、AI 生成或导入。难度规范为 `easy,medium,hard` 或空。`body` 按题型区分稳定选项 ID、判断、填空位、代码块与程序、公开用例及编程子类型。
+- 共同字段包括 `kind,origin,usage,difficulty,body`。来源标记教师手工、AI 生成、导入或学生创作。难度规范为 `easy,medium,hard` 或空。`body` 按题型区分稳定选项 ID、判断、填空位、代码块与程序、公开用例及编程子类型。
 - 教师详情额外包含章节、知识点和资料页引用，`answer_key` 承载私有答案、隐藏用例与解析。学生题面只给公开字段。浏览器练习使用现行公开样例，正式测验继续走原有提交与判题通道。
 - 客观练习和训练场在原 `answer` 字段提交 `{schema_version:1, revision, kind, response}`。单选提交 `{choice_id}`，多选提交 `{choice_ids}`，判断提交 `{value}`，填空提交 `{blanks:{b1:内容}}`。排序与辨析的 `response` 使用该题原有作答或多用例回执。服务端按所领题位版本解析，版本冲突返回 409，格式不符返回 422。旧作答格式仍可用。
 - 新提交记录 `question_revision`。`grading` 包含版本、题目 ID、状态和旧记录标记。`GET /submissions/{submission_id}?classroom_id=…&include_question=true` 在原有授权范围内附加该次提交的公开题面。旧记录版本为空时使用升级时留存的首版作为回看基线，真实历史版本未知。旧回执不强制补写字段。

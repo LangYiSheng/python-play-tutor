@@ -157,10 +157,17 @@ function resume(w: Work) {
 let timer: ReturnType<typeof setTimeout> | undefined,
   queue = Promise.resolve(true),
   revision = 0;
+let dirty = false;
+let existing = false;
+function hasQuestionContent(draft: Draft) {
+  return [draft.title, draft.prompt, draft.options, draft.answer, draft.explanation].some(v => v.trim());
+}
 function flush() {
   clearTimeout(timer);
   timer = undefined;
-  if (!d.value) return queue;
+  if (!d.value || !dirty) return queue;
+  dirty = false;
+  existing = true;
   const data = { ...d.value },
     key = id.value,
     version = revision;
@@ -175,6 +182,7 @@ function flush() {
       return true;
     } catch (e) {
       if (version === revision) {
+        dirty = true;
         message.value = "未保存";
         error.value = String(e);
       }
@@ -185,15 +193,23 @@ function flush() {
 }
 watch(
   d,
-  (x) => {
-    if (!x) return;
-    revision++;
-    error.value = "";
-    message.value = "保存中…";
+  (x, previous) => {
     clearTimeout(timer);
-    timer = setTimeout(flush, 500);
+    timer = undefined;
+    revision++;
+    if (!x) return;
+    error.value = "";
+    if (x !== previous) {
+      existing = works.value.some(w => w.id === id.value);
+      dirty = false;
+      message.value = existing ? "已保存" : "";
+      return;
+    }
+    dirty = existing || hasQuestionContent(x);
+    message.value = dirty ? "保存中…" : "";
+    if (dirty) timer = setTimeout(flush, 500);
   },
-  { deep: true },
+  { deep: true, flush: "sync" },
 );
 onBeforeUnmount(() => {
   if (timer) void flush();

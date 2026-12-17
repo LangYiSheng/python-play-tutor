@@ -63,8 +63,11 @@ export function QuestionChoice({question, courseId, checked, disabled, onChange}
   </div>;
 }
 
-export function QuestionDetail({courseId, questionId, showAnswer = false}: {courseId: number; questionId: string; showAnswer?: boolean}) {
-  const detail = useResource<Question>(scoped(`/teacher/questions/${encodeURIComponent(questionId)}`, courseId));
+export function QuestionDetail({courseId, questionId, showAnswer = false, bank = false}: {
+  courseId: number; questionId: string; showAnswer?: boolean; bank?: boolean;
+}) {
+  const path = `/teacher/questions/${encodeURIComponent(questionId)}` + (bank ? "?bank=true" : "");
+  const detail = useResource<Question>(scoped(path, courseId));
   const q = detail.data;
   const objectiveAnswer = q && showAnswer && q.kind !== "python" && !isStructuredKind(q.kind) ? formatObjectiveAnswer(q.answer) : "";
   const referenceSolution = q && showAnswer && q.kind === "python" ? readReferenceSolution(q.answer) : "";

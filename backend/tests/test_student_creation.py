@@ -29,6 +29,53 @@ class WorkshopTests(unittest.TestCase):
             explanation="数字为 1 和 2。",
         )
 
+    def test_new_drafts_require_authored_content(self):
+        from app.creation import save
+        from uuid import uuid4
+
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        Work.__table__.create(engine)
+        author = SimpleNamespace(id=1)
+        key = str(uuid4())
+        blank = self.draft.model_copy(update={
+            "title": "  ", "options": "\n\n\n", "prompt": "", "answer": "", "explanation": "",
+        })
+        with Session(engine) as db, patch("app.creation.validate_draft"):
+            self.assertFalse(save(1, key, blank, db, author)["saved"])
+            self.assertIsNone(db.get(Work, key))
+            for name in ("title", "options", "prompt", "answer", "explanation"):
+                wid = str(uuid4())
+                save(1, wid, blank.model_copy(update={name: "内容"}), db, author)
+                self.assertEqual(db.get(Work, wid).data[name], "内容")
+            save(1, wid, blank, db, author)
+            self.assertEqual(db.get(Work, wid).data, blank.model_dump())
+
+    def test_arena_reserves_a_fresh_peer_within_same_priority(self):
+        from app.training_arena import append
+        from unittest.mock import Mock
+
+        room = SimpleNamespace(course_id=1)
+        row = SimpleNamespace(id="round", filters={}, total_count=0)
+        db = Mock()
+        questions = [SimpleNamespace(id=str(i), origin="imported") for i in range(7)]
+        questions[-1].origin = "student"
+        db.scalars.return_value = questions
+        with (
+            patch("app.training_arena.arena_pool"),
+            patch("app.training_arena.items", return_value=[]),
+            patch("app.training_arena.seen_ids", return_value=set()) as seen,
+            patch("app.training_arena.rng.shuffle"),
+            patch("app.training_arena.add_item"),
+            patch("app.training_arena.payload"),
+            patch("app.training_arena.public_question", side_effect=lambda q: q.id)
+        ):
+            first = append(db, SimpleNamespace(id=1), room, row, 5)["questions"]
+            self.assertIn("6", first)
+            self.assertEqual(len(set(first)), 5)
+            seen.return_value = {"6"}
+            self.assertNotIn("6", append(db, SimpleNamespace(id=1), room, row, 5)["questions"])
+
     def test_validate_and_preserve_order(self):
         self.assertEqual(definition(self.draft), (["1", "2", "a"], ["1", "2"]))
         for change in ({"answer": "1,3"}, {"citation": None}, {"kind": "boolean"}, {"answer": " "}):
@@ -184,6 +231,7 @@ class WorkshopTests(unittest.TestCase):
             adopt(db, room.return_value, w)
             db.commit()
             q = db.get(Question, w.question)
+            self.assertEqual(q.source["difficulty"], "中")
             review(2, wid, "feature", db, teacher)
             db.add(Viewed(work=wid, learner=2, revision=1, correct=True, first_correct=True))
             for voter in range(2, 7):

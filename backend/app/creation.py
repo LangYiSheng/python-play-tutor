@@ -463,6 +463,8 @@ def save(cid: int, wid: str, body: Draft, db: Db, user: Actor):
     if work and (work.request or (work.question and body.chapter != work.chapter)):
         raise HTTPException(409, "请先撤销申请，修订已发表作品时不能换章")
     if not work:
+        if not has_question_content(body.model_dump()):
+            return {"id": wid, "saved": False}
         work = Work(id=wid, author=user.id, room=cid, state="draft")
         db.add(work)
     work.chapter, work.data = body.chapter, body.model_dump()
@@ -503,8 +505,12 @@ class AuthorDecision(BaseModel):
     note: str = Field(default="", max_length=500)
 
 
+def has_question_content(data):
+    return any(data.get(k, "").strip() for k in ("title", "prompt", "options", "answer", "explanation"))
+
+
 def empty_draft(w):
-    return not any(w.data.get(k, "").strip() for k in ("title", "prompt", "options", "answer", "explanation"))
+    return not has_question_content(w.data)
 
 
 def purge_draft(db, w):
@@ -658,7 +664,11 @@ def adopt(db, room, w, difficulty="medium"):
                      origin="student", owner_id=room.teacher_id)
         db.add(q)
     q.status, q.kind, q.title, q.prompt, q.options = "ready", d.kind, d.title, d.prompt, options
-    q.source = dict(explanation=d.explanation, difficulty=difficulty, material_id=d.material, page_no=d.citation)
+    from app.question_domain import DIFFICULTY_LABELS
+
+    q.source = dict(explanation=d.explanation, difficulty=DIFFICULTY_LABELS.get(difficulty, difficulty),
+                    material_id=d.material, page_no=d.citation,
+                    created_at=(q.source or {}).get("created_at") or now().isoformat())
     db.flush()
     if creating:
         db.add(QuestionSecret(question_id=q.id, answer=answer))

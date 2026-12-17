@@ -14,7 +14,7 @@
     <section class="cr-panel editbox">
       <GamePanelHeader title="题目编辑" icon="practice"
         ><template #actions
-          ><small role="status"
+          ><small v-if="message" role="status"
             ><GameIcon :name="message === '已保存' ? 'check' : 'clock'" />{{
               message === "已保存" ? "草稿已保存" : message
             }}</small

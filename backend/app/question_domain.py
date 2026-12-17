@@ -20,6 +20,7 @@ from .question_types import STRUCTURED_KINDS, QuestionKind, answer_value, boolea
 SCHEMA = 1
 CHOICE_KINDS = ("single_choice", "multiple_choice")
 DIFFICULTIES = {"易": "easy", "中": "medium", "难": "hard"}
+DIFFICULTY_LABELS = {code: label for label, code in DIFFICULTIES.items()}
 Origin = Literal["manual", "ai_generated", "imported", "student"]
 
 
@@ -78,10 +79,13 @@ class QuestionDefinition:
             origin = "ai_generated"
         elif raw_origin == "student":
             origin = "student"
-        usage = "practice" if q.kind in STRUCTURED_KINDS else normalize_question_usage(source.get("usage"))
+        usage = "practice" if q.kind in STRUCTURED_KINDS or origin == "student" else normalize_question_usage(source.get("usage"))
+        difficulty = str(source.get("difficulty"))
+        if origin == "student":
+            difficulty = DIFFICULTY_LABELS.get(difficulty, difficulty)
         return cls(
             SCHEMA, getattr(q, "definition_revision", 1) or 1, getattr(q, "content_revision", 1) or 1,
-            q.kind, origin, usage, DIFFICULTIES.get(str(source.get("difficulty"))), _body(q),
+            q.kind, origin, usage, DIFFICULTIES.get(difficulty), _body(q),
         )
 
 

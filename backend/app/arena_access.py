@@ -52,7 +52,14 @@ def arena_pool(db, user, room, filters=None, *, unlocked_ids=None):
     if filters.get("kinds"):
         stmt = stmt.where(Question.kind.in_(filters.get("kinds")))
     if filters.get("difficulty"):
-        stmt = stmt.where(Question.source["difficulty"].as_string() == filters.get("difficulty"))
+        from app.question_domain import DIFFICULTIES
+
+        level = filters["difficulty"]
+        difficulty = Question.source["difficulty"].as_string()
+        # Student works accepted before labels were normalized use the AI code.
+        stmt = stmt.where((difficulty == level) | (
+            (Question.origin == "student") & (difficulty == DIFFICULTIES.get(level, level))
+        ))
     return stmt
 
 
