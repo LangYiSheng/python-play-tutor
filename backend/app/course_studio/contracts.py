@@ -288,6 +288,7 @@ class QuestionAiEditResponse(BaseModel):
     difficulty: str
 
 
+StrictPositiveInt = Annotated[int, Field(strict=True, ge=1)]
 CodingDifficulty = Literal["balanced", "易", "中", "难"]
 CodingUsage = Literal["both", "assessment"]
 
@@ -300,6 +301,7 @@ class CodingExerciseGenerateRequest(BaseModel):
     difficulty: CodingDifficulty = "balanced"
     usage: CodingUsage = "both"
     knowledge_point_ids: list[int] | None = Field(default=None, max_length=20)
+    slot_point_ids: dict[str, list[StrictPositiveInt | None]] = Field(default_factory=dict)
     allowed_syntax_note: str = Field(default="", max_length=400)
     enable_blind_solve: bool = True
 
@@ -337,6 +339,16 @@ class CodingExerciseGenerateRequest(BaseModel):
         if value is not None and any(type(item) is not int or item < 1 for item in value):
             raise ValueError("知识点 ID 必须为正整数")
         return list(dict.fromkeys(value)) if value is not None else None
+
+    @model_validator(mode="after")
+    def check_slot_points(self) -> CodingExerciseGenerateRequest:
+        focus = set(self.knowledge_point_ids or [])
+        for kind, ids in self.slot_point_ids.items():
+            if self.counts.get(kind) != len(ids):
+                raise ValueError("各编程题型的知识点列表长度须与该题型题数一致")
+            if any(kid is not None and kid not in focus for kid in ids):
+                raise ValueError("题位绑定的知识点须在本次所选知识点内")
+        return self
 
 
 ExamSectionType = Literal[
@@ -405,7 +417,6 @@ class ExamPatchRequest(BaseModel):
 
 ActivityAssemblyCategory = Literal["assessment", "objective_practice", "programming_practice"]
 ActivityDifficultyFilter = Literal["all", "易", "中", "难"]
-StrictPositiveInt = Annotated[int, Field(strict=True, ge=1)]
 StrictQuotaCount = Annotated[int, Field(strict=True, ge=0, le=500)]
 
 

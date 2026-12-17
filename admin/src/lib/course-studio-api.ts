@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, download, errorMessage, fileBlob } from "@/lib/api";
 import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import type { PracticeGoal, QuestionUsageFields } from "@/lib/types";
-import type { CodingUsage } from "../../../shared/codingQuestions";
+import type { CodingType, CodingUsage } from "../../../shared/codingQuestions";
 
 export type ScriptStylePreset = "natural" | "concise" | "conversational";
 
@@ -133,6 +133,7 @@ export interface CodingExerciseGeneratePayload {
   difficulty?: CodingExerciseDifficulty;
   usage?: CodingExerciseUsage;
   knowledge_point_ids?: number[];
+  slot_point_ids?: Partial<Record<CodingType, (number | null)[]>>;
   allowed_syntax_note?: string;
   enable_blind_solve?: boolean;
 }

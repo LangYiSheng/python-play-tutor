@@ -55,7 +55,7 @@ import type {
 } from "@/lib/types";
 import { cn } from "cn";
 import type { QuestionKind } from "../../../../shared/questions";
-import { paperGaps, planAssessmentFill, practiceBatches, practiceEntry, submitAssessmentJobs, submitFixedSlots, submitPracticeJobs } from "./assessment-fill";
+import { assessmentBindings, paperGaps, planAssessmentFill, practiceBatches, practiceEntry, submitAssessmentJobs, submitFixedSlots, submitPracticeJobs } from "./assessment-fill";
 import { useAssessmentPaper } from "./use-assessment-paper";
 import { ActivityPlanSidebar, ChapterStock } from "./activity-plan-sidebar";
 import { applyActivityPlan, estimatePlan, objectiveWeights, openPracticeSlots, planGaps, poolShortages, type PlanMinutes } from "./activity-plan";
@@ -852,7 +852,9 @@ function ActivityWizardBody({
 
   const [category] = useState<ActivityAssemblyCategory>(initialCategory);
   const [mode, setMode] = useState<ActivityAssemblyMode>(origMode);
-  const [requestedMode, setRequestedMode] = useState<ActivityAssemblyMode | undefined>();
+  const [requestedMode, setRequestedMode] = useState<ActivityAssemblyMode | undefined>(
+    initialCategory === "objective_practice" && !editing ? origMode : undefined,
+  );
   const isObjective = category === "objective_practice";
   const isGoals = isObjective && mode === "goals";
 
@@ -896,6 +898,7 @@ function ActivityWizardBody({
     return map;
   });
 
+  const [assessmentPointIds, setAssessmentPointIds] = useState<FixedTarget["pointIds"]>();
   const [fixedTarget, setFixedTarget] = useState<FixedTarget>({ total: 10, preset: "balanced" });
   const [quotas, setQuotas] = useState<Record<string, number>>(() =>
     defaultQuotasForCategory(initialCategory),
@@ -984,7 +987,7 @@ function ActivityWizardBody({
     practice: isObjective, requestedMode, mode,
     selected: selectedQuestionIds, setSelected: setSelectedQuestionIds,
     settings: {
-      title, quotas, splitCoding, assessmentOnly, difficulty, assessmentTier,
+      title, quotas, splitCoding, assessmentOnly, difficulty, assessmentTier, assessmentPointIds,
       selectedKpIds, includeUntagged, fillDiff, fillPreset, fillRatios,
       reassembled: reassembled || reassembleOpen,
       ...(isObjective ? { required, goalsMap, fillScale, kpFillOverrides, fixedTarget, poolMinutes } : {}),
@@ -1010,6 +1013,7 @@ function ActivityWizardBody({
       setTitle(saved.title);
       setTitleEdited(Boolean(saved.title));
       setQuotas(saved.quotas);
+      if (isAssessment) setAssessmentPointIds(saved.assessmentPointIds);
       setSplitCoding(saved.splitCoding);
       setAssessmentTier(saved.assessmentTier);
       setAssessmentOnly(saved.assessmentOnly);
@@ -1880,6 +1884,7 @@ function ActivityWizardBody({
         } else {
           setSplitCoding(true);
           setQuotas(plan.quotas);
+          if (isAssessment) setAssessmentPointIds(plan.pointIds);
           setFillPreset("match_paper");
           setAssessmentTier("custom");
           setProgrammingTier("custom");
@@ -1921,6 +1926,7 @@ function ActivityWizardBody({
     const preset = ASSESSMENT_PRESETS.find((p) => p.key === key);
     if (!preset) return;
     setAssessmentTier(key);
+    setAssessmentPointIds(undefined);
     setSplitCoding(false);
     const nextQuotas = { ...preset.quotas };
     setQuotas(nextQuotas);
@@ -2042,6 +2048,10 @@ function ActivityWizardBody({
   function handleFillPresetChange(nextPreset: StudioMixPresetKey, presetRatios?: StudioMixRatios) {
     if (isGoals) setGoalsMap(prev => Object.fromEntries(Object.entries(prev).map(([id, goal]) =>
       [id, { ...goal, pool_by_kind: undefined }])));
+    if (isAssessment && nextPreset !== "match_paper" && assessmentPointIds) {
+      setAssessmentPointIds(Object.fromEntries(Object.entries(assessmentPointIds)
+        .filter(([slot]) => !SLOT_TO_OBJECTIVE_API[slot])));
+    }
     setFillPreset(nextPreset);
     setFillSingleHitZero(false);
     if (nextPreset === "custom") {
@@ -2142,16 +2152,14 @@ function ActivityWizardBody({
           setError("章末测验最多 100 题，单次 AI 编程补题最多 12 道。");
           return;
         }
-        const gaps = isAssessment && allocation && fixedPreset === "match_paper" && !manual
-          ? planGaps(allocation, replace ? [] : occupiedQuestions, rows) : null;
-        const exact = gaps?.exact ? gaps : undefined;
+        const slots = openPracticeSlots(slotPoints, rows, replace ? [] : occupiedQuestions, validPoints);
+        const exact = isAssessment ? assessmentBindings(slots, selectedKpIds, plan) : undefined;
         if (isAssessment && exact && exact.quotas.length > 60) {
           setError("单次测验补题最多覆盖 60 个知识点，请减少题量。");
           return;
         }
         const results = isObjective
-          ? await submitFixedSlots(courseId, chapterId, editing?.id, fillDiff,
-              openPracticeSlots(fixedTarget.pointIds, rows, replace ? [] : occupiedQuestions, validPoints))
+          ? await submitFixedSlots(courseId, chapterId, editing?.id, fillDiff, slots)
           : await submitAssessmentJobs(courseId, chapterId, plan, selectedKpIds, fillDiff, exact);
         const ids = results.flatMap((r) => r.status === "fulfilled" ? [r.value.id] : []);
         const failures = results.flatMap((r) => r.status === "rejected" ? [errorMessage(r.reason)] : []);
@@ -2297,7 +2305,10 @@ function ActivityWizardBody({
     setSaving(true);
     setError("");
     try {
-      const savePrivately = isAssessment ? work.tracking || editing?.published : isObjective && editing?.published;
+      // A saved activity stores question IDs only. Keep unfilled exam slots in the teacher's workspace.
+      const savePrivately = isAssessment
+        ? work.tracking || editing?.published || (totalGap > 0 && assessmentPointIds)
+        : isObjective && editing?.published;
       if (!targetPublished && savePrivately) {
         await work.save();
         toast.add({ title: isObjective ? "修改已暂存，已发布的练习保持不变" : "已保存组卷草稿，可在此继续编辑", type: "success" });
@@ -2420,17 +2431,29 @@ function ActivityWizardBody({
   const programming = category === "programming_practice";
   const reviewCount = programming ? draftCount : work.drafts.length;
   const validPoints = new Set(allChapterKpIds);
+  const slotPoints = isAssessment ? assessmentPointIds : fixedTarget.pointIds;
   const fillCount = isGoals ? objectiveFillPlan.total : assessmentFillPlan.total;
 
   const paper: AssessmentPaper | undefined = isAssessment || isObjective ? {
-    bindings: isObjective && !isGoals && points.length ? {
-      slots: openPracticeSlots(fixedTarget.pointIds, quotaRows, occupiedQuestions, validPoints),
+    bindings: !isGoals && points.length ? {
+      slots: openPracticeSlots(slotPoints, quotaRows, occupiedQuestions, validPoints),
       points,
-      change: ({slot, index}, pointId) => setFixedTarget(prev => {
-        const ids = [...prev.pointIds?.[slot] ?? []];
-        ids[index] = pointId;
-        return { ...prev, pointIds: { ...prev.pointIds, [slot]: ids } };
-      }),
+      change: ({slot, index}, pointId) => {
+        const update = (prev: FixedTarget["pointIds"]) => {
+          const ids = [...prev?.[slot] ?? []];
+          ids[index] = pointId;
+          return { ...prev, [slot]: ids };
+        };
+        if (isAssessment) {
+          setAssessmentPointIds(update);
+          if (pointId) {
+            if (SLOT_TO_OBJECTIVE_API[slot]) setFillPreset("match_paper");
+            setSelectedKpIds(prev => prev.includes(pointId) ? prev : [...prev, pointId]);
+          }
+        } else {
+          setFixedTarget(prev => ({ ...prev, pointIds: update(prev.pointIds) }));
+        }
+      },
     } : undefined,
     practiceMode: isObjective ? mode : undefined,
     target: quotaModeActive ? totalTargetCount : selectedQuestionIds.length + work.drafts.length,

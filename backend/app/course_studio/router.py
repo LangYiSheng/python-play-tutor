@@ -276,6 +276,7 @@ def generate_chapter_coding_exercises(
         difficulty=body.difficulty,
         usage=body.usage,
         knowledge_point_ids=body.knowledge_point_ids,
+        slot_point_ids=body.slot_point_ids,
         allowed_syntax_note=body.allowed_syntax_note,
         enable_blind_solve=body.enable_blind_solve,
     )

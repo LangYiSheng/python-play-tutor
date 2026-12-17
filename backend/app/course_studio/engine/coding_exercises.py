@@ -598,31 +598,11 @@ def _build_repair_guidance(errors: Sequence[str], coding_type: str) -> str:
     return "\n\n针对性修复指引：\n" + "\n".join(f"{idx}. {tip}" for idx, tip in enumerate(tips, start=1))
 
 
-def generate_coding_exercises_from_pages(
+def _coding_context(
     pages: Sequence[dict[str, Any]],
-    llm: llm_mod.LLMClient,
-    runner: CodingRunner,
-    *,
-    counts: dict[str, int],
-    chapter_label: str,
-    difficulty: str = "balanced",
-    usage: str = "both",
-    knowledge: dict[str, Any] | None = None,
-    focus_points: Sequence[dict[str, Any]] | None = None,
-    existing_items: Sequence[dict[str, Any]] = (),
-    allowed_syntax_note: str = "",
-    enable_blind_solve: bool = True,
-    max_attempts: int = DEFAULT_MAX_ATTEMPTS,
-    on_progress: Callable[[int, int, str], None] | None = None,
-    on_item: Callable[[dict[str, Any]], None] | None = None,
-    check_cancel: Callable[[], None] | None = None,
-) -> dict[str, Any]:
-    """Generate, sandbox-verify, and incrementally emit coding questions grounded in chapter slides."""
-    plan = expand_coding_plan(counts, difficulty=difficulty)
-    total = len(plan)
-    if total == 0:
-        return {"questions": [], "warnings": [], "failures": [], "notes": ["未指定任何编程题生成数量"]}
-
+    knowledge: dict[str, Any] | None,
+    focus_points: Sequence[dict[str, Any]] | None,
+) -> tuple[str, str]:
     # Restrict to pages up to the target knowledge points' ceiling so later unlearned syntax never leaks in.
     focus_page_nums: set[int] = set()
     for pt in focus_points or []:
@@ -644,6 +624,39 @@ def generate_coding_exercises_from_pages(
 
     context_text = exercises_engine.build_context(ordered_pages, max_chars=MAX_CODING_CONTEXT_CHARS)
     knowledge_block = _format_knowledge_block(knowledge, focus_points)
+    return context_text, knowledge_block
+
+
+def generate_coding_exercises_from_pages(
+    pages: Sequence[dict[str, Any]],
+    llm: llm_mod.LLMClient,
+    runner: CodingRunner,
+    *,
+    counts: dict[str, int],
+    chapter_label: str,
+    difficulty: str = "balanced",
+    usage: str = "both",
+    knowledge: dict[str, Any] | None = None,
+    focus_points: Sequence[dict[str, Any]] | None = None,
+    slot_point_ids: dict[str, list[int | None]] | None = None,
+    existing_items: Sequence[dict[str, Any]] = (),
+    allowed_syntax_note: str = "",
+    enable_blind_solve: bool = True,
+    max_attempts: int = DEFAULT_MAX_ATTEMPTS,
+    on_progress: Callable[[int, int, str], None] | None = None,
+    on_item: Callable[[dict[str, Any]], None] | None = None,
+    check_cancel: Callable[[], None] | None = None,
+) -> dict[str, Any]:
+    """Generate, sandbox-verify, and incrementally emit coding questions grounded in chapter slides."""
+    plan = expand_coding_plan(counts, difficulty=difficulty)
+    total = len(plan)
+    if total == 0:
+        return {"questions": [], "warnings": [], "failures": [], "notes": ["未指定任何编程题生成数量"]}
+
+    targets = {kind: iter(ids) for kind, ids in (slot_point_ids or {}).items()}
+    by_id = {p["id"]: p for p in focus_points or [] if "id" in p}
+    if any(kid is not None and kid not in by_id for ids in (slot_point_ids or {}).values() for kid in ids):
+        raise ValueError("题位绑定的知识点已不可用，请重新配题")
     syntax_block = (
         f"本章节语法范围补充约束（必须严格遵守）：\n{allowed_syntax_note.strip()}\n"
         if allowed_syntax_note.strip()
@@ -677,6 +690,12 @@ def generate_coding_exercises_from_pages(
             if avoid_titles
             else ""
         )
+        # Consume one binding per slot, even when verification rejects a candidate.
+        target_id = next(targets[coding_type], None) if coding_type in targets else None
+        target = by_id[target_id] if target_id is not None else None
+        context_text, knowledge_block = _coding_context(pages, knowledge, [target] if target else focus_points)
+        if target:
+            knowledge_block += f"\n本题必须考查「{target['title']}」，knowledge_points 只填写这个原名。"
         user_prompt = prompts.PROMPT_CODING_EXERCISE_USER.format(
             chapter_label=chapter_label,
             coding_type=coding_type,
@@ -803,6 +822,9 @@ def generate_coding_exercises_from_pages(
                     ]
 
         if accepted_item is not None:
+            if target:
+                accepted_item["knowledge_points"] = [target["title"]]
+                accepted_item["bound_knowledge_point_id"] = target_id
             verified_questions.append(accepted_item)
             existing_pool.append((accepted_item["title"], accepted_item["prompt"]))
             avoid_titles.append(accepted_item["title"])

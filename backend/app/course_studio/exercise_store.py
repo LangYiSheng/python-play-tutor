@@ -364,6 +364,12 @@ def persist_generated_coding_questions(
             kid = kp_by_key.get(squeeze_text(str(kp_title)))
             if kid is not None and kid not in kp_ids:
                 kp_ids.append(kid)
+        bound_id = q.get("bound_knowledge_point_id")
+        if bound_id is not None:
+            if bound_id not in valid_kp_ids:
+                skipped += 1
+                continue
+            kp_ids = [bound_id]
         if not kp_ids and safe_fallback_kps:
             kp_ids = list(safe_fallback_kps)
 

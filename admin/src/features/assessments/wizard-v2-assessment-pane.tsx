@@ -920,7 +920,7 @@ export function FixedActivityRightCanvas({
 
   function pickSlot(slot: string, pointId?: number | null) {
     setPoolPoint(pointId ?? null);
-    setPoolKind(CODING_SLOTS.includes(slot as CodingSlotKey) ? "python" : slot);
+    setPoolKind(slot);
     setPoolSearch("");
     setPoolPage(1);
     onSelectTab("picker");

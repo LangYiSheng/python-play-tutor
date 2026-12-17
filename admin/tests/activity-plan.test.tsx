@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ActivityWizardModal } from "@/features/assessments/activity-wizard-modal";
 import { applyActivityPlan, estimatePlan, openPracticeSlots, planGaps, poolShortages } from "@/features/assessments/activity-plan";
-import { submitFixedSlots } from "@/features/assessments/assessment-fill";
+import { assessmentBindings, submitAssessmentJobs, submitFixedSlots } from "@/features/assessments/assessment-fill";
 import type { ActivityPlan } from "@/lib/course-studio-api";
 
 const row = (id: number, slots: string[], reserve = 0) => ({
@@ -58,6 +58,28 @@ it("同题型空位按绑定知识点抵扣，未绑定与已绑定的补题分�
   ]);
 });
 
+it("测验补题保留同型编程题的知识点顺序，客观题只补尚未占用的题位", async () => {
+  const requests: Record<string,unknown>[] = [];
+  vi.stubGlobal("fetch", async (_url:string, init:RequestInit) => {
+    requests.push(JSON.parse(String(init.body)));
+    return Response.json({id:"j"});
+  });
+  const slots = openPracticeSlots({single_choice:[1,2,null], design:[2,1,2], debug:[3]},
+    [{slot:"single_choice",need:3,gap:2},{slot:"design",need:3,gap:2},{slot:"debug",need:1,gap:1}]
+      .map(r=>({...r,avail:0,draft:0,label:"题型"})),
+    [{id:"a",kind:"single_choice",knowledge_point_ids:[1]},
+      {id:"b",kind:"python",coding_type:"design",knowledge_point_ids:[2]}], new Set([1,2,3]));
+  const plan = {objectiveCounts:{single:2,multiple:0,true_false:0,fill_blank:0},objectiveTotal:2,
+    codingCounts:{fill_code:0,design:2,debug:1},codingTotal:3,total:5};
+  await submitAssessmentJobs(1,2,plan,[1,2,3],"中",assessmentBindings(slots,[1,2,3],plan));
+  expect(requests).toHaveLength(2);
+  expect(requests[0].point_quotas).toEqual([
+    expect.objectContaining({knowledge_point_id:2,single:1}),
+    expect.objectContaining({knowledge_point_id:1,single:1}),
+  ]);
+  expect(requests[1]).toMatchObject({slot_point_ids:{design:[1,2],debug:[3]},usage:"assessment"});
+});
+
 it("多标签题只占一位，缺口保留知识点和题型，预估排除备用题", () => {
   const plan = suggestion([row(1, ["single_choice","code_order"], 2),row(2,["single_choice"])]);
   const bank = [
@@ -102,7 +124,7 @@ it.each(["goals","fixed","programming","assessment"] as const)("工作台 %s 仅
     }
     if (url.pathname.endsWith("/questions/c1")) return Response.json({...code, samples:[], options:[]});
     if (url.pathname.endsWith("/paper")) {
-      const mode = url.searchParams.get("mode") ?? "goals";
+      const mode = url.searchParams.get("mode") ?? "fixed";
       if (scene === "fixed" && init?.method !== "PUT") {
         const state = {
           title: "恢复的题单", quotas: {}, fixedTarget: {total: 4, preset: "balanced", pointIds: {single_choice:[81]}},
@@ -141,7 +163,7 @@ it.each(["goals","fixed","programming","assessment"] as const)("工作台 %s 仅
   expect(await screen.findByText("理解边界与下标")).toBeVisible();
   expect(screen.queryByRole("button",{name:"查看配题理由"})).toBeNull();
   if (scene === "goals") expect(screen.getByText(/题池目标 3 道/)).toBeVisible();
-  if (scene === "fixed") expect(screen.getByLabelText("第 1 题知识点")).toHaveTextContent("索引");
+  if (scene === "fixed" || scene === "assessment") expect(screen.getByLabelText("第 1 题知识点")).toHaveTextContent("索引");
   expect(plans).toEqual([expect.objectContaining({
     minutes:30, chapter_id:17, category, mode:scene === "goals" ? "goals" : "fixed",
   })]);

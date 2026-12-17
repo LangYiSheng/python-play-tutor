@@ -70,10 +70,40 @@ export function planAssessmentFill(
   return { objectiveCounts, objectiveTotal, codingCounts, codingTotal, total: objectiveTotal + codingTotal };
 }
 
+function boundQuotas(bound: Map<number, string[]>) {
+  const entries = Array.from(bound, ([id, kinds]) => ({ id, count: kinds.length, minimum: objectiveWeights(kinds) }));
+  return practiceBatches(entries, objectiveWeights([]));
+}
+
+export function assessmentBindings(slots: PracticeSlot[], kpIds: number[], plan: AssessmentFillPlan) {
+  const objective = slots.filter(s => SLOT_TO_OBJECTIVE_API[s.slot]);
+  const bound = new Map<number, string[]>();
+  if (objective.some(s => s.pointId)) {
+    // Keep mixed bound/free slots in the chapter's single objective job.
+    const scope = kpIds.length ? kpIds : objective.flatMap(s => s.pointId ? [s.pointId] : []);
+    let next = 0;
+    for (const { slot, pointId } of objective) {
+      const id = pointId ?? scope[next++ % scope.length];
+      bound.set(id, [...bound.get(id) ?? [], slot]);
+    }
+  }
+
+  const generic = slots.filter(s => s.slot === "python").map(s => s.pointId);
+  const targets: Partial<Record<CodingSlotKey, (number | null)[]>> = {};
+  const coding = new Set<number>();
+  for (const kind of CODING_SLOTS) {
+    const ids = generic.length ? generic.splice(0, plan.codingCounts[kind])
+      : slots.filter(s => s.slot === kind).map(s => s.pointId);
+    if (ids.some(Boolean)) targets[kind] = ids;
+    for (const id of ids) if (id) coding.add(id);
+  }
+  return { quotas: boundQuotas(bound).quotas, coding: [...coding], targets };
+}
+
 export function submitAssessmentJobs(
   courseId: number, chapterId: number, plan: AssessmentFillPlan,
   kpIds: number[], difficulty: "易" | "中" | "难",
-  allocation?: { quotas: PointQuotaPayload[]; coding: number[] },
+  allocation?: ReturnType<typeof assessmentBindings>,
 ) {
   const { objectiveCounts, objectiveTotal, codingCounts, codingTotal } = plan;
   const requests: Promise<CourseStudioJob>[] = [];
@@ -87,16 +117,17 @@ export function submitAssessmentJobs(
       id, count: Math.min(20, count - i * 20),
     })));
     requests.push(courseStudioApi.generateExercises(courseId, chapterId, {
-      ...(allocation ? { point_quotas: allocation.quotas } : entries.length
+      ...(allocation?.quotas.length ? { point_quotas: allocation.quotas } : entries.length
         ? { point_quotas: buildStudioPointQuotaPlan(entries, objectiveCounts).quotas }
         : { counts: objectiveCounts }),
       difficulty: mapObjectiveDifficulty(difficulty), usage: "assessment",
     }));
   }
   if (codingTotal > 0) {
-    const codingPoints = allocation?.coding ?? kpIds;
+    const codingPoints = allocation?.coding.length ? allocation.coding : kpIds;
     requests.push(courseStudioApi.generateCodingExercises(courseId, chapterId, {
       counts: codingCounts, difficulty, usage: "assessment",
+      ...(allocation?.coding.length ? { slot_point_ids: allocation.targets } : {}),
       ...(codingPoints.length ? { knowledge_point_ids: codingPoints.slice(0, 20) } : {}),
       enable_blind_solve: true,
     }));
@@ -196,8 +227,7 @@ export function submitFixedSlots(
     if (!pointId) free.push(slot);
     else bound.set(pointId, [...bound.get(pointId) ?? [], slot]);
   }
-  const entries = Array.from(bound, ([id, kinds]) => ({ id, count: kinds.length, minimum: objectiveWeights(kinds) }));
-  const { batches } = practiceBatches(entries, objectiveWeights([]));
+  const { batches } = boundQuotas(bound);
   return submitPracticeJobs(courseId, chapterId, activityId, difficulty, objectiveWeights(free), "fixed", batches);
 }
 

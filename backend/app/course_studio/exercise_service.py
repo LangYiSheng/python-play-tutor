@@ -738,6 +738,7 @@ def enqueue_generate_coding_exercises(
     difficulty: str = "balanced",
     usage: str = "both",
     knowledge_point_ids: list[int] | None = None,
+    slot_point_ids: dict[str, list[int | None]] | None = None,
     allowed_syntax_note: str = "",
     enable_blind_solve: bool = True,
 ) -> CourseStudioJob:
@@ -788,6 +789,7 @@ def enqueue_generate_coding_exercises(
             "difficulty": difficulty,
             "usage": normalize_question_usage(usage),
             "knowledge_point_ids": list(knowledge_point_ids or []),
+            "slot_point_ids": slot_point_ids or {},
             "allowed_syntax_note": allowed_syntax_note.strip(),
             "enable_blind_solve": bool(enable_blind_solve),
             "owner_filter_id": owner_filter,
@@ -938,6 +940,7 @@ def _run_coding_exercises_generate(db: Session, job: CourseStudioJob) -> dict[st
         usage=normalize_question_usage(payload.get("usage")),
         knowledge=catalog,
         focus_points=focus_points or None,
+        slot_point_ids=payload.get("slot_point_ids"),
         existing_items=existing_items,
         allowed_syntax_note=str(payload.get("allowed_syntax_note") or ""),
         enable_blind_solve=bool(payload.get("enable_blind_solve", True)),

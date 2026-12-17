@@ -37,7 +37,7 @@ export function objectiveWeights(slots: string[]) {
 // the only viable question for a later point, keeping the teaching order.
 function matchPositions(places: Position[], bank: Candidate[]) {
   const matches = places.map(({ id, slot }) => bank.filter(q =>
-    slotForQuestion(q, true) === slot && q.knowledge_point_ids.includes(id)));
+    slotForQuestion(q, slot !== "python") === slot && q.knowledge_point_ids.includes(id)));
   const used = new Map<string, number>();
   const picked = new Map<number, string>();
   function take(i: number, seen: Set<string>): boolean {

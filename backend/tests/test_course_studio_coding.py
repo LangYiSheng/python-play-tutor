@@ -15,7 +15,7 @@ from app.course_studio import exercise_service
 from app.course_studio import jobs as course_studio_jobs
 from app.course_studio.engine import coding_exercises as coding_engine
 from app.course_studio.engine import llm as studio_llm
-from app.models import Chapter, KnowledgePoint, Material, Question, QuestionSecret, User
+from app.models import Chapter, KnowledgePoint, Material, Question, QuestionKnowledgePoint, QuestionSecret, User
 from app.narration.models import PageContent
 from app.practice_rules import candidate_pool
 
@@ -60,6 +60,12 @@ def test_coding_generate_end_to_end_sandbox_sync_blind_solve_and_isolation(
             KnowledgePoint.chapter_id == chapter.id,
         )
     )
+
+    other_point = KnowledgePoint(
+        course_instance_id=instance_id, chapter_id=chapter.id, title="字符串大写转换", stable_id="exam-point-case",
+    )
+    db.add(other_point)
+    db.commit()
 
     fill_starter = (
         "n = int(input())\n"
@@ -194,7 +200,8 @@ def test_coding_generate_end_to_end_sandbox_sync_blind_solve_and_isolation(
             "counts": {"fill_code": 1, "debug": 1, "design": 1},
             "difficulty": "难",
             "usage": "assessment",
-            "knowledge_point_ids": [kp.id],
+            "knowledge_point_ids": [kp.id, other_point.id],
+            "slot_point_ids": {"fill_code": [kp.id], "debug": [None], "design": [other_point.id]},
             "allowed_syntax_note": "仅限顺序结构，禁用 if/for/while/def",
             "enable_blind_solve": True,
         },
@@ -215,6 +222,9 @@ def test_coding_generate_end_to_end_sandbox_sync_blind_solve_and_isolation(
     assert "新增 3 道已验编程题草稿" in job["progress"]["message"]
     assert any("仅限顺序结构，禁用 if/for/while/def" in p for p in seen_prompts)
 
+    assert any(f"本题必须考查「{kp.title}」" in p and 'coding_type = "fill_code"' in p for p in seen_prompts)
+    assert any("本题必须考查「字符串大写转换」" in p and 'coding_type = "design"' in p for p in seen_prompts)
+
     created_ids = job["result"]["question_ids"]
     assert len(created_ids) == 3
 
@@ -223,6 +233,8 @@ def test_coding_generate_end_to_end_sandbox_sync_blind_solve_and_isolation(
         q = db.get(Question, qid)
         secret = db.get(QuestionSecret, qid)
         assert q is not None and secret is not None
+        expected = other_point if q.source["coding_type"] == "design" else kp
+        assert db.get(QuestionKnowledgePoint, (qid, expected.id)) is not None
         assert q.kind == "python"
         assert q.source_type == "ai_generated"
         assert q.status == "draft"
@@ -509,6 +521,11 @@ def test_coding_generate_validation_production_guard_and_scope(client, db, teach
     # Reject zero total or >12 total.
     assert client.post(url, json={"counts": {"fill_code": 0}}, headers=teacher["headers"]).status_code == 422
     assert client.post(url, json={"counts": {"fill_code": 6, "debug": 5, "design": 2}}, headers=teacher["headers"]).status_code == 422
+    for bindings in ({"design": [1, 1]}, {"debug": [1]}, {"design": [2]}, {"design": [True]}):
+        assert client.post(
+            url, json={"counts": {"design": 1}, "knowledge_point_ids": [1], "slot_point_ids": bindings},
+            headers=teacher["headers"],
+        ).status_code == 422
     # Reject non-existent KP.
     assert client.post(
         url,
