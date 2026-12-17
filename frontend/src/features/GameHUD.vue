@@ -304,6 +304,9 @@
       >
         <GameIcon name="people" /><span>我的班级</span>
       </button>
+      <button @click="session.open({kind:'creation',center:true})">
+        <GameIcon name="book"/><span>我的创作</span>
+      </button>
       <button
         :title="dockTitle(hasUnreadRelease ? '设置 · 有新版本记录' : '设置', 'system.back')"
         aria-label="打开设置"

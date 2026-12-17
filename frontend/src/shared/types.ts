@@ -500,6 +500,7 @@ export type Workspace =
   | { kind: "marketTailor" }
   | { kind: "marketPets" }
   | { kind: "marketCottage" }
+  | { kind: "creation"; center?: boolean; chapter?: number; draft?: string }
   | { kind: "marketGallery"; initialTab?: "frames" | "trophies" }
   | { kind: "marketZen" }
   | { kind: "marketPlaza"; initialTab?: "bounty" | "ranking" | "photoWall" }

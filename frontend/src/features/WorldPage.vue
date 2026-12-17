@@ -592,6 +592,7 @@ function say(
   if (options.offer && options.offerTasks !== false) {
     choices.push({ id: "open", label: kind === "objective" || kind === "programming" ? "查看章节练习" : "查看" + taskRoles[kind].label });
   }
+  if (kind === "objective") choices.push({id:"create",label:"给同学出题"});
   if (options.offerArena) {
     choices.push({ id: "arena", label: "进入无限训练场" });
   }
@@ -616,6 +617,10 @@ function advanceDialogue(choice?: string) {
       chatted: true,
     });
     return;
+  }
+  if (choice === "create") {
+    line.value = undefined; activeTalk = undefined; visit = undefined;
+    session.open({kind:"creation"}); return;
   }
   if (choice === "arena") {
     line.value = undefined;
@@ -1031,6 +1036,11 @@ async function interact(target: string, type: "npc" | "object") {
       default:
         return;
     }
+  }
+  if(target==="professor"){
+    const key="create:"+session.user?.id+":"+session.classroomId;
+    const pending=sessionStorage.getItem(key);
+    if(pending){sessionStorage.removeItem(key);session.open({kind:"creation",draft:pending});return}
   }
   const kind = taskKinds.find(kind => taskRoles[kind].key === target);
   if (!kind) return;

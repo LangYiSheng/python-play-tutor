@@ -91,3 +91,114 @@ def moderate(cid: int, qid: str, action: Literal["pause", "resolve", "resume"], 
         raise HTTPException(409, "请先在题库修正并完成复核")
     db.commit()
     return {"status": q.status}
+
+
+from fastapi import Response
+from sqlalchemy import JSON
+from app.models import Chapter, KnowledgePoint, Material, MaterialChapter, PracticeRound
+from app.course_content.access import accessible_chapter_ids, authorize_material
+from app.narration.render import render_page
+
+
+class Work(Base):
+    __tablename__ = "student_works"
+    id: Mapped[str] = mapped_column(primary_key=True)
+    room: Mapped[int]
+    author: Mapped[int]
+    chapter: Mapped[int]
+    data: Mapped[dict] = mapped_column(JSON)
+    state: Mapped[str]
+    question: Mapped[str | None]
+    featured: Mapped[bool] = mapped_column(default=False)
+
+
+class Draft(BaseModel):
+    chapter: int
+    point: int
+    material: int | None
+    page: int = Field(ge=1, le=5000)
+    citation: int | None = Field(ge=1, le=5000)
+    kind: Literal["single_choice", "multiple_choice", "boolean", "fill"]
+    title: str = Field(max_length=80)
+    prompt: str = Field(max_length=2000)
+    options: str = Field(max_length=1600)
+    answer: str = Field(max_length=500)
+    explanation: str = Field(max_length=2000)
+
+
+def unlocked(db, user, room):
+    return set(db.scalars(select(PracticeRound.chapter_id).join(Activity, Activity.id == PracticeRound.activity_id)
+        .where(PracticeRound.user_id == user.id, PracticeRound.classroom_id == room.id,
+               PracticeRound.mode == "standard", PracticeRound.status == "completed",
+               Activity.kind == "practice", Activity.course_instance_id == room.course_id,
+               Activity.chapter_id == PracticeRound.chapter_id))) & accessible_chapter_ids(db, user, room)
+
+
+def resources(db, user, room, chapter):
+    points = list(db.scalars(select(KnowledgePoint).filter_by(course_instance_id=room.course_id,
+                              chapter_id=chapter, deleted_at=None)))
+    docs = []
+    for m in db.scalars(select(Material).join(MaterialChapter).where(MaterialChapter.chapter_id == chapter,
+            Material.course_instance_id == room.course_id, Material.deleted_at.is_(None), Material.status == "ready")):
+        try:
+            authorize_material(db, user, room.id, m.id)
+        except HTTPException:
+            continue
+        pages = m.content.get("pages", [])
+        docs.append(dict(id=m.id, title=m.title, count=m.content.get("page_count") or len(pages) or 1,
+                         refs={str(p["id"]): p["page_no"] for p in pages if "id" in p and "page_no" in p}))
+    return dict(id=chapter, title=db.get(Chapter, chapter).title, docs=docs,
+                points=[dict(id=p.id, title=p.title, refs=p.content.get("page_refs", [])) for p in points])
+
+
+@router.get("/{cid}/studio")
+def studio(cid: int, db: Db, user: Actor):
+    room = authorize_classroom(db, user, cid)
+    return dict(chapters=[resources(db, user, room, c) for c in sorted(unlocked(db, user, room))],
+                works=[dict(id=w.id, data=w.data, state=w.state) for w in
+                       db.scalars(select(Work).filter_by(room=cid, author=user.id))])
+
+
+def validate_draft(db, user, cid, body):
+    room = authorize_classroom(db, user, cid)
+    if body.chapter not in unlocked(db, user, room):
+        raise HTTPException(403, "请先完成本章正式客观练习")
+    chapter = resources(db, user, room, body.chapter)
+    if body.point not in [p["id"] for p in chapter["points"]]:
+        raise HTTPException(403, "知识点不可用")
+    if body.material is not None or body.citation:
+        if not any(m["id"] == body.material and m["count"] >= max(body.page, body.citation or 1)
+                   for m in chapter["docs"]):
+            raise HTTPException(403, "课件或引用页不可用")
+    return room
+
+
+@router.put("/{cid}/draft/{wid}")
+def save(cid: int, wid: str, body: Draft, db: Db, user: Actor):
+    from uuid import UUID
+    try:
+        wid = str(UUID(wid))
+    except ValueError:
+        raise HTTPException(422, "作品编号无效")
+    validate_draft(db, user, cid, body)
+    work = db.get(Work, wid, with_for_update=True)
+    if work and (work.author, work.room, work.state) != (user.id, cid, "draft"):
+        raise HTTPException(403, "无法修改此稿")
+    if not work:
+        work = Work(id=wid, author=user.id, room=cid, state="draft")
+        db.add(work)
+    work.chapter, work.data = body.chapter, body.model_dump()
+    db.commit()
+    return {"id": wid}
+
+
+@router.get("/{cid}/page/{chapter}/{mid}/{page}")
+def page_image(cid: int, chapter: int, mid: int, page: int, db: Db, user: Actor):
+    room = authorize_classroom(db, user, cid)
+    if chapter not in unlocked(db, user, room) or not any(m["id"] == mid and 1 <= page <= m["count"]
+            for m in resources(db, user, room, chapter)["docs"]):
+        raise HTTPException(403, "课件不可用")
+    image = render_page(authorize_material(db, user, cid, mid), page)
+    if not image:
+        raise HTTPException(404, "课件暂不可用")
+    return Response(image, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})

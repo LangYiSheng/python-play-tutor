@@ -104,7 +104,7 @@
       /><MapWorkspace
         v-else-if="session.workspace.kind === 'map'"
         @subview-back="subviewBack = $event"
-      /><ClassroomPanel
+      /><CreationWorkspace v-else-if="session.workspace.kind==='creation'" :target="session.workspace" /><ClassroomPanel
         v-else-if="session.workspace.kind === 'classroom'"
       /><SettingsPanel v-else-if="session.workspace.kind === 'settings'" />
       <DeveloperWorkspace v-else-if="session.workspace.kind === 'developer' && canUseDevTools(session.user)" />
@@ -175,6 +175,7 @@ import SettingsPanel from "./SettingsPanel.vue";
 import MarketTailorWorkspace from "./market/MarketTailorWorkspace.vue";
 import MarketPetsWorkspace from "./market/MarketPetsWorkspace.vue";
 import MarketCottageWorkspace from "./market/MarketCottageWorkspace.vue";
+import CreationWorkspace from "./CreationWorkspace.vue";
 import MarketGalleryWorkspace from "./market/MarketGalleryWorkspace.vue";
 import MarketZenWorkspace from "./market/MarketZenWorkspace.vue";
 import MarketPlazaWorkspace from "./market/MarketPlazaWorkspace.vue";
@@ -229,7 +230,7 @@ const titles = {
     journal: "任务日志", taskList:"章节活动",
     library: "资料总览", teleport: "章节传送",
     map: "小镇地图",
-    classroom: "我的班级",
+    creation: "学生创作工坊", classroom: "我的班级",
     settings: "设置",
     developer: "开发工具",
     marketTailor: "松荫衣装铺",
@@ -247,7 +248,7 @@ function workspaceTitle(workspace?: Workspace) {
 }
 const title = computed(() => session.workspace?.kind === "practice" && practiceKind.value === "assessment"
   ? "章节考试" : workspaceTitle(session.workspace));
-const icons = { teleport: "compass", taskList: "practice", material: "book", practice: "practice", arena: "infinity", journal: "journal", library: "book", map: "compass", classroom: "people", settings: "settings", developer: "settings", marketTailor: "sparkles", marketPets: "leaf", marketCottage: "building", marketGallery: "award", marketZen: "book", marketPlaza: "trophy" } as const;
+const icons = { creation: "book", teleport: "compass", taskList: "practice", material: "book", practice: "practice", arena: "infinity", journal: "journal", library: "book", map: "compass", classroom: "people", settings: "settings", developer: "settings", marketTailor: "sparkles", marketPets: "leaf", marketCottage: "building", marketGallery: "award", marketZen: "book", marketPlaza: "trophy" } as const;
 const icon = computed(() => icons[session.workspace!.kind]);
 const previousTitle = computed(() =>
   workspaceTitle(session.previousWorkspace),

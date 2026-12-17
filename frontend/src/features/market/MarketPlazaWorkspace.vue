@@ -1,5 +1,6 @@
 <template>
   <section class="market-workspace market-plaza">
+    <button class="primary" @click="session.open({kind:'creation'})">学生创作工坊</button>
     <section class="market-card plaza-shell-card">
       <GamePanelHeader :tabs="true">
         <div class="plaza-tabs" role="tablist" aria-label="松荫集广场看板">
