@@ -199,6 +199,7 @@ export interface PracticeRoundItemFeedback extends StructuredFeedback {
   detail?: string;
   correct_answer?: string;
   explanation?: string;
+  author_nickname?: string;
   source_material_id?: number | null;
   source_page_no?: number | null;
 }
@@ -361,6 +362,7 @@ export interface SubmissionFeedback extends StructuredFeedback {
   total_count?: number;
   detail?: string;
   explanation?: string;
+  author_nickname?: string;
   correct_answer?: string;
   source_material_id?: number | null;
   source_page_no?: number | null;

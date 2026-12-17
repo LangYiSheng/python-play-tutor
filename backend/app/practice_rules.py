@@ -34,15 +34,14 @@ def eligible_questions(course_id, *, audience=None, exclude_question_ids=None, a
         from app.creation import Work, Viewed
         from app.models import TownPreviewStudent
         uid, cid = audience
-        # Preview students draw within their assigned class. Their attempts and
-        # feedback are excluded at aggregation, reward and dispute boundaries.
+        # A teacher can try a displayed work without invalidating a preview round.
+        preview = select(TownPreviewStudent).where(TownPreviewStudent.student_user_id == uid)
+        viewed = select(Viewed).where(Viewed.work == Work.id, Viewed.learner == uid).exists()
         allowed = select(Work.question).where(
             Work.room == cid, Work.author != uid, Work.state == "accepted",
             Work.question.is_not(None),
-            ~select(Viewed).where(Viewed.work == Work.id, Viewed.learner == uid).exists(),
-            ~select(TownPreviewStudent).where(
-                TownPreviewStudent.student_user_id == uid, TownPreviewStudent.classroom_id != cid,
-            ).exists(),
+            ~preview.where(TownPreviewStudent.classroom_id != cid).exists(),
+            ~viewed | preview.where(TownPreviewStudent.classroom_id == cid).exists(),
         )
         stmt = stmt.where((Question.origin != "student") | Question.id.in_(allowed))
     if exclude_question_ids:

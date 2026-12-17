@@ -32,6 +32,7 @@ from app.models import (
     User,
     now,
 )
+from app.submission_grading import public_feedback
 from app.practice_rules import eligible_questions
 from app.practice_rules import allocate_initial, candidate_pool
 from app.question_types import question_type
@@ -224,7 +225,7 @@ def item_payload(item, repaired=(), feedback=None):
                 "submission_id",
             )
         },
-        "feedback": feedback,
+        "feedback": public_feedback(item.question_id, feedback),
         "repaired": item.id in repaired,
     }
 
@@ -585,7 +586,7 @@ def grade(db, user, room, activity, row, item, answer, key):
         from app.creation import Work, nickname
         work = db.scalar(select(Work).filter_by(question=item.question_id, room=room.id))
         if work:
-            sub.feedback = {**sub.feedback, "explanation": sub.feedback["explanation"] + " · 出题人 " + nickname(db, work)}
+            sub.feedback = {**sub.feedback, "author_nickname": nickname(db, work)}
     item.status = "accepted" if sub.status == "accepted" else "wrong"
     item.submission_id = sub.id
     row.correct_count += int(item.status == "accepted")

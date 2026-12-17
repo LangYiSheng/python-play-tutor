@@ -1,5 +1,6 @@
 """Stage formal submissions and expose their public grading evidence."""
 
+import re
 from collections.abc import Sequence
 from typing import Any
 from fastapi import HTTPException
@@ -53,6 +54,18 @@ def format_objective_answer(question: Any, secret: Any, attempt: object = None) 
     return str(raw or "").strip()
 
 
+def public_feedback(question_id: str, feedback: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Separate legacy workshop signatures when reading an immutable receipt."""
+    if not feedback or "author_nickname" in feedback or not question_id.startswith("student-"):
+        return feedback
+    explanation = feedback.get("explanation")
+    if isinstance(explanation, str):
+        text, marker, name = explanation.rpartition(" · 出题人 ")
+        if marker and re.fullmatch(r"松友[0-9a-f]{5}", name):
+            return {**feedback, "explanation": text, "author_nickname": name}
+    return feedback
+
+
 def public_submission(row: Submission, *, extra_feedback: dict[str, Any] | None = None) -> dict[str, Any]:
     feedback = {**(row.feedback or {}), **extra_feedback} if extra_feedback else row.feedback
     return {
@@ -66,7 +79,7 @@ def public_submission(row: Submission, *, extra_feedback: dict[str, Any] | None 
         "practice_mode": row.practice_mode,
         "mode": row.mode,
         "status": row.status,
-        "feedback": feedback,
+        "feedback": public_feedback(row.question_id, feedback),
         "created_at": as_utc(row.created_at).isoformat(),
     }
 

@@ -146,7 +146,7 @@ class WorkshopTests(unittest.TestCase):
                                             issues=[dict(label="答案", detail="请核对第三个选项")]))
 
     def test_gallery_lists_only_accessible_chapters_without_question_content(self):
-        from app.creation import Rating, Review, Viewed, gallery
+        from app.creation import Rating, Review, Viewed, Trial, gallery, trial
         from app.models import Chapter, KnowledgePoint, Question, QuestionChapter, QuestionKnowledgePoint
         from app.models import QuestionSecret, QuestionVersion
 
@@ -168,13 +168,45 @@ class WorkshopTests(unittest.TestCase):
                 db.add(Question(id=key, course_instance_id=7, title=key, status="ready",
                                 origin="student", kind="boolean", prompt="测试题干"))
                 db.add(Work(id=key, question=key, author=3, room=room, chapter=chapter, state="accepted",
-                            data=dict(point=chapter, kind="boolean", title=key, answer="对")))
+                            data=dict(point=chapter, kind="boolean", title=key, answer="对", explanation="解析")))
+                db.add(QuestionSecret(question_id=key, answer=True))
+            db.add(TownPreviewStudent(student_user_id=5, teacher_id=8, classroom_id=1))
             db.commit()
             rows = gallery(1, db, SimpleNamespace(id=4, role="student"))["items"]
             self.assertEqual(sorted((r["chapter"], r["chapter_title"], r["chapter_order"]) for r in rows),
                              [(1, "章节1", 3), (2, "章节2", 2)])
             for row in rows:
                 self.assertFalse({"prompt", "answer", "options", "explanation"} & row.keys())
+
+            preview = SimpleNamespace(id=5, role="student")
+            self.assertEqual(gallery(1, db, preview)["items"], rows)
+            self.assertEqual(gallery(2, db, preview)["total"], 0)
+            for cid, key in ((1, "work-2"), (1, "work-3"), (2, "work-3")):
+                with self.assertRaises(HTTPException) as denied:
+                    trial(cid, key, Trial(), db, preview)
+                self.assertEqual(denied.exception.status_code, 403)
+            opened = trial(1, "work-0", Trial(), db, preview)
+            self.assertFalse({"answer", "correct", "explanation"} & opened.keys())
+            for key, answer, expected in (("work-0", "对", True), ("work-1", "错", False)):
+                result = trial(1, key, Trial(answer=answer), db, preview)
+                self.assertEqual(result["correct"], expected)
+                self.assertEqual(result["explanation"], "解析")
+                self.assertIsNone(db.get(Viewed, (key, 5)).first_correct)
+                self.assertEqual(trial(1, key, Trial(), db, preview), result)
+            self.assertEqual(gallery(1, db, preview, category=3)["total"], 2)
+            self.assertEqual(gallery(1, db, SimpleNamespace(id=4, role="student"), category=3)["total"], 0)
+
+    def test_separate_legacy_author_only_for_signed_student_receipts(self):
+        from app.submission_grading import public_feedback
+
+        original = {"explanation": "保留解析 · 出题人 松友673ae", "detail": "回答正确"}
+        saved = dict(original)
+        result = public_feedback("student-work", original)
+        self.assertEqual(result, {"explanation": "保留解析", "author_nickname": "松友673ae", "detail": "回答正确"})
+        self.assertEqual(original, saved)
+        self.assertIs(public_feedback("teacher", original), original)
+        self.assertIs(public_feedback("student-work", result), result)
+        self.assertIsNone(public_feedback("student-work", None))
 
     def test_rewards(self):
         engine = create_engine("sqlite://")

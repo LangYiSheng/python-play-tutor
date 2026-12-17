@@ -1058,7 +1058,8 @@ def gallery(cid: int, db: Db, user: Actor, page: int = 1, category: int = 0,
             chapter: int | None = None, search: str = ""):
     room = authorize_classroom(db, user, cid)
     chapters = accessible_chapter_ids(db, user, room)
-    if user.role != "student" or db.get(TownPreviewStudent, user.id):
+    preview = db.get(TownPreviewStudent, user.id)
+    if user.role != "student" or (preview and preview.classroom_id != cid):
         return dict(items=[], counts=[0] * 4, chapters=[], page=1, total=0)
     likes = (
         select(Rating.question, func.count().label("total"))
@@ -1140,6 +1141,7 @@ class Trial(BaseModel):
 @router.post("/{cid}/trial/{wid}")
 def trial(cid: int, wid: str, body: Trial, db: Db, user: Actor):
     room = authorize_classroom(db, user, cid)
+    preview = db.get(TownPreviewStudent, user.id)
     w = db.get(Work, wid, with_for_update=True)
     if (
         not w
@@ -1147,7 +1149,7 @@ def trial(cid: int, wid: str, body: Trial, db: Db, user: Actor):
         or w.state != "accepted"
         or w.author == user.id
         or user.role != "student"
-        or db.get(TownPreviewStudent, user.id)
+        or (preview and preview.classroom_id != cid)
     ):
         raise HTTPException(403, "作品不可试答")
     if w.chapter not in accessible_chapter_ids(db, user, room):
@@ -1157,7 +1159,7 @@ def trial(cid: int, wid: str, body: Trial, db: Db, user: Actor):
         raise HTTPException(404, "作品已下架")
     seen = db.get(Viewed, (wid, user.id))
     if not seen:
-        if db.scalar(
+        if not preview and db.scalar(
             select(PracticeRoundItem.id)
             .join(PracticeRound)
             .where(
@@ -1185,7 +1187,7 @@ def trial(cid: int, wid: str, body: Trial, db: Db, user: Actor):
             raise HTTPException(422, "请按题型作答")
         if seen.correct is None:
             seen.correct = question_type(q.kind).grade(a, db.get(QuestionSecret, q.id).answer)
-            if seen.first_correct is None:
+            if not preview and seen.first_correct is None:
                 seen.first_correct = seen.correct
     if seen.correct is not None:
         result.update(correct=seen.correct, answer=w.data["answer"], explanation=w.data["explanation"])

@@ -19,13 +19,12 @@
               : "没帮助"
         }}
       </button>
-      <button
-        class="cr-icon report"
-        :disabled="busy || failed"
-        @click="open(0)"
-      >
-        <GameIcon name="flag" />{{ saved.report ? "查看报告" : "报告问题" }}
-      </button>
+      <div class="cr-row report">
+        <span v-if="author" class="question-kind">出题人 · {{ author }}</span>
+        <button class="cr-icon" :disabled="busy || failed" @click="open(0)">
+          <GameIcon name="flag" />{{ saved.report ? "查看报告" : "报告问题" }}
+        </button>
+      </div>
     </div>
     <small v-if="message" role="status"
       >{{ message }}
@@ -103,7 +102,7 @@ import { ref, computed } from "vue";
 import { api } from "../../shared/api";
 import GameIcon from "../../shared/GameIcon.vue";
 import CreationDialog from "../creation/CreationDialog.vue";
-const props = defineProps<{ cid: number | null; sid: string }>();
+const props = defineProps<{ cid: number | null; sid: string; author?: string }>();
 const base = "/creation/" + props.cid + "/feedback/";
 const empty = {
   vote: 0,
@@ -198,6 +197,10 @@ void load();
 }
 .report {
   margin-left: auto;
+  justify-content: flex-end;
+}
+.practice-rating .report .question-kind {
+  margin-bottom: 0;
 }
 .switch-vote button {
   flex: 1;

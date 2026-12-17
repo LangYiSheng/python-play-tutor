@@ -459,7 +459,13 @@
                     </button>
                   </template>
                 </PracticeQuestionCard>
-                <PracticeRating v-if="itemResult(currentItem)" :key="itemResult(currentItem)!.id" :sid="itemResult(currentItem)!.id" :cid="contextClassroomId" />
+                <PracticeRating
+                  v-if="itemResult(currentItem)"
+                  :key="itemResult(currentItem)!.id"
+                  :sid="itemResult(currentItem)!.id"
+                  :cid="contextClassroomId"
+                  :author="itemResult(currentItem)!.feedback.author_nickname"
+                />
               </div>
               <div v-else class="town-empty arena-empty-state">
                 <GameIcon :name="availableItemCount > 0 ? 'alertCircle' : 'infinity'" />
