@@ -15,7 +15,8 @@ export function CreationStatistics({ cid }: { cid: number }) {
     [search, find] = useState(""),
     [scope, filter] = useState("all"),
     [student, select] = useState<Row>(),
-    [works, show] = useState<StudentWork[]>([]),
+    [works, show] = useState<StudentWork[]>(),
+    [workError, setWorkError] = useState(""),
     [workPage, flip] = useState(1),
     [error, fail] = useState(""),
     [hidden, hide] = useState<string[]>([]),
@@ -42,7 +43,8 @@ export function CreationStatistics({ cid }: { cid: number }) {
   useEffect(() => {
     if (!student) return;
     const c = new AbortController();
-    show([]);
+    show(undefined);
+    setWorkError("");
     request<{ items: StudentWork[] }>(
       url + "&student=" + encodeURIComponent(student.学号!) + "&page=" + workPage,
       { signal: c.signal },
@@ -51,7 +53,7 @@ export function CreationStatistics({ cid }: { cid: number }) {
         if (!c.signal.aborted) show(r.items);
       })
       .catch((e) => {
-        if (!c.signal.aborted) fail(errorMessage(e));
+        if (!c.signal.aborted) setWorkError(errorMessage(e));
       });
     return () => c.abort();
   }, [student, workPage, url]);
@@ -148,6 +150,8 @@ export function CreationStatistics({ cid }: { cid: number }) {
                       <button
                         className="font-medium underline underline-offset-4"
                         onClick={() => {
+                          show(undefined);
+                          setWorkError("");
                           select(r);
                           flip(1);
                         }}
@@ -187,25 +191,47 @@ export function CreationStatistics({ cid }: { cid: number }) {
           if (!v) select(undefined);
         }}
       >
-        <DialogContent>
-          <DialogTitle>{student?.作者} · 投稿作品</DialogTitle>
-          <div className="max-h-[60vh] overflow-auto divide-y">
-            {works.map((w, i) => (
-              <div key={i} className="py-2">
-                <b className="break-words">{w.title}</b>
-                <p className="text-sm text-muted-foreground">
-                  {w.accepted ? "已采纳" : "未采纳"}　触达 {w.reach} 人　认可 {w.likes} 人{" "}
-                  {w.featured ? " · 教师精选" : ""}
-                </p>
-              </div>
-            ))}
+        <DialogContent className="max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-md">
+          <DialogTitle className="pr-8 [overflow-wrap:anywhere]">
+            {student?.作者} · 投稿作品
+            <span className="ml-2 text-sm font-normal text-muted-foreground">{student?.投稿} 件</span>
+          </DialogTitle>
+          <div key={workPage} className="min-h-0 max-h-[60dvh] overflow-y-auto overscroll-contain divide-y">
+            {workError ? (
+              <p role="alert" className="text-destructive">
+                {workError}
+              </p>
+            ) : !works ? (
+              <p role="status">正在读取作品…</p>
+            ) : !works.length ? (
+              <p>本页暂无作品</p>
+            ) : (
+              works.map((w, i) => (
+                <div key={i} className="py-2 pr-2 [overflow-wrap:anywhere]">
+                  <b>{w.title}</b>
+                  <p className="text-sm text-muted-foreground">
+                    {w.accepted ? "已采纳" : "未采纳"}　触达 {w.reach} 人　认可 {w.likes} 人{" "}
+                    {w.featured ? " · 教师精选" : ""}
+                  </p>
+                </div>
+              ))
+            )}
           </div>
           {Number(student?.投稿) > 10 && (
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" disabled={workPage === 1} onClick={() => flip(workPage - 1)}>
+            <div className="flex items-center justify-end gap-2 border-t pt-3">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={workPage === 1}
+                onClick={() => flip(workPage - 1)}
+              >
                 上一页
               </Button>
+              <span className="tabular-nums">
+                {workPage} / {Math.ceil(Number(student?.投稿) / 10)}
+              </span>
               <Button
+                size="sm"
                 variant="outline"
                 disabled={workPage * 10 >= Number(student?.投稿)}
                 onClick={() => flip(workPage + 1)}

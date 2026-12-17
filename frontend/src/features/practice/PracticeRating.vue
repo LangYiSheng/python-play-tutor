@@ -192,7 +192,6 @@ void load();
 <style scoped>
 .practice-rating {
   padding: 10px 14px;
-  border-top: 1px solid var(--game-line);
   background: var(--game-paper);
   color: var(--game-ink);
   flex: none;

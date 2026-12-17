@@ -431,9 +431,10 @@ function Detail({
     setNote("");
     confirm(false);
   }
-  async function decide() {
+  async function decide(verb: string) {
+    if (busy) return;
     setBusy(true);
-    const verb = confirmed ? "error" : action;
+    setError("");
     const workId = w?.id ?? (verb === "return" ? r?.work_id : null);
     const path = workId
       ? "/review/" + workId + "?action=" + verb
@@ -447,14 +448,24 @@ function Detail({
       await request(base + path, {
         method: "POST",
         body: JSON.stringify({
-          note: note.trim(),
+          note: verb === "accept" ? "" : note.trim(),
           share_reason: correcting && (verb === "pause" || verb === "error"),
           expected_review: w?.order,
           expected_revision: workId && r ? r.current_revision : undefined,
         }),
       });
       setAction("");
-      toast.add({ title: action === "return" ? "已退回原作者修改" : "处理结果已保存", type: "success" });
+      toast.add({
+        title:
+          verb === "accept"
+            ? w?.published
+              ? "已恢复投放"
+              : "已采纳"
+            : verb === "return"
+              ? "已退回原作者修改"
+              : "处理结果已保存",
+        type: "success",
+      });
       onChange();
     } catch (e) {
       setError(errorMessage(e));
@@ -588,6 +599,11 @@ function Detail({
         )}
       </div>
       <div className="border-t p-3 flex gap-2 items-center justify-end flex-wrap">
+        {error && !action && (
+          <p role="alert" className="mr-auto text-destructive break-all">
+            {error}
+          </p>
+        )}
         {readOnly && !item.summary?.history && (buttons.length > 0 || r?.editable) && (
           <Button variant="outline" onClick={() => manageCurrent(true)}>
             管理当前题目
@@ -605,9 +621,14 @@ function Detail({
         )}
         {!readOnly &&
           buttons.map((a, i) => (
-            <Button key={a} variant={i === buttons.length - 1 ? "default" : "outline"} onClick={() => ask(a)}>
+            <Button
+              key={a}
+              variant={i === buttons.length - 1 ? "default" : "outline"}
+              disabled={busy}
+              onClick={() => (a === "accept" ? void decide(a) : ask(a))}
+            >
               {a === "feature" ? <Star /> : a === "accept" || a === "resolve" ? <Check /> : null}
-              {label(a)}
+              {busy && !action && a === "accept" ? "提交中…" : label(a)}
             </Button>
           ))}
       </div>
@@ -636,7 +657,10 @@ function Detail({
       <Dialog
         open={!!action}
         onOpenChange={(o) => {
-          if (!o && !busy) setAction("");
+          if (!o && !busy) {
+            setAction("");
+            setError("");
+          }
         }}
       >
         <DialogContent>
@@ -658,11 +682,7 @@ function Detail({
                       : action === "pause" || confirmed
                         ? "暂停将结束包含该题的在途练习轮次，已完成成绩保留。" +
                           (r && r.origin !== "student" ? "此操作影响同课程所有班级。" : "作品将同步撤展。")
-                        : action === "accept"
-                          ? correcting
-                            ? "恢复本班投放与展示，保留原有奖励记录。"
-                            : "仅向本班其他学生投放，每名学生每章首次采纳奖励 10 松果。"
-                          : "处理结果会保存在本班记录中。"}
+                        : "处理结果会保存在本班记录中。"}
             </DialogDescription>
           </DialogHeader>
           {["return", "pause", "resolve", "approve_removal", "decline_removal", "respond"].includes(
@@ -698,12 +718,19 @@ function Detail({
             </p>
           )}
           <DialogFooter>
-            <Button variant="outline" disabled={busy} onClick={() => setAction("")}>
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                setAction("");
+                setError("");
+              }}
+            >
               取消
             </Button>
             <Button
               disabled={busy || (["return", "decline_removal", "respond"].includes(action) && !note.trim())}
-              onClick={() => void decide()}
+              onClick={() => void decide(confirmed ? "error" : action)}
             >
               {busy ? "保存中…" : label(action)}
             </Button>

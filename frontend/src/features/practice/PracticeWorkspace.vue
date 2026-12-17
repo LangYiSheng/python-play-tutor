@@ -193,7 +193,10 @@
           </div>
         </header>
 
-        <button class="town-secondary" @click="session.open({kind:'creation',chapter:activity?.chapter_id})">给同学出一道本章题</button>
+        <button
+          class="town-secondary"
+          @click="session.open({ kind: 'creation', chapter: activity?.chapter_id ?? session.currentChapterId ?? undefined, draft: 'new' })"
+        >给同学出一道本章题</button>
         <div class="round-settlement-stats">
           <template v-if="settledRound.mode === 'weak_recovery'">
             <div class="round-stat-item">

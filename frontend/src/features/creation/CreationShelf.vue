@@ -90,15 +90,13 @@
               }}</small
             >
             <div class="cr-row bottom">
-              <button
+              <WorkMenu
                 v-if="workActions(w).length && (w.state !== 'paused' || w.request)"
-                class="cr-icon"
-                title="管理作品"
-                :aria-label="'管理作品 ' + w.data.title"
-                @click="manage = w"
-              >
-                •••
-              </button>
+                :work="w"
+                :base="base"
+                @confirm="decision = { work: w, action: $event }"
+                @changed="reload"
+              />
               <button
                 v-if="w.state === 'paused' && !w.request"
                 class="cr-icon"
@@ -135,25 +133,6 @@
       <CreationPager v-model:page="page" :total="result.total" :size="12" />
     </section>
   </div>
-  <CreationDialog v-if="manage" :title="manage.data.title || '未命名作品'" @close="manage = undefined">
-    <button
-      v-for="action in workActions(manage)"
-      :key="action"
-      class="cr-answer"
-      @click="
-        decision = { work: manage, action };
-        manage = undefined;
-      "
-    >
-      {{
-        action === "delete" && manage.returned
-          ? "放弃投稿"
-          : action === "withdraw" && manage.published
-            ? "撤回修订"
-            : actions[action]
-      }}
-    </button>
-  </CreationDialog>
   <WorkDecision
     v-if="decision"
     v-bind="decision"
@@ -221,9 +200,9 @@ import GamePanelHeader from "../../shared/GamePanelHeader.vue";
 import GameIcon from "../../shared/GameIcon.vue";
 import CreationDialog from "./CreationDialog.vue";
 import WorkDecision from "./WorkDecision.vue";
+import WorkMenu from "./WorkMenu.vue";
 import {
   options,
-  actions,
   workActions,
   type AuthorAction,
   states,
@@ -239,7 +218,6 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ resume: [w: Work] }>();
 const decision = ref<{ work: Work; action: AuthorAction }>();
-const manage = ref<Work>();
 const selected = ref(0),
   detail = ref<Work>(),
   ledger = ref(false);

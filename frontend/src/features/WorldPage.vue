@@ -619,8 +619,9 @@ function advanceDialogue(choice?: string) {
     return;
   }
   if (choice === "create") {
-    line.value = undefined; activeTalk = undefined; visit = undefined;
-    session.open({kind:"creation"}); return;
+    dismissDialogue();
+    session.open({ kind: "creation", chapter: session.currentChapterId ?? undefined, draft: "new" });
+    return;
   }
   if (choice === "arena") {
     line.value = undefined;

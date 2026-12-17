@@ -238,10 +238,7 @@ async function load(initial: boolean) {
     const target = initial && !props.target.center && (props.target.draft || props.target.chapter);
     if (view.value === "works" || target) await getStudio();
     if (target) {
-      if (props.target.draft === "new") {
-        loading.value = false;
-        start();
-      } else if (props.target.draft) {
+      if (props.target.draft && props.target.draft !== "new") {
         const { items } = await api.get<{ items: Work[] }>(
           base + "/works?wid=" + encodeURIComponent(props.target.draft),
         );
@@ -249,8 +246,15 @@ async function load(initial: boolean) {
         if (w?.state === "draft" && !w.request) resume(w);
         else notify("草稿已变更，请到我的作品查看");
       } else {
-        const c = chapters.value.find((c) => c.id === props.target.chapter);
-        if (c) begin(c);
+        const current = chapters.value.find((c) => c.id === props.target.chapter);
+        if (current?.points.length) begin(current);
+        else if (props.target.chapter != null) {
+          if (chapters.value.length) notify(current ? "本章暂无可用知识点" : "本章尚未解锁出题，可选择其他已完成章节");
+          choosing.value = true;
+        } else {
+          loading.value = false;
+          start();
+        }
       }
     }
   } catch (e) {
