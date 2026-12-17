@@ -65,6 +65,7 @@ const question = ref<Question | undefined>(props.preview),
   text = ref(""),
   busy = ref(false),
   correct = ref<boolean>(),
+  revision = ref<number>(),
   error = ref("");
 const done = computed(() => correct.value !== undefined);
 function choose(t: string) {
@@ -80,8 +81,9 @@ async function request(answer?: string) {
   error.value = "";
   try {
     const result = await api.post<
-      Omit<Question, "options"> & { options: string[]; correct?: boolean }
-    >(props.path, { answer });
+      Omit<Question, "options"> & { options: string[]; correct?: boolean; revision: number }
+    >(props.path, { answer, revision: revision.value });
+    revision.value = result.revision;
     question.value = { ...result, options: result.options.join("\n") };
     correct.value = result.correct;
     if (done.value) emit("answered");

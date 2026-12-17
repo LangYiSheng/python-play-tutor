@@ -220,6 +220,8 @@ def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded
     for target in targets:
         row = rows[target["kind"]].get(target["id"])
         require_scope(row, instance.id)
+        if target["kind"] == "question" and row.origin == "student":
+            raise HTTPException(409, "学生作品请从学生创作中暂停或退回")
         if user.role != "admin" and row.owner_id != user.id:
             raise HTTPException(403, "只能删除自己管理的内容，共享课程由管理员维护")
         add(target["kind"], target["id"], target.get("reason") or "本次选择")
@@ -370,7 +372,7 @@ def _find_related_questions(db: Session, user: User, retiring: dict[str, dict[st
         return {}
     editable_qids = {
         qid for qid, q in q_rows.items()
-        if qid not in retiring["question"] and (user.role == "admin" or getattr(q, "owner_id", None) == user.id)
+        if q.origin != "student" and qid not in retiring["question"] and (user.role == "admin" or getattr(q, "owner_id", None) == user.id)
     }
     if not editable_qids:
         return {}

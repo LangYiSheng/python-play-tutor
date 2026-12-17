@@ -142,7 +142,7 @@
         ><button class="town-secondary" :disabled="busy" @click="open(false)">
           <GameIcon name="play" />试答</button
         ><button class="town-primary" :disabled="busy" @click="open(true)">
-          <GameIcon name="publish" />{{ busy ? "审核中…" : "投稿" }}
+          <GameIcon name="publish" />{{ busy ? "审核中…" : revising ? "重新投稿" : "投稿" }}
         </button>
       </footer>
     </section>
@@ -150,19 +150,20 @@
   <QuestionTrial v-if="preview" :preview="d" @close="preview = false" />
   <CreationDialog
     v-if="confirm"
-    title="确认投稿"
+    :title="revising ? '提交修订' : '确认投稿'"
     :busy="busy"
     @close="confirm = false"
   >
     <h3>{{ d.title }}</h3>
     <small>{{ kinds[d.kind] }}题 · 引用课件第 {{ d.citation }} 页</small>
-    <p>采纳后将投放给本班其他同学。首次采纳可获得 10 松果。</p>
+    <p v-if="revising">教师复核通过后，这道题会重新投放到本班。</p>
+    <p v-else>采纳后将投放给本班其他同学。首次采纳可获得 10 松果。</p>
     <p v-if="error" role="alert" class="cr-error">{{ error }}</p>
     <template #actions
       ><button class="town-secondary" :disabled="busy" @click="confirm = false">
         返回修改</button
       ><button class="town-primary" :disabled="busy" @click="emit('submit')">
-        {{ busy ? "审核中…" : "确认投稿" }}
+        {{ busy ? "审核中…" : revising ? "提交修订" : "确认投稿" }}
       </button></template
     >
   </CreationDialog>
@@ -191,6 +192,7 @@ const props = defineProps<{
   room: string;
   message: string;
   note: string;
+  revising: boolean;
   error: string;
 }>();
 const emit = defineEmits<{ submit: []; locate: [] }>();

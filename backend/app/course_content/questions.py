@@ -638,7 +638,7 @@ def visible_questions(db, user, course_id, *, reviewable=False):
     instance_id = teacher_instance_id(db, user, course_id)
     if reviewable:
         return select(Question).where(*question_scope(instance_id, user))
-    query = select(Question).where(Question.course_instance_id == instance_id)
+    query = select(Question).where(Question.course_instance_id == instance_id, Question.origin != "student")
     if user.role != "admin":
         query = query.where(Question.owner_id.is_(None) | (Question.owner_id == user.id))
     return query

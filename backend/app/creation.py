@@ -18,6 +18,7 @@ from app.market.models import CurrencyLedger
 from app.models import (
     Activity,
     Chapter,
+    Classroom,
     KnowledgePoint,
     Material,
     MaterialChapter,
@@ -35,6 +36,7 @@ from app.practice_changes import affected_rounds, end_rounds
 from app.question_history import load_versions
 from app.question_similarity import is_near_duplicate_question, question_fingerprint
 from app.question_types import question_type
+from app.teacher_scope import own_course
 
 router = APIRouter(prefix="/creation")
 Db = Annotated[Session, Depends(get_db)]
@@ -112,11 +114,17 @@ def rate(cid: int, sid: str, body: Feedback, db: Db, user: Actor):
     if not q:
         raise HTTPException(404, "题目不存在")
     preview = bool(db.get(TownPreviewStudent, user.id)) or user.role != "student"
+    previous = db.get(Rating, (cid, user.id, q.id))
+    if previous and (previous.revision or 1) > (sub.question_revision or 1):
+        raise HTTPException(409, "已有更新版本的评价")
     if body.vote == 0 and not body.report:
-        previous = db.get(Rating, (cid, user.id, q.id))
         if previous:
             db.delete(previous)
         db.commit()
+        return {"preview": preview}
+    if previous and previous.submission == sid and all(
+        getattr(previous, k) == v for k, v in body.model_dump().items()
+    ):
         return {"preview": preview}
     db.merge(
         Rating(
@@ -126,7 +134,7 @@ def rate(cid: int, sid: str, body: Feedback, db: Db, user: Actor):
             submission=sid,
             revision=sub.question_revision,
             preview=preview,
-            resolved=False,
+            resolved=body.vote > 0 and not body.report,
             updated=now(),
             decision="",
             **body.model_dump(),
@@ -140,6 +148,7 @@ def rate(cid: int, sid: str, body: Feedback, db: Db, user: Actor):
 @router.get("/{cid}/feedback")
 def feedback(cid: int, db: Db, user: Teacher):
     room = own_classroom(db, user, cid)
+    works = {w.question: w for w in db.scalars(select(Work).filter_by(room=cid).where(Work.question.is_not(None)))}
     rows = db.execute(
         select(Rating, Question)
         .join(Question, Question.id == Rating.question)
@@ -149,6 +158,9 @@ def feedback(cid: int, db: Db, user: Teacher):
     versions = load_versions(db, [(r.question, r.revision) for r, q in pairs], private=True)
     result = []
     for r, q in pairs:
+        work = works.get(q.id)
+        if q.origin == "student" and not work:
+            continue
         v = versions.get((r.question, r.revision))
         public = v.public_payload if v else {}
         private = v.private_payload if v else {}
@@ -158,6 +170,11 @@ def feedback(cid: int, db: Db, user: Teacher):
             dict(
                 title=public.get("title", q.title),
                 status=q.status,
+                current_revision=q.definition_revision,
+                course_id=room.course_id,
+                editable=not work and (user.role == "admin" or user.id == q.owner_id),
+                work_id=work.id if work else None,
+                work_state=work.state if work else None,
                 kind=kind,
                 origin=q.origin,
                 prompt=public.get("prompt", "题目历史版本不可用"),
@@ -188,6 +205,8 @@ def feedback(cid: int, db: Db, user: Teacher):
 
 
 class Decision(BaseModel):
+    expected_review: int | None = None
+    expected_revision: int | None = None
     note: str = Field(default="", max_length=500)
 
 
@@ -205,7 +224,7 @@ def moderate(
     q = db.get(Question, qid, with_for_update=True)
     rows = list(db.scalars(select(Rating).filter_by(room=cid, question=qid, preview=False)))
     selected = [r for r in rows if revision is None or (r.revision or 1) == revision]
-    if not selected or not q or q.course_instance_id != room.course_id or q.deleted_at or q.status == "draft":
+    if not selected or not q or q.course_instance_id != room.course_id or q.deleted_at:
         raise HTTPException(404, "无可处理题目")
     w = (
         db.scalar(select(Work).filter_by(room=cid, question=qid).with_for_update())
@@ -214,6 +233,15 @@ def moderate(
     )
     if q.origin == "student" and not w:
         raise HTTPException(403, "不可跨班处理")
+    if action in ("pause", "error", "resume"):
+        if q.status == "draft":
+            raise HTTPException(409, "草稿请在题库编辑器中审核")
+        if not any((r.revision or 1) == q.definition_revision for r in selected):
+            raise HTTPException(409, "题目已更新，请处理当前版本")
+        if w and w.state not in ("accepted", "paused"):
+            raise HTTPException(409, "作品已退回或正在重审，不能直接恢复或暂停")
+        if not w and user.role != "admin" and q.owner_id != user.id:
+            raise HTTPException(403, "无权调整此题")
     if action in ("pause", "error"):
         if w:
             pause_work(db, room, w)
@@ -230,7 +258,9 @@ def moderate(
             q.status = "disabled"
             end_rounds(db, [r.id for r in affected_rounds(db, room.course_id, question_ids=[qid])])
     if action == "resume":
-        if not all(r.resolved for r in rows):
+        if q.status != "disabled" or (w and w.state != "paused"):
+            raise HTTPException(409, "题目未处于暂停状态")
+        if any(not r.resolved and (r.vote < 0 or r.report) and (r.revision or 1) == q.definition_revision for r in rows):
             raise HTTPException(409, "请先复核此题的全部反馈")
         if w:
             validate_draft(db, db.get(User, w.author), cid, Draft(**w.data))
@@ -239,10 +269,14 @@ def moderate(
         else:
             q.status = "ready"
     for r in selected:
+        if action == "resume":
+            continue
         r.resolved = action != "reopen"
         r.decision = body.note if body else ""
         r.confirmed = r.confirmed or action == "error"
         r.updated = now()
+    if action == "reopen" and w:
+        check_disputes(db, room, w, q)
     db.commit()
     return {"status": q.status}
 
@@ -257,6 +291,37 @@ class Work(Base):
     state: Mapped[str]
     question: Mapped[str | None]
     featured: Mapped[bool] = mapped_column(default=False)
+
+
+@router.get("/notices/{course_id}")
+def notices(course_id: int, db: Db, user: Teacher):
+    own_course(db, user, course_id)
+    scope = [Classroom.course_id == course_id, Classroom.status == "active"]
+    issues = (
+        select(Rating.room, Rating.question, func.coalesce(Rating.revision, 1).label("version"))
+        .join(Classroom, Classroom.id == Rating.room)
+        .join(Question, Question.id == Rating.question)
+        .where(*scope, Question.course_instance_id == course_id, Rating.preview.is_(False),
+               Rating.resolved.is_(False), (Rating.vote < 0) | Rating.report)
+        .distinct().subquery()
+    )
+    counts = (
+        select(issues.c.room, func.count().label("feedback"))
+        .group_by(issues.c.room).subquery()
+    )
+    pending = (
+        select(Work.room, func.count().label("reviews"))
+        .join(Classroom, Classroom.id == Work.room)
+        .where(*scope, Work.state == "review").group_by(Work.room).subquery()
+    )
+    query = (
+        select(Classroom.id, Classroom.name, counts.c.feedback, pending.c.reviews)
+        .outerjoin(counts, counts.c.room == Classroom.id)
+        .outerjoin(pending, pending.c.room == Classroom.id)
+        .where(*scope, counts.c.feedback.is_not(None) | pending.c.reviews.is_not(None))
+        .order_by(Classroom.id)
+    )
+    return [dict(id=cid, name=name, feedback=f or 0, reviews=r or 0) for cid, name, f, r in db.execute(query)]
 
 
 class Draft(BaseModel):
@@ -342,6 +407,7 @@ def studio(cid: int, db: Db, user: Actor):
                 id=w.id,
                 data=w.data,
                 state=w.state,
+                published=bool(w.question),
                 stats=metrics(db, w),
                 returned=w.state == "draft" and w.id in latest and latest[w.id].result == "return",
                 note=latest[w.id].note if w.id in latest and latest[w.id].result == "return" else "",
@@ -446,46 +512,46 @@ def definition(d):
     return options, answer
 
 
-def unique(db, room, d, options, answer):
+def unique(db, room, d, options, answer, *, exclude=None):
     fp = question_fingerprint(d.prompt, d.kind, title=d.title, options=options, answer=answer)
     for q in db.scalars(select(Question).filter_by(course_instance_id=room.course_id, deleted_at=None)):
+        if q.id == exclude:
+            continue
         if is_near_duplicate_question(
             fp, question_fingerprint(q.prompt, q.kind, title=q.title, options=q.options)
         ):
             raise HTTPException(409, "已有相似题目，请改写。草稿已保留")
 
 
-def adopt(db, room, w):
+def adopt(db, room, w, difficulty="medium"):
+    if w.state == "paused":
+        db.get(Question, w.question).status = "ready"
+        w.state = "accepted"
+        return
+    if w.state not in ("draft", "review") or (w.question and w.state != "review"):
+        raise HTTPException(409, "请先提交修改并完成复核")
     d = Draft(**w.data)
     options, answer = definition(d)
-    if not w.question:
-        unique(db, room, d, options, answer)
-        w.question = "student-" + w.id
-        q = Question(
-            id=w.question,
-            course_instance_id=room.course_id,
-            stable_id=w.question,
-            origin="student",
-            owner_id=room.teacher_id,
-            status="ready",
-            kind=d.kind,
-            title=d.title,
-            prompt=d.prompt,
-            options=options,
-            source={
-                "explanation": d.explanation,
-                "difficulty": "medium",
-                "material_id": d.material,
-                "page_no": d.citation,
-            },
-        )
-        db.add(q)
-        db.flush()
-        db.add(QuestionSecret(question_id=q.id, answer=answer))
-        set_question_chapters(db, q.id, [w.chapter])
-        set_question_knowledge_points(db, q.id, [d.point])
+    unique(db, room, d, options, answer, exclude=w.question)
+    creating = not w.question
+    if not creating:
+        q = db.get(Question, w.question, with_for_update=True)
+        if not q or q.origin != "student" or q.course_instance_id != room.course_id or q.status != "disabled":
+            raise HTTPException(409, "原题状态已变化，无法更新")
+        q.content_revision += 1
+        db.get(QuestionSecret, q.id).answer = answer
     else:
-        db.get(Question, w.question).status = "ready"
+        w.question = "student-" + w.id
+        q = Question(id=w.question, course_instance_id=room.course_id, stable_id=w.question,
+                     origin="student", owner_id=room.teacher_id)
+        db.add(q)
+    q.status, q.kind, q.title, q.prompt, q.options = "ready", d.kind, d.title, d.prompt, options
+    q.source = dict(explanation=d.explanation, difficulty=difficulty, material_id=d.material, page_no=d.citation)
+    db.flush()
+    if creating:
+        db.add(QuestionSecret(question_id=q.id, answer=answer))
+    set_question_chapters(db, q.id, [w.chapter])
+    set_question_knowledge_points(db, q.id, [d.point])
     w.state = "accepted"
     reward(db, w, "adoption")
 
@@ -501,31 +567,43 @@ def submit(cid: int, wid: str, db: Db, user: Actor):
     d = Draft(**w.data)
     validate_draft(db, user, cid, d)
     options, answer = definition(d)
-    unique(db, room, d, options, answer)
+    unique(db, room, d, options, answer, exclude=w.question)
+    if w.question:
+        last = db.scalar(select(Review).filter_by(work=wid).order_by(Review.id.desc()).limit(1))
+        if not last or last.result != "return" or not last.snapshot:
+            raise HTTPException(409, "此作品未退回")
+        original = Draft(**last.snapshot)
+        fields = ("prompt", "options", "answer", "explanation", "kind", "point", "citation", "material")
+        if all(str(getattr(d, field)).strip() == str(getattr(original, field)).strip() for field in fields):
+            raise HTTPException(422, "请按教师建议修改题目后再投稿")
     if db.get(TownPreviewStudent, user.id) or user.role != "student":
         w.state = "preview"
     else:
         m = authorize_material(db, user, cid, d.material)
         if not render_page(m, d.citation):
             raise HTTPException(409, "引用页不可用，已保留草稿")
-        page = next((p.get("text") for p in m.content.get("pages", []) if p.get("page_no") == d.citation), "")
+        from app.course_studio.adapter import material_pages
+
+        page = next((p.get("text") for p in material_pages(db, m) if p.get("page_no") == d.citation), "")
         approved, result = independent_review(db, d, page, options, answer)
-        if approved:
-            adopt(db, room, w)
-            q = db.get(Question, w.question)
-            q.source = {**q.source, "difficulty": result}
+        if approved and not w.question:
+            adopt(db, room, w, result)
         else:
             w.state = "review"
-        db.add(Review(work=wid, actor=user.id, result=w.state + ":" + result, revision=1 if approved else None))
+        note = "AI 盲答与审核通过" if approved else result
+        if approved and w.state == "review":
+            note += "，请教师确认修订"
+        db.add(Review(work=wid, actor=user.id, result=w.state + ":" + result, note=note,
+                      snapshot=w.data, revision=db.get(Question, w.question).definition_revision if w.question else None))
     db.commit()
     return {"state": w.state}
 
 
-def latest_reviews(db, cid):
+def latest_reviews(db, cid, *filters):
     latest = (
         select(Review.work, func.max(Review.id).label("last"))
         .join(Work, Work.id == Review.work)
-        .where(Work.room == cid)
+        .where(Work.room == cid, *filters)
         .group_by(Review.work)
         .subquery()
     )
@@ -561,6 +639,8 @@ def review_page(cid: int, mid: int, page: int, db: Db, user: Teacher):
 def reviews(cid: int, db: Db, user: Teacher):
     room = own_classroom(db, user, cid)
     latest = latest_reviews(db, cid)
+    checks = latest_reviews(db, cid, Review.result.startswith("review:") | Review.result.startswith("accepted:"))
+    corrections = latest_reviews(db, cid, Review.result == "return")
     points = dict(
         db.execute(
             select(KnowledgePoint.id, KnowledgePoint.title).filter_by(course_instance_id=room.course_id)
@@ -574,15 +654,26 @@ def reviews(cid: int, db: Db, user: Teacher):
         if returned and not (r and r.result == "return" and r.snapshot):
             continue
         data = r.snapshot if returned else w.data
+        check = checks.get(w.id)
+        correction = corrections.get(w.id)
+        audit = ""
+        if check:
+            reason = check.result.partition(":")[2]
+            audit = check.note or ("AI 盲答与审核通过" if check.result.startswith("accepted:")
+                                   else "投稿时未启用模型或缺少课件正文" if "缺少模型" in reason
+                                   else "AI 建议教师复核")
         result.append(
             dict(
                 id=w.id,
                 state="returned" if returned else w.state,
+                published=bool(w.question),
                 data=data,
                 featured=w.featured,
                 point=points.get(data["point"], "知识点不可用"),
                 author=nickname(db, w),
-                note=r.note if r else "",
+                audit=audit,
+                suggestion=correction.note if correction and w.state == "review" else "",
+                note=r.note if r and r != check else "",
                 updated=r.created if r else None,
                 order=r.id if r else 0,
             )
@@ -603,26 +694,40 @@ def review(
     w = db.get(Work, wid, with_for_update=True)
     if not w or w.room != cid or w.state in ("draft", "preview"):
         raise HTTPException(404, "作品不可用")
-    if (action == "return" and w.state != "review") or (
-        action in ("feature", "unfeature", "pause", "error") and w.state != "accepted"
-    ):
+    if body and body.expected_review is not None:
+        current = db.scalar(select(func.max(Review.id)).filter_by(work=wid)) or 0
+        if body.expected_review != current:
+            raise HTTPException(409, "该稿件已变更，请刷新后重新核对")
+    if body and body.expected_revision is not None:
+        if not w.question or db.get(Question, w.question).definition_revision != body.expected_revision:
+            raise HTTPException(409, "该题已更新，请刷新后重新核对")
+    if action in ("feature", "unfeature", "pause", "error") and w.state != "accepted":
         raise HTTPException(409, "作品状态已更改，请刷新列表")
-    if action == "accept" and w.state != "accepted":
-        if w.question:
-            for flag in db.scalars(select(Rating).filter_by(room=cid, question=w.question)):
-                flag.resolved = True
-        validate_draft(db, db.get(User, w.author), cid, Draft(**w.data))
-        adopt(db, room, w)
-    elif action == "return" and w.state == "review":
+    if action == "accept" and w.state == "accepted":
+        return {"state": w.state}
+    if action == "return":
         if not body or not body.note.strip():
             raise HTTPException(422, "请填写修改建议")
+        if w.state == "accepted":
+            pause_work(db, room, w)
         w.state = "draft"
+        w.featured = False
+    elif action == "accept":
+        validate_draft(db, db.get(User, w.author), cid, Draft(**w.data))
+        check = db.scalar(select(Review.result).filter_by(work=wid).order_by(Review.id.desc()).limit(1))
+        level = (check or "").partition(":")[2]
+        adopt(db, room, w, level if level in ("easy", "medium", "hard") else "medium")
     elif action in ("pause", "error") and w.state == "accepted":
         pause_work(db, room, w)
     elif action in ("feature", "unfeature") and w.state == "accepted":
         w.featured = action == "feature"
         if w.featured:
             reward(db, w, "featured")
+    if w.question and action in ("accept", "return"):
+        for flag in db.scalars(select(Rating).filter_by(room=cid, question=w.question, resolved=False, preview=False)):
+            flag.resolved = True
+            flag.updated = now()
+            flag.decision = "已退回原作者修改" if action == "return" else "已复核并恢复"
     db.add(
         Review(
             work=wid,
@@ -653,15 +758,21 @@ def record_vote(db, room, q, user, body, preview):
         if body.vote == 1:
             reward(db, w, "recognition", user.id)
         db.flush()
-        negatives = list(
-            db.scalars(
-                select(Rating)
-                .filter_by(room=room.id, question=q.id, preview=False, resolved=False)
-                .where((Rating.vote < 0) | Rating.report)
-            )
-        )
-        if len(negatives) >= 3:
-            pause_work(db, room, w)
+        check_disputes(db, room, w, q)
+
+
+def check_disputes(db, room, w, q):
+    if w.state != "accepted":
+        return
+    count = db.scalar(
+        select(func.count(Rating.learner.distinct()))
+        .filter_by(room=room.id, question=q.id, preview=False, resolved=False)
+        .where((Rating.vote < 0) | Rating.report, func.coalesce(Rating.revision, 1) == q.definition_revision)
+    )
+    if count >= 3:
+        pause_work(db, room, w)
+        db.add(Review(work=w.id, actor=room.teacher_id, result="auto_pause", revision=q.definition_revision,
+                      note="3 位同学点踩或报告问题，系统已暂停投放"))
 
 
 def independent_review(db, d, page, options, answer):
@@ -671,8 +782,10 @@ def independent_review(db, d, page, options, answer):
     from app.course_studio.engine.llm import LLMClient
 
     settings = authoring_settings(db)
-    if not all(settings.get(k) for k in ("base_url", "api_key", "model")) or not page:
-        return False, "缺少模型或课件正文，等待教师复核"
+    if not all(settings.get(k) for k in ("base_url", "api_key", "model")):
+        return False, "未配置审核模型，等待教师复核"
+    if not (page or "").strip():
+        return False, "引用页缺少文字，等待教师复核"
     client = LLMClient({**settings, "max_tokens": 900})
 
     def ask(instruction, content):
@@ -700,11 +813,14 @@ def independent_review(db, d, page, options, answer):
             if isinstance(answer, list) and isinstance(solved, list)
             else solved == answer
         )
-        ok = all(report[k] is True for k in ("safe", "grounded", "solvable", "correct", "explained"))
+        checks = dict(safe="内容合规", grounded="课件依据", solvable="可解性", correct="答案", explained="解析")
+        doubts = [label for key, label in checks.items() if report[key] is not True]
         level = report["difficulty"]
         if level not in ("easy", "medium", "hard"):
             raise ValueError()
-        return ok and agrees and type(solved) is type(answer), level
+        if not agrees or type(solved) is not type(answer):
+            doubts.insert(0, "盲答不一致")
+        return (False, "AI 建议复核 · " + "、".join(doubts)) if doubts else (True, level)
     except Exception as exc:
         raise HTTPException(503, "审核服务暂不可用，草稿已保留") from exc
 
@@ -714,6 +830,8 @@ class Viewed(Base):
     work: Mapped[str] = mapped_column(primary_key=True)
     learner: Mapped[int] = mapped_column(primary_key=True)
     correct: Mapped[bool | None]
+    revision: Mapped[int] = mapped_column(default=1)
+    first_correct: Mapped[bool | None]
 
 
 def metrics(db, w):
@@ -733,8 +851,8 @@ def metrics(db, w):
             if s.status in ("accepted", "wrong_answer") and not db.get(TownPreviewStudent, s.user_id):
                 attempts.setdefault(s.user_id, s.status == "accepted")
     for seen in db.scalars(select(Viewed).filter_by(work=w.id)):
-        if seen.correct is not None:
-            attempts.setdefault(seen.learner, seen.correct)
+        if seen.first_correct is not None:
+            attempts.setdefault(seen.learner, seen.first_correct)
     coins = list(
         db.scalars(
             select(CurrencyLedger).where(
@@ -788,7 +906,7 @@ def gallery(cid: int, db: Db, user: Actor):
             & (KnowledgePoint.course_instance_id == room.course_id)
             & (KnowledgePoint.chapter_id == Work.chapter),
         )
-        .outerjoin(Viewed, (Viewed.work == Work.id) & (Viewed.learner == user.id))
+        .outerjoin(Viewed, (Viewed.work == Work.id) & (Viewed.learner == user.id) & (Viewed.revision == Question.definition_revision))
         .outerjoin(likes, likes.c.question == Work.question)
         .where(
             Work.room == cid,
@@ -818,6 +936,7 @@ def gallery(cid: int, db: Db, user: Actor):
 
 
 class Trial(BaseModel):
+    revision: int = 1
     answer: str | None = Field(default=None, max_length=500)
 
 
@@ -854,7 +973,11 @@ def trial(cid: int, wid: str, body: Trial, db: Db, user: Actor):
             raise HTTPException(409, "请先完成进行中的练习")
         seen = Viewed(work=wid, learner=user.id)
         db.add(seen)
-    result = dict(prompt=q.prompt, options=q.options, kind=q.kind)
+    if body.answer and body.revision != q.definition_revision:
+        raise HTTPException(409, "题目已更新，请重新打开试答")
+    if seen.revision != q.definition_revision:
+        seen.revision, seen.correct = q.definition_revision, None
+    result = dict(prompt=q.prompt, options=q.options, kind=q.kind, revision=q.definition_revision)
     if body.answer and body.answer.strip():
         a = body.answer.strip()
         if q.kind == "multiple_choice":
@@ -865,6 +988,8 @@ def trial(cid: int, wid: str, body: Trial, db: Db, user: Actor):
             raise HTTPException(422, "请按题型作答")
         if seen.correct is None:
             seen.correct = question_type(q.kind).grade(a, db.get(QuestionSecret, q.id).answer)
+            if seen.first_correct is None:
+                seen.first_correct = seen.correct
     if seen.correct is not None:
         result.update(correct=seen.correct, answer=w.data["answer"], explanation=w.data["explanation"])
     db.commit()

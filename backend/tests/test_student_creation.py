@@ -58,6 +58,7 @@ class WorkshopTests(unittest.TestCase):
 
     def test_rewards(self):
         engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
         for table in (CurrencyLedger.__table__, TownPreviewStudent.__table__, Work.__table__):
             table.create(engine)
         w = SimpleNamespace(author=1, room=2, id="work", data={"title": "test"})
@@ -76,6 +77,7 @@ class WorkshopTests(unittest.TestCase):
         from fastapi import HTTPException
 
         engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
         for table in (Work.__table__, Review.__table__, KnowledgePoint.__table__):
             table.create(engine)
         with Session(engine) as db, patch("app.creation.own_classroom", return_value=SimpleNamespace(course_id=7)):
@@ -93,3 +95,99 @@ class WorkshopTests(unittest.TestCase):
             self.assertEqual(rows[0]["data"]["title"], self.draft.title)
             self.assertEqual(rows[0]["note"], "请写明判断条件")
             self.assertEqual(reviews(3, db, teacher), [])
+
+    def test_return_recheck_and_republish_preserves_versions_and_rewards(self):
+        from uuid import uuid4
+        from app.creation import (
+            Decision, Rating, Review, Viewed, Trial, check_disputes, moderate, review,
+            submit, trial, notices, save, adopt,
+        )
+        from app.models import (
+            Classroom, CourseInstance, User, Question, QuestionSecret, QuestionChapter,
+            QuestionKnowledgePoint, QuestionVersion, KnowledgePoint,
+        )
+
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        for model in (Classroom, CourseInstance, User, Work, Review, Viewed, Rating, Question,
+                      QuestionSecret, QuestionChapter, QuestionKnowledgePoint, QuestionVersion,
+                      TownPreviewStudent, CurrencyLedger, KnowledgePoint):
+            model.__table__.create(engine)
+        with (
+            Session(engine, expire_on_commit=False) as db,
+            patch("app.creation.own_classroom") as room,
+            patch("app.creation.authorize_classroom") as auth,
+            patch("app.creation.authorize_material"),
+            patch("app.creation.render_page", return_value=b"valid"),
+            patch("app.creation.accessible_chapter_ids", return_value={1}),
+            patch("app.creation.affected_rounds", return_value=[]),
+            patch("app.creation.end_rounds"),
+            patch("app.creation.validate_draft"),
+            patch("app.content_relations._validate_ids"),
+            patch("app.course_studio.adapter.material_pages", return_value=[{"page_no": 1, "text": "测试"}]),
+            patch("app.creation.independent_review", return_value=(True, "easy")),
+        ):
+            course = CourseInstance(id=7, teacher_id=9, name="测试", package_id="p", package_version="1")
+            room.return_value = auth.return_value = Classroom(id=2, course_id=7, course=course, name="一班", join_code="a")
+            db.add(room.return_value)
+            teacher = SimpleNamespace(id=9, role="teacher")
+            author = SimpleNamespace(id=1, role="student")
+            other = SimpleNamespace(id=2, role="student")
+            wid = str(uuid4())
+            w = Work(id=wid, room=2, author=1, chapter=1, state="review", data=self.draft.model_dump())
+            db.add(w)
+            adopt(db, room.return_value, w)
+            db.commit()
+            q = db.get(Question, w.question)
+            review(2, wid, "feature", db, teacher)
+            db.add(Viewed(work=wid, learner=2, revision=1, correct=True, first_correct=True))
+            for voter in range(2, 7):
+                reward(db, w, "recognition", voter)
+            db.commit()
+            for voter in range(2, 5):
+                db.add(Rating(room=2, learner=voter, question=q.id, revision=1, submission=str(voter),
+                              vote=-1, report=True, preview=False, resolved=False, note="", reason=""))
+                db.flush()
+                check_disputes(db, room.return_value, w, q)
+                self.assertEqual(notices(7, db, teacher)[0]["feedback"], 1)
+                self.assertEqual(w.state, "accepted" if voter < 4 else "paused")
+            review(2, wid, "return", db, teacher, Decision(note="第三项也是数字，请修正"))
+            self.assertEqual(notices(7, db, teacher), [])
+            self.assertEqual((q.status, w.state, w.featured), ("disabled", "draft", False))
+            with self.assertRaises(HTTPException):
+                moderate(2, q.id, "resume", db, teacher)
+            with self.assertRaises(HTTPException):
+                submit(2, wid, db, author)
+            fixed = self.draft.model_copy(update={"options": "1\n2\n3", "answer": "1,2,3", "explanation": "均是数字"})
+            with self.assertRaises(HTTPException):
+                save(2, wid, fixed, db, other)
+            save(2, wid, fixed, db, author)
+            self.assertEqual(submit(2, wid, db, author)["state"], "review")
+            self.assertEqual(q.options[-1], "a")
+            from app.creation import reviews
+
+            row = reviews(2, db, teacher)[0]
+            self.assertIn("AI 盲答与审核通过", row["audit"])
+            self.assertEqual(row["suggestion"], "第三项也是数字，请修正")
+            with self.assertRaises(HTTPException):
+                review(2, wid, "accept", db, teacher, Decision(expected_review=row["order"] - 1))
+            with self.assertRaises(HTTPException):
+                moderate(2, q.id, "resume", db, teacher)
+            review(2, wid, "accept", db, teacher)
+            review(2, wid, "accept", db, teacher)
+            self.assertEqual((q.definition_revision, q.status, q.options[-1]), (2, "ready", "3"))
+            self.assertEqual(db.get(QuestionVersion, (q.id, 1)).private_payload["answer"], ["1", "2"])
+            self.assertEqual(db.get(QuestionVersion, (q.id, 2)).private_payload["answer"], ["1", "2", "3"])
+            self.assertNotIn("answer", trial(2, wid, Trial(), db, other))
+            with self.assertRaises(HTTPException):
+                trial(2, wid, Trial(answer="1,2", revision=1), db, other)
+            self.assertFalse(trial(2, wid, Trial(answer="1,2", revision=2), db, other)["correct"])
+            self.assertTrue(db.get(Viewed, (wid, 2)).first_correct)
+            moderate(2, q.id, "reopen", db, teacher, revision=1)
+            self.assertEqual(w.state, "accepted")
+            review(2, wid, "feature", db, teacher)
+            reward(db, w, "recognition", 2)
+            db.commit()
+            self.assertEqual(sum(db.scalars(select(CurrencyLedger.amount))), 45)
+            review(2, wid, "return", db, teacher, Decision(note="请改写解析"))
+            self.assertEqual((q.status, w.state), ("disabled", "draft"))

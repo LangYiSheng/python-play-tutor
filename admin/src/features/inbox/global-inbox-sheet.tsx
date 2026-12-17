@@ -273,6 +273,8 @@ function studioJobFailedDetails(job: CourseStudioJob): string[] {
 }
 
 export interface GlobalInboxSheetProps {
+  creation?: { count: number; rooms: { id: number; name: string; feedback: number; reviews: number }[] };
+  onOpenCreation?: (id: number, queue: "feedback" | "reviews") => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   mode?: "course" | "admin";
@@ -294,6 +296,7 @@ export function GlobalInboxSheet(props: GlobalInboxSheetProps) {
 }
 
 function InboxDrawer({
+  creation, onOpenCreation,
   feed,
   onTabChange,
   open,
@@ -528,7 +531,7 @@ function InboxDrawer({
     (matPage?.items ?? []).reduce((sum, m) => sum + (m.narration_count || 0), 0);
   const totalDraftQuestions = review?.question_count ?? matPage?.question_count ?? qData?.total ?? 0;
   const reviewCountsLoaded = Boolean(review || qData || matPage);
-  const reviewBadgeCount = totalDraftPages + totalDraftQuestions;
+  const reviewBadgeCount = totalDraftPages + totalDraftQuestions + (creation?.count ?? 0);
   const qTotal = qData?.total ?? 0;
   const qTotalPages = Math.max(1, Math.ceil(qTotal / qPageSize));
   const qStart = qTotal === 0 ? 0 : (qPageNum - 1) * qPageSize + 1;
@@ -1089,6 +1092,26 @@ function InboxDrawer({
               value="review"
               className="min-h-0 flex-1 overflow-y-auto px-5 py-4 space-y-5"
             >
+              {!!creation?.count && (
+                <section className="space-y-2.5">
+                  <h3 className="text-sm font-semibold">学生创作与练习反馈</h3>
+                  {creation.rooms.map(room => (
+                    <div key={room.id} className="flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm">
+                      <span className="mr-auto">{room.name}</span>
+                      {room.feedback > 0 && (
+                        <Button size="sm" variant="outline" onClick={() => onOpenCreation?.(room.id, "feedback")}>
+                          <AlertTriangle className="text-amber-600" />练习反馈 {room.feedback}
+                        </Button>
+                      )}
+                      {room.reviews > 0 && (
+                        <Button size="sm" variant="outline" onClick={() => onOpenCreation?.(room.id, "reviews")}>
+                          学生投稿 {room.reviews}
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </section>
+              )}
               {/* Section 1: Pending narration decks */}
               <section className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">

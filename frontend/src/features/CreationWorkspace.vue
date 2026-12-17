@@ -28,6 +28,7 @@
       :message="message"
       :error="error"
       :note="works.find((w) => w.id === id)?.note || ''"
+      :revising="!!works.find((w) => w.id === id)?.published"
       @locate="locate"
       @submit="submit"
     />

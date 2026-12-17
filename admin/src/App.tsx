@@ -63,6 +63,7 @@ import {
 } from "@/components/skeletons";
 import { PasswordDialog } from "@/components/password-dialog";
 import { toast } from "@/components/ui/toast";
+import { useCreationNotices } from "@/features/creation/use-creation-notices";
 import { api, errorMessage, scoped, setToken, token } from "@/lib/api";
 import {
   analyticsScopeKey,
@@ -575,7 +576,7 @@ function Workbench() {
     useState<AnalyticsScope | null>(() =>
       readHistoryAnalyticsScope(history.state),
     );
-  const [creationCount, setCreationCount] = useState(0);
+  const [creationVisit, setCreationVisit] = useState(0);
   const [analyticsScopeNotice, setAnalyticsScopeNotice] = useState("");
   const [hubCreateOpen, setHubCreateOpen] = useState(false);
   const [hubPackageCount, setHubPackageCount] = useState<number | null>(null);
@@ -725,6 +726,7 @@ function Workbench() {
     user && !user.must_change_password && !hub && !globalPage && course
       ? course.id
       : null;
+  const creation = useCreationNotices(activeCourseIdForBadge, user?.id, inboxOpen);
   const inboxBadge = useCourseInboxBadge(
     activeCourseIdForBadge, inboxRevision, inboxOpen && inboxTab === "jobs", user?.id,
   );
@@ -1513,7 +1515,7 @@ function Workbench() {
       return;
     }
     const smartTab: InboxTab =
-      preferredTab ?? (inboxBadge.reviewCount > 0 ? "review" : "jobs");
+      preferredTab ?? (inboxBadge.reviewCount + creation.count > 0 ? "review" : "jobs");
     setInboxTab(smartTab);
     setInboxOpen(true);
   }
@@ -1701,7 +1703,7 @@ function Workbench() {
     }
 
     if (page === "student-creation") {
-      return <StudentCreation onCount={setCreationCount} rooms={inCourseActive} cid={guideClassroomId} change={changeClass} error={classError} loading={classes === null && !classError} />;
+      return <StudentCreation key={creationVisit} initialTab={new URLSearchParams(routeSearch).get("queue") === "feedback" ? "1" : "0"} onUpdate={creation.refresh} rooms={inCourseActive} cid={guideClassroomId} change={changeClass} error={classError} loading={classes === null && !classError} />;
     }
     if (isAnalyticsHubRoute(page)) {
       return (
@@ -1776,13 +1778,13 @@ function Workbench() {
     : inboxBadge.activeJobsCount;
   const pillTotalCount = globalPage
     ? adminBadge.totalBadge
-    : inboxBadge.totalBadge;
+    : inboxBadge.totalBadge + creation.count;
   const pillDotClass =
     pillFailedCount > 0
       ? "bg-red-500"
       : pillRunningCount > 0
         ? "bg-blue-500 animate-pulse"
-        : !globalPage && inboxBadge.reviewCount > 0
+        : !globalPage && inboxBadge.reviewCount + creation.count > 0
           ? "bg-amber-500"
           : null;
 
@@ -2240,9 +2242,9 @@ function Workbench() {
                               badgeText = `${inCourseActive.length} 班`;
                               badgeVariant = "secondary";
                             }
-                          } else if (item.key === "student-creation" && active && creationCount > 0) {
-                            badgeText = String(creationCount);
-                            badgeVariant = "secondary";
+                          } else if (item.key === "student-creation" && creation.count > 0) {
+                            badgeText = creation.count + " 待处理";
+                            badgeVariant = "warning";
                           } else if (item.key === "insights") {
                             if (judgeStatus.paused) {
                               badgeText = "判题暂停";
@@ -2357,6 +2359,15 @@ function Workbench() {
         initialTab={inboxTab}
         feed={globalPage ? adminBadge : inboxBadge}
         onTabChange={setInboxTab}
+        creation={creation}
+        onOpenCreation={(id, queue) => {
+          if (!course || !canLeave()) return;
+          setInboxOpen(false);
+          setRequestedClass(id);
+          setCreationVisit(n => n + 1);
+          pushUrl(pageUrl("student-creation", course.id, id, { queue }));
+          setPage("student-creation");
+        }}
         onOpenMaterial={(materialId, pageNo) =>
           openCoursewarePage(materialId, pageNo)
         }

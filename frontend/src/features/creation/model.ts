@@ -45,6 +45,7 @@ export type Work = {
   state: keyof typeof states;
   note: string;
   returned: boolean;
+  published: boolean;
   stats: {
     reach: number;
     accuracy: number | null;

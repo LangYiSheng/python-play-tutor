@@ -28,6 +28,9 @@ import {
   DialogFooter,
   DialogDescription,
 } from "@/components/ui/dialog";
+import { ContentActionDialog } from "@/features/content-workspace/action-dialog";
+import { ContentDeleteDialog } from "@/components/content-delete-dialog";
+import { toast } from "@/components/ui/toast";
 import { CreationStatistics } from "./creation-statistics";
 
 type Statement = {
@@ -42,6 +45,10 @@ type Statement = {
 type Entry = {
   id: string;
   state: string;
+  published: boolean;
+  order: number;
+  audit: string;
+  suggestion: string;
   featured: boolean;
   author: string;
   point: string;
@@ -58,6 +65,11 @@ type Rating = Statement & {
   revision: number | null;
   status: string;
   origin: string;
+  course_id: number;
+  editable: boolean;
+  current_revision: number;
+  work_id: string | null;
+  work_state: string | null;
   report: boolean;
   vote: number;
   note: string;
@@ -110,7 +122,7 @@ function submission(w: Entry): Item {
   return {
     id: w.id,
     pending: w.state === "review",
-    status: states[w.state],
+    status: w.published && w.state === "review" ? "修订待审" : states[w.state],
     meta: w.author + " · " + w.point,
     data: {
       ...d,
@@ -135,23 +147,24 @@ function groupFeedback(rows: Rating[]): Item[] {
     map.get(key)!.push(r);
   }
   return Array.from(map, ([id, ratings]) => {
+    const issue = (x: Rating) => !x.resolved && (x.report || x.vote < 0);
     ratings.sort(
       (a, b) =>
-        Number(a.resolved) - Number(b.resolved) ||
+        Number(issue(b)) - Number(issue(a)) ||
         Number(b.report) - Number(a.report) ||
         (b.updated || "").localeCompare(a.updated || ""),
     );
     const r = ratings[0],
-      pending = !r.resolved;
+      pending = issue(r);
     return {
       id,
       ratings,
       pending,
-      status: pending
-        ? "待处理"
-        : r.status === "disabled"
-          ? "已暂停"
-          : "已复核",
+      status: r.work_state === "draft" ? "已退回"
+        : r.work_state === "review" ? "修订待审"
+        : r.status === "disabled" ? "已暂停"
+        : pending ? "待处理"
+        : ratings.every(x => x.vote > 0 && !x.report) ? "获认可" : "已复核",
       data: r,
       note: r.decision,
       meta:
@@ -320,15 +333,19 @@ function Detail({
     [note, setNote] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
-    [confirmed, confirm] = useState(false);
+    [confirmed, confirm] = useState(false),
+    [manage, setManage] = useState<"edit" | "delete" | null>(null);
   const { data: q, work: w, ratings } = item,
     r = ratings?.[0];
   const answers = (Array.isArray(q.answer) ? q.answer : [q.answer]).map(
     renderAnswer,
   );
   const options = q.kind === "boolean" ? ["对", "错"] : q.options;
+  const current = r && (r.revision ?? 1) === r.current_revision;
+  const correcting = w?.published || !!r?.work_id;
+  const canModerate = current && r.status !== "draft" && (r.editable || ["accepted", "paused"].includes(r.work_state ?? ""));
   const label = (key: string) =>
-    key === "accept" && w?.state === "paused" ? "复核并恢复" : verbs[key];
+    key === "accept" && w?.published ? (w.state === "review" ? "通过并恢复投放" : "复核并恢复") : verbs[key];
   function ask(key: string) {
     setAction(key);
     setError("");
@@ -338,8 +355,9 @@ function Detail({
   async function decide() {
     setBusy(true);
     const verb = confirmed ? "error" : action;
-    const path = w
-      ? "/review/" + w.id + "?action=" + verb
+    const workId = w?.id ?? (verb === "return" ? r?.work_id : null);
+    const path = workId
+      ? "/review/" + workId + "?action=" + verb
       : "/moderate?" +
         new URLSearchParams({
           qid: r!.question,
@@ -349,9 +367,14 @@ function Detail({
     try {
       await request(base + path, {
         method: "POST",
-        body: JSON.stringify({ note: note.trim() }),
+        body: JSON.stringify({
+          note: note.trim(),
+          expected_review: w?.order,
+          expected_revision: workId && r ? r.current_revision : undefined,
+        }),
       });
       setAction("");
+      toast.add({ title: action === "return" ? "已退回原作者修改" : "处理结果已保存", type: "success" });
       onChange();
     } catch (e) {
       setError(errorMessage(e));
@@ -360,18 +383,15 @@ function Detail({
     }
   }
   const buttons = w
-    ? w.state === "review"
-      ? ["return", "accept"]
-      : w.state === "accepted"
-        ? ["pause", w.featured ? "unfeature" : "feature"]
-        : w.state === "paused"
-          ? ["accept"]
-          : []
-    : item.pending
-      ? ["pause", "resolve"]
-      : r?.status === "disabled"
-        ? ["reopen", "resume"]
-        : ["reopen"];
+    ? w.state === "review" ? ["return", "accept"]
+      : w.state === "accepted" ? ["return", "pause", w.featured ? "unfeature" : "feature"]
+      : w.state === "paused" ? ["return", "accept"] : []
+    : [
+        ...(canModerate && r?.work_id ? ["return"] : []),
+        ...(canModerate && r?.status === "ready" ? ["pause"] : []),
+        ...(item.pending ? ["resolve"] : ratings?.some(x => x.vote < 0 || x.report) ? ["reopen"] : []),
+        ...(canModerate && r?.status === "disabled" && !item.pending ? ["resume"] : []),
+      ];
   return (
     <section className="rounded-xl border min-w-0 flex flex-col overflow-hidden">
       <div className="flex-1 overflow-auto p-5 break-words space-y-4">
@@ -415,7 +435,18 @@ function Detail({
             {item.time && " · " + new Date(item.time).toLocaleString("zh-CN")}
           </p>
         </div>
+        {w && (w.audit || w.suggestion) && (
+          <div className="rounded-lg border bg-muted/30 p-3 space-y-1.5 text-sm">
+            {w.suggestion && <p><b className="mr-3">上次退回</b>{w.suggestion}</p>}
+            {w.audit && <p><b className="mr-3">投稿审核</b>{w.audit}</p>}
+          </div>
+        )}
         {ratings && <Reports rows={ratings} />}
+        {r && !current && (
+          <p className="text-xs text-muted-foreground">
+            反馈对应旧版 v{r.revision ?? 1}，当前为 v{r.current_revision}。{r.editable ? "编辑和删除作用于当前版本。" : ""}
+          </p>
+        )}
         <div
           className={
             "grid gap-5 border-t pt-5 " + (q.page ? "xl:grid-cols-2" : "")
@@ -455,9 +486,12 @@ function Detail({
         {item.note && <p className="border-t pt-4">处理意见　{item.note}</p>}
       </div>
       <div className="border-t p-3 flex gap-2 items-center justify-end flex-wrap">
-        <span className="mr-auto text-xs text-muted-foreground">
-          {w ? "仅在本班投放" : "评价不改变原成绩"}
-        </span>
+        {r?.editable && (
+          <div className="mr-auto flex gap-2">
+            <Button variant="outline" onClick={() => setManage("edit")}>编辑题目</Button>
+            <Button variant="ghost" className="text-destructive" onClick={() => setManage("delete")}>删除题目</Button>
+          </div>
+        )}
         {buttons.map((a, i) => (
           <Button
             key={a}
@@ -473,6 +507,22 @@ function Detail({
           </Button>
         ))}
       </div>
+      {r?.editable && manage === "edit" && (
+        <ContentActionDialog courseId={r.course_id} action={{ kind: "question", mode: "edit", id: r.question }}
+          onClose={saved => {
+            setManage(null);
+            if (saved) onChange();
+          }} />
+      )}
+      {r?.editable && manage === "delete" && (
+        <ContentDeleteDialog courseId={r.course_id} targets={[{ kind: "question", id: r.question }]}
+          onClose={() => setManage(null)}
+          onDone={() => {
+            setManage(null);
+            toast.add({ title: "题目已删除", type: "success" });
+            onChange();
+          }} />
+      )}
       <Dialog
         open={!!action}
         onOpenChange={(o) => {
@@ -486,14 +536,14 @@ function Detail({
             </DialogTitle>
             <DialogDescription>
               {action === "return"
-                ? "请给出具体修改建议，学生可在原稿上继续编辑。"
+                ? correcting ? "停止投放并撤展，结束受影响的在途练习。原作者修改后须由教师复核通过才能重新投放。" : "请给出具体修改建议，学生可在原稿上继续编辑。"
                 : action === "pause" || confirmed
                   ? "暂停将结束包含该题的在途练习轮次，已完成成绩保留。" +
                     (r && r.origin !== "student"
                       ? "此操作影响同课程所有班级。"
                       : "作品将同步撤展。")
                   : action === "accept"
-                    ? "仅向本班其他学生投放，首次采纳奖励 10 松果。"
+                    ? correcting ? "恢复本班投放与展示，保留原有奖励记录。" : "仅向本班其他学生投放，首次采纳奖励 10 松果。"
                     : "处理结果会保存在本班记录中。"}
             </DialogDescription>
           </DialogHeader>
@@ -507,7 +557,7 @@ function Detail({
               }
             />
           )}
-          {action === "resolve" && (
+          {action === "resolve" && canModerate && (
             <label className="flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
@@ -661,7 +711,8 @@ function Queue({
   );
 }
 type Props = {
-  onCount: (count: number) => void;
+  initialTab: string;
+  onUpdate: () => void;
   rooms: { id: number; name: string }[];
   cid: number | null;
   change: (id: number) => void;
@@ -674,9 +725,10 @@ export function StudentCreation({
   change,
   error,
   loading,
-  onCount,
+  initialTab,
+  onUpdate,
 }: Props) {
-  const [tab, set] = useState("0");
+  const [tab, set] = useState(initialTab);
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
@@ -701,18 +753,18 @@ export function StudentCreation({
       {cid === null ? (
         <p>{error || (loading ? "正在加载班级…" : "请先创建在教班级")}</p>
       ) : (
-        <Room onCount={onCount} key={cid} cid={cid} tab={tab} set={set} />
+        <Room onUpdate={onUpdate} key={cid} cid={cid} tab={tab} set={set} />
       )}
     </div>
   );
 }
 function Room({
-  onCount,
+  onUpdate,
   cid,
   tab,
   set,
 }: {
-  onCount: (count: number) => void;
+  onUpdate: () => void;
   cid: number;
   tab: string;
   set: (s: string) => void;
@@ -739,7 +791,6 @@ function Room({
             feedback = groupFeedback(b);
           jobsSet(tasks);
           reportsSet(feedback);
-          onCount([...tasks, ...feedback].filter((x) => x.pending).length);
         }
       })
       .catch((e) => {
@@ -753,7 +804,6 @@ function Room({
     load();
     return () => {
       controller.current?.abort();
-      onCount(0);
     };
   }, [base]);
   return (
@@ -799,7 +849,7 @@ function Room({
           feed={tab === "1"}
           items={tab === "1" ? reports : jobs}
           base={base}
-          reload={load}
+          reload={() => { onUpdate(); load(); }}
         />
       )}
     </>
