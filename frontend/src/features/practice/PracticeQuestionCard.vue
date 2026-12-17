@@ -82,11 +82,12 @@
         <strong role="status">{{ result.mode === 'run' ? `公开样例 · ${submissionStatusName[result.status]}` : submissionStatusName[result.status] }}</strong>
         <slot v-if="!$slots['footer-next'] && result.status === 'accepted' && result.mode === 'submit'" name="next" />
       </header>
-      <StructuredCases v-if="multi" :structure="multi" :answer="answer" :feedback="result.feedback" />
+      <InputOutcome v-if="multi && 'goal' in multi" :structure="multi" :answer="answer" :feedback="result.feedback" />
+      <StructuredCases v-else-if="multi" :structure="multi" :answer="answer" :feedback="result.feedback" />
       <ComparisonResult v-else-if="question.kind === 'code_compare'" :answer="answer" />
       <p v-if="resultDetail">{{ resultDetail }}</p>
       <section v-if="resultCorrectAnswer || resultExplanation" class="submission-explanation" aria-label="答案解析">
-        <p v-if="resultCorrectAnswer" class="submission-correct-answer"><strong>{{ multi && question.kind === 'code_order' ? '一种参考解' : '正确答案' }}：</strong><code v-if="question.kind === 'code_order'" class="solution-code">{{ resultCorrectAnswer }}</code><template v-else>{{ resultCorrectAnswer }}</template></p>
+        <p v-if="resultCorrectAnswer" class="submission-correct-answer"><strong>{{ multi && ['code_order', 'code_input'].includes(question.kind) ? '一种参考解' : '正确答案' }}：</strong><code v-if="question.kind === 'code_order'" class="solution-code">{{ resultCorrectAnswer }}</code><template v-else>{{ resultCorrectAnswer }}</template></p>
         <template v-if="resultExplanation">
           <h4>答案解析</h4>
           <p>{{ resultExplanation }}</p>
@@ -114,6 +115,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import ComparisonResult from "./ComparisonResult.vue";
+import InputOutcome from "./InputOutcome.vue";
 import StructuredCases from "./StructuredCases.vue";
 import { useStructuredRun, type RunStructured } from "./useStructuredRun";
 import { displayOrderSolution, needsStructuredRun, isStructuredV2, unknownStructure } from "../../../../shared/structuredQuestions";

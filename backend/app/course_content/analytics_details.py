@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Chapter, KnowledgePoint, Question, QuestionChapter, QuestionKnowledgePoint, QuestionSecret
 from app.code_compare import comparison_example, has_comparison_example
+from app.code_input import input_example
 from app.code_order import order_example
 from app.question_types import CORE_OBJECTIVE_KINDS, answer_value, boolean_key
 from app.question_history import load_versions
@@ -40,6 +41,8 @@ from .mistake_pairs import (
 
 def _teacher_objective_answer(kind: str, raw: object, structure: dict[str, object] | None) -> ObjectiveAnswer:
     """Return the standard answer for objective questions on teacher-only mistake details."""
+    if kind == "code_input":
+        return input_example(raw)
     if kind == "code_order" and structure and isinstance(raw, dict) and (raw.get("orders") or raw.get("reference_order")):
         return order_example(SimpleNamespace(structure=structure), raw)
     if kind == "code_compare" and isinstance(raw, dict) and has_comparison_example(raw):

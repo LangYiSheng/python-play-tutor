@@ -2,7 +2,7 @@ import type { PythonResult } from './pythonRunnerContext';
 import { createOwner, dispose, ready, schedule } from './pythonRunnerPool';
 export { startPythonSession } from './pythonRunnerPool';
 import { validProbe, type ComparisonOutputs, type InputType, type ReturnValue } from './comparisonValues';
-import type { ComparisonAnswer, OrderAnswer, StructuredV2 } from './structuredQuestions';
+import type { InputDraft, ComparisonAnswer, OrderAnswer, StructuredV2 } from './structuredQuestions';
 import { executeTests, type TestProgress } from './structuredRuns';
 
 export type { PythonResult } from './pythonRunnerContext';
@@ -52,10 +52,11 @@ export function sameOutput(actual: string, expected: string): boolean {
 
 /** Reuse only the checked program(s) belonging to this card and this attempt. */
 export function createStructuredRunner(structure: StructuredV2) {
-  const owner = createOwner(true, 'programs' in structure ? 2 : 1);
+  const dual = 'programs' in structure || ('goal' in structure && structure.goal.type === 'bug');
+  const owner = createOwner(true, dual ? 2 : 1);
   return {
     async ready() { await ready(owner); },
-    run(revision: number, selection: OrderAnswer | ComparisonAnswer, signal: AbortSignal, progress?: TestProgress) {
+    run(revision: number, selection: OrderAnswer | ComparisonAnswer | InputDraft, signal: AbortSignal, progress?: TestProgress) {
       return executeTests((requests, abort) => schedule(owner, requests, abort), structure, revision, selection, signal, progress);
     },
     dispose: () => dispose(owner),
@@ -63,7 +64,7 @@ export function createStructuredRunner(structure: StructuredV2) {
 }
 
 export async function runStructuredTests(
-  structure: StructuredV2, revision: number, selection: OrderAnswer | ComparisonAnswer,
+  structure: StructuredV2, revision: number, selection: OrderAnswer | ComparisonAnswer | InputDraft,
   signal: AbortSignal, progress?: TestProgress,
 ) {
   const runner = createStructuredRunner(structure);

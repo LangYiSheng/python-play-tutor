@@ -49,6 +49,8 @@ def authored_answer(structure: Any, answer: Any) -> Any:
     if not is_v2(structure) or answer is None:
         return answer
     data = without_proof(answer)
+    if "goal" in structure:
+        return {k: data[k] for k in ("witness", "control") if k in data}
     if "example" in data:
         return {"program": data["program"], "example": {"input": data["example"]["input"]}}
     return data

@@ -233,3 +233,25 @@ it("编辑已给代码时保留输入变量和空前置代码", () => {
     expect(() => casebookPayload(draft)).toThrow("变量名");
   }
 });
+
+it("输入构造题保存标准程序和私有输入，试答可用另一组输入", () => {
+  const base = readCasebook("code_input");
+  if (!base || base.kind !== "code_input") throw new Error("缺少输入构造配置");
+  const draft = {...base, mode: "bug" as const, code: "result = x > 60", reference: "result = x >= 60",
+    domain: {...base.domain, min: "0", max: "100"}, witness: "60", control: "61"};
+  const payload = casebookPayload(draft);
+  expect(payload.answer).toEqual({witness: 60, control: 61});
+  expect(payload.structure).not.toHaveProperty("witness");
+  expect(trialReport(payload.structure, {version: 2, revision: 1, input: 60, observation: {actual: false, reference: true}}).success).toBe(true);
+  expect(trialReport(payload.structure, {version: 2, revision: 1, input: 70, observation: {actual: true, reference: true}}).success).toBe(false);
+  expect(() => casebookPayload({...draft, control: "60"})).toThrow("不能相同");
+  const question = {kind: "code_input", ...payload} as Question;
+  const saved = readCasebook("code_input", question);
+  expect(saved).toMatchObject({mode: "bug", reference: "result = x >= 60", witness: "60", control: "61"});
+  const view = render(<StructuredPreview question={question} showAnswer={false}/>);
+  expect(screen.queryByText(/参考输入/)).not.toBeInTheDocument();
+  expect(screen.queryByText("标准程序")).not.toBeInTheDocument();
+  view.rerender(<StructuredPreview question={question} showAnswer/>);
+  expect(screen.getByText("标准程序")).toBeInTheDocument();
+  expect(screen.getByText(/参考输入/)).toBeInTheDocument();
+});

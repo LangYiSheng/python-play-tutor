@@ -25,6 +25,7 @@ files = [
   "app/case_verification.py",
   "app/code_order.py",
   "app/code_compare.py",
+  "app/code_input.py",
   "app/question_similarity.py",
   "app/question_usages.py",
   "app/question_types.py",

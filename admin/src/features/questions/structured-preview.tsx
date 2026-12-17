@@ -1,6 +1,6 @@
 import {
-  orderBlocks, comparisonData, displayProbe, displayReturn, inputHint,
-  isStructuredV2, unknownStructure, orderSource, type QuestionStructure,
+  goalText, goalLabels, orderBlocks, comparisonData, displayProbe, displayReturn, inputHint,
+  isStructuredV2, unknownStructure, orderSource, type QuestionStructure, type Probe,
 } from "../../../../shared/structuredQuestions";
 import { CaseResults, trialReport } from "./case-results";
 import type { CompareKeyV2, OrderKeyV2 } from "./casebook";
@@ -16,6 +16,19 @@ interface PreviewQuestion {
 export function StructuredPreview({ question, showAnswer }: { question: PreviewQuestion; showAnswer: boolean }) {
   if (unknownStructure(question.structure)) return <p role="alert">暂不支持此题目版本，请升级教师端。</p>;
   const structure = isStructuredV2(question.structure) ? question.structure : null;
+  if (structure && "goal" in structure) {
+    const key = showAnswer ? question.answer as {witness?: Probe} | null : null;
+    return <div className="space-y-2">
+      <p><strong>{goalLabels[structure.goal.type]}</strong> · {goalText(structure.goal)}</p>
+      <pre className="whitespace-pre-wrap break-all rounded-md bg-muted/60 p-3 font-mono">{[structure.setup, structure.code].filter(Boolean).join("\n")}</pre>
+      <p className="text-xs text-muted-foreground">输入变量 {structure.parameter} · {inputHint(structure.input)}</p>
+      {showAnswer && structure.goal.type === "bug" && <div>
+        <strong>标准程序</strong>
+        <pre className="whitespace-pre-wrap break-all rounded-md bg-muted/60 p-3 font-mono">{structure.goal.reference}</pre>
+      </div>}
+      {key?.witness !== undefined && <p>参考输入 <code>{displayProbe(key.witness, structure.input)}</code></p>}
+    </div>;
+  }
   const secret = showAnswer && structure ? question.answer as ((OrderKeyV2 | CompareKeyV2) & { verification?: string }) | null : null;
   const tests = structure && "blocks" in structure && <>
     <strong className="block">公开用例 · {structure.tests.length}</strong>

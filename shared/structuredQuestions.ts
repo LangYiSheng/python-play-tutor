@@ -1,7 +1,7 @@
 import { validProbe, type ComparisonInput, type ComparisonOutputs, type Probe, type ReturnValue } from './comparisonValues';
 export { validProbe, type ComparisonInput, type ComparisonOutputs, type InputType, type Probe, type ReturnValue } from './comparisonValues';
 
-/** Public data and student drafts only. Solutions are never part of a question shape. */
+/** Public data and student drafts only. Bug exercises include a public comparator. Witness inputs stay private. */
 export interface CodeBlock { id: string; code: string }
 export interface OrderStructure { blocks: CodeBlock[] }
 export interface OrderAnswer { order: string[] }
@@ -24,7 +24,23 @@ export interface ComparisonStructureV2 extends ComparisonStructure {
   version: 2;
   runner: 'solve';
 }
-export type StructuredV2 = OrderStructureV2 | ComparisonStructureV2;
+export const goalLabels = { target: '目标结果', exception: '异常触发', bug: '错误发现' };
+export const exceptionLabels = {
+  ZeroDivisionError: '除数为零', IndexError: '下标越界', KeyError: '键不存在', TypeError: '类型错误',
+};
+export type InputGoal = { type: 'target'; expected: ReturnValue }
+  | { type: 'exception'; error_type: keyof typeof exceptionLabels }
+  | { type: 'bug'; reference: string };
+export interface InputStructure {
+  version: 2; runner: 'solve'; input: ComparisonInput; setup: string; parameter: string;
+  code: string; goal: InputGoal;
+}
+export interface InputDraft { input: Probe | null; text?: string }
+export interface InputReceipt {
+  version: 2; revision: number; input: Probe; results?: never;
+  observation: ({ actual: ReturnValue } | { error_type: string }) & { reference?: ReturnValue };
+}
+export type StructuredV2 = OrderStructureV2 | ComparisonStructureV2 | InputStructure;
 export type QuestionStructure = OrderStructure | ComparisonStructure | StructuredV2;
 export type OrderTestResult = { id: string; status: 'ok'; actual: ReturnValue }
   | { id: string; status: 'runtime_error'; error_type: string };
@@ -40,14 +56,14 @@ export interface ComparisonReceiptV2 {
   results?: ComparisonTestResult[];
   probe: { input: Probe } & ComparisonOutputs;
 }
-export type StructuredReceipt = OrderReceiptV2 | ComparisonReceiptV2;
+export type StructuredReceipt = OrderReceiptV2 | ComparisonReceiptV2 | InputReceipt;
 
 export function isStructuredV2(structure?: QuestionStructure | null): structure is StructuredV2 {
   return !!structure && 'version' in structure && structure.version === 2;
 }
 
 export function needsStructuredRun(question: { kind: string; structure?: QuestionStructure | null }) {
-  return question.kind === 'code_compare' || (question.kind === 'code_order' && isStructuredV2(question.structure));
+  return question.kind === 'code_input' || question.kind === 'code_compare' || (question.kind === 'code_order' && isStructuredV2(question.structure));
 }
 
 /** A newer wire format must never be treated as an unversioned question. */
@@ -182,7 +198,7 @@ export function displayOrderSolution(structure: StructuredV2 | null | undefined,
   if (!structure || !('blocks' in structure) || structure.layout !== 'body' || structure.setup === undefined) return answer;
   const lines = answer.replace(/\r\n?/g, '\n').split('\n');
   if (lines[0] !== 'def solve(' + structure.parameter + '):' || lines[lines.length - 1] !== '    return result') return answer;
-  return lines.slice(1, -1).map(line => line.replace(/^    /, '')).join('\n');
+  return lines.slice(1, -1).map(line => line.replace(/^ {4}/, '')).join('\n');
 }
 
 export function orderSource(structure: OrderStructureV2, order: readonly string[]): string {
@@ -209,6 +225,14 @@ export function isStructuredReceipt(value: unknown): value is StructuredReceipt 
   if (!value || typeof value !== 'object' || !('version' in value) || value.version !== 2 ||
     !('revision' in value) || typeof value.revision !== 'number' || !Number.isSafeInteger(value.revision) || value.revision < 1) return false;
   const errorName = (name: unknown) => typeof name === 'string' && /^[a-zA-Z][a-zA-Z0-9_]{0,79}$/.test(name);
+  if ('observation' in value && 'input' in value) {
+    const row = value.observation;
+    return !!row && typeof row === 'object' && !('results' in value)
+      && ('reference' in row ? Object.keys(row).length === 2 && isReturnValue(row.reference) : Object.keys(row).length === 1)
+      && (validProbe(value.input, { type: 'integer' }) || validProbe(value.input, { type: 'string' })
+        || validProbe(value.input, { type: 'integer_list' }))
+      && (('actual' in row && isReturnValue(row.actual)) || ('error_type' in row && errorName(row.error_type)));
+  }
   if ('compile_error' in value) return !!restoreOrder(value) && errorName(value.compile_error) && !('results' in value);
   const results = 'results' in value ? value.results : undefined;
   if ('results' in value && (!Array.isArray(results) || results.length < 2 || results.length > 6 ||
@@ -231,4 +255,27 @@ export function moveBlock(ids: readonly string[], from: number, to: number): str
     result.splice(to, 0, ...result.splice(from, 1));
   }
   return result;
+}
+
+export function goalText(goal: InputGoal): string {
+  if (goal.type === 'target') return '让 result 等于 ' + displayReturn(goal.expected);
+  if (goal.type === 'exception') return '让程序触发 ' + goal.error_type + '（' + exceptionLabels[goal.error_type] + '）';
+  return '请填一组数据，让这段程序正常运行，却得出错误的结果。';
+}
+
+export function inputSelection(data: QuestionStructure | null | undefined, draft: unknown): InputDraft | null {
+  if (!data || !('goal' in data) || !draft || typeof draft !== 'object' || !('input' in draft) ||
+      !validProbe(draft.input, data.input)) return null;
+  if ('text' in draft && (typeof draft.text !== 'string' ||
+      JSON.stringify(parseProbe(draft.text, data.input)) !== JSON.stringify(draft.input))) return null;
+  return { input: draft.input };
+}
+
+export function restoreInput(value: unknown): InputDraft | InputReceipt | null {
+  if (isStructuredReceipt(value) && 'observation' in value) return value;
+  if (!value || typeof value !== 'object' || !('input' in value)) return null;
+  const v = value.input;
+  const input = validProbe(v, { type: 'integer' }) || validProbe(v, { type: 'string' })
+    || validProbe(v, { type: 'integer_list' }) ? v : null;
+  return 'text' in value && typeof value.text === 'string' ? { input, text: value.text.slice(0, 1024) } : { input };
 }

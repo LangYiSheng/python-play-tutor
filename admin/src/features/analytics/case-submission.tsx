@@ -1,12 +1,13 @@
 import { CaseResults, showValue, type ResultRow } from "@/features/questions/case-results";
 import {
-  displayReturn, type PublicTest, type StructuredReceipt,
+  displayReturn, type ReturnValue, type PublicTest, type StructuredReceipt,
 } from "../../../../shared/structuredQuestions";
 
 interface CaseFeedback {
   runner?: string;
   cases?: (PublicTest & { status: string })[];
   order_numbers?: number[];
+  input_expected?: ReturnValue;
   program_correct?: boolean;
   probe_valid?: boolean;
   correct_answer?: string;
@@ -41,12 +42,16 @@ export function CaseSubmission({ receipt, feedback }: { receipt: StructuredRecei
   return <div className="space-y-2 text-xs">
     {"order" in receipt
       ? <p>{data.order_numbers?.length ? "学生排法 " + data.order_numbers.join(" → ") : "已排列 " + receipt.order.length + " 个代码块"}</p>
+      : "observation" in receipt ? <p>学生输入 <code>{displayReturn(receipt.input)}</code></p>
       : <p>选择程序 {receipt.program}
         {data.program_correct !== undefined && (data.program_correct ? " · 选项正确" : " · 选项错误")}
         {data.probe_valid !== undefined && (data.probe_valid ? " · 反例有效" : " · 反例无效")}
       </p>}
     {"compile_error" in receipt
       ? <p className="text-destructive">排列后的程序无法编译（{receipt.compile_error}）</p>
+      : "observation" in receipt ? <p>实际运行 <code>{"actual" in receipt.observation
+          ? displayReturn(receipt.observation.actual) : receipt.observation.error_type}</code>
+        {data.input_expected !== undefined && <> · 预期 <code>{displayReturn(data.input_expected)}</code></>}</p>
       : "probe" in receipt && !cases.length ? <CaseResults label="提交时的运行结果" rows={rows}/>
       : complete ? <>
         <p className="text-muted-foreground">{passed} / {cases.length} 个公开用例通过</p>

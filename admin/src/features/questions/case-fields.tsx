@@ -48,6 +48,7 @@ function TestRow({ row, label, number, inputType, onChange, remove, checked }: {
 export function CaseFields({ draft, change }: {
   draft: Casebook; change: (value: Casebook) => void;
 }) {
+  if (draft.kind === "code_input") return null;
   if (draft.kind === "code_compare") {
     const saved = draft.verification?.answer;
     const example = saved && "example" in saved ? saved.example : undefined;

@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.case_contracts import is_v2
 from app.case_receipts import grade_cases
 from app.code_compare import comparison_complete, comparison_example, comparison_matches_example
+from app.code_input import input_example
 from app.code_order import order_example
 from app.auth import as_utc
 from app.integration_models import SubmissionPayload
@@ -32,6 +33,8 @@ def format_objective_answer(question: Any, secret: Any, attempt: object = None) 
     if question_type(question.kind).execution == "python":
         return ""
     raw = answer_value(secret.answer)
+    if question.kind == "code_input":
+        return input_example(raw)
     if question.kind == "code_compare":
         return comparison_example(raw, attempt)
     if question.kind == "code_order":
@@ -89,7 +92,7 @@ def stage_submission(
     secret = secrets_by_qid.get(question.id) if secrets_by_qid is not None else db.get(QuestionSecret, question.id)
     if not secret:
         raise HTTPException(503, "题目尚未配置评分规则")
-    multiple = question.kind in ("code_compare", "code_order") and is_v2(question.structure)
+    multiple = question.kind in ("code_compare", "code_order", "code_input") and is_v2(question.structure)
     if multiple:
         if activity.kind != "practice" or mode != "submit" or code is not None:
             raise HTTPException(422, "多用例题仅可在练习中提交运行结果")

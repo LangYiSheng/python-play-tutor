@@ -28,6 +28,7 @@ export const SHORT_KIND_LABELS: Record<QuestionKind, string> = {
   fill: "填空",
   code_order: "排序",
   code_compare: "辨析",
+  code_input: "构造",
   python: "编程",
 };
 

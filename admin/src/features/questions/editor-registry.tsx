@@ -391,6 +391,14 @@ export const questionEditors: Record<QuestionKind, EditorDefinition> = {
           : [],
     }),
   },
+  code_input: {
+    Fields: () => null,
+    restore: () => "",
+    serialize: value => {
+      if (value.casebook?.kind !== "code_input") throw new Error("缺少输入构造题配置");
+      return casebookPayload(value.casebook, { allowEmptyAnswer: value.allowEmptyAnswer });
+    },
+  },
   code_compare: {
     Fields: CodeCompareFields,
     restore: () => "",

@@ -426,6 +426,7 @@ def test_inventory_eligibility_difficulty_and_existing_activities(client: Any, d
         "fill": 0,
         "code_order": 1,
         "code_compare": 0,
+        "code_input": 0,
     }
 
     # Check programming_practice inventory

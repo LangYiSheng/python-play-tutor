@@ -296,6 +296,8 @@ def _structure_key(kind: str, structure: Any) -> tuple[str, ...]:
     if kind == "code_order" and isinstance(structure.get("blocks"), list):
         codes = sorted(str(row.get("code", "")).rstrip() for row in structure["blocks"] if isinstance(row, dict))
         return (*context, *codes)
+    if kind == "code_input" and isinstance(structure.get("code"), str):
+        return (*context, _program_key(structure["code"]), str(structure.get("goal")))
     if kind == "code_compare" and isinstance(structure.get("programs"), dict) and isinstance(structure.get("input"), dict):
         spec = structure["input"]
         domain = [str(spec.get("type"))]

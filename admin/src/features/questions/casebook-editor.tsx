@@ -7,10 +7,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, errorMessage, scoped } from "@/lib/api";
 import { runStructuredTests } from "../../../../shared/pythonRunner";
-import { inputExamples, parseProbe, type ComparisonAnswer, type OrderAnswer } from "../../../../shared/structuredQuestions";
+import { inputExamples, parseProbe, type ComparisonAnswer, type OrderAnswer, type InputDraft } from "../../../../shared/structuredQuestions";
 import { ComparisonPrograms, InputBoundsFields } from "./code-compare-fields";
 import { shuffleOrder } from "./code-order";
 import { ReferenceBlocks, TrialBlocks } from "./code-order-fields";
+import { InputGoalFields } from "./input-goal-fields";
 import { casebookPayload, type Casebook, type OrderCasebook, type Verification } from "./casebook";
 import { CaseFields } from "./case-fields";
 import { CaseResults, trialReport } from "./case-results";
@@ -93,15 +94,15 @@ export function CasebookEditor({ draft, courseId, onChange, onRunning }: {
         const checked = draft.kind === "code_order" ? { ...draft, missingReference: false } : draft;
         onChange({ ...checked, verification: { answer: result.answer, rows: result.rows } });
       } else {
-        let selection: OrderAnswer | ComparisonAnswer;
+        let selection: OrderAnswer | ComparisonAnswer | InputDraft;
         if (draft.kind === "code_order") {
           selection = { order: order ?? draft.initial };
         } else {
-          if (!program) throw new Error("请在试答区选择程序");
+          if (draft.kind === "code_compare" && !program) throw new Error("请在试答区选择程序");
           if (structure.input.type === "stdin") throw new Error("请输入函数参数");
           const input = parseProbe(text, structure.input);
-          if (input === null) throw new Error("请检查试答反例的格式和范围");
-          selection = { program, input };
+          if (input === null) throw new Error("请检查试答输入的格式和范围");
+          selection = draft.kind === "code_input" ? { input } : { program, input };
         }
         const result = await runStructuredTests(structure, 1, selection, signal, (current, total) => {
           if (!signal.aborted) setProgress(current + " / " + total);
@@ -141,8 +142,12 @@ export function CasebookEditor({ draft, courseId, onChange, onRunning }: {
       </div> : draft.kind === "code_order" && <OrderSetup draft={draft} change={change}/>}
       {draft.kind === "code_order" && draft.missingReference &&
         <p className="text-xs text-muted-foreground">草稿还没有参考顺序。下方暂按题面显示，请排好后验证用例。</p>}
-      {!stdio && <InputBoundsFields data={draft.domain} update={delta => change({ ...draft, domain: { ...draft.domain, ...delta } })}/>}
-      {draft.kind === "code_order" ? <ReferenceBlocks blocks={draft.blocks} update={(blocks, resized) => {
+      {!stdio && <InputBoundsFields data={draft.domain} update={delta => {
+        const domain = { ...draft.domain, ...delta };
+        change(draft.kind === "code_input" && domain.type !== draft.domain.type
+          ? { ...draft, domain, witness: "", control: "" } : { ...draft, domain });
+      }}/>}
+      {draft.kind === "code_input" ? <InputGoalFields draft={draft} change={change}/> : draft.kind === "code_order" ? <ReferenceBlocks blocks={draft.blocks} update={(blocks, resized) => {
         const ids = blocks.map(block => block.id);
         if (resized) setOrder(undefined);
         change({ ...draft, blocks, missingReference: false, initial: resized ? shuffleOrder(ids, [ids]) : draft.initial });
@@ -155,7 +160,7 @@ export function CasebookEditor({ draft, courseId, onChange, onRunning }: {
     </fieldset>
     <div className="flex flex-wrap items-center gap-2">
       {operation === "verify" ? stopButton : <Button type="button" size="sm" variant="secondary"
-        disabled={running} onClick={() => void run("verify")}><Play/>{draft.kind === "code_compare" ? "验证参考反例" : "一键验证全部用例"}</Button>}
+        disabled={running} onClick={() => void run("verify")}><Play/>{draft.kind === "code_input" ? "验证参考输入" : draft.kind === "code_compare" ? "验证参考反例" : "一键验证全部用例"}</Button>}
       <span role="status" className="min-w-40 flex-1 text-xs text-muted-foreground">
         {operation === "verify" ? "正在隔离环境验证…" : draft.verification && error?.action !== "verify"
           ? draft.kind === "code_compare" ? "反例有效，请核对所选程序是否符合题意。" : "验题通过。运行结果符合预期，请核对题意。"
@@ -181,7 +186,13 @@ export function CasebookEditor({ draft, courseId, onChange, onRunning }: {
             void run("trial");
           }
         }}>
-        {draft.kind === "code_order" ? <TrialBlocks blocks={draft.blocks} current={current} onMove={ids => {
+        {draft.kind === "code_input" ? <>
+          <pre className="whitespace-pre-wrap break-words font-mono">{draft.code}</pre>
+          <label className="flex items-center gap-2"><code>{draft.parameter} = </code>
+            <Input aria-label="试答输入" className="font-mono" value={text} maxLength={1024}
+              placeholder={inputExamples[draft.domain.type]} onChange={e => {setText(e.target.value); resetResult();}}/>
+          </label>
+        </> : draft.kind === "code_order" ? <TrialBlocks blocks={draft.blocks} current={current} onMove={ids => {
           setOrder(ids);
           resetResult();
         }}/> : <>

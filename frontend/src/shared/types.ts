@@ -344,6 +344,7 @@ export interface PublicSampleResult {
 }
 
 export interface StructuredFeedback {
+  input_expected?: ReturnValue;
   program_correct?: boolean;
   probe_valid?: boolean;
   cases?: (PublicTest & {

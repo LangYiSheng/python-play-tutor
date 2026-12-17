@@ -66,6 +66,7 @@ export function planAssessmentFill(
     ? deficits : allocateStudioCounts(coreTotal, ratios, STUDIO_OBJ_KEYS);
   // The mix controls only ordinary slots. Never convert code slots into choice questions.
   if (gap("code_order")) objectiveCounts.code_order = gap("code_order");
+  if (gap("code_input")) objectiveCounts.code_input = gap("code_input");
   if (gap("code_compare")) objectiveCounts.code_compare = gap("code_compare");
   const objectiveTotal = practiceTotal(objectiveCounts);
   const codingCounts: Record<CodingSlotKey, number> = gap("python") === 1
@@ -144,7 +145,7 @@ export function practiceBatches(entries: PracticeEntry[], ratios: PracticeCounts
   });
   const flexible = allocateStudioCounts(
     chunks.reduce((sum, chunk) => sum + chunk.count, 0),
-    { code_order: 0, code_compare: 0, ...ratios }, PRACTICE_OBJ_KEYS,
+    { code_order: 0, code_compare: 0, code_input: 0, ...ratios }, PRACTICE_OBJ_KEYS,
   );
   const quotas: PointQuotaPayload[] = [];
   const quotaByKpId = new Map<number, PointQuotaPayload>();

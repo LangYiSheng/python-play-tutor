@@ -45,6 +45,7 @@ TYPE_LABELS: dict[str, str] = {
     "fill_blank": "填空题",
     "code_order": "代码排序题",
     "code_compare": "代码辨析题",
+    "code_input": "输入构造题",
     "short_answer": "简答题",
 }
 
@@ -1513,6 +1514,9 @@ def normalize_question(
     if canon in STRUCTURED_KINDS:
         try:
             structure, answer = normalize_structure(canon, raw)
+            if canon == "code_input" and structure["goal"]["type"] == "bug":
+                # A control belongs to verification. Students submit just one input.
+                stem = re.sub(r"[；，。]再给(?:出)?一[个组]能算对的输入[。！]?$", "。", stem)
         except ValueError as exc:
             return None, str(exc)
         options = {}
@@ -1775,8 +1779,11 @@ def _question_fp(q: dict[str, Any], kind: str) -> QuestionFingerprint:
 
 def _generation_messages(kind: str, blocks: str, knowledge: str, notes: str) -> list[dict[str, Any]]:
     if kind in STRUCTURED_KINDS:
-        system = prompts.PROMPT_COMPARE_SYSTEM.format() if kind == "code_compare" else prompts.PROMPT_STRUCTURE_SYSTEM.format()
-        template = prompts.PROMPT_STRUCTURE_USER
+        if kind == "code_input":
+            system = prompts.PROMPT_INPUT_SYSTEM.format()
+        else:
+            system = prompts.PROMPT_COMPARE_SYSTEM.format() if kind == "code_compare" else prompts.PROMPT_STRUCTURE_SYSTEM.format()
+        template = prompts.PROMPT_INPUT_USER if kind == "code_input" else prompts.PROMPT_STRUCTURE_USER
     else:
         system = prompts.PROMPT_EXERCISE_SYSTEM
         template = prompts.PROMPT_EXERCISE_USER
@@ -2095,16 +2102,25 @@ def generate_exercises_from_pages(
             accepted_by_kind[k] = accepted_by_kind.get(k, 0) + 1
         return batch_out, dropped
 
+    # A short first page can contain an explicitly linked lesson, even if the
+    # slide heuristic took it for a cover. Keep this override local to input tasks.
+    input_context, input_pages = context, valid_pages
+    if any(k == "code_input" for k, _ in wanted) and 1 not in valid_pages:
+        linked = any(1 in point["pages"] for point in catalog)
+        first = next((p for p in pages if (p.get("page_no") or p.get("index")) == 1), None)
+        if linked and first and len(str(first.get("text") or "").strip()) >= 30:
+            input_context = build_context([first, *usable_pages], skip_filter=True)
+            input_pages = valid_pages | {1}
     with futures.ThreadPoolExecutor(max_workers=len(wanted)) as pool:
         task_map = {
             pool.submit(
                 _generate_kind,
                 llm,
                 model,
-                context,
+                input_context if k == "code_input" else context,
                 k,
                 n,
-                valid_pages,
+                input_pages if k == "code_input" else valid_pages,
                 _select_avoid_stems(avoid_entries, kind=k),
                 k_block,
                 single_blank_only=single_blank_only,

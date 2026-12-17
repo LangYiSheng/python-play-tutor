@@ -25,6 +25,7 @@ from ..models import (
     QuestionSecret,
     User,
 )
+from ..question_types import STRUCTURED_KINDS
 from ..teacher_scope import own_course, teacher_instance_id
 from . import adapter, exercise_store, jobs, paper_service
 from .engine import coding_exercises as coding_exercises_engine
@@ -182,7 +183,7 @@ def enqueue_generate_exercises(
             if existing.payload != payload:
                 raise HTTPException(409, "补题批次已使用，请刷新后重新生成")
             return existing
-    if any(row.get(kind) for row in [counts or {}, *(point_quotas or [])] for kind in ("code_order", "code_compare")):
+    if any(row.get(kind) for row in [counts or {}, *(point_quotas or [])] for kind in STRUCTURED_KINDS):
         if not creation_enabled():
             raise HTTPException(409, "多用例代码练习暂不开放新建")
         if not os.getenv("REBORN_GO_JUDGE_URL", "").strip():
@@ -373,7 +374,7 @@ def _run_exercises_generate(db: Session, job: CourseStudioJob) -> dict[str, Any]
             usage=usage,
         )
         batch_persisted = True
-        if batch_ids and any(q.get("type") in ("code_order", "code_compare") for q in batch_questions):
+        if batch_ids and any(q.get("type") in STRUCTURED_KINDS for q in batch_questions):
             has_checked_questions = True
         created_ids.extend(batch_ids)
         skipped_total += batch_skipped
@@ -418,7 +419,7 @@ def _run_exercises_generate(db: Session, job: CourseStudioJob) -> dict[str, Any]
         created_ids.extend(fallback_ids)
         skipped_total += fallback_skipped
         has_checked_questions = bool(fallback_ids) and any(
-            q.get("type") in ("code_order", "code_compare") for q in result["questions"]
+            q.get("type") in STRUCTURED_KINDS for q in result["questions"]
         )
     notes = list(result.get("notes") or [])
     if has_checked_questions:

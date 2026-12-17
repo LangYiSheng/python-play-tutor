@@ -10,8 +10,9 @@ from typing import Any
 
 from .answer_values import same_json
 from .authoring_runner import GoJudgeCodingRunner
-from .case_contracts import check_question_size, order_source, program_source, validate_cases
-from .code_compare import encode_output, validate_module
+from .case_contracts import check_question_size, order_source, program_source, reference_source, validate_cases
+from .code_input import evaluate_input
+from .code_compare import encode_output, validate_comparison_input, validate_module
 from .config import ROOT
 
 
@@ -102,11 +103,71 @@ def _preview(value: Any) -> str:
     return text if len(text) <= 100 else text[:100] + "…"
 
 
+def _verify_input(structure: dict[str, Any], key: dict[str, Any], rows: list[dict[str, Any]] | None,
+                  *, generated: bool) -> dict[str, Any]:
+    goal = structure["goal"]
+    source = program_source(structure, structure["code"])
+    validate_module(source, "solve")
+    inputs = [key["witness"]]
+    result = {"witness": inputs[0]}
+    if "control" in key:
+        inputs.append(key["control"])
+        result["control"] = key["control"]
+    pair = structure["input"]["type"] == "integer_pair"
+    references = []
+    if goal["type"] == "bug":
+        reference = reference_source(structure)
+        validate_module(reference, "solve")
+        references = _run(reference, "solve", pair, inputs, "标准程序")
+    # For generated targets only, try copying the displayed value if it is legal.
+    # This is a quality check in the same sandbox batch, never another answer field.
+    probes = list(inputs)
+    if generated and goal["type"] == "target":
+        try:
+            validate_comparison_input(structure["input"], goal["expected"])
+        except ValueError:
+            pass
+        else:
+            if same_json(inputs[0], goal["expected"]):
+                raise ValueError("直接照抄目标即可通过，请增加推理步骤")
+            probes.append(goal["expected"])
+    outputs = _run(source, "solve", pair, probes, "题目程序")
+    if len(probes) > len(inputs):
+        copied = outputs.pop()
+        if "actual" in copied and same_json(copied["actual"], goal["expected"]):
+            raise ValueError("直接照抄目标即可通过，请增加推理步骤")
+    for i, output in enumerate(outputs):
+        observed = {"error_type": output["error"]} if "error" in output else {"actual": output["actual"]}
+        if references:
+            if "error" in references[i]:
+                raise ValueError(f"标准程序在输入 {_preview(inputs[i])} 时发生 {references[i]['error']}")
+            if "error" in output:
+                raise ValueError(f"找错要求程序正常运行，输入 {_preview(inputs[i])} 时发生 {output['error']}")
+            observed["reference"] = references[i]["actual"]
+        hit, details = evaluate_input(goal, observed)
+        is_control = i == 1
+        if (is_control and (hit or "error" in output)) or (not is_control and not hit):
+            label = "对照输入应正常运行且不命中目标" if i else "参考输入未达到目标"
+            if references:
+                label = "对照输入应使两边结果相同" if i else "参考输入应使两边结果不同"
+            actual = str(output["error"]) if "error" in output else _preview(output["actual"])
+            comparison = f"，标准 {_preview(observed['reference'])}" if references else ""
+            raise ValueError(f"{label}，输入 {_preview(inputs[i])}，实际 {actual}{comparison}")
+        result["control_observed" if i else "observed"] = observed
+        if rows is not None:
+            rows.append({"input": inputs[i], **observed, **details})
+    check_question_size({**result, "verification": "0" * 64})
+    return result
+
+
 def verify_cases(
     kind: str, structure: dict[str, Any], answer: dict[str, Any], *, rows: list[dict[str, Any]] | None = None,
+    generated: bool = False,
 ) -> dict[str, Any]:
     """Return only verified private data. Never derive expected values from the program."""
     validate_cases(kind, structure, answer)
+    if kind == "code_input":
+        return _verify_input(structure, answer, rows, generated=generated)
     result = deepcopy(answer)
     result.pop("verification", None)
     runner = structure["runner"]

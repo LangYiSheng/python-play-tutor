@@ -1,7 +1,7 @@
 import { newId } from "@/lib/id";
 import type { Question } from "@/lib/types";
 import {
-  displayProbe, isReturnValue, isStructuredV2, parseProbe,
+  type InputGoal, type InputReceipt, displayProbe, isReturnValue, isStructuredV2, parseProbe,
   type CodeBlock, type ComparisonInput, type ComparisonOutputs, type Probe,
   type PublicTest, type ReturnValue, type StructuredV2,
 } from "../../../../shared/structuredQuestions";
@@ -15,7 +15,8 @@ export interface CompareKeyV2 {
   example: { input: Probe } & Partial<ComparisonOutputs>;
 }
 export interface OrderKeyV2 { reference_order: string[] }
-type Key = CompareKeyV2 | OrderKeyV2;
+interface InputKey { witness: Probe; control?: Probe; observed?: InputReceipt["observation"] }
+type Key = CompareKeyV2 | OrderKeyV2 | InputKey;
 export interface Verification {
   answer: Key & { verification: string };
   rows?: ({ actual: ReturnValue } | ComparisonOutputs)[];
@@ -42,7 +43,12 @@ export interface CompareCasebook extends CasebookBase {
   program: "A" | "B" | "";
   example: string;
 }
-export type Casebook = OrderCasebook | CompareCasebook;
+export interface InputCasebook extends CasebookBase {
+  kind: "code_input"; setup: string; parameter: string; code: string;
+  mode: InputGoal["type"]; target: string; error: Extract<InputGoal, { type: "exception" }>["error_type"];
+  reference: string; witness: string; control: string;
+}
+export type Casebook = OrderCasebook | CompareCasebook | InputCasebook;
 export type CasebookKind = Casebook["kind"];
 
 export const newCase = (): CaseRow => ({ id: newId("t"), input: "", expected: "" });
@@ -79,6 +85,10 @@ export function upgradeComparison(draft: ComparisonDraft): CompareCasebook {
 }
 
 export function readCasebook(kind: CasebookKind, q?: Question | null): Casebook | undefined {
+  if (kind === "code_input" && q?.kind !== kind) return {
+    kind, setup: "", parameter: "x", domain: domain({type: "integer", min: -10, max: 10}),
+    mode: "target", code: "", target: "", error: "ZeroDivisionError", reference: "", witness: "", control: "",
+  };
   if (q?.kind !== kind) return kind === "code_order" ? upgradeOrder(orderDraft(), "body") : upgradeComparison(comparisonDraft());
   const structure = q.structure;
   if (!isStructuredV2(structure)) return undefined;
@@ -89,6 +99,18 @@ export function readCasebook(kind: CasebookKind, q?: Question | null): Casebook 
     savedSpec: structure.input.type === "stdin" ? undefined : structure.input,
     verification: answer?.verification ? { answer } : undefined,
   };
+  if ("goal" in structure) {
+    const goal = structure.goal;
+    const key = answer && "witness" in answer ? answer : null;
+    return {
+      ...base, kind: "code_input", setup: structure.setup, parameter: structure.parameter, code: structure.code,
+      mode: goal.type, target: goal.type === "target" ? JSON.stringify(goal.expected) : "",
+      error: goal.type === "exception" ? goal.error_type : "ZeroDivisionError",
+      reference: goal.type === "bug" ? goal.reference : "",
+      witness: key ? displayProbe(key.witness, structure.input) : "",
+      control: key?.control !== undefined ? displayProbe(key.control, structure.input) : "",
+    };
+  }
   if ("blocks" in structure) {
     const initial = structure.blocks.map(block => block.id);
     const reference = answer && "reference_order" in answer ? answer.reference_order : initial;
@@ -139,6 +161,26 @@ export function casebookPayload(draft: Casebook, options: { forRun?: boolean; al
   if (draft.setup !== undefined && (!statements.parameter || !/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(statements.parameter)
       || ["solve", "result"].includes(statements.parameter))) throw new Error("请填写有效的输入变量名，不能用 solve 或 result");
   const verified = options.forRun ? undefined : draft.verification?.answer;
+  if (draft.kind === "code_input") {
+    if (spec.type === "stdin" || !draft.code.trim()) throw new Error("请填写题目程序");
+    const goal: InputGoal = draft.mode === "target" ? {type: "target", expected: parseExpected(draft.target, "目标")}
+      : draft.mode === "exception" ? {type: "exception", error_type: draft.error}
+      : {type: "bug", reference: draft.reference};
+    if (goal.type === "bug" && !goal.reference.trim()) throw new Error("请填写标准程序");
+    const structure = {version: 2, runner: "solve", parameter: draft.parameter.trim(), setup: draft.setup,
+      input: spec, code: draft.code, goal} as const;
+    if (options.allowEmptyAnswer && !draft.witness.trim() && !draft.control.trim()) return {structure, answer: null};
+    const witness = parseProbe(draft.witness, spec);
+    if (witness === null) throw new Error("参考输入的格式或范围有误");
+    const answer: InputKey = {witness};
+    if (goal.type !== "target") {
+      const control = parseProbe(draft.control, spec);
+      if (control === null) throw new Error("请填写符合范围的对照输入");
+      if (JSON.stringify(control) === JSON.stringify(witness)) throw new Error("对照输入和参考输入不能相同");
+      answer.control = control;
+    }
+    return {structure, answer: verified ?? answer};
+  }
   if (draft.kind === "code_order") {
     if (draft.tests.length < 2 || draft.tests.length > 6) throw new Error("请设置 2 至 6 个公开用例");
     const seen = new Set<string>();

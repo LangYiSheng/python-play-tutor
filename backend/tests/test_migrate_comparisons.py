@@ -182,3 +182,29 @@ def test_single_probe_migration_preserves_original_edition_and_grades(comparison
         secrets = meta.tables["question_secrets"]
         assert conn.scalar(sa.select(secrets.c.answer).where(secrets.c.question_id == "cases")) == key
         assert conn.scalar(sa.select(tables["submissions"].c.practice_receipt)) == {"stars": 3}
+
+def test_migrate_input_programs_keeps_prior_editions(comparison_db):
+    engine = comparison_db
+    tables = _seed(engine)
+    command.upgrade(_alembic(), "fa261215aa03")
+    structure = {"version": 2, "runner": "solve", "input": {"type": "integer"}, "setup": "",
+                 "parameter": "x", "code": "result = x > 60", "goal": {"type": "bug", "rule": "pass_mark"}}
+    key = {"witness": 60, "control": 59, "observed": {"actual": False},
+           "control_observed": {"actual": False}, "verification": "old"}
+    with engine.begin() as conn:
+        _put(conn, tables, "bug", "ready", key, structure, "code_input")
+        _put(conn, tables, "target", "ready", key, {**structure, "goal": {"type": "target", "expected": False}}, "code_input")
+    command.upgrade(_alembic(), "head")
+    meta = sa.MetaData()
+    meta.reflect(engine, only=["question_versions"], resolve_fks=False)
+    versions = meta.tables["question_versions"]
+    with engine.connect() as conn:
+        old, new = conn.execute(sa.select(versions).where(versions.c.question_id == "bug").order_by(versions.c.revision))
+        assert old.public_payload["structure"] == structure and old.private_payload["answer"] == key
+        assert new.public_payload["structure"]["goal"] == {"type": "bug", "reference": "data = x\nresult = data >= 60"}
+        assert new.private_payload["answer"]["observed"] == {"actual": False, "reference": True}
+        assert new.private_payload["answer"]["control_observed"] == {"actual": False, "reference": False}
+        assert "verification" not in new.private_payload["answer"]
+        secrets = tables["question_secrets"]
+        assert conn.scalar(sa.select(secrets.c.answer).where(secrets.c.question_id == "target")) == {
+            "witness": 60, "observed": {"actual": False}}

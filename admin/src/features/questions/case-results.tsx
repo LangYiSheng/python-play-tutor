@@ -25,6 +25,21 @@ function matches(expected: ReturnValue, actual: ReturnValue, stdio: boolean) {
 
 /** Join by stable test IDs. A trial never sends these rows to the grading service. */
 export function trialReport(structure: StructuredV2, receipt?: StructuredReceipt, correct?: string) {
+  if ("goal" in structure && receipt && "observation" in receipt) {
+    const { goal } = structure;
+    const { observation, input } = receipt;
+    if (goal.type === "bug" && observation.reference === undefined) throw new Error("缺少标准程序运行结果");
+    const expected = goal.type === "target" ? goal.expected :
+      goal.type === "exception" ? goal.error_type : observation.reference!;
+    const success = goal.type === "exception" ? "error_type" in observation && observation.error_type === expected
+      : "actual" in observation && matches(expected, observation.actual, false) !== (goal.type === "bug");
+    const row: ResultRow = {
+      label: "自拟输入", input: displayProbe(input, structure.input),
+      expected: goal.type === "exception" ? goal.error_type : displayReturn(expected),
+      outputs: ["actual" in observation ? displayReturn(observation.actual) : observation.error_type], passed: success,
+    };
+    return { rows: [row], success, summary: goal.type === "bug" ? "程序应正常运行且与正确结果不同" : "核对程序运行结果" };
+  }
   const tests = "blocks" in structure ? structure.tests : [];
   if (receipt?.results && (receipt.results.length !== tests.length ||
     new Set(receipt.results.map(item => item.id)).size !== tests.length)) {

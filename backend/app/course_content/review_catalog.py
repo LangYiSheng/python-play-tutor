@@ -94,6 +94,7 @@ def draft_rows(db: Session, instance: int, user: User, kind: Kind | None):
     reference = select(QuestionSecret.question_id).where(
         QuestionSecret.question_id == Question.id,
         (QuestionSecret.answer["reference_order"].as_string().is_not(None)
+         | QuestionSecret.answer["witness"].as_string().is_not(None)
          | QuestionSecret.answer["program"].as_string().is_not(None)),
     ).exists()
     eligible = case((server_check, reference), else_=(Question.kind != "code_compare") | verified).label("eligible")

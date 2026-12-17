@@ -1,7 +1,7 @@
 import { ref, watch } from "vue";
 import { createComparisonRunner, createStructuredRunner } from "./pythonRunner";
 import {
-  comparisonSelection, completeComparison, type ComparisonAnswer,
+  inputSelection, comparisonSelection, completeComparison, type ComparisonAnswer,
   isStructuredV2, needsStructuredRun, orderSelection, unknownStructure, type StructuredReceipt,
 } from "../../../../shared/structuredQuestions";
 import type { AnswerValue } from "../../../../shared/questions";
@@ -44,7 +44,8 @@ export function useStructuredRun(props: {
     running.value = true;
     try {
       if (isStructuredV2(structure)) {
-        const selection = 'blocks' in structure ? orderSelection(structure, props.answer)
+        const selection = 'goal' in structure ? inputSelection(structure, props.answer)
+          : 'blocks' in structure ? orderSelection(structure, props.answer)
           : completeComparison(structure, props.answer) && comparisonSelection(props.answer);
         if (!batch || !selection || !content_revision) throw new Error("题目内容或作答无效，请刷新");
         const receipt = await batch.run(content_revision, selection, controller.signal, (index, total) => {

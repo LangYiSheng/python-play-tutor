@@ -84,6 +84,7 @@
   --qtype-tf: #5f6a77;
   --qtype-fill: #42a3a8;
   --qtype-order: #8362c4;
+  --qtype-input: #0d9488;
   --qtype-compare: #bb6a1e;
   --qtype-coding: var(--primary);
   --status-ready: #3b7a57;
@@ -131,6 +132,7 @@
   --qtype-tf: #94a3b8;
   --qtype-fill: #5cc3c8;
   --qtype-order: #b79be6;
+  --qtype-input: #0d9488;
   --qtype-compare: #e4a860;
   --qtype-coding: var(--primary);
   --status-ready: #5ea37c;

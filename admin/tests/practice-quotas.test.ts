@@ -18,11 +18,12 @@ it("plans all places even for an empty bank", () => {
   expect(Object.values(quotas).reduce((a, b) => a + b, 0)).toBe(10);
   expect(quotas.code_order).toBeGreaterThan(0);
   expect(quotas.code_compare).toBeGreaterThan(0);
+  expect(quotas.code_input).toBeGreaterThan(0);
 });
 
 it("默认预设不随库存改成两种代码题，也不会因没有题而改变", () => {
   const target = { total: 10, by_kind: {} };
-  const expected = { single_choice: 4, multiple_choice: 2, boolean: 2, fill: 2, code_order: 0, code_compare: 0 };
+  const expected = { single_choice: 4, multiple_choice: 2, boolean: 2, fill: 2, code_order: 0, code_compare: 0, code_input: 0 };
   expect(fixedPracticeQuotas(target, { code_order: 9, code_compare: 9 })).toEqual(expected);
   expect(fixedPracticeQuotas(target, {})).toEqual(expected);
   expect(fixedPracticeQuotas(target, { multiple_choice: 10 })).toEqual(expected);
@@ -40,12 +41,12 @@ it("旧固定工作稿优先恢复原题库分配或明确数量，新预设可�
 
 it("三种常用配比、代码理解配比与小题单都按题量精确分配", () => {
   for (const [preset, expected] of [
-    ["balanced", [4, 2, 2, 2, 0, 0]],
-    ["choice_mix", [6, 2, 2, 0, 0, 0]],
-    ["single_tf", [8, 0, 2, 0, 0, 0]],
-    ["code", [0, 0, 0, 0, 5, 5]],
+    ["balanced", [4, 2, 2, 2, 0, 0, 0]],
+    ["choice_mix", [6, 2, 2, 0, 0, 0, 0]],
+    ["single_tf", [8, 0, 2, 0, 0, 0, 0]],
+    ["code", [0, 0, 0, 0, 5, 5, 0]],
   ] as const) {
-    let previous = [0, 0, 0, 0, 0, 0];
+    let previous = [0, 0, 0, 0, 0, 0, 0];
     for (let total = 1; total <= 10; total++) {
       const counts = Object.values(fixedPracticeQuotas({ total, by_kind: {}, preset }, {}));
       expect(counts.reduce((sum, count) => sum + count, 0)).toBe(total);

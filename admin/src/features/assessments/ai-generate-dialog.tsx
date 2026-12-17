@@ -133,6 +133,7 @@ const OBJECTIVE_TYPE_HINTS: Record<PracticeObjectiveKey, string> = {
   true_false: "对错判断",
   fill_blank: "单空填空",
   code_order: "按用例验证参考排法，允许多种正确顺序",
+  code_input: "按知识点优先出错误发现，其次目标结果、异常触发",
   code_compare: "学生选择正确程序并输入一个反例",
 };
 
@@ -575,6 +576,7 @@ function AiGenerateStudioBody({
           true_false: acc.true_false + item.true_false,
           fill_blank: acc.fill_blank + item.fill_blank,
           code_order: (acc.code_order ?? 0) + (item.code_order ?? 0),
+          code_input: (acc.code_input ?? 0) + (item.code_input ?? 0),
           code_compare: (acc.code_compare ?? 0) + (item.code_compare ?? 0),
         }),
         ZERO_COUNTS,
@@ -706,7 +708,9 @@ function AiGenerateStudioBody({
     setCounts((prev) => {
       const order = includesPractice ? Math.min(prev.code_order ?? 0, clamped) : 0;
       const compare = includesPractice ? Math.min(prev.code_compare ?? 0, clamped - order) : 0;
-      const next = { ...prev, ...allocateChapterCounts(clamped - order - compare, mixRatios) };
+      const input = includesPractice ? Math.min(prev.code_input ?? 0, clamped - order - compare) : 0;
+      const next = { ...prev, ...allocateChapterCounts(clamped - order - compare - input, mixRatios) };
+      if (includesPractice && prev.code_input) next.code_input = input;
       if (includesPractice && prev.code_order) next.code_order = order;
       if (includesPractice && prev.code_compare) next.code_compare = compare;
       return next;

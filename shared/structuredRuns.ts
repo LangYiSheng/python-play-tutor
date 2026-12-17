@@ -1,7 +1,7 @@
 import type { PythonRequest, PythonResult } from './pythonRunnerContext';
 import {
   isReturnValue, orderSelection, orderSource, programSource, validCaseText, validProbe,
-  type ComparisonAnswer, type OrderAnswer, type OrderTestResult,
+  type InputDraft, type ComparisonAnswer, type OrderAnswer, type OrderTestResult,
   type Probe, type ReturnValue, type StructuredReceipt, type StructuredV2,
 } from './structuredQuestions';
 
@@ -20,7 +20,7 @@ function decode(result: PythonResult, stdio: boolean): Execution {
 
 /** Schedule one case at a time, with A/B sharing one atomic reservation. */
 export async function executeTests(
-  schedule: Schedule, structure: StructuredV2, revision: number, selection: OrderAnswer | ComparisonAnswer,
+  schedule: Schedule, structure: StructuredV2, revision: number, selection: OrderAnswer | ComparisonAnswer | InputDraft,
   signal: AbortSignal, onProgress?: TestProgress,
 ): Promise<StructuredReceipt> {
   const { runner, input } = structure;
@@ -28,6 +28,28 @@ export async function executeTests(
     throw new Error('题目版本无效，请刷新题目');
   }
   const pair = input.type === 'integer_pair';
+  if ('goal' in structure) {
+    if (!('input' in selection) || !validProbe(selection.input, structure.input)) throw new Error('请输入有效的数据');
+    const probe = Array.isArray(selection.input) ? Array.from(selection.input) : selection.input;
+    signal.throwIfAborted();
+    const request = { input: JSON.stringify(probe), runner, pair };
+    const requests: PythonRequest[] = [{ ...request, code: programSource(structure, structure.code) }];
+    if (structure.goal.type === 'bug') {
+      requests[0]!.side = 'A';
+      requests.push({ ...request, side: 'B', code: programSource({parameter: structure.parameter, setup: ''}, structure.goal.reference) });
+    }
+    const [output, reference] = await schedule(requests, signal);
+    signal.throwIfAborted();
+    const row = decode(output!, false);
+    if (row.status === 'compile_error') throw new Error('题目程序无法编译，请联系教师');
+    const observation = row.status === 'ok' ? { actual: row.actual } : { error_type: row.error_type };
+    if (structure.goal.type === 'bug') {
+      const standard = reference && decode(reference, false);
+      if (standard?.status !== 'ok') throw new Error('标准程序无法处理这组输入，本次未提交，请联系教师。');
+      return { version: 2, revision, input: probe, observation: { ...observation, reference: standard.actual } };
+    }
+    return { version: 2, revision, input: probe, observation };
+  }
   if ('programs' in structure) {
     if (runner !== 'solve' || !('program' in selection) || !selection.program || !validProbe(selection.input, input)) {
       throw new Error('请先选择程序并填写有效输入');

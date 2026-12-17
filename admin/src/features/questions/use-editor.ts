@@ -73,10 +73,11 @@ export function editorQuestion(q: Question): Question {
       out.starter_code = d.body.starter_code;
       out.answer = answer ?? q.answer;
       break;
+    case "code_input":
     case "code_order":
     case "code_compare":
       out.answer = answer ?? q.answer;
-      if (("blocks" in d.body && d.body.blocks) || ("programs" in d.body && d.body.programs)) out.structure = d.body;
+      if ("goal" in d.body || ("blocks" in d.body && d.body.blocks) || ("programs" in d.body && d.body.programs)) out.structure = d.body;
       break;
   }
   return out;
@@ -84,6 +85,7 @@ export function editorQuestion(q: Question): Question {
 
 function readCasebooks(question?: Question | null) {
   return {
+    code_input: readCasebook("code_input", question),
     code_order: readCasebook("code_order", question),
     code_compare: readCasebook("code_compare", question),
   };

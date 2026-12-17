@@ -16,7 +16,7 @@ from .code_order import grade_order, order_complete, validate_order
 # Literal groups also drive request validation. Practice-only types must never
 # enter courseware inserts, exams or paper exports via a general usage flag.
 CoreObjectiveKind = Literal["single_choice", "multiple_choice", "boolean", "fill"]
-StructuredKind = Literal["code_order", "code_compare"]
+StructuredKind = Literal["code_order", "code_compare", "code_input"]
 STRUCTURED_KINDS: tuple[str, ...] = get_args(StructuredKind)
 ArenaKind = Literal[CoreObjectiveKind, StructuredKind]
 ObjectivePracticeKind = ArenaKind
@@ -27,7 +27,7 @@ ASSESSMENT_KINDS = (*CORE_OBJECTIVE_KINDS, "python")
 OBJECTIVE_KINDS: tuple[str, ...] = get_args(ObjectivePracticeKind)
 OBJECTIVE_PRACTICE_KINDS = frozenset(OBJECTIVE_KINDS)
 PRACTICE_ONLY_KINDS = OBJECTIVE_PRACTICE_KINDS.difference(CORE_OBJECTIVE_KINDS)
-KIND_LABELS = {"single_choice": "单选", "multiple_choice": "多选", "boolean": "判断", "fill": "填空", "code_order": "代码排序", "code_compare": "代码辨析"}
+KIND_LABELS = {"single_choice": "单选", "multiple_choice": "多选", "boolean": "判断", "fill": "填空", "code_order": "代码排序", "code_compare": "代码辨析", "code_input": "输入构造"}
 
 
 def answer_value(value: Any) -> Any:
@@ -177,20 +177,22 @@ class QuestionType:
     execution: Literal["answer", "python"] = "answer"
 
 
-def _structured(legacy: QuestionType) -> QuestionType:
+def _structured(legacy: QuestionType | None = None) -> QuestionType:
     def validate(q: Any) -> None:
         if isinstance(q.structure, dict) and "version" in q.structure:
             validate_cases(q.kind, q.structure, q.answer, draft=q.status != "ready")
         else:
+            if not legacy:
+                raise ValueError("输入构造题需要版本 2 的题面")
             legacy.validate_definition(q)
 
     def complete(q: Any, answer: Any, code: str | None) -> bool:
         if is_v2(q.structure):
             # The detailed receipt is checked once with the private key at submission.
             return code is None and is_v2(answer)
-        return legacy.complete(q, answer, code)
+        return legacy is not None and legacy.complete(q, answer, code)
 
-    return QuestionType(validate, complete, legacy.grade)
+    return QuestionType(validate, complete, legacy.grade if legacy else None)
 
 
 QUESTION_TYPES: dict[QuestionKind, QuestionType] = {
@@ -202,6 +204,7 @@ QUESTION_TYPES: dict[QuestionKind, QuestionType] = {
         lambda q, a, c: type(a) is bool, lambda a, e: type(a) is bool and type(e) is bool and a is e),
     "fill": QuestionType(_fill_definition,
         lambda q, a, c: isinstance(a, str) and bool(a.strip()), _fill_grade),
+    "code_input": _structured(),
     "code_order": _structured(QuestionType(validate_order, order_complete, grade_order)),
     "code_compare": _structured(QuestionType(validate_comparison, comparison_complete, grade_comparison)),
     "python": QuestionType(_python_definition,

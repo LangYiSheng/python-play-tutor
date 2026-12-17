@@ -22,9 +22,9 @@ export const STUDIO_OBJ_KEYS: readonly StudioObjectiveKey[] = [
   "fill_blank",
 ];
 
-export const PRACTICE_OBJ_KEYS = [...STUDIO_OBJ_KEYS, "code_order", "code_compare"] as const;
+export const PRACTICE_OBJ_KEYS = [...STUDIO_OBJ_KEYS, "code_order", "code_compare", "code_input"] as const;
 export type PracticeObjectiveKey = typeof PRACTICE_OBJ_KEYS[number];
-export type PracticeCounts = StudioMixRatios & Partial<Record<"code_order" | "code_compare", number>>;
+export type PracticeCounts = StudioMixRatios & Partial<Record<"code_order" | "code_compare" | "code_input", number>>;
 
 export function practiceTotal(counts: Partial<PracticeCounts>) {
   return PRACTICE_OBJ_KEYS.reduce((sum, key) => sum + (counts[key] ?? 0), 0);
@@ -71,6 +71,12 @@ export const STUDIO_OBJ_META: Record<
     shortLabel: "排序",
     colorVar: "var(--qtype-order)",
     dotClass: "bg-[var(--qtype-order)]",
+  },
+  code_input: {
+    label: "输入构造题",
+    shortLabel: "构造",
+    colorVar: "var(--qtype-input)",
+    dotClass: "bg-[var(--qtype-input)]",
   },
   code_compare: {
     label: "代码辨析题",
@@ -289,7 +295,7 @@ export function questionKindMeta(kind: string): {
   colorVar: string;
   isCoding: boolean;
 } {
-  if (kind === "code_compare" || kind === "code_order") {
+  if (kind === "code_input" || kind === "code_compare" || kind === "code_order") {
     return { ...STUDIO_OBJ_META[kind], isCoding: false };
   }
   if (kind === "single_choice" || kind === "single") {
@@ -489,7 +495,7 @@ export interface QuestionMixRecipeControlProps {
     field: Exclude<StudioObjectiveKey, "single">,
     value: number,
   ) => void;
-  onChangeCodeField?: (field: "code_order" | "code_compare", value: number) => void;
+  onChangeCodeField?: (field: "code_order" | "code_compare" | "code_input", value: number) => void;
 }
 
 /** Only practice can include code comprehension questions in the flexible mix. */
@@ -644,7 +650,7 @@ export function QuestionMixRecipeControl({
                   onFocus={(e) => e.currentTarget.select()}
                   onChange={(e) => {
                     const value = Number(e.target.value) || 0;
-                    if (key === "code_order" || key === "code_compare") onChangeCodeField?.(key, value);
+                    if (key === "code_input" || key === "code_order" || key === "code_compare") onChangeCodeField?.(key, value);
                     else onChangeCustomField(key, value);
                   }}
                   className="h-8 px-1.5 text-center text-xs tabular-nums"

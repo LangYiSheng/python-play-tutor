@@ -59,6 +59,7 @@ export const SLOT_LABELS: Record<string, string> = {
   fill: "填空题",
   code_order: "代码排序题",
   code_compare: "代码辨析题",
+  code_input: "输入构造题",
   python: "Python 编程题",
   fill_code: "程序填空",
   debug: "程序改错",
@@ -73,6 +74,7 @@ export const SLOT_TO_OBJECTIVE_API: Record<string, PracticeObjectiveKey> = {
   fill: "fill_blank",
   code_order: "code_order",
   code_compare: "code_compare",
+  code_input: "code_input",
 };
 
 export interface PracticeTierDef {
@@ -242,6 +244,7 @@ export function defaultQuotasForCategory(category: ActivityAssemblyCategory): Re
       fill: 2,
       code_order: 0,
       code_compare: 0,
+      code_input: 0,
     };
   }
   return { ...PROGRAMMING_PRESETS[1].quotas };
@@ -397,6 +400,7 @@ export function formatCompactQuota(q?: Partial<Record<PracticeObjectiveKey, numb
   if ((q.true_false ?? 0) > 0) parts.push(`${q.true_false} 判`);
   if ((q.fill_blank ?? 0) > 0) parts.push(`${q.fill_blank} 填`);
   if ((q.code_order ?? 0) > 0) parts.push(q.code_order + " 排序");
+  if ((q.code_input ?? 0) > 0) parts.push(q.code_input + " 构造");
   if ((q.code_compare ?? 0) > 0) parts.push(q.code_compare + " 辨析");
   return parts.join(" ") || "0 题";
 }
@@ -413,7 +417,7 @@ export function estimateMinutesFromQuotas(
     multiple: quotas.multiple_choice ?? 0,
     true_false: quotas.boolean ?? 0,
     fill_blank: quotas.fill ?? 0,
-    objectiveGeneric: (quotas.code_order ?? 0) + (quotas.code_compare ?? 0),
+    objectiveGeneric: (quotas.code_order ?? 0) + (quotas.code_compare ?? 0) + (quotas.code_input ?? 0),
     coding: codingCount,
   });
 }

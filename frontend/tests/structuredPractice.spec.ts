@@ -7,6 +7,7 @@ import {
 import { executeTests } from "../../shared/structuredRuns";
 import { questionType, restoreDraft, submissionAnswer } from "../../shared/questions";
 import StructuredCases from "../src/features/practice/StructuredCases.vue";
+import CodeInputAnswer from "../src/features/practice/questions/CodeInputAnswer.vue";
 import CodeCompareAnswer from "../src/features/practice/questions/CodeCompareAnswer.vue";
 import CodeOrderAnswer from "../src/features/practice/questions/CodeOrderAnswer.vue";
 import type { Question } from "../src/shared/types";
@@ -200,4 +201,56 @@ it("shows setup exactly once within each program and prompts beside the input", 
   } });
   expect(view.findAll("pre").map(el => el.text())).toEqual(["n = x\nresult = 0\nresult += n", "n = x\nresult = 0\nresult -= n"]);
   expect(view.get(".counterexample").element.previousElementSibling?.textContent).toContain("不同的结果");
+});
+
+const construct = {
+  version: 2, runner: "solve", parameter: "nums", setup: "", input: { type: "integer_list" },
+  code: "result = nums[0]", goal: { type: "exception", error_type: "IndexError" },
+} as const;
+const inputQuestion: Question = { ...orderQuestion, kind: "code_input", structure: construct };
+it("keeps partial input, runs only the fixed program, and can restore the receipt", async () => {
+  const view = mount(CodeInputAnswer, { props: { question: inputQuestion, headingId: "item", answer: null, disabled: false } });
+  expect(view.text()).toContain("IndexError");
+  await view.get("input").setValue("[]");
+  expect(view.emitted("update:answer")?.[0]?.[0]).toEqual({text: "[]", input: []});
+  const policy = questionType("code_input");
+  expect(policy.complete(restoreDraft(inputQuestion, {input: [], text: "["}), inputQuestion)).toBe(false);
+  expect(policy.complete(restoreDraft(inputQuestion, {input: [], text: "[]"}), inputQuestion)).toBe(true);
+  const schedule = vi.fn().mockResolvedValue([{stdout: '{"status":"runtime_error","error_type":"IndexError"}'}]);
+  const saved = await executeTests(schedule, construct, 3, {input: []}, new AbortController().signal);
+  expect(schedule.mock.calls[0]?.[0]).toHaveLength(1);
+  expect(schedule.mock.calls[0]?.[0][0].input).toEqual("[]");
+  expect(saved).toEqual({version: 2, revision: 3, input: [], observation: {error_type: "IndexError"}});
+  expect(restoreDraft(inputQuestion, saved).answer).toEqual(saved);
+  view.unmount();
+});
+
+it("accepts false and zero as results but never submits a failed run", async () => {
+  const ready = new AbortController();
+  const schedule = vi.fn().mockResolvedValue([{stdout: '{"status":"ok","actual":false}'}]);
+  const receipt = await executeTests(schedule, construct, 1, {input: [0]}, ready.signal);
+  expect(receipt).toMatchObject({observation: {actual: false}});
+  ready.abort();
+  await expect(executeTests(schedule, construct, 1, {input: [0]}, ready.signal)).rejects.toThrow();
+  expect(schedule).toHaveBeenCalledTimes(1);
+});
+
+it("compares independent programs on the same input and discards a failed oracle", async () => {
+  const spec = {...construct, setup: "nums.pop()", code: "result = len(nums)",
+    goal: { type: "bug", reference: "result = len(nums)" }} as const;
+  const signal = new AbortController().signal;
+  const schedule = vi.fn().mockResolvedValue([
+    { stdout: '{"status":"ok","actual":1}' }, { stdout: '{"status":"ok","actual":2}' },
+  ]);
+  const receipt = await executeTests(schedule, spec, 1, {input: [1,2]}, signal);
+  expect(schedule.mock.calls[0]?.[0]).toMatchObject([
+    {side: "A", input: "[1,2]", code: expect.stringContaining("nums.pop()")},
+    {side: "B", input: "[1,2]", code: expect.not.stringContaining("nums.pop()")},
+  ]);
+  expect(receipt).toMatchObject({observation: {actual: 1, reference: 2}});
+  expect(isStructuredReceipt(receipt)).toBe(true);
+  expect(restoreDraft({...inputQuestion, structure: spec}, receipt).answer).toEqual(receipt);
+  schedule.mockResolvedValue([{ stdout: '{"status":"ok","actual":0}' },
+    {stdout: '{"status":"runtime_error","error_type":"IndexError"}'}]);
+  await expect(executeTests(schedule, spec, 1, {input: [1]}, signal)).rejects.toThrow("标准程序");
 });

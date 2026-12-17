@@ -173,6 +173,7 @@ class PointQuotaInput(BaseModel):
     fill_blank: int = Field(default=0, ge=0, le=20)
     code_order: int = Field(default=0, ge=0, le=20)
     code_compare: int = Field(default=0, ge=0, le=20)
+    code_input: int = Field(default=0, ge=0, le=20)
 
 
 ExerciseDifficulty = Literal["balanced", "foundational", "challenging"]

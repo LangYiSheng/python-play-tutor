@@ -15,7 +15,7 @@ export type PublicQuestionDefinition = DefinitionBase & (
   | { kind: "single_choice" | "multiple_choice"; body: { choices: { id: string; text: string }[] } }
   | { kind: "boolean"; body: Record<string, never> }
   | { kind: "fill"; body: { blanks: { id: string }[]; normalization: "python_fill_v1" } }
-  | { kind: "code_order" | "code_compare"; body: QuestionStructure | { blocks?: never; programs?: never } }
+  | { kind: "code_order" | "code_compare" | "code_input"; body: QuestionStructure | { blocks?: never; programs?: never } }
   | { kind: "python"; body: { runner: "stdio"; coding_type: CodingType | null; starter_code: string;
       samples: { input: string; output: string }[] } }
 );
@@ -63,6 +63,7 @@ export function practiceResponse(
       break;
     }
     case "code_order":
+    case "code_input":
     case "code_compare":
       if (answer && typeof answer === "object") return wrap(answer);
       break;

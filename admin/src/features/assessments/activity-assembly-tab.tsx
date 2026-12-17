@@ -124,6 +124,7 @@ const SLOT_LABELS: Record<string, string> = {
   fill: "填空题",
   code_order: "代码排序题",
   code_compare: "代码辨析题",
+  code_input: "输入构造题",
   python: "Python 编程题",
   fill_code: "程序填空",
   debug: "程序改错",
@@ -166,6 +167,7 @@ function defaultQuotasFor(category: ActivityAssemblyCategory): Record<string, nu
       fill: 2,
       code_order: 0,
       code_compare: 0,
+      code_input: 0,
     };
   }
   return {

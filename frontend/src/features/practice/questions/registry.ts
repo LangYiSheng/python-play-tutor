@@ -1,5 +1,6 @@
 import type { Component } from 'vue';
 import type { QuestionKind } from '../../../../../shared/questions';
+import CodeInputAnswer from "./CodeInputAnswer.vue";
 import CodeCompareAnswer from './CodeCompareAnswer.vue';
 import CodeOrderAnswer from './CodeOrderAnswer.vue';
 import ChoiceAnswer from './ChoiceAnswer.vue';
@@ -15,6 +16,7 @@ export const questionViews: Record<QuestionKind, QuestionView> = {
   boolean: { input: ChoiceAnswer },
   fill: { input: FillAnswer },
   code_order: { input: CodeOrderAnswer },
+  code_input: { input: CodeInputAnswer },
   code_compare: { input: CodeCompareAnswer },
   python: { input: ProgrammingQuestion, standalone: true, paper: ProgrammingPaperSummary },
 };

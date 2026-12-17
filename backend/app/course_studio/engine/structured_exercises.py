@@ -11,7 +11,7 @@ from secrets import SystemRandom, token_bytes
 from typing import Any
 from uuid import uuid4
 
-from ...case_contracts import order_source, program_source, validate_cases
+from ...case_contracts import order_source, program_source, reference_source, validate_cases
 from ...case_verification import verify_cases
 
 # A short-lived, in-process handoff from generation to persistence. This is
@@ -26,7 +26,10 @@ def _digest(item: dict[str, Any]) -> str:
 
 
 def check_candidate(item: dict[str, Any]) -> None:
-    item["answer"] = verify_cases(item["type"], item["structure"], item["answer"])
+    if item["type"] == "code_input":
+        item["answer"] = verify_cases(item["type"], item["structure"], item["answer"], generated=True)
+    else:
+        item["answer"] = verify_cases(item["type"], item["structure"], item["answer"])
     item["_case_digest"] = _digest(item)
 
 
@@ -149,6 +152,14 @@ def normalize_structure(kind: str, raw: dict[str, Any]) -> tuple[dict[str, Any],
                 test.setdefault("id", f"t{index}")
     if kind == "code_order":
         answer = _prepare_order(structure, raw)
+    elif kind == "code_input":
+        proposal = raw.get("answer")
+        if not isinstance(proposal, dict) or "witness" not in proposal:
+            raise ValueError("请提供达成目标的参考输入")
+        answer = {"witness": proposal["witness"]}
+        goal = structure.get("goal")
+        if "control" in proposal and isinstance(goal, dict) and goal.get("type") != "target":
+            answer["control"] = proposal["control"]
     elif kind == "code_compare":
         proposal = raw.get("answer")
         if (not isinstance(proposal, dict) or not isinstance(proposal.get("example"), dict)
@@ -159,8 +170,14 @@ def normalize_structure(kind: str, raw: dict[str, Any]) -> tuple[dict[str, Any],
     else:
         raise ValueError("不支持此题型")
     validate_cases(kind, structure, answer)
-    sources = ([order_source(structure, answer["reference_order"])] if kind == "code_order"
-               else [program_source(structure, code) for code in structure["programs"].values()])
+    if kind == "code_order":
+        sources = [order_source(structure, answer["reference_order"])]
+    elif kind == "code_input":
+        sources = [program_source(structure, structure["code"])]
+        if structure["goal"]["type"] == "bug":
+            sources.append(reference_source(structure))
+    else:
+        sources = [program_source(structure, code) for code in structure["programs"].values()]
     for source in sources:
         try:
             tree = ast.parse(source)
