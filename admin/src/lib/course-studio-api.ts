@@ -300,7 +300,6 @@ export interface ActivityPlan {
     knowledge_point_id: number;
     slots: string[];
     reserve: number;
-    reason: string;
     pages: number[];
   }>;
 }

@@ -12,6 +12,7 @@ export interface PaperSettings {
   title: string;
   quotas: Record<string, number>;
   fixedTarget?: FixedTarget;
+  smartPool?: boolean;
   assessmentTier: AssessmentTierKey;
   splitCoding: boolean;
   assessmentOnly: boolean;

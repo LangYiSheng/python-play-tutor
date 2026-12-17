@@ -55,10 +55,10 @@ import type {
 } from "@/lib/types";
 import { cn } from "cn";
 import type { QuestionKind } from "../../../../shared/questions";
-import { paperGaps, planAssessmentFill, practiceBatches, practiceEntry, submitAssessmentJobs, submitPracticeJobs } from "./assessment-fill";
+import { paperGaps, planAssessmentFill, practiceBatches, practiceEntry, submitAssessmentJobs, submitFixedSlots, submitPracticeJobs } from "./assessment-fill";
 import { useAssessmentPaper } from "./use-assessment-paper";
 import { ActivityPlanSidebar, ChapterStock } from "./activity-plan-sidebar";
-import { applyActivityPlan, estimatePlan, objectiveWeights, planGaps, type PlanMinutes } from "./activity-plan";
+import { applyActivityPlan, estimatePlan, objectiveWeights, openPracticeSlots, planGaps, poolShortages, type PlanMinutes } from "./activity-plan";
 import type { ActivityPlan } from "@/lib/course-studio-api";
 import { ActivitySwapDialog } from "./activity-swap-dialog";
 import { AiGenerateDialog } from "./ai-generate-dialog";
@@ -917,6 +917,7 @@ function ActivityWizardBody({
   // The teacher chooses the panel for this dialog. A restored paper only owns
   // its questions and settings, never the panel shown around it.
   const [manual, setManual] = useState(false);
+  const [smartPool, setSmartPool] = useState(false);
   const [minutes, setMinutes] = useState<PlanMinutes>(20);
   const [allocation, setAllocation] = useState<ActivityPlan | null>(null);
   const [planning, setPlanning] = useState(false);
@@ -985,12 +986,13 @@ function ActivityWizardBody({
       title, quotas, splitCoding, assessmentOnly, difficulty, assessmentTier,
       selectedKpIds, includeUntagged, fillDiff, fillPreset, fillRatios,
       reassembled: reassembled || reassembleOpen,
-      ...(isObjective ? { required, goalsMap, fillScale, kpFillOverrides, fixedTarget } : {}),
+      ...(isObjective ? { required, goalsMap, fillScale, kpFillOverrides, fixedTarget, smartPool } : {}),
     },
     restore: (saved, restoredMode) => {
       setAllocation(null);
       if (isObjective) {
         setMode(restoredMode);
+        if (restoredMode === "goals") setSmartPool(Boolean(saved.smartPool));
         if (restoredMode === "fixed" && saved.fixedTarget) setFixedTarget(saved.fixedTarget);
         setRequired(editing?.published === false ? editing.required !== false : (saved.required ?? editing?.required !== false));
         if (saved.goalsMap) setGoalsMap(saved.goalsMap);
@@ -1255,6 +1257,12 @@ function ActivityWizardBody({
     return map;
   }, [isGoals, work.drafts, selectedKpSet]);
 
+  const poolMissing = useMemo(() => {
+    if (!smartPool || !isGoals) return new Map<number, string[]>();
+    return poolShortages(points.flatMap(pt => selectedKpSet.has(pt.id) && goalsMap[pt.id] ? [goalsMap[pt.id]] : []),
+      [...eligibleAll, ...work.drafts]);
+  }, [smartPool, isGoals, points, selectedKpSet, goalsMap, eligibleAll, work.drafts]);
+
   const allGoalRows = useMemo<GoalRowView[]>(
     () =>
       points.map((pt) => {
@@ -1276,14 +1284,15 @@ function ActivityWizardBody({
           sum + Math.max(0, (count ?? 0) - (pt.ready_by_slot[kind] ?? 0)
             - pending.filter((q) => q.kind === kind).length), 0);
         const baseGap = enabled ? Math.max(0, base - reserved, kindGap - generating) : 0;
-        const gap = Math.max(baseGap, need - reserved);
+        const missing = poolMissing.get(pt.id);
+        const gap = Math.max(baseGap, missing ? missing.length - generating : need - reserved);
         const localByKindShortage = Object.entries(goal.by_kind).some(([k, cnt]) => {
           if (!cnt || cnt <= 0) return false;
           return (pt.ready_by_slot[k] ?? 0) < cnt;
         });
-        return { pt, enabled, goal, base, buffer, need, gap, baseGap, localByKindShortage, pending, generating };
+        return { pt, enabled, goal, base, buffer, need, gap, baseGap, localByKindShortage, pending, generating, poolMissing: missing };
       }),
-    [points, selectedKpSet, goalsMap, pendingByPoint, work.generatingByPoint],
+    [points, selectedKpSet, goalsMap, pendingByPoint, work.generatingByPoint, poolMissing],
   );
 
   const activePracticeTier = useMemo<PracticeTierKey>(() => {
@@ -1852,6 +1861,7 @@ function ActivityWizardBody({
       setReviewIds(null);
       setDifficulty("all");
       if (isGoals) {
+        setSmartPool(true);
         setGoalsMap(plan.goals);
         setKpFillOverrides({});
         setFillScale("full");
@@ -1860,7 +1870,7 @@ function ActivityWizardBody({
         setSelectedQuestionIds(plan.questions);
         setFixedRightTab("paper");
         if (isObjective) {
-          setFixedTarget({ total: plan.slots.length, preset: "custom",
+          setFixedTarget({ total: plan.slots.length, preset: "custom", pointIds: plan.pointIds,
             custom: practiceCounts(100, objectiveWeights(plan.slots)) });
         } else {
           setSplitCoding(true);
@@ -1883,6 +1893,7 @@ function ActivityWizardBody({
 
   // Handlers
   function handleSelectPracticeTier(tierKey: Exclude<PracticeTierKey, "custom">) {
+    setSmartPool(false);
     const def = PRACTICE_TIERS.find((t) => t.key === tierKey);
     if (!def) return;
     setKpFillOverrides({});
@@ -2020,6 +2031,7 @@ function ActivityWizardBody({
   }
 
   function handleFillPresetChange(nextPreset: StudioMixPresetKey, presetRatios?: StudioMixRatios) {
+    if (isGoals) setSmartPool(false);
     setFillPreset(nextPreset);
     setFillSingleHitZero(false);
     if (nextPreset === "custom") {
@@ -2120,7 +2132,7 @@ function ActivityWizardBody({
           setError("章末测验最多 100 题，单次 AI 编程补题最多 12 道。");
           return;
         }
-        const gaps = allocation && fixedPreset === "match_paper" && !manual
+        const gaps = isAssessment && allocation && fixedPreset === "match_paper" && !manual
           ? planGaps(allocation, replace ? [] : occupiedQuestions, rows) : null;
         const exact = gaps?.exact ? gaps : undefined;
         if (isAssessment && exact && exact.quotas.length > 60) {
@@ -2128,8 +2140,8 @@ function ActivityWizardBody({
           return;
         }
         const results = isObjective
-          ? await submitPracticeJobs(courseId, chapterId, editing?.id, fillDiff,
-              exact ? [exact.quotas] : plan.objectiveCounts, "fixed")
+          ? await submitFixedSlots(courseId, chapterId, editing?.id, fillDiff,
+              openPracticeSlots(fixedTarget.pointIds, rows, replace ? [] : occupiedQuestions, validPoints))
           : await submitAssessmentJobs(courseId, chapterId, plan, selectedKpIds, fillDiff, exact);
         const ids = results.flatMap((r) => r.status === "fulfilled" ? [r.value.id] : []);
         const failures = results.flatMap((r) => r.status === "rejected" ? [errorMessage(r.reason)] : []);
@@ -2396,9 +2408,19 @@ function ActivityWizardBody({
   const planBusy = planning || paperBlocked || saving || fillSubmitting || assembling || reviewBusy || isChapterFillRunning;
   const programming = category === "programming_practice";
   const reviewCount = programming ? draftCount : work.drafts.length;
+  const validPoints = new Set(allChapterKpIds);
   const fillCount = isGoals ? objectiveFillPlan.total : assessmentFillPlan.total;
 
   const paper: AssessmentPaper | undefined = isAssessment || isObjective ? {
+    bindings: isObjective && !isGoals && points.length ? {
+      slots: openPracticeSlots(fixedTarget.pointIds, quotaRows, occupiedQuestions, validPoints),
+      points,
+      change: ({slot, index}, pointId) => setFixedTarget(prev => {
+        const ids = [...prev.pointIds?.[slot] ?? []];
+        ids[index] = pointId;
+        return { ...prev, pointIds: { ...prev.pointIds, [slot]: ids } };
+      }),
+    } : undefined,
     practiceMode: isObjective ? mode : undefined,
     target: quotaModeActive ? totalTargetCount : selectedQuestionIds.length + work.drafts.length,
     emptySlots: isGoals ? Array<string>(totalGap).fill("goal") : quotaModeActive

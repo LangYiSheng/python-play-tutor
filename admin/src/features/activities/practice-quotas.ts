@@ -8,6 +8,8 @@ export interface FixedTarget {
   total: number;
   preset: PracticePreset;
   custom?: PracticeCounts;
+  // Positions within a question type survive removal, reordering and draft restore.
+  pointIds?: Record<string, (number | null)[]>;
 }
 
 export function minimumCount(minima: PracticeTarget["by_kind"]) {

@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { CheckCheck, LoaderCircle, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { SelectField } from "@/components/select-field";
+import type { PracticeSlot } from "./activity-plan";
 import {
   Dialog,
   DialogContent,
@@ -19,6 +21,11 @@ export interface AssessmentPaper {
   practiceMode?: "fixed" | "goals";
   generating: number;
   emptySlots: readonly string[];
+  bindings?: {
+    points: readonly { id: number; title: string }[];
+    slots: PracticeSlot[];
+    change: (slot: PracticeSlot, pointId: number | null) => void;
+  };
   batch?: { requested: number; created: number; failed: number; message?: string; notes?: string[] } | null;
   target: number;
   restored: boolean;
@@ -215,11 +222,12 @@ export function AssessmentOpenSlots({
   paper: AssessmentPaper;
   start: number;
   locked: boolean;
-  onPick: (slot: string) => void;
+  onPick: (slot: string, pointId?: number | null) => void;
 }) {
   const slots = [...Array<string>(paper.generating).fill(""), ...paper.emptySlots];
   return slots.map((slot, offset) => {
     const number = start + offset + 1;
+    const binding = paper.bindings?.slots[offset];
     return (
       <div
         key={number}
@@ -229,7 +237,16 @@ export function AssessmentOpenSlots({
         {slot ? (
           <>
             <QTypeTag kind={slot} />
-            <span>待补充</span>
+            <span className="shrink-0">待补充</span>
+            {binding && paper.bindings && (
+              <SelectField aria-label={`第 ${number} 题知识点`} disabled={locked}
+                className="h-7 min-w-0 max-w-52 bg-background text-xs"
+                value={String(binding.pointId ?? "any")}
+                onValueChange={value => paper.bindings?.change(binding, value === "any" ? null : Number(value))}>
+                <option value="any">不限知识点</option>
+                {paper.bindings.points.map(p => <option key={p.id} value={String(p.id)}>{p.title}</option>)}
+              </SelectField>
+            )}
             <span className="min-w-0 flex-1 border-t border-dashed" aria-hidden="true" />
             <Button
               type="button"
@@ -237,7 +254,7 @@ export function AssessmentOpenSlots({
               variant="ghost"
               aria-label={`为第 ${number} 题手动选择${SLOT_LABELS[slot] ?? "题目"}`}
               disabled={locked}
-              onClick={() => onPick(slot)}
+              onClick={() => onPick(slot, binding?.pointId)}
             >
               <Plus aria-hidden="true" /> 手动选题
             </Button>

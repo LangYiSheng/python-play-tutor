@@ -1,6 +1,5 @@
 import { BookOpen, ChevronDown, Clock3, LoaderCircle, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import type { ActivityInventoryResponse, ActivityPlan } from "@/lib/course-studio-api";
 import { cn } from "cn";
@@ -63,7 +62,6 @@ export function ActivityPlanSidebar({
 }: PlanRailProps) {
   const items = Object.entries(estimate.counts);
   const total = items.reduce((n, [,count]) => n + count, 0);
-  const names = new Map(inventory.points.map(p => [p.id, p.title]));
   const canPlan = inventory.points.length > 0 && inventory.points.length <= 65;
   return <div className="space-y-4 text-sm">
     {inventory.category === "objective_practice" && <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
@@ -109,7 +107,7 @@ export function ActivityPlanSidebar({
         {items.map(([k,n]) => <span key={k} style={{ flex: n, background: questionKindMeta(k).colorVar }} />)}
       </div>
       <div className="flex flex-wrap gap-2">{items.map(([k,n]) => <span key={k}>{SLOT_LABELS[k] ?? k} {n}</span>)}</div>
-      {goals && <p className="text-muted-foreground">另备 {reserve} 道答错再练题，不计入每轮时长。</p>}
+      {goals && <p className="text-muted-foreground">题池目标 {total + reserve} 道，含 {reserve} 道备用题。备用题不计入每轮时长。</p>}
       {reviewing > 0 && <Button className="w-full" disabled={blocked} onClick={onReview}>审核草稿（{reviewing}）</Button>}
       {gap > 0 && <Button variant={reviewing ? "outline" : "default"} disabled={blocked} onClick={onFill} className="w-full"><Sparkles />AI 补齐 {gap} 道</Button>}
       {goals && <Button variant="outline" disabled={blocked} className="w-full" onClick={onTune}>按知识点微调</Button>}
@@ -119,27 +117,7 @@ export function ActivityPlanSidebar({
           <span>{SLOT_LABELS[k] ?? k} × {n}</span><span>{estimate.seconds[k]} 秒</span>
         </div>)}
       </details>
-      {plan && <Dialog>
-        <DialogTrigger render={<Button variant="outline" size="sm" />}>查看配题理由</DialogTrigger>
-        <DialogContent className="flex max-h-[76dvh] flex-col gap-3 sm:max-w-lg">
-          <DialogHeader className="pr-6">
-            <DialogTitle>配题理由</DialogTitle>
-            <DialogDescription className="text-sm leading-6">{plan.strategy}</DialogDescription>
-          </DialogHeader>
-          <div className="min-h-0 divide-y overflow-y-auto pr-2 text-sm">
-            {plan.rows.map(row => <div key={row.knowledge_point_id} className="space-y-1.5 py-3">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-auto font-medium">{names.get(row.knowledge_point_id)}</span>
-                {row.slots.length ? row.slots.map((slot, i) => <QTypeTag key={i} kind={slot} />)
-                  : <span className="text-xs text-muted-foreground">本轮未选</span>}
-              </div>
-              <p className="text-xs leading-5 text-muted-foreground">{row.reason}</p>
-            </div>)}
-          </div>
-          <p className="text-xs text-muted-foreground">此处展示分配时的方案，不含后续手动调整。
-            {plan.trimmed > 0 && `按时长或补题上限筛去了 ${plan.trimmed} 道候选题。`}</p>
-        </DialogContent>
-      </Dialog>}
+      {plan && <p className="leading-5 text-muted-foreground">{plan.strategy}</p>}
     </section>}
   </div>;
 }

@@ -1,5 +1,6 @@
 import type { ActivityAssemblyGoalItem, ActivityInventoryResponse, ActivityPlan, PointQuotaPayload } from "@/lib/course-studio-api";
 import type { PracticeCounts } from "./studio-v2-shared";
+import type { FixedTarget } from "../activities/practice-quotas";
 import { SLOT_TO_OBJECTIVE_API, slotForQuestion, type QuotaRowView } from "./wizard-v2-shared-ui";
 
 type Candidate = {
@@ -34,8 +35,7 @@ export function objectiveWeights(slots: string[]) {
 
 // A question can cover several points. Move an earlier match if that frees
 // the only viable question for a later point, keeping the teaching order.
-function matchPositions(plan: ActivityPlan, bank: Candidate[]) {
-  const places = positions(plan);
+function matchPositions(places: Position[], bank: Candidate[]) {
   const matches = places.map(({ id, slot }) => bank.filter(q =>
     slotForQuestion(q, true) === slot && q.knowledge_point_ids.includes(id)));
   const used = new Map<string, number>();
@@ -68,10 +68,13 @@ export function applyActivityPlan(plan: ActivityPlan, bank: Candidate[], level: 
   const sorted = [...bank].sort((a, b) => Number(b.difficulty === level) - Number(a.difficulty === level)
     || a.knowledge_point_ids.length - b.knowledge_point_ids.length);
   const slots = selected.flatMap(r => r.slots);
+  const places = positions(plan);
+  const pointIds: NonNullable<FixedTarget["pointIds"]> = {};
+  for (const { id, slot } of places) (pointIds[slot] ??= []).push(id);
   return {
-    goals, slots, quotas: countSlots(slots),
+    goals, slots, pointIds, quotas: countSlots(slots),
     ids: selected.map(r => r.knowledge_point_id),
-    questions: matchPositions(plan, sorted).flatMap(p => p.qid ? [p.qid] : []),
+    questions: matchPositions(places, sorted).flatMap(p => p.qid ? [p.qid] : []),
   };
 }
 
@@ -79,7 +82,7 @@ export function planGaps(plan: ActivityPlan, occupied: Candidate[], rows: QuotaR
   const remaining = new Map(rows.map(r => [r.slot, r.gap]));
   const objective = new Map<number, string[]>();
   const coding = new Set<number>();
-  for (const { id, slot, qid } of matchPositions(plan, occupied)) {
+  for (const { id, slot, qid } of matchPositions(positions(plan), occupied)) {
     const n = remaining.get(slot) ?? 0;
     if (qid || !n) continue;
     remaining.set(slot, n - 1);
@@ -90,6 +93,43 @@ export function planGaps(plan: ActivityPlan, occupied: Candidate[], rows: QuotaR
     knowledge_point_id, ...objectiveWeights(slots),
   }));
   return { quotas, coding: Array.from(coding), exact: [...remaining.values()].every(v => !v) };
+}
+
+export type PracticeSlot = { slot: string; index: number; pointId: number | null };
+
+export function openPracticeSlots(
+  bindings: FixedTarget["pointIds"], rows: QuotaRowView[], occupied: Candidate[], points: ReadonlySet<number>,
+): PracticeSlot[] {
+  return rows.flatMap(({ slot, need, gap }) => {
+    if (!gap) return [];
+    const places = Array.from({ length: need }, (_, index) => {
+      const id = bindings?.[slot]?.[index];
+      return { slot, index, pointId: id && points.has(id) ? id : null };
+    });
+    // Match bound positions first. A free choice consumes an unbound slot
+    // before it displaces a teacher's explicit knowledge requirement.
+    const matched = matchPositions(places.map(p => ({ id: p.pointId ?? 0, slot })), occupied);
+    const open = places.filter(p => !matched[p.index].qid);
+    return open.sort((a,b) => Number(!!b.pointId) - Number(!!a.pointId))
+      .slice(0, gap).sort((a,b) => a.index - b.index);
+  });
+}
+
+export function poolShortages(
+  goals: ActivityAssemblyGoalItem[], stock: Candidate[],
+) {
+  const places: Position[] = [];
+  const missing = new Map<number, string[]>();
+  for (const goal of goals) {
+    const base = Object.entries(goal.by_kind).flatMap(([slot,n]) => Array<string>(n ?? 0).fill(slot));
+    if (base.length !== goal.total || goal.reserve !== goal.total * 2) continue;
+    missing.set(goal.knowledge_point_id, []);
+    for (const slot of base) places.push({ id: goal.knowledge_point_id, slot });
+  }
+  // Give each point its first draw before using any stock for a second or third.
+  const matches = matchPositions([...places, ...places, ...places], stock);
+  for (const p of matches) if (!p.qid) missing.get(p.id)!.push(p.slot);
+  return missing;
 }
 
 export function estimatePlan(

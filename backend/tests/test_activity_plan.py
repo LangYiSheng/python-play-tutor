@@ -17,7 +17,7 @@ def test_budget_uses_the_whole_chapter_and_prefers_practical_tasks() -> None:
     for last in ("SCO", "SCI"):
         kinds[-1] = last
         raw = {"strategy": "跨小节配题", "rows": [
-            {"id": i, "kinds": ks, "reason": "基本操作"} for i, ks in enumerate(kinds)
+            {"id": i, "kinds": ks} for i, ks in enumerate(kinds)
         ]}
         result = _validate_plan(raw, body, set(sections), {}, _CODES, sections)
         selected = [r for r in result.rows if r.slots]
@@ -47,8 +47,7 @@ def test_plan_boundaries_and_budgets(client: Any, db: Any, teacher: Any, monkeyp
     payload = dict(category="objective_practice", chapter_id=ws["ch1"], mode="goals", minutes=10)
     headers = teacher["headers"]
     requests = []
-    rows = [dict(id=ws["kp1"], kinds="SC", reserve=2, reason="赋值陷阱"),
-            dict(id=ws["kp2"], kinds="T", reason="判断退出条件")]
+    rows = [dict(id=ws["kp1"], kinds="SC"), dict(id=ws["kp2"], kinds="T")]
 
     def chat(messages: Any, **kwargs: Any) -> Any:
         requests.append(str(messages))
@@ -70,12 +69,13 @@ def test_plan_boundaries_and_budgets(client: Any, db: Any, teacher: Any, monkeyp
     assert len(requests) == 1 and "课件变量赋值" in requests[0] and "NOT_FOR_MODEL" not in requests[0]
     _assert_no_secret_leak(result.json(), requests[0] + result.text)
     assert result.json()["estimated_seconds"] == 225
-    assert result.json()["rows"][0]["reserve"] == 2
+    assert [row["reserve"] for row in result.json()["rows"]] == [4, 2]
     assert result.json()["rows"][0]["slots"] == ["single_choice", "code_compare"]
-    rows[0]["reserve"] = 0
     payload["mode"] = "fixed"
     rows[0]["kinds"] = "IIIIII"
-    assert client.post(url, headers=headers, json=payload).json()["trimmed"] == 2
+    fixed = client.post(url, headers=headers, json=payload).json()
+    assert fixed["trimmed"] == 2
+    assert all(row["reserve"] == 0 for row in fixed["rows"])
     payload["category"] = "assessment"
     assert client.post(url, headers=headers, json=payload).status_code == 502
     rows[0]["kinds"] = "P"

@@ -779,6 +779,7 @@ export function FixedActivityRightCanvas({
   const [kpSearch, setKpSearch] = useState("");
   const [poolSearch, setPoolSearch] = useState("");
   const [poolKind, setPoolKind] = useState("all");
+  const [poolPoint, setPoolPoint] = useState<number | null>(null);
   const [poolPage, setPoolPage] = useState(1);
   const [poolPageSize, setPoolPageSize] = useState(8);
 
@@ -884,10 +885,11 @@ export function FixedActivityRightCanvas({
     const term = poolSearch.trim().toLowerCase();
     return eligibleAll.filter((q) => {
       if (!matchesQuestionKind(poolKind, q)) return false;
+      if (poolPoint && !q.knowledge_point_ids.includes(poolPoint)) return false;
       if (!term) return true;
       return `${q.title} ${q.prompt_preview ?? ""}`.toLowerCase().includes(term);
     });
-  }, [eligibleAll, poolKind, poolSearch]);
+  }, [eligibleAll, poolKind, poolPoint, poolSearch]);
 
   const poolTotalPages = Math.max(1, Math.ceil(poolFiltered.length / poolPageSize));
   const safePoolPage = Math.min(poolPage, poolTotalPages);
@@ -916,7 +918,8 @@ export function FixedActivityRightCanvas({
     });
   }
 
-  function pickSlot(slot: string) {
+  function pickSlot(slot: string, pointId?: number | null) {
+    setPoolPoint(pointId ?? null);
     setPoolKind(CODING_SLOTS.includes(slot as CodingSlotKey) ? "python" : slot);
     setPoolSearch("");
     setPoolPage(1);
@@ -1441,6 +1444,16 @@ export function FixedActivityRightCanvas({
                   }}
                 />
               </div>
+              {paper?.bindings && (
+                <SelectField aria-label="按知识点筛选可选题库" className="h-7 max-w-48 bg-background text-xs"
+                  value={String(poolPoint ?? "all")} onValueChange={v => {
+                    setPoolPoint(v === "all" ? null : Number(v));
+                    setPoolPage(1);
+                  }}>
+                  <option value="all">全部知识点</option>
+                  {points.map(p => <option key={p.id} value={String(p.id)}>{p.title}</option>)}
+                </SelectField>
+              )}
               {paper && (
                 <QuestionKindSelect
                   aria-label="按题型筛选可选题库"

@@ -178,6 +178,7 @@ export const PROGRAMMING_PRESETS: readonly ProgrammingPresetDef[] = [
 ];
 
 export interface GoalRowView {
+  poolMissing?: string[];
   pending: ActivityPreviewQuestion[];
   generating: number;
   pt: ActivityInventoryPoint;

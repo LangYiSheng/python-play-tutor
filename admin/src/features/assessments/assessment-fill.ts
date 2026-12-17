@@ -9,6 +9,7 @@ import {
 } from "./wizard-v2-shared-ui";
 import type { AssessmentFillPlan } from "./wizard-v2-assessment-pane";
 import { objectivePracticeKinds } from "../../../../shared/questions";
+import { objectiveWeights, type PracticeSlot } from "./activity-plan";
 
 type SortQuestion = { kind: string; knowledge_point_ids: number[] };
 
@@ -106,6 +107,9 @@ export function submitAssessmentJobs(
 type PracticeEntry = { id: number; title?: string; count: number; minimum?: Partial<PracticeCounts> };
 
 export function practiceEntry(row: GoalRowView, count: number): PracticeEntry {
+  if (row.poolMissing) {
+    return { id: row.pt.id, title: row.pt.title, count, minimum: objectiveWeights(row.poolMissing.slice(0, count)) };
+  }
   const minimum: Partial<PracticeCounts> = {};
   for (const [kind, required] of Object.entries(row.goal.by_kind)) {
     const key = SLOT_TO_OBJECTIVE_API[kind];
@@ -182,14 +186,29 @@ export function practiceBatches(entries: PracticeEntry[], ratios: PracticeCounts
   return { totals, quotas, batches, needsBatchSplit: batches.length > 1, quotaByKpId };
 }
 
+export function submitFixedSlots(
+  courseId: number, chapterId: number, activityId: string | undefined,
+  difficulty: "易" | "中" | "难", slots: PracticeSlot[],
+) {
+  const bound = new Map<number, string[]>();
+  const free: string[] = [];
+  for (const { slot, pointId } of slots) {
+    if (!pointId) free.push(slot);
+    else bound.set(pointId, [...bound.get(pointId) ?? [], slot]);
+  }
+  const entries = Array.from(bound, ([id, kinds]) => ({ id, count: kinds.length, minimum: objectiveWeights(kinds) }));
+  const { batches } = practiceBatches(entries, objectiveWeights([]));
+  return submitPracticeJobs(courseId, chapterId, activityId, difficulty, objectiveWeights(free), "fixed", batches);
+}
+
 export function submitPracticeJobs(
   courseId: number, chapterId: number, activityId: string | undefined,
   difficulty: "易" | "中" | "难", plan: PracticeCounts | PointQuotaPayload[][],
   mode: "fixed" | "goals" = Array.isArray(plan) ? "goals" : "fixed",
+  boundBatches: PointQuotaPayload[][] = [],
 ) {
-  const goals = Array.isArray(plan);
-  const payloads: ExerciseGeneratePayload[] = [];
-  if (goals) {
+  const payloads: ExerciseGeneratePayload[] = boundBatches.map(point_quotas => ({point_quotas}));
+  if (Array.isArray(plan)) {
     for (const point_quotas of plan) payloads.push({ point_quotas });
   } else {
     const size = Math.max(...PRACTICE_OBJ_KEYS.map((key) => Math.ceil((plan[key] ?? 0) / 30)));

@@ -27,8 +27,6 @@ class _Suggestion(BaseModel):
     id: int
     kinds: str = Field(max_length=20)
     priority: int = Field(default=2, ge=1, le=3)
-    reserve: int = Field(default=0, ge=0, le=2)
-    reason: str = Field(min_length=1, max_length=180)
 
 
 class _Reply(BaseModel):
@@ -63,13 +61,13 @@ def _messages(
     body: ActivityPlanRequest, inventory: dict[str, Any], content: str, sources: dict[int, list[int]], codes: dict[str, str],
 ) -> list[dict[str, str]]:
     if body.mode == "goals":
-        task = "按知识点抽题。每个入选点可另留0到2道答错再练的备用题，备用不计时，未选点不留备用。"
+        task = "按知识点抽题。只分配学生一轮的题型和题量，系统会另行准备两轮同知识点、同题型的储备，不占用本轮时间。"
     else:
         task = {
             "assessment": "章末测验，兼顾阅读与动手，各题互不提示。",
             "programming_practice": "编程练习。安排可用公开样例检验的具体任务，不考纯概念。",
             "objective_practice": "固定客观题单，先易后难。",
-        }[body.category] + "不设备用题，reserve 必须为0。"
+        }[body.category]
     costs = {key: [SLOT_LABELS[slot], SLOT_SECONDS[slot]["易中难".index(body.difficulty)]] for key, slot in codes.items()}
     points = [
         {"id": p["id"], "section": p["section"], "title": p["title"], "brief": p.get("brief", ""),
@@ -92,9 +90,9 @@ O 代码排序适合顺序会改变结果的操作，C 代码辨析适合比较�
 每个入选点先只放一道题，只有覆盖重点后时间还充裕才给重点加题。不要逐点罗列所有适用题型。
 已有库存 stock 只供参考，不足可后续补题。作答总时间为每个字母对应秒数之和，输出前核对并删减次要题。
 仅使用上面的题型代码。避免需要真实随机结果或未讲语法的任务。按教学顺序给出全部知识点，每个 id 恰好一次。
-仅输出 JSON 对象，结构为 {{"strategy":"一句话概括重点","rows":[{{"id":知识点整数ID,"priority":2,"kinds":"题型代码串","reserve":0,"reason":"考查任务或跳过理由"}}]}}。
+仅输出 JSON 对象，结构为 {{"strategy":"一句话概括重点","rows":[{{"id":知识点整数ID,"priority":2,"kinds":"题型代码串"}}]}}。
 priority 表示教学重要性，3 核心、2 常规、1 次要。kinds 每个字母代表一道题，按优先顺序写，无空格，跳过填空字符串。
-全章至少安排一道题。理由用简短自然的中文，不超过30字。
+全章至少安排一道题。strategy 只用一句自然的中文说明全章重点和取舍，不写时间、预算或逐点理由，最多60字。
 章节：{inventory['chapter_title']}
 知识点：{json.dumps(points, ensure_ascii=False)}
 课件：
@@ -168,8 +166,6 @@ def _validate_plan(
     if len(reply.rows) != len(ids) or {r.id for r in reply.rows} != ids:
         raise ValueError("知识点缺失、重复或不属于本章")
     for row in reply.rows:
-        if row.reserve and (body.mode != "goals" or not row.kinds):
-            raise ValueError("备用题配置无效")
         if any(k not in codes for k in row.kinds):
             raise ValueError("题型不适用于当前任务")
     chosen, elapsed = _select(reply.rows, codes, body, sections)
@@ -178,8 +174,7 @@ def _validate_plan(
     for i, row in enumerate(reply.rows):
         slots = [codes[k] for j, k in enumerate(row.kinds) if (i, j) in chosen]
         rows.append(ActivityPlanRow(
-            knowledge_point_id=row.id, slots=slots, reserve=row.reserve if slots else 0,
-            reason=row.reason if slots or not row.kinds else "本轮优先覆盖其他重点。",
+            knowledge_point_id=row.id, slots=slots, reserve=2 * len(slots) if body.mode == "goals" else 0,
             pages=sources.get(row.id, []),
         ))
     if not elapsed:

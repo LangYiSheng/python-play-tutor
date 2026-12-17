@@ -477,7 +477,6 @@ class ActivityPlanRow(BaseModel):
     knowledge_point_id: int
     slots: list[str]
     reserve: int
-    reason: str
     pages: list[int]
 
 

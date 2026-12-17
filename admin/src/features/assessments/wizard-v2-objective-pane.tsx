@@ -936,7 +936,7 @@ export function ObjectiveRightCanvas({
                             <Input
                               type="number"
                               min={0}
-                              max={20}
+                              max={40}
                               aria-label={`${r.pt.title}答错再练题数`}
                               disabled={locked || !r.enabled}
                               value={r.goal.reserve ?? 0}
@@ -944,7 +944,7 @@ export function ObjectiveRightCanvas({
                                 onUpdateGoalField(
                                   r.pt.id,
                                   "reserve",
-                                  Math.max(0, Math.min(20, Math.floor(Number(e.target.value) || 0))),
+                                  Math.max(0, Math.min(40, Math.floor(Number(e.target.value) || 0))),
                                 )
                               }
                               className="h-7 w-12 px-1 text-center text-xs tabular-nums"
@@ -953,7 +953,7 @@ export function ObjectiveRightCanvas({
                               type="button"
                               size="icon-xs"
                               variant="outline"
-                              disabled={locked || !r.enabled || (r.goal.reserve ?? 0) >= 20}
+                              disabled={locked || !r.enabled || (r.goal.reserve ?? 0) >= 40}
                               aria-label={`增加 ${r.pt.title} 答错再练题数`}
                               onClick={() =>
                                 onUpdateGoalField(r.pt.id, "reserve", (r.goal.reserve ?? 0) + 1)
