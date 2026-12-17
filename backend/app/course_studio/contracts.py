@@ -476,6 +476,8 @@ class ActivityPlanRequest(BaseModel):
 class ActivityPlanRow(BaseModel):
     knowledge_point_id: int
     slots: list[str]
+    draw: int = 0
+    pool_by_kind: dict[str, int] = Field(default_factory=dict)
     reserve: int
     pages: list[int]
 

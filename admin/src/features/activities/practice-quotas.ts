@@ -3,7 +3,7 @@ import type { PracticeGoal } from "@/lib/types";
 import { PRACTICE_PRESETS, practiceCounts, type PracticeCounts, type PracticePreset } from "../assessments/studio-v2-shared";
 import { SLOT_TO_OBJECTIVE_API } from "../assessments/wizard-v2-shared-ui";
 
-export type PracticeTarget = Pick<PracticeGoal, "total" | "by_kind">;
+export type PracticeTarget = Pick<PracticeGoal, "total" | "by_kind" | "pool_by_kind">;
 export interface FixedTarget {
   total: number;
   preset: PracticePreset;

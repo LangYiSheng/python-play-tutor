@@ -38,23 +38,11 @@ from .contracts import (
     ActivityDifficultyFilter,
     ActivityReplacementCandidatesRequest,
 )
+from ..question_pacing import SLOT_SECONDS as SLOT_SECONDS
 from .engine import coding_exercises as coding_exercises_engine
 from .engine import exercises as exercises_engine
 
 OBJECTIVE_SLOTS = OBJECTIVE_KINDS
-# 初学者作答时间估计，依次为易、中、难。配题和教师预览共用一份。
-SLOT_SECONDS = {
-    "single_choice": (30, 45, 60),
-    "multiple_choice": (45, 75, 120),
-    "boolean": (20, 30, 45),
-    "fill": (30, 60, 90),
-    "code_order": (60, 90, 150),
-    "code_compare": (90, 150, 210),
-    "code_input": (60, 120, 180),
-    "fill_code": (120, 180, 300),
-    "debug": (180, 300, 480),
-    "design": (300, 600, 900),
-}
 CODING_SUBTYPE_SLOTS: tuple[str, ...] = CODING_TYPES
 CODING_SLOTS: tuple[str, ...] = ("python", *CODING_SUBTYPE_SLOTS)
 
@@ -1071,8 +1059,9 @@ def _preview_goals(
         pid = goal.knowledge_point_id
         clean_by_kind = {k: int(v) for k, v in goal.by_kind.items() if int(v) > 0}
         required_total = max(int(goal.total), sum(clean_by_kind.values()))
-        reserve = int(goal.reserve)
-        target_pool_total = required_total + reserve
+        target_kinds = {k: n for k, n in goal.pool_by_kind.items() if n} or clean_by_kind
+        target_pool_total = sum(target_kinds.values()) if goal.pool_by_kind else required_total + int(goal.reserve)
+        reserve = target_pool_total - required_total
         ready_counts: dict[str, int] = dict.fromkeys(kind_keys, 0)
         draft_counts: dict[str, int] = dict.fromkeys(kind_keys, 0)
         for rec in ready_by_kp[pid]:
@@ -1090,7 +1079,8 @@ def _preview_goals(
 
         available_ready = len(ready_by_kp[pid])
         available_draft = len(draft_by_kp[pid])
-        shortage = max(0, target_pool_total - available_ready, sum(by_kind_shortages.values()))
+        typed_gap = sum(max(0, n - ready_counts.get(k, 0)) for k, n in target_kinds.items())
+        shortage = max(0, target_pool_total - available_ready, typed_gap)
 
         goal_rows.append(
             {
@@ -1119,7 +1109,7 @@ def _preview_goals(
             {
                 "knowledge_point_id": pid,
                 "total": target_pool_total,
-                "by_kind": clean_by_kind,
+                "by_kind": target_kinds,
             }
         )
 
@@ -1178,6 +1168,10 @@ def _preview_goals(
             pid = int(row["knowledge_point_id"])
             local_short = int(row["shortage"])
             typed_short: dict[str, int] = dict(row["by_kind_shortages"])
+            if any(goal.knowledge_point_id == pid and goal.pool_by_kind for goal in body.goals):
+                # The global match accounts for multi-tagged questions exactly once.
+                typed_short = {k: n for k, n in unmatched_by_kp[pid].items() if k is not None}
+                local_short = sum(typed_short.values())
             unmatched_for_kp = unmatched_by_kp.get(pid, {})
             quota_counts: dict[str, int] = dict.fromkeys(exercises_engine.OBJECTIVE_TYPES, 0)
 

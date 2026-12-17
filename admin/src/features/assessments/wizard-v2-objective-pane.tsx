@@ -525,6 +525,8 @@ function PracticeDraftSlot({ paper, locked, item, point, number }: {
 }
 
 export interface ObjectiveRightCanvasProps {
+  targetSeconds?: number;
+  costs?: Record<string, readonly number[]>;
   courseId: number;
   paper: AssessmentPaper;
   rightTab: ObjectiveRightTab;
@@ -551,6 +553,7 @@ export interface ObjectiveRightCanvasProps {
 }
 
 export function ObjectiveRightCanvas({
+  targetSeconds, costs,
   courseId,
   paper,
   rightTab,
@@ -607,7 +610,7 @@ export function ObjectiveRightCanvas({
   const { sampledRound, moreDrafts, reserve, inventory } = useMemo(() => {
     const moreDrafts = new Map(paper.drafts.map((item) => [item.id, item]));
     const reserve: { id: number; title: string; empty: number; generating: number }[] = [];
-    const { picks, inventory } = drawPreview(eligibleAll, enabledRows, previewSeed);
+    const { picks, inventory } = drawPreview(eligibleAll, enabledRows, previewSeed, targetSeconds, costs);
     const rows: {
       slotKey: string;
       kpId: number;
@@ -642,7 +645,7 @@ export function ObjectiveRightCanvas({
       if (empty || generating) reserve.push({ id: row.pt.id, title: row.pt.title, empty, generating });
     }
     return { inventory, sampledRound: rows, moreDrafts: Array.from(moreDrafts.values()), reserve };
-  }, [eligibleAll, enabledRows, paper.drafts, previewSeed]);
+  }, [eligibleAll, enabledRows, paper.drafts, previewSeed, targetSeconds, costs]);
 
   const filteredGoalRows = useMemo(() => {
     const term = kpSearch.trim().toLowerCase();
@@ -760,7 +763,7 @@ export function ObjectiveRightCanvas({
                   <TableRow className="bg-muted/40">
                     <TableHead className="w-10">#</TableHead>
                     <TableHead>知识点</TableHead>
-                    <TableHead>题型配额</TableHead>
+                    <TableHead>待补题型</TableHead>
                     <TableHead className="w-32">拆解</TableHead>
                     <TableHead className="w-36 text-right">本次补题</TableHead>
                   </TableRow>
@@ -786,6 +789,11 @@ export function ObjectiveRightCanvas({
                             />
                             <span className="font-medium text-foreground">{r.pt.title}</span>
                           </label>
+                          {r.enabled && r.goal.pool_by_kind && <div className="mt-1 text-xs text-muted-foreground">
+                            每轮抽 {r.base} 道 · 题池 {r.need} 道
+                            <div>{objectivePracticeKinds.filter(k => r.goal.pool_by_kind?.[k]).map(k =>
+                              STUDIO_OBJ_META[SLOT_TO_OBJECTIVE_API[k]].shortLabel + " " + r.goal.pool_by_kind?.[k]).join(" · ")}</div>
+                          </div>}
                         </TableCell>
                         <TableCell>
                           {r.enabled ? (
@@ -841,7 +849,7 @@ export function ObjectiveRightCanvas({
                 <TableRow className="bg-muted/40">
                   <TableHead>启用知识点</TableHead>
                   <TableHead className="w-36">每轮题数</TableHead>
-                  <TableHead className="w-36">答错再练</TableHead>
+                  <TableHead className="w-36">备用题数</TableHead>
                   <TableHead className="min-w-44">当前题库</TableHead>
                 </TableRow>
               </TableHeader>
@@ -911,7 +919,7 @@ export function ObjectiveRightCanvas({
                               type="button"
                               size="icon-xs"
                               variant="outline"
-                              disabled={locked || !r.enabled || r.goal.total >= 20}
+                              disabled={locked || !r.enabled || r.goal.total >= 20 || (!!r.goal.pool_by_kind && !r.buffer)}
                               aria-label={`增加 ${r.pt.title} 每轮题数`}
                               onClick={() => onUpdateGoalField(r.pt.id, "total", r.goal.total + 1)}
                             >
@@ -920,6 +928,7 @@ export function ObjectiveRightCanvas({
                           </div>
                         </TableCell>
                         <TableCell>
+                          {r.goal.pool_by_kind ? <span className="text-xs text-muted-foreground">另备 {r.buffer} 道</span> :
                           <div className="inline-flex items-center gap-1">
                             <Button
                               type="button"
@@ -961,7 +970,7 @@ export function ObjectiveRightCanvas({
                             >
                               <Plus aria-hidden="true" />
                             </Button>
-                          </div>
+                          </div>}
                         </TableCell>
                         <TableCell className="whitespace-normal text-xs tabular-nums">
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -975,7 +984,7 @@ export function ObjectiveRightCanvas({
                                   : "题型不足"}
                               </Badge>
                             ) : r.enabled && r.gap > 0 ? (
-                              <span className="text-muted-foreground">再练少 {r.gap} 题</span>
+                              <span className="text-muted-foreground">题池还缺 {r.gap} 题</span>
                             ) : r.enabled && r.pt.ready_total >= r.need ? (
                               <ReadyDot />
                             ) : null}
@@ -1151,7 +1160,7 @@ export function ObjectiveRightCanvas({
             {(moreDrafts.length > 0 || reserve.length > 0) && (
               <div className="divide-y divide-border border-t">
                 <div className="bg-muted/35 px-3.5 py-2 text-xs text-muted-foreground">
-                  <strong className="mr-2 font-medium text-foreground">答错再练与补充题</strong>
+                  <strong className="mr-2 font-medium text-foreground">备用题与答错再练</strong>
                   审核通过后进入题库，学生按知识点动态抽题。
                 </div>
                 {moreDrafts.map((item) => (
@@ -1163,7 +1172,7 @@ export function ObjectiveRightCanvas({
                     <span className="truncate">{row.title}</span>
                     <span className="min-w-4 flex-1 border-t border-dashed" aria-hidden="true" />
                     {row.generating > 0 && <span>AI 生成中 {row.generating} 道</span>}
-                    {row.empty > 0 && <span>答错再练待补 {row.empty} 道</span>}
+                    {row.empty > 0 && <span>题池待补 {row.empty} 道</span>}
                   </div>
                 ))}
               </div>

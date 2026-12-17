@@ -51,9 +51,14 @@ class PracticeGoal(BaseModel):
     knowledge_point_id: int = Field(strict=True, gt=0)
     total: Count = 0
     by_kind: dict[ObjectivePracticeKind, Count] = Field(default_factory=dict)
+    pool_by_kind: dict[ObjectivePracticeKind, Count] = Field(default_factory=dict, exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def positive_quota(self):
+        if self.pool_by_kind:
+            size = sum(self.pool_by_kind.values())
+            if size < self.total or size > 500 or any(self.pool_by_kind.get(k, 0) < n for k, n in self.by_kind.items()):
+                raise ValueError("题池应覆盖每轮题量和教师指定的最低数量，且不超过 500 题")
         if not self.total and not any(self.by_kind.values()):
             raise ValueError("知识点至少设置一项正数目标")
         return self
@@ -62,6 +67,7 @@ class PracticeGoal(BaseModel):
 class PracticeRules(BaseModel):
     model_config = ConfigDict(extra="forbid")
     goals: list[PracticeGoal] = Field(min_length=1, max_length=65)
+    target_seconds: int | None = Field(default=None, strict=True, ge=60, le=3600, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def unique_points(self):

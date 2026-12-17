@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from functools import lru_cache
 from itertools import batched
 from random import SystemRandom
 
@@ -35,6 +36,7 @@ from app.models import (
 from app.practice_rules import eligible_questions
 from app.practice_rules import allocate_initial, candidate_pool
 from app.question_types import question_type
+from app.question_pacing import SLOT_SECONDS
 
 rng = SystemRandom()
 
@@ -465,6 +467,55 @@ def fixed_objectives(db, activity, room):
     return questions
 
 
+def draw_pool_round(rules, pool, seconds, seen, wrong, is_similar=None):
+    """Try bounded draws. Teacher minima stay mandatory, pool proportions are preferences."""
+    target = rules.get("target_seconds")
+    weights = {g["knowledge_point_id"]: g.get("pool_by_kind", {}) for g in rules["goals"]}
+    required = {g["knowledge_point_id"]: g.get("by_kind", {}) for g in rules["goals"]}
+    count = sum(max(g["total"], sum(g.get("by_kind", {}).values())) for g in rules["goals"])
+    # Large manually expanded pools should not turn a round start into an exhaustive search.
+    attempts = min(40, max(1, 1600 // max(1, count)), max(1, 60000 // max(1, sum(map(len, pool.values())))))
+    similar = lru_cache(maxsize=4096)(is_similar) if is_similar else None
+    best = None
+    for _ in range(attempts):
+        ordered = {}
+        for pid, choices in pool.items():
+            mix = weights[pid]
+            # Draw tickets without replacement. Each additional stock item of a
+            # common type must not increase the intended weight of that type.
+            tickets = [kind for kind, n in mix.items() for _ in range(n)]
+            rng.shuffle(tickets)
+            ranks = defaultdict(list)
+            for pos, kind in enumerate(tickets):
+                ranks[kind].append(pos)
+            ids = list(choices)
+            rng.shuffle(ids)
+            ids.sort(key=lambda q: (q in seen, q not in wrong))
+
+            rank = {}
+            for qid in ids:
+                kind = choices[qid]
+                priority = ranks[kind].pop() if ranks[kind] else len(tickets)
+                rank[qid] = (qid in seen, bool(mix) and not mix.get(kind), priority)
+            ordered[pid] = {qid: choices[qid] for qid in sorted(ids, key=rank.__getitem__)}
+        selection = allocate_initial(rules, ordered, shuffle=False, is_similar=similar)
+        repeats = outside = duplicates = elapsed = 0
+        for pid, ids in selection.items():
+            kinds = Counter(pool[pid][qid] for qid in ids)
+            duplicates += sum(max(0, n - max(1, required[pid].get(k, 0))) for k, n in kinds.items())
+            if weights[pid]:
+                outside += sum(max(0, n - weights[pid].get(k, 0)) for k, n in kinds.items())
+            repeats += sum(qid in seen for qid in ids)
+            elapsed += sum(seconds[qid] for qid in ids)
+        deviation = abs(elapsed - target) + max(0, elapsed - target) if target else 0
+        score = (repeats, outside, deviation + 60 * duplicates)
+        if best is None or score < best[0]:
+            best = (score, selection)
+        if score == (0, 0, 0):
+            break
+    return best[1]
+
+
 def start(db, user, room, activity, mode):
     previous = latest(db, user.id, room.id, activity.id)
     if previous and previous.status == "in_progress":
@@ -506,7 +557,16 @@ def start(db, user, room, activity, mode):
             return bool(fp_a is not None and fp_b is not None and is_near_duplicate_question(fp_a, fp_b))
 
         try:
-            selections = allocate_initial(rules, pool, shuffle=False, is_similar=_is_similar_qid)
+            if any(g.get("pool_by_kind") for g in rules["goals"]):
+                seconds = {}
+                for chunk in batched(set(all_pool_ids), 500):
+                    stmt = select(Question.id, Question.kind, Question.source).where(Question.id.in_(chunk))
+                    for qid, kind, source in db.execute(stmt):
+                        level = (source or {}).get("difficulty")
+                        seconds[qid] = SLOT_SECONDS[kind][{"易": 0, "难": 2}.get(level, 1)]
+                selections = draw_pool_round(rules, pool, seconds, seen, wrong, _is_similar_qid)
+            else:
+                selections = allocate_initial(rules, pool, shuffle=False, is_similar=_is_similar_qid)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
         draws = [(db.get(Question, qid), point, None) for point, ids in selections.items() for qid in ids]

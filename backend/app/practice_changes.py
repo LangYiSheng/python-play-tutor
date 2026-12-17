@@ -108,5 +108,6 @@ def practice_quotas(rules):
         return None
     # Older updates omitted default fields. A missing or zero minimum draws no questions.
     return [(goal["knowledge_point_id"], goal.get("total", 0),
-             {kind: count for kind, count in goal.get("by_kind", {}).items() if count})
+             {kind: count for kind, count in goal.get("by_kind", {}).items() if count},
+             goal.get("pool_by_kind") or {})
             for goal in rules["goals"]]

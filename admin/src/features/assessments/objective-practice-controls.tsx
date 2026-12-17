@@ -56,23 +56,31 @@ export function PracticeQuotaInputs({
     : `按分项合计 ${required} 题`;
   const limit = 20;
 
-  const inputs = objectivePracticeKinds.map((kind) => {
+  const pool = target.pool_by_kind;
+  const inputs = (fieldName: "by_kind" | "pool_by_kind") => objectivePracticeKinds.map((kind) => {
     const label = questionKindLabels[kind];
-    const value = target.by_kind[kind] ?? 0;
+    const value = target[fieldName]?.[kind] ?? 0;
     const ready = available?.[kind] ?? 0;
     const field = (
       <Input
-        aria-label={point + label + "至少"}
+        aria-label={point + label + (fieldName === "by_kind" ? "至少" : "题池数量")}
         type="number" min={0} max={limit} disabled={disabled}
         value={value || ""} placeholder="0"
         className="h-7 min-w-0 bg-background px-1.5 text-center text-xs tabular-nums"
         onFocus={(e) => e.currentTarget.select()}
         onChange={(e) => {
           const next = boundedCount(e.currentTarget.value, limit);
-          const by_kind = { ...target.by_kind };
-          if (next) by_kind[kind] = next;
-          else delete by_kind[kind];
-          onChange({ ...target, by_kind });
+          const counts = { ...target[fieldName] };
+          if (next) counts[kind] = next;
+          else delete counts[kind];
+          if (fieldName === "pool_by_kind") {
+            if (next < (target.by_kind[kind] ?? 0) || !minimumCount(counts)) return;
+            onChange({ ...target, pool_by_kind: counts });
+          } else {
+            const updated = { ...target, by_kind: counts };
+            if (pool && next > (pool[kind] ?? 0)) updated.pool_by_kind = { ...pool, [kind]: next };
+            onChange(updated);
+          }
         }}
       />
     );
@@ -85,13 +93,27 @@ export function PracticeQuotaInputs({
     );
   });
 
+  if (pool) return (
+    <div className="space-y-2 px-2 pb-2 text-xs">
+      <div className="flex flex-wrap items-baseline gap-2">
+        <b>题池共 {minimumCount(pool)} 道</b>
+        <span className="text-muted-foreground">每轮从中抽 {target.total} 道，题型可变</span>
+      </div>
+      <div className="grid grid-cols-4 gap-2 xl:grid-cols-7">{inputs("pool_by_kind")}</div>
+      <details>
+        <summary className="cursor-pointer text-muted-foreground">每轮各题型至少（可选） · {summary}</summary>
+        <div className="mt-2 grid grid-cols-4 gap-2 xl:grid-cols-7">{inputs("by_kind")}</div>
+      </details>
+    </div>
+  );
+
   return (
     <div className="space-y-1.5 px-2 pb-1.5 text-xs">
       <div className="flex flex-wrap items-center gap-x-3">
         <span className="font-medium">每轮各题型至少</span>
         <span className={target.total && rest < 0 ? "text-destructive" : "text-muted-foreground"}>{summary}</span>
       </div>
-      <div className="grid grid-cols-3 gap-2 lg:grid-cols-4">{inputs}</div>
+      <div className="grid grid-cols-3 gap-2 lg:grid-cols-4">{inputs("by_kind")}</div>
     </div>
   );
 }

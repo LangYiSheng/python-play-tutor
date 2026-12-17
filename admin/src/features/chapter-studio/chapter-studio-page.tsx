@@ -317,6 +317,7 @@ type PracticeGoalWithReserve = PracticeGoal & {
 };
 
 function resolveGoalReserve(goal: PracticeGoalWithReserve): number {
+  if (goal.pool_by_kind) return Math.max(0, Object.values(goal.pool_by_kind).reduce((sum, n) => sum + n, 0) - goal.total);
   if (typeof goal.reserve === "number" && Number.isFinite(goal.reserve) && goal.reserve >= 0) {
     return Math.floor(goal.reserve);
   }

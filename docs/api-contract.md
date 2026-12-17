@@ -174,11 +174,11 @@ Pausing a chapter suspends learner access. Reopening it restores access to the c
 
 ### 课程工作室（知识图谱、智能出题与组卷）
 
-智能配题将课件正文的 24,000 字符额度按页共享，短页用不完的额度留给长页。规划时结合知识点所在小节、简介、关联页与库存。题量超出预算时从全章候选中选取，兼顾小节覆盖、知识点重要性与题型多样性，最后恢复教学顺序。客观练习优先保留模型推荐的代码排序、代码辨析和输入构造，每种优先一次。没有适用候选时不强制补入，不改变测验题型范围。
+智能配题将课件正文的 24,000 字符额度按页共享，短页用不完的额度留给长页。规划时结合知识点所在小节、简介、关联页与库存。题量超出预算时从全章候选中选取，兼顾小节覆盖、知识点重要性与题型多样性，最后恢复教学顺序。固定客观练习优先保留模型推荐的代码排序、代码辨析和输入构造，每种优先一次。没有适用候选时不强制补入，不改变测验题型范围。
 
 以下路径位于 `/api/teacher/courses/{course_id}/course-studio`，课程负责人及管理员可在未开班时使用（学生 403，未配置作者期模型触发 AI 任务返回 409）。
 
-- 教师主动调用 `POST /activity-assembly/plan`，提交 `chapter_id`、`category`、`mode`、`minutes`（10、20、30）、`difficulty`（易、中、难）和测验专用题开关 `assessment_only`。按本章可见课件、知识点和可用题型库存生成建议，返回 `strategy`、按教学顺序的 `rows`（知识点 ID、题型序列、备用数、课件上下文页码）、`estimated_seconds` 和因预算或编程批次上限裁去的题数 `trimmed`。仅客观练习支持 goals。该模式每个知识点的备用数由最终入选题量乘以 2 得出，固定题单、编程练习和测验的备用数为 0。库存接口的 `seconds_by_slot` 按易、中、难给出每题估时，备用题不计入每轮时长。无课件或模型不可用返回 409，知识点需 1 至 65 个，模型响应无效返回 502。配题不会生成题目、改写草稿或发布。
+- 教师主动调用 `POST /activity-assembly/plan`，提交 `chapter_id`、`category`、`mode`、`minutes`（10、20、30）、`difficulty`（易、中、难）和测验专用题开关 `assessment_only`。按本章可见课件、知识点和可用题型库存生成建议，返回 `strategy`、按教学顺序的 `rows`（知识点 ID、题型序列、备用数、课件上下文页码）、`estimated_seconds` 和因预算或编程批次上限裁去的题数 `trimmed`。仅客观练习支持 goals。该模式逐点返回每轮抽取数 `draw` 和目标题池 `pool_by_kind`，`slots` 为空，备用数为题池总数减抽取数。模型每点最多规划 20 道，估时按题池加权平均耗时乘每轮抽取数计算。练习规则可保存 `target_seconds` 为整轮时间目标，目标项 `total` 表示每轮抽取数，`by_kind` 只保存教师指定的每轮最低数，`pool_by_kind` 表示各题型题池目标。题池分布可随库存调整，固定题单、编程练习和测验的备用数为 0。库存接口的 `seconds_by_slot` 按易、中、难给出每题估时，备用题不计入每轮时长。无课件或模型不可用返回 409，知识点需 1 至 65 个，模型响应无效返回 502。配题不会生成题目、改写草稿或发布。
 
 - 讲稿节奏与导出：`GET /materials/{material_id}/pacing?section_minutes=10&chapter_minutes=90` 测算页级与小节口播字数/时长；`GET /materials/{material_id}/export?kind=source|script&fmt=docx|md` 导出整理稿或口播讲稿。
 - 知识点抽取与图谱导出：`GET /knowledge` 返回按章分组的课件与知识点结构（含课件来源页码）；`POST /chapters/{chapter_id}/knowledge/extract` 提交后台抽取任务（202 `JobSnapshot`）；`GET /knowledge/export?fmt=xmind|xlsx|docx&chapter_id?` 导出思维导图、Excel 清单或 Word 大纲。

@@ -18,16 +18,23 @@ const costs: Record<string, [number,number,number]> = {
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("按题型留三轮库存，跨点题和待审题只扣一次", () => {
-  const goals = [1,2].map(id => ({ knowledge_point_id:id, total:1, reserve:2, by_kind:{ code_input:1 } }));
+it("题池独立规划，跨点题和待审题只扣一次", () => {
+  const goals = [1,2].map(id => ({ knowledge_point_id:id, total:1, reserve:2, by_kind:{}, pool_by_kind:{ code_input:2, single_choice:1 } }));
   const bank = [
     {id:"a",kind:"code_input",knowledge_point_ids:[1,2]},
     {id:"b",kind:"code_input",knowledge_point_ids:[1]},
     {id:"c",kind:"single_choice",knowledge_point_ids:[2]},
   ];
   const missing = poolShortages(goals,bank);
-  expect(missing.get(1)).toEqual(["code_input","code_input"]);
-  expect(missing.get(2)).toEqual(["code_input","code_input"]);
+  const gaps = [...missing.values()].flat();
+  expect(gaps.sort()).toEqual(["code_input","code_input","single_choice"]);
+  const actual = applyActivityPlan(suggestion([{...row(1, [], 3), draw: 1, pool_by_kind: { single_choice: 2, code_order: 2 }}]), [], "中");
+  const goal = actual.goals[1];
+  expect(goal.by_kind).toEqual({});
+  expect(goal.total).toBe(1);
+  expect(estimatePlan(costs, "中", [goal], [], [])).toMatchObject({
+    poolCounts:{ single_choice:2, code_order:2 }, seconds:{single_choice:22.5, code_order:45}, minutes:2,
+  });
 });
 
 it("同题型空位按绑定知识点抵扣，未绑定与已绑定的补题分开提交", async () => {
@@ -85,7 +92,7 @@ it.each(["goals","fixed","programming","assessment"] as const)("工作台 %s 仅
     });
     if (url.pathname.endsWith("/plan")) {
       plans.push(body);
-      return Response.json(suggestion([row(81, [slot], scene === "goals" ? 2 : 0)]));
+      return Response.json(suggestion([scene === "goals" ? {...row(81, [], 2), draw: 1, pool_by_kind: {single_choice:1, code_order:2}} : row(81, [slot])]));
     }
     if (url.pathname.endsWith("/question-candidates")) return Response.json(approved ? [{...code,status:"ready"}] : []);
     if (url.pathname.endsWith("/drafts")) return Response.json({items:[code], total:1});
@@ -144,7 +151,7 @@ it.each(["goals","fixed","programming","assessment"] as const)("工作台 %s 仅
   if (scene === "programming") expect(jobs[0]).toMatchObject({counts:{design:1}, knowledge_point_ids:[81]});
   else {
     expect(jobs[0]).toMatchObject({usage:scene === "assessment" ? "assessment" : "both",
-      point_quotas: [expect.objectContaining({knowledge_point_id:81, single:scene === "goals" ? 3 : 1})]});
+      point_quotas: [expect.objectContaining({knowledge_point_id:81, single:1, ...(scene === "goals" ? {code_order:2} : {})})]});
     if (scene !== "assessment") expect(jobs[0].paper_mode).toBe(scene);
   }
   expect(plans).toHaveLength(1);

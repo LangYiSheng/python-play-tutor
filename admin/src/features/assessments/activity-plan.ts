@@ -57,12 +57,13 @@ function matchPositions(places: Position[], bank: Candidate[]) {
 }
 
 export function applyActivityPlan(plan: ActivityPlan, bank: Candidate[], level: PlanLevel) {
-  const selected = plan.rows.filter(r => r.slots.length > 0);
+  const selected = plan.rows.filter(r => r.slots.length > 0 || (r.draw ?? 0) > 0);
   const goals: Record<number, ActivityAssemblyGoalItem> = {};
   for (const row of selected) {
     goals[row.knowledge_point_id] = {
-      knowledge_point_id: row.knowledge_point_id, total: row.slots.length,
-      reserve: row.reserve, by_kind: countSlots(row.slots),
+      knowledge_point_id: row.knowledge_point_id, total: row.draw || row.slots.length,
+      reserve: row.reserve, by_kind: row.draw ? {} : countSlots(row.slots),
+      ...(row.draw ? { pool_by_kind: row.pool_by_kind } : {}),
     };
   }
   const sorted = [...bank].sort((a, b) => Number(b.difficulty === level) - Number(a.difficulty === level)
@@ -120,14 +121,21 @@ export function poolShortages(
 ) {
   const places: Position[] = [];
   const missing = new Map<number, string[]>();
+  const extras: Position[] = [];
   for (const goal of goals) {
-    const base = Object.entries(goal.by_kind).flatMap(([slot,n]) => Array<string>(n ?? 0).fill(slot));
-    if (base.length !== goal.total || goal.reserve !== goal.total * 2) continue;
-    missing.set(goal.knowledge_point_id, []);
-    for (const slot of base) places.push({ id: goal.knowledge_point_id, slot });
+    if (!goal.pool_by_kind) continue;
+    const id = goal.knowledge_point_id;
+    missing.set(id, []);
+    const required: Position[] = [];
+    const flexible: Position[] = [];
+    for (const [slot, n] of Object.entries(goal.pool_by_kind)) {
+      const min = goal.by_kind[slot as keyof typeof goal.by_kind] ?? 0;
+      for (let i = 0; i < n; i++) (i < min ? required : flexible).push({ id, slot });
+    }
+    places.push(...required, ...flexible.splice(0, Math.max(0, goal.total - required.length)));
+    extras.push(...flexible);
   }
-  // Give each point its first draw before using any stock for a second or third.
-  const matches = matchPositions([...places, ...places, ...places], stock);
+  const matches = matchPositions([...places, ...extras], stock);
   for (const p of matches) if (!p.qid) missing.get(p.id)!.push(p.slot);
   return missing;
 }
@@ -137,6 +145,7 @@ export function estimatePlan(
   goals: ActivityAssemblyGoalItem[] | null, occupied: Candidate[], rows: QuotaRowView[],
 ) {
   const seconds: Record<string, number> = {};
+  const poolCounts: Record<string, number> = {};
   const counts: Record<string, number> = {};
   function add(slot: string, count: number, difficulty?: string | null) {
     if (count <= 0) return;
@@ -147,6 +156,18 @@ export function estimatePlan(
   }
   if (goals) {
     for (const goal of goals) {
+      const pool = Object.entries(goal.pool_by_kind ?? {});
+      const size = pool.reduce((sum, [,n]) => sum + n, 0);
+      if (size) {
+        const minimum = Object.values(goal.by_kind).reduce((sum, n) => sum + n, 0);
+        const fraction = Math.max(0, goal.total - minimum) / Math.max(1, size - minimum);
+        for (const [slot, n] of pool) {
+          poolCounts[slot] = (poolCounts[slot] ?? 0) + n;
+          const min = goal.by_kind[slot as keyof typeof goal.by_kind] ?? 0;
+          add(slot, min + (n - min) * fraction);
+        }
+        continue;
+      }
       let rest = goal.total;
       for (const [slot, n] of Object.entries(goal.by_kind)) {
         add(slot, n ?? 0);
@@ -159,5 +180,5 @@ export function estimatePlan(
     for (const r of rows) add(r.slot, r.gap);
   }
   const minutes = Math.ceil(Object.values(seconds).reduce((a, b) => a + b, 0) / 60);
-  return { counts, seconds, minutes };
+  return { counts, seconds, minutes, poolCounts };
 }

@@ -129,11 +129,13 @@ export interface Activity {
   owner_id: number | null;
 }
 export interface PracticeGoal {
+  pool_by_kind?: Partial<Record<ObjectivePracticeKind, number>>;
   knowledge_point_id: number;
   total: number;
   by_kind: Partial<Record<ObjectivePracticeKind, number>>;
 }
 export interface PracticeRules {
+  target_seconds?: number;
   goals: PracticeGoal[];
 }
 export interface Course {

@@ -47,7 +47,7 @@ def test_plan_boundaries_and_budgets(client: Any, db: Any, teacher: Any, monkeyp
     payload = dict(category="objective_practice", chapter_id=ws["ch1"], mode="goals", minutes=10)
     headers = teacher["headers"]
     requests = []
-    rows = [dict(id=ws["kp1"], kinds="SC"), dict(id=ws["kp2"], kinds="T")]
+    rows = [dict(id=ws["kp1"], draw=2, pool={"S": 2, "C": 2}), dict(id=ws["kp2"], draw=1, pool={"T": 2})]
 
     def chat(messages: Any, **kwargs: Any) -> Any:
         assert kwargs["task"] == "plan"
@@ -70,8 +70,10 @@ def test_plan_boundaries_and_budgets(client: Any, db: Any, teacher: Any, monkeyp
     assert len(requests) == 1 and "课件变量赋值" in requests[0] and "NOT_FOR_MODEL" not in requests[0]
     _assert_no_secret_leak(result.json(), requests[0] + result.text)
     assert result.json()["estimated_seconds"] == 225
-    assert [row["reserve"] for row in result.json()["rows"]] == [4, 2]
-    assert result.json()["rows"][0]["slots"] == ["single_choice", "code_compare"]
+    assert [row["reserve"] for row in result.json()["rows"]] == [2, 1]
+    assert result.json()["rows"][0]["pool_by_kind"] == {"single_choice": 2, "code_compare": 2}
+    assert result.json()["rows"][0]["draw"] == 2
+    rows = [dict(id=ws["kp1"], kinds="SC"), dict(id=ws["kp2"], kinds="T")]
     payload["mode"] = "fixed"
     rows[0]["kinds"] = "IIIIII"
     fixed = client.post(url, headers=headers, json=payload).json()
@@ -89,3 +91,48 @@ def test_plan_boundaries_and_budgets(client: Any, db: Any, teacher: Any, monkeyp
         rows[1]["id"] = bad
         assert client.post(url, headers=headers, json=payload).status_code == 502
     assert len(requests) == 9
+
+def test_pool_plan_and_draw_keep_manual_constraints():
+    import pytest
+    from app.practice_rounds import draw_pool_round
+    from app.practice_rules import PracticeRules
+
+    body = ActivityPlanRequest(chapter_id=60, category="objective_practice", mode="goals", minutes=10)
+    raw = {"strategy": "不同题型交替", "rows": [{"id": 1, "draw": 1, "pool": {"S": 1, "C": 2}}]}
+    plan = _validate_plan(raw, body, {1}, {}, _CODES, {})
+    assert plan.estimated_seconds == 115 and plan.rows[0].reserve == 2
+    for invalid in ({"I": -1}, {"P": 2}, {}, {"S": 21}):
+        raw["rows"][0]["pool"] = invalid
+        with pytest.raises(ValueError):
+            _validate_plan(raw, body, {1}, {}, {k: _CODES[k] for k in "SCI"}, {})
+    rules = PracticeRules.model_validate({"target_seconds": 210, "goals": [
+        {"knowledge_point_id": 1, "total": 2, "pool_by_kind": {"single_choice": 2, "code_compare": 1},
+         "by_kind": {"single_choice": 1}},
+        {"knowledge_point_id": 2, "total": 1, "pool_by_kind": {"boolean": 1}},
+    ]}).model_dump()
+    pool = {1: {"shared": "single_choice", "s": "single_choice", "c": "code_compare"},
+            2: {"shared": "single_choice", "t": "boolean"}}
+    seconds = {"shared": 45, "s": 45, "c": 150, "t": 30}
+    result = draw_pool_round(rules, pool, seconds, {"shared"}, set())
+    assert set(result[1]) == {"s", "c"} and result[2] == ["t"]
+    del pool[2]["t"]
+    result = draw_pool_round(rules, pool, seconds, set(), set())
+    assert result[2] == ["shared"] and set(result[1]) == {"s", "c"}
+
+def test_pool_inventory_shortages_do_not_become_round_minima(client, db, teacher):
+    ws = _setup_workspace(client, db, teacher)
+    kp = ws["kp1"]
+    _seed_question(db, instance_id=ws["course_id"], owner_id=teacher["id"], qid="pool-ready", title="单选",
+                   kind="single_choice", prompt="变量如何赋值", chapter_ids=[ws["ch1"]], kp_ids=[kp])
+    db.commit()
+    goal = {"knowledge_point_id": kp, "total": 1, "pool_by_kind": {"single_choice": 1, "code_input": 2}}
+    response = client.post(ws["base_url"] + "/preview", headers=teacher["headers"], json={
+        "chapter_id": ws["ch1"], "category": "objective_practice", "mode": "goals", "goals": [goal],
+    })
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["goal_rows"][0]["by_kind"] == {}
+    assert data["goal_rows"][0]["target_pool_total"] == 3
+    assert data["feasible_goals"][0]["total"] == 1
+    assert data["ai_point_quotas"][0]["code_input"] == 2
+    assert data["total_shortage"] == 2

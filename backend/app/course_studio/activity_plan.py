@@ -29,11 +29,27 @@ class _Suggestion(BaseModel):
     priority: int = Field(default=2, ge=1, le=3)
 
 
+class _PoolSuggestion(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    id: int
+    draw: int = Field(ge=0, le=20)
+    pool: dict[str, int]
+    priority: int = Field(default=2, ge=1, le=3)
+
+
 class _Reply(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", str_strip_whitespace=True)
 
     strategy: str = Field(min_length=1, max_length=200)
     rows: list[_Suggestion] = Field(min_length=1, max_length=65)
+
+
+class _PoolReply(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", str_strip_whitespace=True)
+
+    strategy: str = Field(min_length=1, max_length=200)
+    rows: list[_PoolSuggestion] = Field(min_length=1, max_length=65)
 
 
 _CODES = {
@@ -61,7 +77,7 @@ def _messages(
     body: ActivityPlanRequest, inventory: dict[str, Any], content: str, sources: dict[int, list[int]], codes: dict[str, str],
 ) -> list[dict[str, str]]:
     if body.mode == "goals":
-        task = "按知识点抽题。只分配学生一轮的题型和题量，系统会另行准备两轮同知识点、同题型的储备，不占用本轮时间。"
+        task = "按知识点抽题。为每个知识点分别规划每轮抽几道、整个题池各题型备几道。"
     else:
         task = {
             "assessment": "章末测验，兼顾阅读与动手，各题互不提示。",
@@ -83,15 +99,23 @@ O 代码排序适合顺序会改变结果的操作，C 代码辨析适合比较�
 如果本章有足够的可执行操作（如切片、列表增删、集合运算、字典访问），优先在不同知识点分别安排 O、C、I 各至少一次。
 不要因库存为零跳过这些题型。纯概念或依赖随机结果的知识点不强塞代码题。"""
         guidance += f"若各出一道 O、C、I，其余题目合计只剩 {left} 秒。时间紧时保留基础概念检查，允许多数知识点留空。"
+    if body.mode == "goals":
+        rule = """每个知识点的 draw 是每轮抽取总数，通常 1 或 2 题。pool 是含本轮在内的全部目标题量，按题型给出正整数个数。系统会抽题，轮次之间可换题型。
+全章题池总量约为每轮总量的三倍。按教学价值分配，简单概念可仅备 1–2 道，核心技能可备 4–7 道。同一知识点尽量混搭适用的题型，禁止把一轮题型机械复制三次。每点题池不少于 draw，最多 20 道。
+每轮估时按每点 draw × 该点题池的加权平均秒数求和，尽量接近时长上限。已有库存 stock 仅供参考，系统会抵扣库存，不要自行扣除。
+只输出 JSON，例如 {"strategy":"一句话概括重点","rows":[{"id":1,"priority":3,"draw":2,"pool":{"S":2,"C":1,"I":2}},{"id":2,"priority":1,"draw":0,"pool":{}}]}。跳过的点必须 draw 为 0 且 pool 为空。"""
+    else:
+        rule = """每个入选点先只放一道题，只有覆盖重点后时间还充裕才给重点加题。不要逐点罗列所有适用题型。
+已有库存 stock 只供参考，不足可后续补题。作答总时间为每个字母对应秒数之和，输出前核对并删减次要题。
+仅输出 JSON 对象，结构为 {"strategy":"一句话概括重点","rows":[{"id":知识点整数ID,"priority":2,"kinds":"题型代码串"}]}。
+kinds 每个字母代表一道题，按优先顺序写，无空格，跳过填空字符串。"""
     prompt = f"""为 Python 初学者安排{task}难度为{body.difficulty}，全章合计只有 {body.minutes} 分钟，即 {body.minutes * 60} 秒。
 题型代码及每题秒数 {json.dumps(costs, ensure_ascii=False)}
 {guidance}
 先通读全章，跨小节选核心操作，优先覆盖不同重点，不按页数平均分配。不是每个点都要出题。
-每个入选点先只放一道题，只有覆盖重点后时间还充裕才给重点加题。不要逐点罗列所有适用题型。
-已有库存 stock 只供参考，不足可后续补题。作答总时间为每个字母对应秒数之和，输出前核对并删减次要题。
+{rule}
 仅使用上面的题型代码。避免需要真实随机结果或未讲语法的任务。按教学顺序给出全部知识点，每个 id 恰好一次。
-仅输出 JSON 对象，结构为 {{"strategy":"一句话概括重点","rows":[{{"id":知识点整数ID,"priority":2,"kinds":"题型代码串"}}]}}。
-priority 表示教学重要性，3 核心、2 常规、1 次要。kinds 每个字母代表一道题，按优先顺序写，无空格，跳过填空字符串。
+priority 表示教学重要性，3 核心、2 常规、1 次要。
 全章至少安排一道题。strategy 只用一句自然的中文说明全章重点和取舍，不写时间、预算或逐点理由，最多60字。
 章节：{inventory['chapter_title']}
 知识点：{json.dumps(points, ensure_ascii=False)}
@@ -158,10 +182,57 @@ def _select(
     return chosen, body.minutes * 60 - remaining
 
 
+def _pool_plan(
+    raw: Any, body: ActivityPlanRequest, ids: set[int], sources: dict[int, list[int]],
+    codes: dict[str, str], sections: dict[int, str],
+) -> ActivityPlanResponse:
+    reply = _PoolReply.model_validate(raw)
+    if len(reply.rows) != len(ids) or {r.id for r in reply.rows} != ids:
+        raise ValueError("知识点缺失、重复或不属于本章")
+    costs = {k: SLOT_SECONDS[s]["易中难".index(body.difficulty)] for k, s in codes.items()}
+    average: list[float] = []
+    for row in reply.rows:
+        size = sum(row.pool.values())
+        if (any(k not in codes or n < 0 for k, n in row.pool.items())
+                or not row.draw <= size <= 20 or bool(size) != bool(row.draw)):
+            raise ValueError("题池题型或抽题量不合法")
+        average.append(sum(costs[k] * n for k, n in row.pool.items()) / max(size, 1))
+    # Trim draws, never individual kinds. Cover different sections before repeats.
+    counts = [0] * len(reply.rows)
+    covered: set[str] = set()
+    elapsed = 0.0
+    while True:
+        candidates = [i for i, r in enumerate(reply.rows)
+                      if counts[i] < r.draw and elapsed + average[i] <= body.minutes * 60 + 1e-6]
+        if not candidates:
+            break
+        def rank(i: int) -> tuple[int, ...]:
+            row = reply.rows[i]
+            return (int(sections.get(row.id, "") not in covered), row.priority, -counts[i],
+                    min((abs(i - j) for j, n in enumerate(counts) if n), default=0), -i)
+        index = max(candidates, key=rank)
+        counts[index] += 1
+        covered.add(sections.get(reply.rows[index].id, ""))
+        elapsed += average[index]
+    if not elapsed:
+        raise ValueError("预算内没有可用题目")
+    rows = []
+    for suggestion, draw in zip(reply.rows, counts, strict=True):
+        pool = {codes[k]: n for k, n in suggestion.pool.items() if n and draw}
+        rows.append(ActivityPlanRow(
+            knowledge_point_id=suggestion.id, draw=draw, pool_by_kind=pool, slots=[],
+            reserve=sum(pool.values()) - draw, pages=sources.get(suggestion.id, []),
+        ))
+    return ActivityPlanResponse(strategy=reply.strategy, rows=rows, estimated_seconds=round(elapsed),
+                                trimmed=sum(r.draw for r in reply.rows) - sum(counts))
+
+
 def _validate_plan(
     raw: Any, body: ActivityPlanRequest, ids: set[int], sources: dict[int, list[int]], codes: dict[str, str],
     sections: dict[int, str],
 ) -> ActivityPlanResponse:
+    if body.mode == "goals":
+        return _pool_plan(raw, body, ids, sources, codes, sections)
     reply = _Reply.model_validate(raw)
     if len(reply.rows) != len(ids) or {r.id for r in reply.rows} != ids:
         raise ValueError("知识点缺失、重复或不属于本章")
@@ -174,7 +245,7 @@ def _validate_plan(
     for i, row in enumerate(reply.rows):
         slots = [codes[k] for j, k in enumerate(row.kinds) if (i, j) in chosen]
         rows.append(ActivityPlanRow(
-            knowledge_point_id=row.id, slots=slots, reserve=2 * len(slots) if body.mode == "goals" else 0,
+            knowledge_point_id=row.id, slots=slots, reserve=0,
             pages=sources.get(row.id, []),
         ))
     if not elapsed:

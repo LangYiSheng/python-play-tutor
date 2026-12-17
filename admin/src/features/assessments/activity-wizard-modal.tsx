@@ -889,8 +889,8 @@ function ActivityWizardBody({
       map[g.knowledge_point_id] = {
         knowledge_point_id: g.knowledge_point_id,
         total: g.total ?? DEFAULT_GOAL_BASE,
-        reserve: DEFAULT_GOAL_RESERVE,
-        by_kind: cleaned,
+        reserve: g.pool_by_kind ? Math.max(0, Object.values(g.pool_by_kind).reduce((s,n) => s+n,0) - g.total) : DEFAULT_GOAL_RESERVE,
+        pool_by_kind: g.pool_by_kind, by_kind: cleaned,
       };
     }
     return map;
@@ -917,8 +917,9 @@ function ActivityWizardBody({
   // The teacher chooses the panel for this dialog. A restored paper only owns
   // its questions and settings, never the panel shown around it.
   const [manual, setManual] = useState(false);
-  const [smartPool, setSmartPool] = useState(false);
-  const [minutes, setMinutes] = useState<PlanMinutes>(20);
+  const initialSeconds = editing?.practice_rules?.target_seconds;
+  const [poolMinutes, setPoolMinutes] = useState<PlanMinutes>(initialSeconds === 600 ? 10 : initialSeconds === 1800 ? 30 : 20);
+  const [minutes, setMinutes] = useState<PlanMinutes>(poolMinutes);
   const [allocation, setAllocation] = useState<ActivityPlan | null>(null);
   const [planning, setPlanning] = useState(false);
   const planRequest = useRef<AbortController | null>(null);
@@ -986,13 +987,16 @@ function ActivityWizardBody({
       title, quotas, splitCoding, assessmentOnly, difficulty, assessmentTier,
       selectedKpIds, includeUntagged, fillDiff, fillPreset, fillRatios,
       reassembled: reassembled || reassembleOpen,
-      ...(isObjective ? { required, goalsMap, fillScale, kpFillOverrides, fixedTarget, smartPool } : {}),
+      ...(isObjective ? { required, goalsMap, fillScale, kpFillOverrides, fixedTarget, poolMinutes } : {}),
     },
     restore: (saved, restoredMode) => {
       setAllocation(null);
       if (isObjective) {
         setMode(restoredMode);
-        if (restoredMode === "goals") setSmartPool(Boolean(saved.smartPool));
+        if (restoredMode === "goals" && saved.poolMinutes) {
+          setPoolMinutes(saved.poolMinutes);
+          setMinutes(saved.poolMinutes);
+        }
         if (restoredMode === "fixed" && saved.fixedTarget) setFixedTarget(saved.fixedTarget);
         setRequired(editing?.published === false ? editing.required !== false : (saved.required ?? editing?.required !== false));
         if (saved.goalsMap) setGoalsMap(saved.goalsMap);
@@ -1258,10 +1262,10 @@ function ActivityWizardBody({
   }, [isGoals, work.drafts, selectedKpSet]);
 
   const poolMissing = useMemo(() => {
-    if (!smartPool || !isGoals) return new Map<number, string[]>();
+    if (!isGoals) return new Map<number, string[]>();
     return poolShortages(points.flatMap(pt => selectedKpSet.has(pt.id) && goalsMap[pt.id] ? [goalsMap[pt.id]] : []),
       [...eligibleAll, ...work.drafts]);
-  }, [smartPool, isGoals, points, selectedKpSet, goalsMap, eligibleAll, work.drafts]);
+  }, [isGoals, points, selectedKpSet, goalsMap, eligibleAll, work.drafts]);
 
   const allGoalRows = useMemo<GoalRowView[]>(
     () =>
@@ -1297,7 +1301,7 @@ function ActivityWizardBody({
 
   const activePracticeTier = useMemo<PracticeTierKey>(() => {
     const enabled = allGoalRows.filter((r) => r.enabled);
-    if (enabled.length === 0) return "custom";
+    if (enabled.length === 0 || enabled.some(r => r.goal.pool_by_kind)) return "custom";
     const match = PRACTICE_TIERS.find((t) =>
       enabled.every((r) => r.goal.total === t.base && (r.goal.reserve ?? DEFAULT_GOAL_RESERVE) === t.reserve),
     );
@@ -1507,6 +1511,7 @@ function ActivityWizardBody({
             total: Math.max(0, Math.min(500, Math.floor(raw.total || 0))),
             reserve: Math.max(0, Math.min(500, Math.floor(raw.reserve ?? DEFAULT_GOAL_RESERVE))),
             by_kind: raw.by_kind ?? {},
+            pool_by_kind: raw.pool_by_kind,
           };
         }),
     [points, selectedKpSet, goalsMap],
@@ -1574,7 +1579,7 @@ function ActivityWizardBody({
           buffer,
           hasByKindShortage,
           meetsBase: base > 0 && avail >= base && !hasByKindShortage,
-          meetsFull: base > 0 && avail >= base + buffer && !hasByKindShortage,
+          meetsFull: base > 0 && avail >= base + buffer && !hasByKindShortage && !r.gap,
         };
       });
 
@@ -1861,7 +1866,7 @@ function ActivityWizardBody({
       setReviewIds(null);
       setDifficulty("all");
       if (isGoals) {
-        setSmartPool(true);
+        setPoolMinutes(minutes);
         setGoalsMap(plan.goals);
         setKpFillOverrides({});
         setFillScale("full");
@@ -1893,7 +1898,6 @@ function ActivityWizardBody({
 
   // Handlers
   function handleSelectPracticeTier(tierKey: Exclude<PracticeTierKey, "custom">) {
-    setSmartPool(false);
     const def = PRACTICE_TIERS.find((t) => t.key === tierKey);
     if (!def) return;
     setKpFillOverrides({});
@@ -1907,7 +1911,7 @@ function ActivityWizardBody({
           reserve: def.reserve,
           by_kind: {},
         };
-        next[pid] = { ...cur, total: def.base, reserve: def.reserve };
+        next[pid] = { ...cur, pool_by_kind: undefined, total: def.base, reserve: def.reserve };
       }
       return next;
     });
@@ -2014,6 +2018,11 @@ function ActivityWizardBody({
         reserve: DEFAULT_GOAL_RESERVE,
         by_kind: {},
       };
+      if (cur.pool_by_kind && field === "total") {
+        const size = Object.values(cur.pool_by_kind).reduce((sum,n) => sum+n,0);
+        const total = Math.min(size, Math.max(1, value, Object.values(cur.by_kind).reduce((s,n) => s+n,0)));
+        return { ...prev, [kpId]: { ...cur, total, reserve: size - total } };
+      }
       return {
         ...prev,
         [kpId]: { ...cur, [field]: value },
@@ -2031,7 +2040,8 @@ function ActivityWizardBody({
   }
 
   function handleFillPresetChange(nextPreset: StudioMixPresetKey, presetRatios?: StudioMixRatios) {
-    if (isGoals) setSmartPool(false);
+    if (isGoals) setGoalsMap(prev => Object.fromEntries(Object.entries(prev).map(([id, goal]) =>
+      [id, { ...goal, pool_by_kind: undefined }])));
     setFillPreset(nextPreset);
     setFillSingleHitZero(false);
     if (nextPreset === "custom") {
@@ -2306,7 +2316,8 @@ function ActivityWizardBody({
       const isGoalPractice = kind === "practice" && practiceKind === "objective" && mode === "goals";
 
       const runtimeGoals: PracticeGoal[] = isGoalPractice
-        ? goalsList.map(({ knowledge_point_id, total, by_kind }) => ({
+        ? goalsList.map(({ knowledge_point_id, total, by_kind, pool_by_kind }) => ({
+            pool_by_kind,
             knowledge_point_id,
             total,
             by_kind,
@@ -2328,7 +2339,7 @@ function ActivityWizardBody({
         knowledge_point_ids: isGoalPractice
           ? runtimeGoals.map((g) => g.knowledge_point_id)
           : selectedKpIds.slice(0, MAX_KP_SELECTION),
-        ...(isGoalPractice ? { practice_rules: { goals: runtimeGoals } } : {}),
+        ...(isGoalPractice ? { practice_rules: { goals: runtimeGoals, ...(runtimeGoals.some(g => g.pool_by_kind) ? { target_seconds: poolMinutes * 60 } : {}) } } : {}),
         ...(kind === "practice" && !isGoalPractice ? { practice_rules: null } : {}),
       };
 
@@ -2698,6 +2709,7 @@ function ActivityWizardBody({
           right={
             choosingPlan && inventory ? <ChapterStock inventory={inventory} /> : isGoals ? (
               <ObjectiveRightCanvas
+                targetSeconds={poolMinutes * 60} costs={inventory?.seconds_by_slot}
                 paper={paper!}
                 courseId={courseId}
                 rightTab={effectiveObjRightTab}
@@ -2719,7 +2731,16 @@ function ActivityWizardBody({
                 onUpdateGoalField={handleUpdateGoalField}
                 onGoalRequirements={(goal, target) => {
                   setKpFillOverrides({});
-                  setGoalsMap(prev => ({ ...prev, [goal.knowledge_point_id]: { ...goal, ...target } }));
+                  setGoalsMap(prev => {
+                    const next = { ...goal, ...target };
+                    if (next.pool_by_kind) {
+                      const size = Object.values(next.pool_by_kind).reduce((s,n) => s+n,0);
+                      const min = Object.values(next.by_kind).reduce((s,n) => s+n,0);
+                      next.total = Math.min(size, Math.max(min, next.total));
+                      next.reserve = size - next.total;
+                    }
+                    return { ...prev, [goal.knowledge_point_id]: next };
+                  });
                 }}
                 onAdjustKpFillCount={handleAdjustKpFillCount}
                 onRetryGoalsPreview={() => void runGoalsPreview()}

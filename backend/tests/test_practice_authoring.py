@@ -127,6 +127,7 @@ def test_hidden_only_python_reserved_for_assessments(client, authored_class, tea
                         json={"chapter_id": classroom["chapter_1"], "title": "编程目标题池"}).json()["id"]
     case = {"input": "1", "output": "1"}
     definition = {"id": "hidden-only", "title": "编程", "prompt": "回显", "kind": "python",
+                  "source": {"coding_type": "design"},
                   "chapter_ids": [classroom["chapter_1"]], "knowledge_point_ids": [point], "status": "ready", "hidden_cases": [case]}
     question = client.post(f"/api/teacher/courses/{classroom['course_id']}/questions" + scope, headers=headers, json=definition)
     assert question.status_code == 201, question.text

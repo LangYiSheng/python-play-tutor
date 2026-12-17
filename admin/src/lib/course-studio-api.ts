@@ -299,6 +299,8 @@ export interface ActivityPlan {
   rows: Array<{
     knowledge_point_id: number;
     slots: string[];
+    draw?: number;
+    pool_by_kind?: PracticeGoal["pool_by_kind"];
     reserve: number;
     pages: number[];
   }>;

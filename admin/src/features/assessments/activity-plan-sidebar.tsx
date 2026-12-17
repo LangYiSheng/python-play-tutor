@@ -60,8 +60,9 @@ export function ActivityPlanSidebar({
   inventory, goals, minutes, level, only, plan, showSummary, estimate, reserve, blocked, pending,
   reviewing, gap, onOnly, onMinutes, onLevel, onPlan, onFill, onReview, onTune, onMode,
 }: PlanRailProps) {
-  const items = Object.entries(estimate.counts);
-  const total = items.reduce((n, [,count]) => n + count, 0);
+  const plannedPool = goals && Object.keys(estimate.poolCounts).length > 0;
+  const items = Object.entries(plannedPool ? estimate.poolCounts : estimate.counts);
+  const total = Math.round(Object.values(estimate.counts).reduce((n, count) => n + count, 0));
   const canPlan = inventory.points.length > 0 && inventory.points.length <= 65;
   return <div className="space-y-4 text-sm">
     {inventory.category === "objective_practice" && <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
@@ -103,18 +104,20 @@ export function ActivityPlanSidebar({
         <span>{goals ? "每轮" : "共"} <b className="text-xl">{total}</b> 道</span>
         <span className="flex items-center gap-1"><Clock3 className="size-3.5" />约 {estimate.minutes} 分钟</span>
       </div>
+      {plannedPool && <p className="font-medium">题池目标 {total + reserve} 道</p>}
       <div className="flex h-1.5 gap-0.5 overflow-hidden rounded-full" aria-hidden>
         {items.map(([k,n]) => <span key={k} style={{ flex: n, background: questionKindMeta(k).colorVar }} />)}
       </div>
       <div className="flex flex-wrap gap-2">{items.map(([k,n]) => <span key={k}>{SLOT_LABELS[k] ?? k} {n}</span>)}</div>
-      {goals && <p className="text-muted-foreground">题池目标 {total + reserve} 道，含 {reserve} 道备用题。备用题不计入每轮时长。</p>}
+      {plannedPool && <p className="text-muted-foreground">每轮按知识点抽取，题型可以变化。按题池比例估时，答错再练另计。</p>}
+      {goals && !plannedPool && <p className="text-muted-foreground">题池目标 {total + reserve} 道，含 {reserve} 道备用题。备用题不计入每轮时长。</p>}
       {reviewing > 0 && <Button className="w-full" disabled={blocked} onClick={onReview}>审核草稿（{reviewing}）</Button>}
       {gap > 0 && <Button variant={reviewing ? "outline" : "default"} disabled={blocked} onClick={onFill} className="w-full"><Sparkles />AI 补齐 {gap} 道</Button>}
       {goals && <Button variant="outline" disabled={blocked} className="w-full" onClick={onTune}>按知识点微调</Button>}
       <details>
         <summary className="flex cursor-pointer items-center gap-1 text-muted-foreground">查看估时明细<ChevronDown className="size-3" /></summary>
-        {items.map(([k,n]) => <div key={k} className="mt-2 flex justify-between">
-          <span>{SLOT_LABELS[k] ?? k} × {n}</span><span>{estimate.seconds[k]} 秒</span>
+        {Object.entries(estimate.counts).map(([k,n]) => <div key={k} className="mt-2 flex justify-between">
+          <span>{SLOT_LABELS[k] ?? k} × {Number(n.toFixed(2))}</span><span>{Math.round(estimate.seconds[k])} 秒</span>
         </div>)}
       </details>
       {plan && <p className="leading-5 text-muted-foreground">{plan.strategy}</p>}
