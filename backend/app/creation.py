@@ -1,15 +1,15 @@
 """Classroom practice feedback and student workshop."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import JSON, DateTime, func, select
+from sqlalchemy import JSON, DateTime, delete, func, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from app.auth import current_user, require_teacher
+from app.auth import as_utc, current_user, require_teacher
 from app.classrooms.access import own_classroom
 from app.content_relations import set_question_chapters, set_question_knowledge_points
 from app.course_content.access import accessible_chapter_ids, authorize_classroom, authorize_material
@@ -153,6 +153,7 @@ def feedback(cid: int, db: Db, user: Teacher):
         select(Rating, Question)
         .join(Question, Question.id == Rating.question)
         .where(Rating.room == cid, Rating.preview.is_(False), Question.course_instance_id == room.course_id)
+        .execution_options(include_deleted=True)
     )
     pairs = rows.all()
     versions = load_versions(db, [(r.question, r.revision) for r, q in pairs], private=True)
@@ -169,10 +170,11 @@ def feedback(cid: int, db: Db, user: Teacher):
         result.append(
             dict(
                 title=public.get("title", q.title),
-                status=q.status,
+                status="deleted" if q.deleted_at else q.status,
                 current_revision=q.definition_revision,
+                pending_request=bool(work and work.request),
                 course_id=room.course_id,
-                editable=not work and (user.role == "admin" or user.id == q.owner_id),
+                editable=not q.deleted_at and not work and (user.role == "admin" or user.id == q.owner_id),
                 work_id=work.id if work else None,
                 work_state=work.state if work else None,
                 kind=kind,
@@ -238,6 +240,8 @@ def moderate(
             raise HTTPException(409, "草稿请在题库编辑器中审核")
         if not any((r.revision or 1) == q.definition_revision for r in selected):
             raise HTTPException(409, "题目已更新，请处理当前版本")
+        if w and action == "resume" and w.request:
+            raise HTTPException(409, "请先在学生投稿中处理作者申请或说明")
         if w and w.state not in ("accepted", "paused"):
             raise HTTPException(409, "作品已退回或正在重审，不能直接恢复或暂停")
         if not w and user.role != "admin" and q.owner_id != user.id:
@@ -291,6 +295,11 @@ class Work(Base):
     state: Mapped[str]
     question: Mapped[str | None]
     featured: Mapped[bool] = mapped_column(default=False)
+    expires: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    request: Mapped[str] = mapped_column(default="", server_default="")
+    author_note: Mapped[str] = mapped_column(default="", server_default="")
+    version: Mapped[int] = mapped_column(default=1, server_default="1")
+    __mapper_args__ = {"version_id_col": version}
 
 
 @router.get("/notices/{course_id}")
@@ -312,7 +321,7 @@ def notices(course_id: int, db: Db, user: Teacher):
     pending = (
         select(Work.room, func.count().label("reviews"))
         .join(Classroom, Classroom.id == Work.room)
-        .where(*scope, Work.state == "review").group_by(Work.room).subquery()
+        .where(*scope, (Work.state == "review") | (Work.request != "")).group_by(Work.room).subquery()
     )
     query = (
         select(Classroom.id, Classroom.name, counts.c.feedback, pending.c.reviews)
@@ -400,7 +409,13 @@ def resources(db, user, room, chapter):
 def studio(cid: int, db: Db, user: Actor):
     room = authorize_classroom(db, user, cid)
     latest = latest_reviews(db, cid)
+    corrections = latest_reviews(db, cid, Review.result == "return")
+    awarded = list(db.scalars(select(CurrencyLedger.adoption_chapter).where(
+        CurrencyLedger.user_id == user.id, CurrencyLedger.classroom_id == cid,
+        CurrencyLedger.adoption_chapter.is_not(None),
+    )))
     return dict(
+        awarded=awarded,
         chapters=[resources(db, user, room, c) for c in sorted(unlocked(db, user, room))],
         works=[
             dict(
@@ -409,10 +424,20 @@ def studio(cid: int, db: Db, user: Actor):
                 state=w.state,
                 published=bool(w.question),
                 stats=metrics(db, w),
-                returned=w.state == "draft" and w.id in latest and latest[w.id].result == "return",
-                note=latest[w.id].note if w.id in latest and latest[w.id].result == "return" else "",
+                version=w.version,
+                request=w.request,
+                author_note=w.author_note,
+                expires=w.expires,
+                empty=empty_draft(w),
+                returned=w.state == "draft" and w.id in corrections,
+                note=corrections[w.id].note if w.id in corrections and w.state == "draft" else "",
+                reply=latest[w.id].note if w.id in latest and latest[w.id].result in (
+                    "decline_removal", "approve_removal", "respond"
+                ) else "",
             )
-            for w in db.scalars(select(Work).filter_by(room=cid, author=user.id))
+            for w in db.scalars(select(Work).filter_by(room=cid, author=user.id).where(
+                Work.state != "deleted", Work.expires.is_(None) | (Work.expires > now())
+            ))
         ],
     )
 
@@ -444,6 +469,8 @@ def save(cid: int, wid: str, body: Draft, db: Db, user: Actor):
     work = db.get(Work, wid, with_for_update=True)
     if work and (work.author, work.room, work.state) != (user.id, cid, "draft"):
         raise HTTPException(403, "无法修改此稿")
+    if work and (work.request or (work.question and body.chapter != work.chapter)):
+        raise HTTPException(409, "请先撤销申请，修订已发表作品时不能换章")
     if not work:
         work = Work(id=wid, author=user.id, room=cid, state="draft")
         db.add(work)
@@ -478,17 +505,110 @@ class Review(Base):
     revision: Mapped[int | None]
 
 
+class AuthorDecision(BaseModel):
+    action: Literal["delete", "restore", "purge", "withdraw", "remove", "abandon", "cancel",
+                    "explain", "archive", "unarchive"]
+    version: int
+    note: str = Field(default="", max_length=500)
+
+
+def empty_draft(w):
+    return not any(w.data.get(k, "").strip() for k in ("title", "prompt", "options", "answer", "explanation"))
+
+
+def purge_draft(db, w):
+    if w.question or w.state not in ("draft", "trash"):
+        raise HTTPException(409, "已发表作品不能删除")
+    db.execute(delete(Review).where(Review.work == w.id))
+    # Keep the consumed ID so delayed autosaves cannot recreate deleted content.
+    w.data, w.state, w.expires = {}, "deleted", None
+    w.request, w.author_note = "", ""
+
+
+def purge_expired(db):
+    expired = select(Work).where(Work.state == "trash", Work.question.is_(None), Work.expires <= now())
+    for work in db.scalars(expired.with_for_update(skip_locked=True)):
+        purge_draft(db, work)
+    db.commit()
+
+
+async def trash_worker():
+    import asyncio
+    import logging
+    from app.db import SessionLocal
+
+    def sweep():
+        with SessionLocal() as db:
+            purge_expired(db)
+
+    while True:
+        try:
+            await asyncio.to_thread(sweep)
+        except Exception:
+            logging.getLogger(__name__).exception("清理过期创作草稿失败")
+        await asyncio.sleep(3600)
+
+
+@router.post("/{cid}/works/{wid}")
+def manage_work(cid: int, wid: str, body: AuthorDecision, db: Db, user: Actor):
+    authorize_classroom(db, user, cid)
+    own = select(Work).filter_by(id=wid, room=cid, author=user.id)
+    w = db.scalar(own.with_for_update(skip_locked=True))
+    if not w:
+        if db.scalar(own.with_only_columns(Work.id)):
+            raise HTTPException(409, "稿件正在处理，请稍后再试")
+        raise HTTPException(404, "作品不存在")
+    if w.state == "deleted" or (w.expires and as_utc(w.expires) <= now()):
+        raise HTTPException(410, "草稿已删除或已过期")
+    if body.version != w.version:
+        raise HTTPException(409, "作品状态已更新，请刷新后重试")
+    a = body.action
+    if a == "delete" and w.state == "draft" and not w.question:
+        if empty_draft(w):
+            purge_draft(db, w)
+        else:
+            w.state, w.expires = "trash", now() + timedelta(days=7)
+    elif a == "restore" and w.state == "trash" and not w.question:
+        w.state, w.expires = "draft", None
+    elif a == "purge" and w.state == "trash":
+        purge_draft(db, w)
+    elif a == "withdraw" and w.state == "review":
+        w.state = "draft"
+    elif a == "archive" and w.state == "retired":
+        w.state = "archived"
+    elif a == "unarchive" and w.state == "archived":
+        w.state = "retired"
+    elif a == "cancel" and w.request in ("remove", "abandon"):
+        w.request, w.author_note = "", ""
+    elif w.question and not w.request and (
+        (a == "remove" and w.state == "accepted")
+        or (a == "abandon" and w.state == "draft")
+        or (a == "explain" and w.state == "paused")
+    ):
+        if a == "explain" and not body.note.strip():
+            raise HTTPException(422, "请填写补充说明")
+        w.request, w.author_note = a, body.note.strip()
+    else:
+        raise HTTPException(409, "当前状态不能执行此操作")
+    if a in ("remove", "abandon", "explain", "cancel", "withdraw"):
+        db.add(Review(work=wid, actor=user.id, result=a, note=w.author_note))
+    db.commit()
+    return {"state": w.state, "request": w.request}
+
+
 def reward(db, w, kind, voter=None):
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
     if db.get(TownPreviewStudent, w.author):
         return
-    key = w.id if voter is None else f"{w.id}:{voter}"
-    fields = dict(user_id=w.author, classroom_id=w.room, source_type=kind, source_key=key)
-    if not db.scalar(select(CurrencyLedger.id).filter_by(**fields)):
-        db.add(
-            CurrencyLedger(
-                **fields, amount={"adoption": 10, "recognition": 1, "featured": 30}[kind], note=w.data["title"]
-            )
-        )
+    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else pg_insert
+    db.execute(insert(CurrencyLedger).values(
+        user_id=w.author, classroom_id=w.room, source_type=kind,
+        source_key=w.id if voter is None else f"{w.id}:{voter}",
+        adoption_chapter=w.chapter if kind == "adoption" else None,
+        amount={"adoption": 10, "recognition": 1, "featured": 30}[kind], note=w.data["title"],
+    ).on_conflict_do_nothing())
 
 
 def definition(d):
@@ -563,6 +683,8 @@ def submit(cid: int, wid: str, db: Db, user: Actor):
     w = db.get(Work, wid, with_for_update=True)
     if not w or w.room != cid or user.id != w.author:
         raise HTTPException(403, "只能投稿自己的作品")
+    if w.request or w.state in ("trash", "deleted", "retired", "archived"):
+        raise HTTPException(409, "这份作品当前不能投稿")
     if w.state != "draft":
         return {"state": w.state}
     d = Draft(**w.data)
@@ -570,7 +692,7 @@ def submit(cid: int, wid: str, db: Db, user: Actor):
     options, answer = definition(d)
     unique(db, room, d, options, answer, exclude=w.question)
     if w.question:
-        last = db.scalar(select(Review).filter_by(work=wid).order_by(Review.id.desc()).limit(1))
+        last = db.scalar(select(Review).filter_by(work=wid, result="return").order_by(Review.id.desc()).limit(1))
         if not last or last.result != "return" or not last.snapshot:
             raise HTTPException(409, "此作品未退回")
         original = Draft(**last.snapshot)
@@ -637,27 +759,41 @@ def review_page(cid: int, mid: int, page: int, db: Db, user: Teacher):
     return Response(image, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
 
 
+def teacher_snapshot(w, correction):
+    if w.state == "draft" and correction and correction.snapshot:
+        return correction.snapshot
+    return w.data
+
+
 @router.get("/{cid}/reviews")
 def reviews(cid: int, db: Db, user: Teacher):
     room = own_classroom(db, user, cid)
     latest = latest_reviews(db, cid)
     checks = latest_reviews(db, cid, Review.result.startswith("review:") | Review.result.startswith("accepted:"))
     corrections = latest_reviews(db, cid, Review.result == "return")
+    timeline = {}
+    for entry in db.scalars(select(Review).join(Work, Work.id == Review.work).where(
+        Work.room == cid, Work.state.not_in(("preview", "deleted")), Review.result.in_((
+            "accept", "return", "pause", "feature", "unfeature", "error", "approve_removal",
+            "decline_removal", "respond", "auto_pause", "withdraw", "cancel", "remove", "abandon", "explain"
+        ))
+    ).order_by(Review.id.desc())):
+        timeline.setdefault(entry.work, []).append(dict(action=entry.result, note=entry.note, time=entry.created))
     points = dict(
         db.execute(
             select(KnowledgePoint.id, KnowledgePoint.title).filter_by(course_instance_id=room.course_id)
         ).all()
     )
     result = []
-    for w in db.scalars(select(Work).where(Work.room == cid, Work.state != "preview")):
+    for w in db.scalars(select(Work).where(Work.room == cid, Work.state.not_in(("preview", "deleted", "trash")))):
         r = latest.get(w.id)
-        # Never expose unpublished edits after returning a question.
-        returned = w.state == "draft"
-        if returned and not (r and r.result == "return" and r.snapshot):
-            continue
-        data = r.snapshot if returned else w.data
-        check = checks.get(w.id)
+        # Only expose a submitted snapshot when the author has a private revision.
         correction = corrections.get(w.id)
+        returned = w.state == "draft"
+        if returned and not (correction and correction.snapshot):
+            continue
+        data = teacher_snapshot(w, correction)
+        check = checks.get(w.id)
         audit = ""
         if check:
             reason = check.result.partition(":")[2]
@@ -667,16 +803,19 @@ def reviews(cid: int, db: Db, user: Teacher):
         result.append(
             dict(
                 id=w.id,
-                state="returned" if returned else w.state,
+                state="returned" if returned else ("retired" if w.state == "archived" else w.state),
+                request=w.request,
+                author_note=w.author_note,
                 published=bool(w.question),
                 data=data,
                 featured=w.featured,
                 point=points.get(data["point"], "知识点不可用"),
                 author=nickname(db, w),
+                history=timeline.get(w.id, []),
                 audit=audit,
                 findings=check.findings if check else None,
                 suggestion=correction.note if correction and w.state == "review" else "",
-                note=r.note if r and r != check else "",
+                note=r.note if r and r != check and r.result not in ("remove", "abandon", "explain") else "",
                 updated=r.created if r else None,
                 order=r.id if r else 0,
             )
@@ -688,14 +827,18 @@ def reviews(cid: int, db: Db, user: Teacher):
 def review(
     cid: int,
     wid: str,
-    action: Literal["accept", "return", "pause", "feature", "unfeature", "error"],
+    action: Literal["accept", "return", "pause", "feature", "unfeature", "error",
+                    "approve_removal", "decline_removal", "respond"],
     db: Db,
     user: Teacher,
     body: Decision | None = None,
 ):
     room = own_classroom(db, user, cid, exclusive=True)
     w = db.get(Work, wid, with_for_update=True)
-    if not w or w.room != cid or w.state in ("draft", "preview"):
+    removal = action in ("approve_removal", "decline_removal")
+    if not w or w.room != cid or w.state in ("preview", "trash", "deleted", "retired", "archived"):
+        raise HTTPException(404, "作品不可用")
+    if w.state == "draft" and not removal:
         raise HTTPException(404, "作品不可用")
     if body and body.expected_review is not None:
         current = db.scalar(select(func.max(Review.id)).filter_by(work=wid)) or 0
@@ -704,11 +847,26 @@ def review(
     if body and body.expected_revision is not None:
         if not w.question or db.get(Question, w.question).definition_revision != body.expected_revision:
             raise HTTPException(409, "该题已更新，请刷新后重新核对")
+    if removal != (w.request in ("remove", "abandon")):
+        raise HTTPException(409, "请核对当前下架申请")
+    if action == "respond" and w.request != "explain":
+        raise HTTPException(409, "没有待回复的说明")
+    if action in ("respond", "decline_removal") and (not body or not body.note.strip()):
+        raise HTTPException(422, "请填写给作者的回复")
     if action in ("feature", "unfeature", "pause", "error") and w.state != "accepted":
         raise HTTPException(409, "作品状态已更改，请刷新列表")
     if action == "accept" and w.state == "accepted":
         return {"state": w.state}
-    if action == "return":
+    if action == "approve_removal":
+        if w.state == "accepted":
+            pause_work(db, room, w)
+        if w.state == "draft":
+            previous = db.scalar(select(Review).filter_by(work=wid, result="return").order_by(Review.id.desc()).limit(1))
+            if not previous or not previous.snapshot:
+                raise HTTPException(409, "原投稿快照不可用")
+            w.data = previous.snapshot
+        w.state, w.featured = "retired", False
+    elif action == "return":
         if not body or not body.note.strip():
             raise HTTPException(422, "请填写修改建议")
         if w.state == "accepted":
@@ -726,11 +884,14 @@ def review(
         w.featured = action == "feature"
         if w.featured:
             reward(db, w, "featured")
-    if w.question and action in ("accept", "return"):
+    if removal or action in ("respond", "accept", "return"):
+        w.request, w.author_note = "", ""
+    if w.question and action in ("accept", "return", "approve_removal"):
         for flag in db.scalars(select(Rating).filter_by(room=cid, question=w.question, resolved=False, preview=False)):
             flag.resolved = True
             flag.updated = now()
-            flag.decision = "已退回原作者修改" if action == "return" else "已复核并恢复"
+            flag.decision = {"return": "已退回原作者修改", "accept": "已复核并恢复",
+                             "approve_removal": "作品已下架"}[action]
     db.add(
         Review(
             work=wid,
@@ -1022,8 +1183,8 @@ def trial(cid: int, wid: str, body: Trial, db: Db, user: Actor):
 def statistics(cid: int, db: Db, user: Teacher):
     own_classroom(db, user, cid)
     rows = []
-    history = latest_reviews(db, cid)
-    for w in db.scalars(select(Work).where(Work.room == cid, Work.state != "preview")):
+    history = latest_reviews(db, cid, Review.result == "return")
+    for w in db.scalars(select(Work).where(Work.room == cid, Work.state.not_in(("preview", "deleted", "trash")))):
         if w.state == "draft" and (w.id not in history or history[w.id].result != "return"):
             continue
         m = metrics(db, w)
@@ -1031,9 +1192,7 @@ def statistics(cid: int, db: Db, user: Teacher):
             {
                 "作者": nickname(db, w),
                 "学号": db.get(User, w.author).student_id,
-                "作品": (history[w.id].snapshot or {}).get("title", "已退回")
-                if w.state == "draft"
-                else w.data["title"],
+                "作品": teacher_snapshot(w, history.get(w.id))["title"],
                 "投稿": 1,
                 "采纳": int(bool(w.question)),
                 "触达": m["reach"],

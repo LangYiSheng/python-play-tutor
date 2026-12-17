@@ -20,7 +20,6 @@
         `workspace-${session.workspace.kind}`,
         {
           'workspace-compact': ![
-            'creation',
             'material',
             'practice',
             'arena',

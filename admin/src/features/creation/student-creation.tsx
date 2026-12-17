@@ -46,6 +46,9 @@ type Entry = {
   id: string;
   state: string;
   published: boolean;
+  request: string;
+  author_note: string;
+  history: {action: string; note: string; time: string | null}[];
   order: number;
   audit: string;
   findings?: {
@@ -74,6 +77,7 @@ type Rating = Statement & {
   editable: boolean;
   current_revision: number;
   work_id: string | null;
+  pending_request: boolean;
   work_state: string | null;
   report: boolean;
   vote: number;
@@ -111,8 +115,19 @@ const states: Record<string, string> = {
   returned: "已退回",
   paused: "已暂停",
   accepted: "已采纳",
+  retired: "已下架",
 };
 const verbs: Record<string, string> = {
+  approve_removal: "同意下架",
+  decline_removal: "驳回申请",
+  respond: "回复作者",
+  remove: "申请下架",
+  abandon: "申请放弃修订",
+  explain: "作者补充说明",
+  auto_pause: "自动暂停",
+  withdraw: "撤回投稿",
+  cancel: "取消申请",
+  error: "确认错误",
   return: "退回修改",
   accept: "采纳",
   pause: "暂停投放",
@@ -126,8 +141,8 @@ function submission(w: Entry): Item {
   const d = w.data;
   return {
     id: w.id,
-    pending: w.state === "review",
-    status: w.published && w.state === "review" ? "修订待审" : states[w.state],
+    pending: w.state === "review" || !!w.request,
+    status: w.request ? verbs[w.request] : w.published && w.state === "review" ? "修订待审" : states[w.state],
     meta: w.author + " · " + w.point,
     data: {
       ...d,
@@ -160,12 +175,12 @@ function groupFeedback(rows: Rating[]): Item[] {
         (b.updated || "").localeCompare(a.updated || ""),
     );
     const r = ratings[0],
-      pending = issue(r);
+      pending = r.status !== "deleted" && issue(r);
     return {
       id,
       ratings,
       pending,
-      status: r.work_state === "draft" ? "已退回"
+      status: r.status === "deleted" ? "已删除" : ["retired","archived"].includes(r.work_state ?? "") ? "已下架" : r.work_state === "draft" ? "已退回"
         : r.work_state === "review" ? "修订待审"
         : r.status === "disabled" ? "已暂停"
         : pending ? "待处理"
@@ -375,7 +390,7 @@ function Detail({
   const options = q.kind === "boolean" ? ["对", "错"] : q.options;
   const current = r && (r.revision ?? 1) === r.current_revision;
   const correcting = w?.published || !!r?.work_id;
-  const canModerate = current && r.status !== "draft" && (r.editable || ["accepted", "paused"].includes(r.work_state ?? ""));
+  const canModerate = current && !r.pending_request && r.status !== "draft" && (r.editable || ["accepted", "paused"].includes(r.work_state ?? ""));
   const label = (key: string) =>
     key === "accept" && w?.published ? (w.state === "review" ? "通过并恢复投放" : "复核并恢复") : verbs[key];
   function ask(key: string) {
@@ -415,10 +430,12 @@ function Detail({
     }
   }
   const buttons = w
-    ? w.state === "review" ? ["return", "accept"]
+    ? w.request === "remove" || w.request === "abandon" ? ["decline_removal", "approve_removal"]
+      : w.request === "explain" ? ["respond", "return", "accept"]
+      : w.state === "review" ? ["return", "accept"]
       : w.state === "accepted" ? ["return", "pause", w.featured ? "unfeature" : "feature"]
       : w.state === "paused" ? ["return", "accept"] : []
-    : [
+    : r?.status === "deleted" ? [] : [
         ...(canModerate && r?.work_id ? ["return"] : []),
         ...(canModerate && r?.status === "ready" ? ["pause"] : []),
         ...(item.pending ? ["resolve"] : ratings?.some(x => x.vote < 0 || x.report) ? ["reopen"] : []),
@@ -467,6 +484,10 @@ function Detail({
             {item.time && " · " + new Date(item.time).toLocaleString("zh-CN")}
           </p>
         </div>
+        {w?.request && <div className="rounded-lg border bg-amber-50/60 p-3 space-y-1">
+          <b>{verbs[w.request]}</b>
+          <p className="whitespace-pre-wrap">{w.author_note || "作者未补充理由"}</p>
+        </div>}
         {w && (w.audit || w.suggestion) && <ReviewReasons work={w} />}
         {ratings && <Reports rows={ratings} />}
         {r && !current && (
@@ -511,6 +532,14 @@ function Detail({
           {q.page && <SourcePage base={base} page={q.page} />}
         </div>
         {item.note && <p className="border-t pt-4">处理意见　{item.note}</p>}
+        {!!w?.history.length && <details className="border-t pt-4">
+          <summary className="cursor-pointer font-medium">处理记录（{w.history.length}）</summary>
+          {w.history.map((entry, i) => <div key={i} className="py-2">
+            <b>{verbs[entry.action] || entry.action}</b>
+            <span className="ml-3 text-xs text-muted-foreground">{entry.time && new Date(entry.time).toLocaleString("zh-CN")}</span>
+            {entry.note && <p className="whitespace-pre-wrap">{entry.note}</p>}
+          </div>)}
+        </details>}
       </div>
       <div className="border-t p-3 flex gap-2 items-center justify-end flex-wrap">
         {r?.editable && (
@@ -562,7 +591,10 @@ function Detail({
               {label(action)} · {q.title}
             </DialogTitle>
             <DialogDescription>
-              {action === "return"
+              {action === "approve_removal" ? "停止抽题并撤展，结束受影响的在途练习。保留原有作答、成绩和松果流水。"
+                : action === "decline_removal" ? "请向作者说明原因，作品维持原状态。"
+                : action === "respond" ? "回复将显示在作者的作品中心，作品继续暂停。"
+                : action === "return"
                 ? correcting ? "停止投放并撤展，结束受影响的在途练习。原作者修改后须由教师复核通过才能重新投放。" : "请给出具体修改建议，学生可在原稿上继续编辑。"
                 : action === "pause" || confirmed
                   ? "暂停将结束包含该题的在途练习轮次，已完成成绩保留。" +
@@ -570,17 +602,17 @@ function Detail({
                       ? "此操作影响同课程所有班级。"
                       : "作品将同步撤展。")
                   : action === "accept"
-                    ? correcting ? "恢复本班投放与展示，保留原有奖励记录。" : "仅向本班其他学生投放，首次采纳奖励 10 松果。"
+                    ? correcting ? "恢复本班投放与展示，保留原有奖励记录。" : "仅向本班其他学生投放，每名学生每章首次采纳奖励 10 松果。"
                     : "处理结果会保存在本班记录中。"}
             </DialogDescription>
           </DialogHeader>
-          {["return", "pause", "resolve"].includes(action) && (
+          {["return", "pause", "resolve", "approve_removal", "decline_removal", "respond"].includes(action) && (
             <Textarea
               value={note}
               maxLength={500}
               onChange={(e) => setNote(e.target.value)}
               placeholder={
-                action === "return" ? "修改建议（必填）" : "处理意见（可选）"
+                action === "return" ? "修改建议（必填）" : ["decline_removal","respond"].includes(action) ? "给作者的回复（必填）" : "处理意见（可选）"
               }
             />
           )}
@@ -608,7 +640,7 @@ function Detail({
               取消
             </Button>
             <Button
-              disabled={busy || (action === "return" && !note.trim())}
+              disabled={busy || (["return","decline_removal","respond"].includes(action) && !note.trim())}
               onClick={() => void decide()}
             >
               {busy ? "保存中…" : label(action)}
@@ -620,35 +652,30 @@ function Detail({
   );
 }
 function Queue({
-  feed,
+  initialScope,
+  recent,
   items,
   base,
   reload,
 }: {
-  feed: boolean;
+  initialScope: string;
+  recent: boolean;
   items: Item[];
   base: string;
   reload: () => void;
 }) {
-  const [recent, setRecent] = useState(false),
+  const [scope, setScope] = useState(initialScope),
     [search, find] = useState(""),
     [id, select] = useState("");
-  const count = items.filter((x) => x.pending).length;
   const visible = items.filter(
     (x) =>
-      recent !== x.pending &&
+      (scope === "all" || (scope === "reviews") === !!x.work) &&
       [
-        x.data.title,
-        x.meta,
-        ...(x.ratings || []).flatMap((r) => [
-          r.reason,
-          r.note,
-          r.report_reason,
-          r.report_note,
-        ]),
-      ]
-        .join(" ")
-        .includes(search.trim()),
+        x.data.title, x.data.prompt, x.meta, x.status, x.note,
+        x.work?.audit, x.work?.author_note,
+        ...(x.work?.history || []).flatMap(h => [h.note, verbs[h.action]]),
+        ...(x.ratings || []).flatMap(r => [r.reason, r.note, r.report_reason, r.report_note, r.decision]),
+      ].join(" ").toLowerCase().includes(search.trim().toLowerCase()),
   );
   const index = Math.max(
       0,
@@ -660,18 +687,13 @@ function Queue({
       <section className="flex flex-col min-h-0 overflow-hidden rounded-xl border">
         <div className="space-y-3 p-3">
           <Tabs
-            value={recent ? "recent" : "pending"}
-            onValueChange={(v) => {
-              setRecent(v === "recent");
-              find("");
-              select("");
-            }}
+            value={scope}
+            onValueChange={(v) => {setScope(String(v)); select("");}}
           >
             <TabsList variant="default" className="w-full">
-              <TabsTrigger value="pending">需要处理 {count}</TabsTrigger>
-              <TabsTrigger value="recent">
-                最近处理 {items.length - count}
-              </TabsTrigger>
+              <TabsTrigger value="all">全部 {items.length}</TabsTrigger>
+              <TabsTrigger value="reviews"><NotebookPen />学生投稿 {items.filter(x=>x.work).length}</TabsTrigger>
+              <TabsTrigger value="feedback"><MessageSquare />练习反馈 {items.filter(x=>x.ratings).length}</TabsTrigger>
             </TabsList>
           </Tabs>
           <label className="relative block">
@@ -681,7 +703,7 @@ function Queue({
               type="search"
               value={search}
               onChange={(e) => find(e.target.value)}
-              placeholder={feed ? "搜索题目、原因或反馈" : "搜索题目或作者"}
+              placeholder="搜索题目、作者、原因或处理意见"
             />
           </label>
         </div>
@@ -699,7 +721,7 @@ function Queue({
                 {statusBadge(x)}
               </span>
               <span className="mt-2 flex gap-2 justify-between text-xs text-muted-foreground">
-                <span className="truncate">{x.meta}</span>
+                <span className="truncate">{x.work ? "投稿 · " : "反馈 · "}{x.meta}</span>
                 <span className="shrink-0">
                   {x.ratings ? x.ratings.length + " 份" : kinds[x.data.kind]}
                 </span>
@@ -724,7 +746,6 @@ function Queue({
             select(visible[(index + n + visible.length) % visible.length].id)
           }
           onChange={() => {
-            find("");
             select("");
             reload();
           }}
@@ -755,7 +776,7 @@ export function StudentCreation({
   initialTab,
   onUpdate,
 }: Props) {
-  const [tab, set] = useState(initialTab);
+  const [tab, set] = useState("pending");
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
@@ -780,18 +801,20 @@ export function StudentCreation({
       {cid === null ? (
         <p>{error || (loading ? "正在加载班级…" : "请先创建在教班级")}</p>
       ) : (
-        <Room onUpdate={onUpdate} key={cid} cid={cid} tab={tab} set={set} />
+        <Room initialTab={initialTab} onUpdate={onUpdate} key={cid} cid={cid} tab={tab} set={set} />
       )}
     </div>
   );
 }
 function Room({
+  initialTab,
   onUpdate,
   cid,
   tab,
   set,
 }: {
   onUpdate: () => void;
+  initialTab: string;
   cid: number;
   tab: string;
   set: (s: string) => void;
@@ -833,6 +856,11 @@ function Room({
       controller.current?.abort();
     };
   }, [base]);
+  const all = [...jobs, ...reports].sort((a,b) => (b.time || "").localeCompare(a.time || ""));
+  const pending = all.filter(x => x.pending);
+  const handled = all.filter(x => !x.pending || x.work?.history.some(h =>
+    ["accept","return","approve_removal","decline_removal","respond","feature","unfeature","pause","error"].includes(h.action)
+  ) || x.ratings?.some(r => r.resolved && (r.report || r.vote < 0)));
   return (
     <>
       <div className="flex items-center gap-2">
@@ -842,17 +870,9 @@ function Room({
           onValueChange={(v) => set(String(v))}
         >
           <TabsList variant="line">
-            {["学生投稿", "练习反馈", "创作统计"].map((t, i) => (
-              <TabsTrigger value={String(i)} key={t}>
-                {[<NotebookPen />, <MessageSquare />, <ChartColumn />][i]}
-                {t}
-                {i < 2 && (
-                  <Badge variant="secondary">
-                    {(i ? reports : jobs).filter((j) => j.pending).length}
-                  </Badge>
-                )}
-              </TabsTrigger>
-            ))}
+            <TabsTrigger value="pending">需要处理 <Badge variant="secondary">{pending.length}</Badge></TabsTrigger>
+            <TabsTrigger value="handled">已处理 <Badge variant="secondary">{handled.length}</Badge></TabsTrigger>
+            <TabsTrigger value="stats"><ChartColumn />创作统计</TabsTrigger>
           </TabsList>
         </Tabs>
         <Button
@@ -866,15 +886,16 @@ function Room({
       </div>
       {err ? (
         <p role="alert">{err}</p>
-      ) : busy ? (
+      ) : busy && !all.length ? (
         <p>正在读取记录…</p>
-      ) : tab === "2" ? (
+      ) : tab === "stats" ? (
         <CreationStatistics cid={cid} />
       ) : (
         <Queue
           key={tab}
-          feed={tab === "1"}
-          items={tab === "1" ? reports : jobs}
+          recent={tab === "handled"}
+          initialScope={tab === "pending" && initialTab === "1" ? "feedback" : "all"}
+          items={tab === "handled" ? handled : pending}
           base={base}
           reload={() => { onUpdate(); load(); }}
         />

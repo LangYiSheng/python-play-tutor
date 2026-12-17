@@ -157,7 +157,8 @@
     <h3>{{ d.title }}</h3>
     <small>{{ kinds[d.kind] }}题 · 引用课件第 {{ d.citation }} 页</small>
     <p v-if="revising">教师复核通过后，这道题会重新投放到本班。</p>
-    <p v-else>采纳后将投放给本班其他同学。首次采纳可获得 10 松果。</p>
+    <p v-else-if="awarded">本章采纳奖已领取，仍可获得同学认可和教师精选奖励。</p>
+    <p v-else>本章第一份被采纳的作品可获得 10 松果。</p>
     <p v-if="error" role="alert" class="cr-error">{{ error }}</p>
     <template #actions
       ><button class="town-secondary" :disabled="busy" @click="confirm = false">
@@ -193,6 +194,7 @@ const props = defineProps<{
   message: string;
   note: string;
   revising: boolean;
+  awarded: boolean;
   error: string;
 }>();
 const emit = defineEmits<{ submit: []; locate: [] }>();

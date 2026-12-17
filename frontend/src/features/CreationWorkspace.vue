@@ -29,6 +29,7 @@
       :error="error"
       :note="works.find((w) => w.id === id)?.note || ''"
       :revising="!!works.find((w) => w.id === id)?.published"
+      :awarded="awarded.includes(chapter.id)"
       @locate="locate"
       @submit="submit"
     />
@@ -45,6 +46,7 @@
         :chapters="chapters"
         :works="works"
         @resume="resume"
+        @changed="load(false, true)"
       />
     </template>
     <CreationDialog
@@ -103,6 +105,7 @@ const view = ref<"works" | "gallery" | "editor">(
   props.target.center ? "works" : "gallery",
 );
 const chapters = ref<Chapter[]>([]),
+  awarded = ref<number[]>([]),
   works = ref<Work[]>([]),
   items = ref<Exhibit[]>([]);
 const choosing = ref(false),
@@ -252,18 +255,19 @@ async function show(next: "works" | "gallery") {
   view.value = next;
   await load(false);
 }
-async function load(initial: boolean) {
-  loading.value = true;
+async function load(initial: boolean, preserve = false) {
+  if (!preserve) loading.value = true;
   error.value = "";
   try {
-    const data = await api.get<{ works: Work[]; chapters: Chapter[] }>(
+    const data = await api.get<{ works: Work[]; chapters: Chapter[]; awarded: number[] }>(
       base + "/studio",
     );
+    awarded.value = data.awarded;
     works.value = data.works;
     chapters.value = data.chapters;
     if (initial && !props.target.center) {
       const w = works.value.find(
-        (w) => w.id === props.target.draft && w.state === "draft",
+        (w) => w.id === props.target.draft && w.state === "draft" && !w.request,
       );
       const c = chapters.value.find((c) => c.id === props.target.chapter);
       if (w) resume(w);

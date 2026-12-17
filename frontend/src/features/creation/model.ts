@@ -37,6 +37,9 @@ export const states = {
   accepted: "已采纳",
   review: "待复核",
   paused: "已暂停",
+  trash: "回收站",
+  retired: "已下架",
+  archived: "已归档",
   preview: "体验投稿",
 };
 export type Work = {
@@ -46,6 +49,12 @@ export type Work = {
   note: string;
   returned: boolean;
   published: boolean;
+  empty: boolean;
+  version: number;
+  expires: string | null;
+  request: string;
+  author_note: string;
+  reply: string;
   stats: {
     reach: number;
     accuracy: number | null;
@@ -66,6 +75,25 @@ export type Exhibit = {
   own: boolean;
   answered: boolean;
 };
+export const actions = {
+  delete: "删除草稿", restore: "恢复草稿", purge: "彻底删除",
+  withdraw: "撤回投稿", remove: "申请下架", abandon: "申请放弃修订",
+  cancel: "取消申请", explain: "补充说明", archive: "归档", unarchive: "取消归档",
+} as const;
+export type AuthorAction = keyof typeof actions;
+export function workActions(w: Work): AuthorAction[] {
+  if (w.request) return w.request === "explain" ? [] : ["cancel"];
+  switch (w.state) {
+    case "draft": return [w.published ? "abandon" : "delete"];
+    case "review": return ["withdraw"];
+    case "accepted": return ["remove"];
+    case "paused": return ["explain"];
+    case "retired": return ["archive"];
+    case "archived": return ["unarchive"];
+    case "trash": return ["restore", "purge"];
+    default: return [];
+  }
+}
 export function status(w: Work) {
   return w.returned ? "returned" : w.state;
 }

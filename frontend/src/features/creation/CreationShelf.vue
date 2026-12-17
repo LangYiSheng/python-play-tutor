@@ -56,7 +56,7 @@
         <template v-for="(group, index) in groups" :key="index">
           <h3 v-if="group.length" class="cr-row">
             <GameIcon :name="index ? 'publish' : 'practice'" />{{
-              index ? "已投稿" : "继续创作"
+              selected === 8 ? "待清理" : selected === 7 ? "归档作品" : index ? "已投稿" : "继续创作"
             }}
             <small>{{ group.length }} 份</small>
           </h3>
@@ -86,7 +86,10 @@
                   >{{ states[status(w)] }}</span
                 >
               </div>
-              <small v-if="w.returned && w.note" class="cr-hint">{{
+              <small v-if="w.request" class="cr-hint">{{ w.request === "remove" ? "等待教师确认下架" : w.request === "abandon" ? "等待教师确认放弃修订" : "补充说明已提交" }}{{ w.author_note ? " · " + w.author_note : "" }}</small>
+              <small v-if="w.reply" class="cr-hint">教师回复 · {{ w.reply }}</small>
+              <small v-if="w.expires" class="cr-hint">{{ new Date(w.expires).toLocaleString("zh-CN") }} 到期</small>
+              <small v-else-if="w.returned && w.note" class="cr-hint">{{
                 w.note
               }}</small>
               <small v-else-if="w.state === 'draft'"
@@ -109,18 +112,22 @@
                 }}</small
               >
               <div class="cr-row bottom">
-                <small v-if="w.state === 'draft'">已自动保存</small>
-                <span v-else-if="w.stats.featured" class="cr-tag amber"
+                <button v-for="action in workActions(w)" :key="action" class="cr-icon work-action"
+                  :class="{ destructive: action === 'delete' || action === 'purge' }"
+                  @click="decision = {work:w, action}">
+                  {{ action === 'delete' && w.returned ? "放弃投稿" : action === 'withdraw' && w.published ? "撤回修订" : actions[action] }}
+                </button>
+                <span v-if="w.stats.featured" class="cr-tag amber"
                   ><GameIcon name="star" />教师精选</span
                 >
                 <button
-                  v-if="w.state === 'draft'"
+                  v-if="w.state === 'draft' && !w.request"
                   class="town-primary"
                   @click="emit('resume', w)"
                 >
                   <GameIcon name="practice" />{{ w.returned ? "修改" : "续写" }}
                 </button>
-                <button v-else class="cr-icon" @click="detail = w">
+                <button v-else-if="w.state !== 'trash'" class="cr-icon" @click="detail = w">
                   查看详情<GameIcon name="arrowRight" />
                 </button>
               </div>
@@ -139,6 +146,8 @@
       </div>
     </section>
   </div>
+  <WorkDecision v-if="decision" v-bind="decision" :base="base" @close="decision = undefined"
+    @changed="decision = undefined; emit('changed')" />
   <QuestionTrial
     v-if="trial"
     :path="base + '/trial/' + trial.id"
@@ -196,7 +205,7 @@
       <div v-for="(c, i) in w.stats.ledger" :key="i" class="cr-row ledger">
         {{
           c.kind === "adoption"
-            ? "首次采纳"
+            ? "采纳奖励"
             : c.kind === "featured"
               ? "教师精选"
               : "同学认可"
@@ -211,8 +220,12 @@ import GamePanelHeader from "../../shared/GamePanelHeader.vue";
 import GameIcon from "../../shared/GameIcon.vue";
 import CreationDialog from "./CreationDialog.vue";
 import QuestionTrial from "./QuestionTrial.vue";
+import WorkDecision from "./WorkDecision.vue";
 import {
   options,
+  actions,
+  workActions,
+  type AuthorAction,
   states,
   status,
   kinds,
@@ -228,7 +241,8 @@ const props = defineProps<{
   items: Exhibit[];
   base: string;
 }>();
-const emit = defineEmits<{ resume: [w: Work] }>();
+const emit = defineEmits<{ resume: [w: Work]; changed: [] }>();
+const decision = ref<{work: Work; action: AuthorAction}>();
 const selected = ref(0),
   detail = ref<Work>(),
   trial = ref<Exhibit>(),
@@ -250,6 +264,9 @@ const workKeys = [
   "returned",
   "accepted",
   "paused",
+  "retired",
+  "archived",
+  "trash",
   "preview",
 ] as const;
 const tabs = ["新作品", "教师精选", "获认可"];
@@ -260,6 +277,9 @@ const icons = [
   "message",
   "check",
   "pause",
+  "stop",
+  "folder",
+  "reset",
   "play",
 ] as const;
 const exhibitIcons = ["clock", "star", "like"] as const;
@@ -269,6 +289,9 @@ const lists = computed(() => [
   props.items.filter((x) => x.likes).sort((a, b) => b.likes - a.likes),
 ]);
 const visible = computed(() => lists.value[selected.value] || []);
+function matches(w: Work, key: string | undefined) {
+  return key === "all" ? !["trash", "archived"].includes(w.state) : status(w) === key;
+}
 const categories = computed(() =>
   props.gallery
     ? tabs.map((title, i) => ({
@@ -280,14 +303,14 @@ const categories = computed(() =>
         .map((key, i) => ({
           title: key === "all" ? "全部作品" : states[key],
           icon: icons[i]!,
-          count: props.works.filter((w) => key === "all" || status(w) === key)
+          count: props.works.filter((w) => matches(w, key))
             .length,
         }))
-        .filter((x, i) => i !== 6 || x.count),
+        .filter((x, i) => workKeys[i] !== "preview" || x.count),
 );
 const groups = computed(() => {
   const key = workKeys[selected.value];
-  const list = props.works.filter((w) => key === "all" || status(w) === key);
+  const list = props.works.filter((w) => matches(w, key));
   return [
     list.filter((w) => w.state === "draft"),
     list.filter((w) => w.state !== "draft"),
@@ -413,6 +436,11 @@ article b {
   border-radius: 8px;
   color: var(--game-forest);
 }
+.shelf article .bottom { flex-wrap: wrap; }
+.shelf .work-action { font-size: .8125rem; }
+.shelf .destructive { color: #953b28; }
+.shelf article { min-width: 0; overflow-wrap: anywhere; }
+.shelf .bottom > :last-child:not(.work-action) { margin-left: auto; }
 .bottom {
   margin-top: auto;
   border-top: 1px solid #e7dbbf;

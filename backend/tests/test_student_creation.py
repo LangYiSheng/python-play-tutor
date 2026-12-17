@@ -75,7 +75,7 @@ class WorkshopTests(unittest.TestCase):
         self.addCleanup(engine.dispose)
         for table in (CurrencyLedger.__table__, TownPreviewStudent.__table__, Work.__table__):
             table.create(engine)
-        w = SimpleNamespace(author=1, room=2, id="work", data={"title": "test"})
+        w = SimpleNamespace(author=1, room=2, chapter=1, id="work", data={"title": "test"})
         with Session(engine) as db:
             for _ in range(2):
                 reward(db, w, "adoption")
@@ -205,3 +205,95 @@ class WorkshopTests(unittest.TestCase):
             self.assertEqual(sum(db.scalars(select(CurrencyLedger.amount))), 45)
             review(2, wid, "return", db, teacher, Decision(note="请改写解析"))
             self.assertEqual((q.status, w.state), ("disabled", "draft"))
+
+            from app.creation import AuthorDecision, manage_work
+
+            def action(name, note=""):
+                return manage_work(2, wid, AuthorDecision(action=name, version=w.version, note=note), db, author)
+
+            with self.assertRaises(HTTPException):
+                action("delete")
+            action("abandon", "希望停止修订")
+            self.assertEqual(reviews(2, db, teacher)[0]["request"], "abandon")
+            review(2, wid, "decline_removal", db, teacher, Decision(note="请再核对"))
+            w.data = {**w.data, "explanation": "根据选项逐个比较"}
+            db.commit()
+            submit(2, wid, db, author)
+            action("withdraw")
+            self.assertEqual((w.state, q.status), ("draft", "disabled"))
+            self.assertNotEqual(reviews(2, db, teacher)[0]["data"]["explanation"], w.data["explanation"])
+            submit(2, wid, db, author)
+            review(2, wid, "accept", db, teacher)
+            review(2, wid, "pause", db, teacher)
+            action("explain", "请看原文")
+            with self.assertRaises(HTTPException):
+                action("remove")
+            review(2, wid, "respond", db, teacher, Decision(note="已收到"))
+            review(2, wid, "accept", db, teacher)
+            action("remove")
+            self.assertEqual(q.status, "ready")
+            action("cancel")
+            with self.assertRaises(HTTPException):
+                review(2, wid, "approve_removal", db, teacher)
+            action("remove")
+            review(2, wid, "approve_removal", db, teacher)
+            self.assertEqual((w.state, q.status), ("retired", "disabled"))
+            action("archive")
+            self.assertEqual(reviews(2, db, teacher)[0]["state"], "retired")
+            action("unarchive")
+            self.assertEqual(sum(db.scalars(select(CurrencyLedger.amount))), 45)
+            with self.assertRaises(HTTPException):
+                review(2, wid, "accept", db, teacher)
+
+    def test_first_adoption_per_chapter_preserves_other_awards(self):
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        for model in (TownPreviewStudent, CurrencyLedger):
+            model.__table__.create(engine)
+        with Session(engine) as db:
+            def work(key, chapter=1, room=2, author=1):
+                return SimpleNamespace(id=key, chapter=chapter, room=room, author=author, data={"title": key})
+            for entry in (work("one"), work("two"), work("three", 2), work("four", room=3), work("five", author=2)):
+                reward(db, entry, "adoption")
+                reward(db, entry, "adoption")
+            for _ in range(2):
+                reward(db, work("two"), "featured")
+                reward(db, work("two"), "recognition", 7)
+            db.commit()
+            awards = list(db.scalars(select(CurrencyLedger)))
+            self.assertEqual({a.source_key for a in awards if a.amount == 10}, {"one", "three", "four", "five"})
+            self.assertEqual(sum(a.amount for a in awards), 71)
+
+    def test_draft_expiration_and_ownership(self):
+        from datetime import timedelta
+        from app.creation import AuthorDecision, Review, manage_work, purge_expired
+        from app.models import now
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        for model in (Work, Review):
+            model.__table__.create(engine)
+        with Session(engine, expire_on_commit=False) as db, patch("app.creation.authorize_classroom"):
+            owner = SimpleNamespace(id=1)
+            w = Work(id="draft", chapter=1, author=1, room=2, state="draft", data=self.draft.model_dump())
+            blank = Work(id="blank", chapter=1, author=1, room=2, state="draft", data={"options": "\n\n"})
+            db.add_all([w, blank])
+            db.commit()
+            def act(a, item=w, user=owner):
+                return manage_work(2, item.id, AuthorDecision(action=a, version=item.version), db, user)
+            with self.assertRaises(HTTPException):
+                act("delete", user=SimpleNamespace(id=4))
+            self.assertEqual(act("delete", blank)["state"], "deleted")
+            self.assertEqual(blank.data, {})
+            version = w.version
+            self.assertEqual(act("delete")["state"], "trash")
+            with self.assertRaises(HTTPException):
+                manage_work(2, w.id, AuthorDecision(action="restore", version=version), db, owner)
+            self.assertEqual(act("restore")["state"], "draft")
+            self.assertEqual(w.data, self.draft.model_dump())
+            act("delete")
+            w.expires = now() - timedelta(seconds=1)
+            db.commit()
+            with self.assertRaises(HTTPException):
+                act("restore")
+            purge_expired(db)
+            self.assertEqual((w.state, w.data), ("deleted", {}))
