@@ -43,11 +43,11 @@ def problem(mode):
         answer = {"witness": [1, 2, 3]}
     elif mode == "exception":
         spec.update(code="result = nums[2]", goal={"type": mode, "error_type": "IndexError"})
-        answer = {"witness": [1], "control": [1, 2, 3]}
+        answer = {"witness": [1]}
     else:
         spec.update(code="result = 0\nfor x in nums:\n    if x > 0:\n        result += 1",
                     goal={"type": mode, "reference": "result = 0\nfor x in nums:\n    if x >= 0:\n        result += 1"})
-        answer = {"witness": [0, 1], "control": [1, -1]}
+        answer = {"witness": [0, 1]}
     return {"kind": "code_input", "id": "construction", "title": "输入数据", "prompt": "观察程序，尝试构造输入。",
             "chapter_ids": [179], "status": "ready", "structure": spec, "answer": answer}
 
@@ -97,12 +97,12 @@ def test_generated_questions_use_one_call_and_verify(mode, sandbox):
     assert "observed" in result["questions"][0]["answer"]
 
 
-def test_controls_reject_impossible_or_trivial_tasks(sandbox):
+def test_only_witness_is_accepted(sandbox):
     data = problem("bug")
-    with pytest.raises(ValueError, match="对照"):
+    with pytest.raises(ValueError):
         verify_cases("code_input", data["structure"], {"witness": [0], "control": [0, 1]})
     with pytest.raises(ValueError, match="参考"):
-        verify_cases("code_input", data["structure"], {"witness": [2], "control": [1]})
+        verify_cases("code_input", data["structure"], {"witness": [2]})
     with pytest.raises(ValueError):
         QuestionInput(**{**data, "source": {"usage": "assessment"}})
     with pytest.raises(ValueError):
@@ -165,13 +165,13 @@ def test_bug_oracle_has_fresh_input_and_must_run(sandbox):
     spec = data["structure"]
     spec.update(setup="nums.pop()", code="result = len(nums)")
     spec["goal"]["reference"] = "result = nums[0]"
-    key = verify_cases("code_input", spec, {"witness": [0, 1], "control": [1, 0]})
+    key = verify_cases("code_input", spec, {"witness": [0, 1]})
     assert key["observed"] == {"actual": 1, "reference": 0}
-    assert key["control_observed"] == {"actual": 1, "reference": 1}
+    assert set(key) == {"witness", "observed"}
     with pytest.raises(ValueError, match="标准程序"):
-        verify_cases("code_input", spec, {"witness": [], "control": [1, 0]})
+        verify_cases("code_input", spec, {"witness": []})
     with pytest.raises(ValueError, match="正常运行"):
-        verify_cases("code_input", {**spec, "code": "result = nums[1]"}, {"witness": [1], "control": [1, 0]})
+        verify_cases("code_input", {**spec, "code": "result = nums[1]"}, {"witness": [1]})
 
 def test_all_legacy_bug_rules_are_valid_programs():
     path = ROOT / "backend/alembic/versions/fa261217aa01_input_programs.py"
@@ -193,3 +193,68 @@ def test_all_legacy_bug_rules_are_valid_programs():
         for x in inputs:
             value = json.loads(policy.run_module(program, json.dumps(x), rule in ("larger", "distance")))
             assert value == evaluate(x), rule
+
+@pytest.mark.parametrize("mode", ["target", "exception", "bug"])
+def test_flat_input_quota_uses_normal_verification_and_keeps_page(mode, sandbox):
+    data = problem(mode)
+    structure = data["structure"]
+    calls = []
+
+    def respond(messages, **kwargs):
+        calls.append(messages)
+        assert all("control" not in m["content"] and "对照输入" not in m["content"] for m in messages)
+        goal = {k: v for k, v in structure["goal"].items() if k != "type"}
+        raw = dict(
+            mode=mode, question=data["prompt"], page_number=12, knowledge_points=["整数列表"],
+            parameter="nums", input=structure["input"], code=structure["code"],
+            explanation="witness 中的元素依次参与计算，按顺序检查每个元素，就能得到该结果。", **goal, **data["answer"],
+        )
+        return {"questions": [raw]}, {}
+
+    result = exercises.generate_exercises_from_pages(
+        [{"page_no": 12, "text": "遍历整数列表" * 1200}],
+        SimpleNamespace(chat_json=respond), counts={},
+        point_quotas=[{"title": "整数列表", "pages": [12], "code_input": 1}],
+    )
+    assert len(calls) == 1
+    assert calls[0][1]["content"].count("遍历整数列表") <= 600
+    item, = result["questions"]
+    assert item["explanation"].startswith("示例输入中")
+    assert item["page"] == 12
+    assert item["structure"] == structure
+    assert set(item["answer"]) == {"observed", "witness"} and "witness" not in item
+    assert all(inputs == [data["answer"]["witness"]] for inputs in sandbox)
+    assert len(sandbox) == (2 if mode == "bug" else 1)
+
+
+def test_flat_input_rejects_false_witness_without_regeneration(sandbox):
+    calls = []
+
+    def respond(messages, **kwargs):
+        calls.append(messages)
+        return {"questions": [dict(
+            mode="bug", question="首项是否等于末项？找出判断错误的列表。", page_number=1,
+            parameter="nums", input={"type": "integer_list", "min_length": 2},
+            code="result = nums[0] == nums[1]", reference="result = nums[0] == nums[-1]",
+            witness=[1, 2], explanation="两项的列表无法区分。",
+        )]}, {}
+
+    result = exercises.generate_exercises_from_pages(
+        [{"page_no": 1, "text": "列表支持正负下标，可以比较首尾两个位置的值是否相等。"}],
+        SimpleNamespace(chat_json=respond), counts={},
+        point_quotas=[{"title": "列表下标", "pages": [1], "code_input": 1}],
+    )
+    assert len(calls) == 1 and not result["questions"]
+    assert "两边结果不同" in str(result["notes"])
+
+@pytest.mark.parametrize("mode", ["target", "exception", "bug"])
+def test_verified_answer_one_row_and_wrong_input_rejected(mode, sandbox):
+    data = problem(mode)
+    rows = []
+    answer = verify_cases("code_input", data["structure"], data["answer"], rows=rows)
+    assert set(answer) == {"witness", "observed"}
+    assert len(rows) == 1 and rows[0]["input"] == data["answer"]["witness"]
+    with pytest.raises(ValueError):
+        verify_cases("code_input", data["structure"], {"witness": [1, 2, 4]})
+    with pytest.raises(ValueError):
+        verify_cases("code_input", data["structure"], {})

@@ -101,7 +101,7 @@ export function submitAssessmentJobs(
   return Promise.allSettled(requests);
 }
 
-type PracticeEntry = { id: number; count: number; minimum?: Partial<PracticeCounts> };
+type PracticeEntry = { id: number; title?: string; count: number; minimum?: Partial<PracticeCounts> };
 
 export function practiceEntry(row: GoalRowView, count: number): PracticeEntry {
   const minimum: Partial<PracticeCounts> = {};
@@ -111,13 +111,13 @@ export function practiceEntry(row: GoalRowView, count: number): PracticeEntry {
     minimum[key] = Math.max(0, required - (row.pt.ready_by_slot[kind] ?? 0)
       - row.pending.filter((q) => q.kind === kind).length);
   }
-  return { id: row.pt.id, count, minimum };
+  return { id: row.pt.id, title: row.pt.title, count, minimum };
 }
 
 export function practiceBatches(entries: PracticeEntry[], ratios: PracticeCounts) {
   // Each row is capped at 20 items. Reserve explicit gaps before distributing
   // the remaining places across the chapter with the existing ratio allocator.
-  const chunks = entries.flatMap(({ id, count, minimum }) => {
+  const chunks = entries.flatMap(({ id, title, count, minimum }) => {
     const left = { ...minimum };
     return Array.from({ length: Math.ceil(count / 20) }, (_, index) => {
       let free = Math.min(20, count - index * 20);
@@ -131,10 +131,24 @@ export function practiceBatches(entries: PracticeEntry[], ratios: PracticeCounts
         left[key] = (left[key] ?? 0) - take;
         free -= take;
       }
-      return { id, count: free, reserved };
+      // Prefer non-executable questions for topics that need imports or external state.
+      const preferCore = /随机数|随机模块|随机抽样|\brandom\b|文件读写|文件操作|网络请求|系统时间/i.test(title ?? "");
+      return { id, count: free, reserved, preferCore };
     });
   });
   const flexible = practiceCounts(chunks.reduce((sum, chunk) => sum + chunk.count, 0), ratios);
+  // Allocate scarce core slots first, without changing explicit minima, per-point
+  // counts, overall type totals or the order in which we submit the rows.
+  for (const chunk of chunks) {
+    if (!chunk.preferCore || !chunk.count) continue;
+    const take = Math.min(chunk.count, STUDIO_OBJ_KEYS.reduce((n, k) => n + flexible[k], 0));
+    const core = allocateStudioCounts(take, flexible, STUDIO_OBJ_KEYS);
+    for (const key of STUDIO_OBJ_KEYS) {
+      chunk.reserved[key] += core[key];
+      flexible[key] -= core[key];
+    }
+    chunk.count -= take;
+  }
   const quotas: PointQuotaPayload[] = [];
   const quotaByKpId = new Map<number, PointQuotaPayload>();
   const totals: PracticeCounts = { single: 0, multiple: 0, true_false: 0, fill_blank: 0 };

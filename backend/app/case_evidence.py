@@ -50,7 +50,7 @@ def authored_answer(structure: Any, answer: Any) -> Any:
         return answer
     data = without_proof(answer)
     if "goal" in structure:
-        return {k: data[k] for k in ("witness", "control") if k in data}
+        return {"witness": data["witness"]} if "witness" in data else {}
     if "example" in data:
         return {"program": data["program"], "example": {"input": data["example"]["input"]}}
     return data

@@ -108,54 +108,47 @@ def _verify_input(structure: dict[str, Any], key: dict[str, Any], rows: list[dic
     goal = structure["goal"]
     source = program_source(structure, structure["code"])
     validate_module(source, "solve")
-    inputs = [key["witness"]]
-    result = {"witness": inputs[0]}
-    if "control" in key:
-        inputs.append(key["control"])
-        result["control"] = key["control"]
+    witness = key["witness"]
     pair = structure["input"]["type"] == "integer_pair"
-    references = []
+    standard = None
     if goal["type"] == "bug":
         reference = reference_source(structure)
         validate_module(reference, "solve")
-        references = _run(reference, "solve", pair, inputs, "标准程序")
+        standard, = _run(reference, "solve", pair, [witness], "标准程序")
+        if "error" in standard:
+            raise ValueError(f"标准程序在输入 {_preview(witness)} 时发生 {standard['error']}")
     # For generated targets only, try copying the displayed value if it is legal.
     # This is a quality check in the same sandbox batch, never another answer field.
-    probes = list(inputs)
+    probes = [witness]
     if generated and goal["type"] == "target":
         try:
             validate_comparison_input(structure["input"], goal["expected"])
         except ValueError:
             pass
         else:
-            if same_json(inputs[0], goal["expected"]):
+            if same_json(witness, goal["expected"]):
                 raise ValueError("直接照抄目标即可通过，请增加推理步骤")
             probes.append(goal["expected"])
     outputs = _run(source, "solve", pair, probes, "题目程序")
-    if len(probes) > len(inputs):
+    if len(probes) > 1:
         copied = outputs.pop()
         if "actual" in copied and same_json(copied["actual"], goal["expected"]):
             raise ValueError("直接照抄目标即可通过，请增加推理步骤")
-    for i, output in enumerate(outputs):
-        observed = {"error_type": output["error"]} if "error" in output else {"actual": output["actual"]}
-        if references:
-            if "error" in references[i]:
-                raise ValueError(f"标准程序在输入 {_preview(inputs[i])} 时发生 {references[i]['error']}")
-            if "error" in output:
-                raise ValueError(f"找错要求程序正常运行，输入 {_preview(inputs[i])} 时发生 {output['error']}")
-            observed["reference"] = references[i]["actual"]
-        hit, details = evaluate_input(goal, observed)
-        is_control = i == 1
-        if (is_control and (hit or "error" in output)) or (not is_control and not hit):
-            label = "对照输入应正常运行且不命中目标" if i else "参考输入未达到目标"
-            if references:
-                label = "对照输入应使两边结果相同" if i else "参考输入应使两边结果不同"
-            actual = str(output["error"]) if "error" in output else _preview(output["actual"])
-            comparison = f"，标准 {_preview(observed['reference'])}" if references else ""
-            raise ValueError(f"{label}，输入 {_preview(inputs[i])}，实际 {actual}{comparison}")
-        result["control_observed" if i else "observed"] = observed
-        if rows is not None:
-            rows.append({"input": inputs[i], **observed, **details})
+    output, = outputs
+    observed = {"error_type": output["error"]} if "error" in output else {"actual": output["actual"]}
+    if standard is not None:
+        if "error" in output:
+            raise ValueError(f"找错要求程序正常运行，输入 {_preview(witness)} 时发生 {output['error']}")
+        observed["reference"] = standard["actual"]
+    hit, details = evaluate_input(goal, observed)
+    if not hit:
+        label = "参考输入应使两边结果不同" if standard is not None else "参考输入未达到目标"
+        actual = str(output["error"]) if "error" in output else _preview(output["actual"])
+        comparison = f"，标准 {_preview(observed['reference'])}" if standard is not None else ""
+        raise ValueError(f"{label}，输入 {_preview(witness)}，实际 {actual}{comparison}")
+    if rows is not None:
+        rows.append({"input": witness, **observed, **details})
+    result = {"witness": witness, "observed": observed}
     check_question_size({**result, "verification": "0" * 64})
     return result
 

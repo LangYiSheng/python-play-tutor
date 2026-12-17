@@ -15,7 +15,7 @@ export interface CompareKeyV2 {
   example: { input: Probe } & Partial<ComparisonOutputs>;
 }
 export interface OrderKeyV2 { reference_order: string[] }
-interface InputKey { witness: Probe; control?: Probe; observed?: InputReceipt["observation"] }
+interface InputKey { witness: Probe; observed?: InputReceipt["observation"] }
 type Key = CompareKeyV2 | OrderKeyV2 | InputKey;
 export interface Verification {
   answer: Key & { verification: string };
@@ -46,7 +46,7 @@ export interface CompareCasebook extends CasebookBase {
 export interface InputCasebook extends CasebookBase {
   kind: "code_input"; setup: string; parameter: string; code: string;
   mode: InputGoal["type"]; target: string; error: Extract<InputGoal, { type: "exception" }>["error_type"];
-  reference: string; witness: string; control: string;
+  reference: string; witness: string;
 }
 export type Casebook = OrderCasebook | CompareCasebook | InputCasebook;
 export type CasebookKind = Casebook["kind"];
@@ -87,7 +87,7 @@ export function upgradeComparison(draft: ComparisonDraft): CompareCasebook {
 export function readCasebook(kind: CasebookKind, q?: Question | null): Casebook | undefined {
   if (kind === "code_input" && q?.kind !== kind) return {
     kind, setup: "", parameter: "x", domain: domain({type: "integer", min: -10, max: 10}),
-    mode: "target", code: "", target: "", error: "ZeroDivisionError", reference: "", witness: "", control: "",
+    mode: "target", code: "", target: "", error: "ZeroDivisionError", reference: "", witness: "",
   };
   if (q?.kind !== kind) return kind === "code_order" ? upgradeOrder(orderDraft(), "body") : upgradeComparison(comparisonDraft());
   const structure = q.structure;
@@ -108,7 +108,6 @@ export function readCasebook(kind: CasebookKind, q?: Question | null): Casebook 
       error: goal.type === "exception" ? goal.error_type : "ZeroDivisionError",
       reference: goal.type === "bug" ? goal.reference : "",
       witness: key ? displayProbe(key.witness, structure.input) : "",
-      control: key?.control !== undefined ? displayProbe(key.control, structure.input) : "",
     };
   }
   if ("blocks" in structure) {
@@ -169,17 +168,10 @@ export function casebookPayload(draft: Casebook, options: { forRun?: boolean; al
     if (goal.type === "bug" && !goal.reference.trim()) throw new Error("请填写标准程序");
     const structure = {version: 2, runner: "solve", parameter: draft.parameter.trim(), setup: draft.setup,
       input: spec, code: draft.code, goal} as const;
-    if (options.allowEmptyAnswer && !draft.witness.trim() && !draft.control.trim()) return {structure, answer: null};
+    if (options.allowEmptyAnswer && !draft.witness.trim()) return {structure, answer: null};
     const witness = parseProbe(draft.witness, spec);
     if (witness === null) throw new Error("参考输入的格式或范围有误");
-    const answer: InputKey = {witness};
-    if (goal.type !== "target") {
-      const control = parseProbe(draft.control, spec);
-      if (control === null) throw new Error("请填写符合范围的对照输入");
-      if (JSON.stringify(control) === JSON.stringify(witness)) throw new Error("对照输入和参考输入不能相同");
-      answer.control = control;
-    }
-    return {structure, answer: verified ?? answer};
+    return {structure, answer: verified ?? {witness}};
   }
   if (draft.kind === "code_order") {
     if (draft.tests.length < 2 || draft.tests.length > 6) throw new Error("请设置 2 至 6 个公开用例");

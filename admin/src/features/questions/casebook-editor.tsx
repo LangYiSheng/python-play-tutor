@@ -145,7 +145,7 @@ export function CasebookEditor({ draft, courseId, onChange, onRunning }: {
       {!stdio && <InputBoundsFields data={draft.domain} update={delta => {
         const domain = { ...draft.domain, ...delta };
         change(draft.kind === "code_input" && domain.type !== draft.domain.type
-          ? { ...draft, domain, witness: "", control: "" } : { ...draft, domain });
+          ? { ...draft, domain, witness: "" } : { ...draft, domain });
       }}/>}
       {draft.kind === "code_input" ? <InputGoalFields draft={draft} change={change}/> : draft.kind === "code_order" ? <ReferenceBlocks blocks={draft.blocks} update={(blocks, resized) => {
         const ids = blocks.map(block => block.id);

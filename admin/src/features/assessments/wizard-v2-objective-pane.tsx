@@ -1,3 +1,5 @@
+import { drawPreview, requiredKinds } from "./practice-preview";
+import { objectivePracticeKinds, questionKindLabels } from "../../../../shared/questions";
 import type { FixedTarget, PracticeTarget } from "@/features/activities/practice-quotas";
 import { Fragment, useMemo, useState } from "react";
 import {
@@ -59,6 +61,7 @@ import {
   type PracticeObjectiveKey,
 } from "./studio-v2-shared";
 import {
+  SLOT_TO_OBJECTIVE_API,
   FillRunningBanner,
   formatCompactQuota,
   PRACTICE_TIERS,
@@ -418,6 +421,11 @@ export function ObjectiveLeftRail({
             </div>
           )}
 
+          {mode === "goals" && (
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              比例只用于本次 AI 补题。每轮必出哪些题型，可在「按知识点细调」中设置。
+            </p>
+          )}
           {mode === "goals" && hasKpFillOverrides && (
             <div className="flex items-center justify-between text-[11px] text-muted-foreground">
               <span>已按知识点微调补题数</span>
@@ -567,7 +575,7 @@ export function ObjectiveRightCanvas({
   onRetryGoalsPreview,
   onOpenCoursewarePage,
 }: ObjectiveRightCanvasProps) {
-  const [previewSeed, setPreviewSeed] = useState(0);
+  const [previewSeed, setPreviewSeed] = useState(() => Math.floor(Math.random() * 2 ** 32));
   const [showAnswers, setShowAnswers] = useState(false);
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
   const [kpSearch, setKpSearch] = useState("");
@@ -596,22 +604,10 @@ export function ObjectiveRightCanvas({
   }
 
   // Sample concrete student round questions from eligibleAll grouped by KP
-  const { sampledRound, moreDrafts, reserve } = useMemo(() => {
+  const { sampledRound, moreDrafts, reserve, inventory } = useMemo(() => {
     const moreDrafts = new Map(paper.drafts.map((item) => [item.id, item]));
     const reserve: { id: number; title: string; empty: number; generating: number }[] = [];
-    const byKp = new Map<number, QuestionCandidate[]>();
-    const enabled = new Set(enabledRows.map((r) => r.pt.id));
-    const shared = new Set<string>();
-    for (const q of eligibleAll) {
-      const tags = q.knowledge_point_ids.filter((id) => enabled.has(id));
-      if (tags.length > 1) shared.add(q.id);
-      for (const kid of tags) {
-        const arr = byKp.get(kid);
-        if (arr) arr.push(q);
-        else byKp.set(kid, [q]);
-      }
-    }
-    const usedIds = new Set<string>();
+    const { picks, inventory } = drawPreview(eligibleAll, enabledRows, previewSeed);
     const rows: {
       slotKey: string;
       kpId: number;
@@ -622,18 +618,12 @@ export function ObjectiveRightCanvas({
     }[] = [];
 
     for (const row of enabledRows) {
-      const pool = byKp.get(row.pt.id) ?? [];
-      // Prefer questions unique to this point so shared ones can fill other points.
-      const start = previewSeed % (pool.length || 1);
-      const shuffled = pool.slice(start).concat(pool.slice(0, start));
-      const ordered = shuffled.filter((q) => !shared.has(q.id)).concat(shuffled.filter((q) => shared.has(q.id)));
       const pending = [...row.pending];
-      const required = Object.entries(row.goal.by_kind).flatMap(([kind, count]) => Array<string>(count ?? 0).fill(kind));
+      const required = requiredKinds(row);
       let missing = 0;
       for (let i = 0; i < row.base; i += 1) {
         const kind = required[i];
-        const picked = ordered.find(q => (!kind || q.kind === kind) && !usedIds.has(q.id)) ?? null;
-        if (picked) usedIds.add(picked.id);
+        const picked = picks.get(`${row.pt.id}-${i}`) ?? null;
         const draftIndex = picked ? -1 : pending.findIndex(q => !kind || q.kind === kind);
         const draft = draftIndex < 0 ? undefined : pending.splice(draftIndex, 1)[0];
         if (draft) moreDrafts.delete(draft.id);
@@ -651,7 +641,7 @@ export function ObjectiveRightCanvas({
       const empty = row.gap - row.baseGap;
       if (empty || generating) reserve.push({ id: row.pt.id, title: row.pt.title, empty, generating });
     }
-    return { sampledRound: rows, moreDrafts: Array.from(moreDrafts.values()), reserve };
+    return { inventory, sampledRound: rows, moreDrafts: Array.from(moreDrafts.values()), reserve };
   }, [eligibleAll, enabledRows, paper.drafts, previewSeed]);
 
   const filteredGoalRows = useMemo(() => {
@@ -677,7 +667,7 @@ export function ObjectiveRightCanvas({
           size="sm"
           variant="outline"
           disabled={sampledRound.length === 0}
-          onClick={() => setPreviewSeed((s) => s + 1)}
+          onClick={() => setPreviewSeed(Math.floor(Math.random() * 2 ** 32))}
         >
           <RefreshCw aria-hidden="true" />
           重新抽一轮
@@ -1025,6 +1015,20 @@ export function ObjectiveRightCanvas({
               locked={locked}
               confirm={confirm}
             />
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-3.5 py-2 text-xs tabular-nums" aria-label="所选知识点可用题型分布">
+              <span className="font-medium">可抽题库</span>
+              {objectivePracticeKinds.map(kind => {
+                const count = inventory.get(kind) ?? 0;
+                const meta = STUDIO_OBJ_META[SLOT_TO_OBJECTIVE_API[kind]];
+                return (
+                  <span key={kind} title={questionKindLabels[kind]} className={cn("inline-flex items-center gap-1",
+                    count ? "text-foreground" : "text-muted-foreground")}>
+                    <span className={cn("size-1.5 rounded-full", count ? meta.dotClass : "border border-current")} />
+                    {meta.shortLabel} {count}
+                  </span>
+                );
+              })}
+            </div>
             {activeGoalsPreviewError ? (
               <div className="flex items-center justify-between gap-2 border-b border-amber-200/80 bg-amber-50 px-3.5 py-2 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
                 <span>抽题核验失败：{activeGoalsPreviewError}</span>

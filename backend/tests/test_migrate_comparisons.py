@@ -193,19 +193,28 @@ def test_migrate_input_programs_keeps_prior_editions(comparison_db):
            "control_observed": {"actual": False}, "verification": "old"}
     with engine.begin() as conn:
         _put(conn, tables, "bug", "ready", key, structure, "code_input")
+        exception = {**structure, "goal": {"type": "exception", "error_type": "ZeroDivisionError"},
+                     "code": "result = 100 // x"}
+        _put(conn, tables, "exception", "ready", {**key, "witness": 0, "observed": {"error_type": "ZeroDivisionError"}},
+             exception, "code_input")
         _put(conn, tables, "target", "ready", key, {**structure, "goal": {"type": "target", "expected": False}}, "code_input")
     command.upgrade(_alembic(), "head")
     meta = sa.MetaData()
     meta.reflect(engine, only=["question_versions"], resolve_fks=False)
     versions = meta.tables["question_versions"]
     with engine.connect() as conn:
-        old, new = conn.execute(sa.select(versions).where(versions.c.question_id == "bug").order_by(versions.c.revision))
+        old, new, current = conn.execute(sa.select(versions).where(versions.c.question_id == "bug").order_by(versions.c.revision))
         assert old.public_payload["structure"] == structure and old.private_payload["answer"] == key
         assert new.public_payload["structure"]["goal"] == {"type": "bug", "reference": "data = x\nresult = data >= 60"}
         assert new.private_payload["answer"]["observed"] == {"actual": False, "reference": True}
         assert new.private_payload["answer"]["control_observed"] == {"actual": False, "reference": False}
         assert "verification" not in new.private_payload["answer"]
         secrets = tables["question_secrets"]
+        assert conn.scalar(sa.select(secrets.c.answer).where(secrets.c.question_id == "exception")) == {
+            "witness": 0, "observed": {"error_type": "ZeroDivisionError"}}
+        assert current.public_payload == new.public_payload
+        assert current.private_payload["answer"] == {"witness": 60, "observed": {"actual": False, "reference": True}}
+        assert conn.scalar(sa.select(secrets.c.answer).where(secrets.c.question_id == "bug")) == current.private_payload["answer"]
         assert conn.scalar(sa.select(secrets.c.answer).where(secrets.c.question_id == "target")) == {
             "witness": 60, "observed": {"actual": False}}
 

@@ -83,9 +83,8 @@ def grade_cases(question: Any, answer: Any, key: dict[str, Any]) -> tuple[bool, 
             value, observed = answer["input"], answer["observation"]
             validate_comparison_input(question.structure["input"], value)
             check_observation(observed, bug=question.structure["goal"]["type"] == "bug")
-            for field, evidence in (("witness", "observed"), ("control", "control_observed")):
-                if field in key and same_json(key[field], value) and not same_json(key.get(evidence), observed):
-                    raise ValueError("运行结果与已验证的题目不一致，请刷新后重试")
+            if same_json(key["witness"], value) and not same_json(key.get("observed"), observed):
+                raise ValueError("运行结果与已验证的题目不一致，请刷新后重试")
             return evaluate_input(question.structure["goal"], observed)
         if question.kind == "code_compare":
             flags = _comparison(question.structure, answer, key)

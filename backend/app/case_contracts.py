@@ -6,7 +6,7 @@ import keyword
 import re
 from typing import Any
 
-from .code_input import OBSERVED_ERRORS, validate_goal, validate_probes
+from .code_input import OBSERVED_ERRORS, validate_goal
 from .code_compare import encode_output, validate_comparison_input, validate_domain
 
 _ID = re.compile(r"[A-Za-z0-9_-]{1,40}")
@@ -213,11 +213,10 @@ def validate_cases(kind: str, structure: dict[str, Any], answer: dict[str, Any] 
         if structure["goal"]["type"] == "target":
             check_output("solve", structure["goal"]["expected"])
         if answer is not None:
-            require_fields(answer, {"witness"}, ("control", "verification", "observed", "control_observed"))
-            validate_probes(structure, answer)
-            for field in ("observed", "control_observed"):
-                if field in answer:
-                    check_observation(answer[field], bug=bug)
+            require_fields(answer, {"witness"}, ("verification", "observed"))
+            validate_comparison_input(spec, answer["witness"])
+            if "observed" in answer:
+                check_observation(answer["observed"], bug=bug)
         return
     if kind == "code_compare":
         _comparison(structure, answer)

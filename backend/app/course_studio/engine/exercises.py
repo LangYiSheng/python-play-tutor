@@ -52,6 +52,7 @@ TYPE_LABELS: dict[str, str] = {
 _BLANK_MARKER_RE = re.compile(r"_{2,}|(?<![A-Za-z0-9_])[（(]\s*[)）]|【\s*】")
 MAX_PER_TYPE = 30
 MAX_PER_POINT_TYPE = 20
+INPUT_QUOTA_CONTEXT_CHARS = 3000
 QUOTA_BATCH_MAX_POINTS = 6
 QUOTA_BATCH_MAX_QUESTIONS = 18
 QUOTA_MAX_WORKERS = 4
@@ -1515,7 +1516,6 @@ def normalize_question(
         try:
             structure, answer = normalize_structure(canon, raw)
             if canon == "code_input" and structure["goal"]["type"] == "bug":
-                # A control belongs to verification. Students submit just one input.
                 stem = re.sub(r"[；，。]再给(?:出)?一[个组]能算对的输入[。！]?$", "。", stem)
         except ValueError as exc:
             return None, str(exc)
@@ -1597,6 +1597,9 @@ def normalize_question(
     norm_points = [str(p).strip() for p in (points or []) if str(p).strip()][:6]
 
     explanation = clean_explanation(raw.get("explanation"))
+    if canon == "code_input":
+        # The field names describe verification roles, not Python variables.
+        explanation = re.sub(r"(?<![\w.])witness\s*中", "示例输入中", explanation)
     if structure is not None and not explanation:
         return None, "缺少代码解析"
     exp_issue = check_explanation_clean(explanation, canon_type=canon, answer=answer)
@@ -2276,7 +2279,10 @@ def generate_by_point_quotas(
             on_progress(b_idx, total_batches, f"正在按知识点配额生成{TYPE_LABELS[k]}（{b_idx + 1}/{total_batches} 批）…")
         batch_page_nums = sorted({p for kp, _ in batch for p in (kp.get("pages") or []) if p in by_page})
         target_pages = [by_page[n] for n in batch_page_nums] if batch_page_nums else [by_page[n] for n in sorted(by_page)]
-        context = build_context(target_pages, skip_filter=True)
+        # Input construction benefits from the linked pages without long sample
+        # programs crowding out the task and the small executable examples.
+        limit = INPUT_QUOTA_CONTEXT_CHARS if k == "code_input" else MAX_CONTEXT_CHARS
+        context = build_context(target_pages, max_chars=limit, skip_filter=True)
         valid_pages = {int(p.get("page_no") or p.get("index") or 0) for p in target_pages}
         normalized_batch = [
             ({"title": kp["title"], "pages": kp["pages"] or sorted(valid_pages)}, cnt)

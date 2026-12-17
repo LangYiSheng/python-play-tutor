@@ -139,7 +139,27 @@ def _prepare_order(structure: dict[str, Any], raw: dict[str, Any]) -> dict[str, 
     return {"reference_order": order}
 
 
+def _input_candidate(raw: dict[str, Any]) -> dict[str, Any]:
+    """Map flat model output to the normal form before any validation."""
+    if raw.get("type", "code_input") != "code_input" or "structure" in raw or "answer" in raw:
+        raise ValueError("输入构造题的题型或字段层级不正确")
+    goal: dict[str, Any] = {"type": raw["mode"]}
+    for field in ("reference", "expected", "error_type"):
+        if field in raw:
+            goal[field] = raw[field]
+    return {
+        "type": "code_input",
+        "structure": {
+            "version": 2, "runner": "solve", "parameter": raw.get("parameter"), "setup": "",
+            "input": raw.get("input"), "code": raw.get("code"), "goal": goal,
+        },
+        "answer": {"witness": raw["witness"]} if "witness" in raw else {},
+    }
+
+
 def normalize_structure(kind: str, raw: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    if kind == "code_input" and "mode" in raw:
+        raw = _input_candidate(raw)
     if raw.get("type") != kind:
         raise ValueError("题型与指定配额不符")
     structure = deepcopy(raw.get("structure"))
@@ -157,9 +177,6 @@ def normalize_structure(kind: str, raw: dict[str, Any]) -> tuple[dict[str, Any],
         if not isinstance(proposal, dict) or "witness" not in proposal:
             raise ValueError("请提供达成目标的参考输入")
         answer = {"witness": proposal["witness"]}
-        goal = structure.get("goal")
-        if "control" in proposal and isinstance(goal, dict) and goal.get("type") != "target":
-            answer["control"] = proposal["control"]
     elif kind == "code_compare":
         proposal = raw.get("answer")
         if (not isinstance(proposal, dict) or not isinstance(proposal.get("example"), dict)

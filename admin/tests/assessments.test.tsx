@@ -2558,6 +2558,8 @@ it("computes largest-remainder ratios accurately and supports Mode A batch AI fi
 
   // V2 left rail immediately shows inline AI 补题配方 when gaps exist (standard tier 1+4=5/KP, 1 ready/KP -> gap 8)
   expect(await screen.findByText("AI 补题配方")).toBeVisible();
+  expect(screen.getByText(/比例只用于本次 AI 补题/)).toBeVisible();
+  expect(screen.getByLabelText("所选知识点可用题型分布")).toHaveTextContent("构造 0");
   await user.click(screen.getByRole("button", { name: "开始 AI 补 8 题" }));
   await waitFor(() => expect(generateCalls).toHaveLength(1));
   expect(generateCalls[0]).toMatchObject({ usage: "both", difficulty: "balanced" });

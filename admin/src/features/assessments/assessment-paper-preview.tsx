@@ -118,7 +118,9 @@ export function AssessmentPaperSummary({
             <span className="font-medium text-amber-700 dark:text-amber-300">待审核 {pending} 道</span>
           )}
           {generating > 0 && <span>生成中 {generating} 道</span>}
-          {quotaMode && <span>空缺 {emptySlots.length} 道</span>}
+          {quotaMode && (goals
+            ? <span>每轮缺 {Math.max(0, target - ready)} 道</span>
+            : <span>空缺 {emptySlots.length} 道</span>)}
         </div>
         <div className="flex flex-wrap items-center gap-1">
           {pending > 0 && (
