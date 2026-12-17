@@ -21,11 +21,6 @@
         :detail="gallery ? visible.length + ' 份作品' : room"
       />
       <div v-if="gallery" class="content">
-        <small class="cr-row"
-          ><GameIcon
-            name="alertCircle"
-          />试答不计星。打开的题目不再进入你的正式练习。</small
-        >
         <div class="shelf-grid">
           <article v-for="g in visible" :key="g.id">
             <div class="cr-row">

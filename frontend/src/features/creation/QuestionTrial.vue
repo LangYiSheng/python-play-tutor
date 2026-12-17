@@ -1,6 +1,6 @@
 <template>
   <CreationDialog
-    :title="preview ? '学生视角试答' : '作品试答 · 不计星'"
+    :title="preview ? '学生视角试答' : '作品试答'"
     :busy="busy"
     @close="emit('close')"
   >
