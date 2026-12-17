@@ -322,7 +322,7 @@ def _run_exam_fill_gaps(db: Session, job: CourseStudioJob) -> dict[str, Any]:
     if not shortages:
         return {"created": 0, "skipped": 0, "notes": ["题库已满足需求"]}
 
-    llm = adapter.build_llm_client(db, check_cancel=lambda: jobs.check_cancel(db, job.id))
+    llm = adapter.build_llm_client(db, check_cancel=jobs.make_cancel_checker(db, job.id))
     active_chapters = [
         (ch, *exercise_service.collect_chapter_pages(db, job.course_instance_id, ch.id, owner_filter_id=owner_filter_id))
         for ch in chapters

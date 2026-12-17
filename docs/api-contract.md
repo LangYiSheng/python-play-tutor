@@ -124,7 +124,9 @@ Pausing a chapter suspends learner access. Reopening it restores access to the c
 
 ### 全站讲稿与语音服务设置
 
-管理员 GET/PUT `/teacher/services/authoring` 与 `/teacher/services/speech`，普通教师/学生403。两者均含 expected_revision、base_url、api_key（空值保留）、clear_key、timeout；authoring 另含 model、vision_model、effort、max_tokens、daily_pages；speech 另含 protocol（openai/deepseek/dashscope）、model、voice、format、speed。DeepSeek 语音限制 wav/pcm 与合成速度1；DashScope 走原生 `/api/v1/services/audio/tts/SpeechSynthesizer`，只支持 mp3/wav/pcm/opus 与 0.5–2 语速，服务端从返回 JSON 的音频 URL 下载；原生地址含 `/compatible-mode` 时保存返回422，避免错误拼接兼容层。修订冲突409，验证失败422且不回显输入密钥。GET/PUT 响应含 revision、key_configured、source，无明文密钥。首次读取环境初始化，保存后独立覆盖；保存不产生外部调用，不影响学生模型与课程预算。
+创作模型的 `effort` 为讲稿与各任务的默认档位。`task_efforts` 是按任务覆盖档位的对象，可用键为 `plan`（智能配题）、`basic`（基础客观题）、`code_order`、`code_compare`、`code_input`、`coding`（编程题含盲解）、`knowledge`（知识点提取）、`review`（改题与解析）。档位为 `none/minimal/low/medium/high`，实际支持取决于模型。未指定的任务跟随默认值，空对象清除全部覆盖。按知识点补题时同任务最多并行请求四种题型，同一题型的批次依次生成，统一查重后写入草稿。
+
+管理员 GET/PUT `/teacher/services/authoring` 与 `/teacher/services/speech`，普通教师/学生403。两者均含 expected_revision、base_url、api_key（空值保留）、clear_key、timeout；authoring 另含 model、vision_model、effort、task_efforts、max_tokens、daily_pages；speech 另含 protocol（openai/deepseek/dashscope）、model、voice、format、speed。DeepSeek 语音限制 wav/pcm 与合成速度1；DashScope 走原生 `/api/v1/services/audio/tts/SpeechSynthesizer`，只支持 mp3/wav/pcm/opus 与 0.5–2 语速，服务端从返回 JSON 的音频 URL 下载；原生地址含 `/compatible-mode` 时保存返回422，避免错误拼接兼容层。修订冲突409，验证失败422且不回显输入密钥。GET/PUT 响应含 revision、key_configured、source，无明文密钥。首次读取环境初始化，保存后独立覆盖；保存不产生外部调用，不影响学生模型与课程预算。
 
 - GET `/teacher/services/speech/catalog`：用已保存地址与密钥拉取 TTS 模型，实时列表与内置列表合并；音色返回内置常用中文列表（复刻/设计音色仍可手填）。返回 `models`、`voices`、`model_source`；拉取失败回退内置列表，不阻断设置页。
 - POST `/teacher/services/speech/test`：用已保存配置合成一句短文本，返回 `elapsed_ms`、`bytes`、`format`、`model`、`voice`，不保存音频。未保存配置409，未保存密钥503，语音配置不可用409，供应商失败502；仅管理员可调用。

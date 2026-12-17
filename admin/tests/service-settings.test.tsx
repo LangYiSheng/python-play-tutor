@@ -19,7 +19,7 @@ beforeEach(() => {
 it('retains service drafts across icon tabs', async () => {
   const w = render(<GlobalSettings />);
   await screen.findByRole('button', { name: '测试已保存连接' });
-  const tab = screen.getByRole('tab', { name: '讲稿生成' });
+  const tab = screen.getByRole('tab', { name: '讲稿与出题' });
   expect(tab.querySelector('svg')).not.toBeNull();
   fireEvent.click(tab);
   const input = await screen.findByLabelText('页面图像模型');
@@ -90,15 +90,15 @@ it('shows the sticky bottom action bar only while editing the active tab and sav
   render(<GlobalSettings />);
   await screen.findByRole('button', { name: '测试已保存连接' });
   expect(screen.queryByRole('button', { name: '保存设置' })).toBeNull();
-  fireEvent.click(screen.getByRole('tab', { name: '讲稿生成' }));
+  fireEvent.click(screen.getByRole('tab', { name: '讲稿与出题' }));
   expect(screen.queryByRole('button', { name: '保存设置' })).toBeNull();
-  fireEvent.change(within(screen.getByRole('tabpanel', { name: '讲稿生成' })).getByLabelText('模型名称'), { target: { value: 'draft-writer' } });
+  fireEvent.change(within(screen.getByRole('tabpanel', { name: '讲稿与出题' })).getByLabelText('模型名称'), { target: { value: 'draft-writer' } });
   const save = screen.getByRole('button', { name: '保存设置' });
   expect(save.closest('.settings-sticky-bar')).not.toBeNull();
   expect(screen.getAllByRole('button', { name: '取消编辑' })).toHaveLength(1);
   fireEvent.click(screen.getByRole('tab', { name: '学生助教' }));
   expect(screen.queryByRole('button', { name: '保存设置' })).toBeNull();
-  fireEvent.click(screen.getByRole('tab', { name: '讲稿生成' }));
+  fireEvent.click(screen.getByRole('tab', { name: '讲稿与出题' }));
   fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
   await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
   expect(vi.mocked(api.put).mock.calls[0][0]).toBe('/teacher/services/authoring');
@@ -219,15 +219,39 @@ it('unifies ready status badges to 已就绪 and API Key placeholders to 已保�
 
   await waitFor(() => {
     expect(screen.getByRole('tab', { name: '学生助教' })).toHaveAccessibleDescription('已就绪');
-    expect(screen.getByRole('tab', { name: '讲稿生成' })).toHaveAccessibleDescription('已就绪');
+    expect(screen.getByRole('tab', { name: '讲稿与出题' })).toHaveAccessibleDescription('已就绪');
     expect(screen.getByRole('tab', { name: '语音合成' })).toHaveAccessibleDescription('已就绪');
   });
 
-  fireEvent.click(screen.getByRole('tab', { name: '讲稿生成' }));
-  const authoringPanel = screen.getByRole('tabpanel', { name: '讲稿生成' });
+  fireEvent.click(screen.getByRole('tab', { name: '讲稿与出题' }));
+  const authoringPanel = screen.getByRole('tabpanel', { name: '讲稿与出题' });
   expect(within(authoringPanel).getByLabelText('API Key')).toHaveAttribute('placeholder', '已保存，留空保持不变');
 
   fireEvent.click(screen.getByRole('tab', { name: '语音合成' }));
   const speechPanel = screen.getByRole('tabpanel', { name: '语音合成' });
   expect(within(speechPanel).getByLabelText('API Key')).toHaveAttribute('placeholder', '已保存，留空保持不变');
+});
+
+it('applies the question preset locally, permits individual changes and resets overrides', async () => {
+  const user = userEvent.setup();
+  const saved = { ...config, effort: 'high', task_efforts: { knowledge: 'medium' } };
+  vi.mocked(api.get).mockResolvedValueOnce(saved);
+  vi.mocked(api.put).mockImplementationOnce(async (_, body) => ({ ...saved, ...(body as object), revision: 1 }));
+  render(<ServiceSettings service="authoring" />);
+  await user.click(await screen.findByRole('button', { name: '应用出题推荐' }));
+  expect(screen.getByLabelText('AI 智能配题')).toHaveTextContent('关闭');
+  expect(screen.getByLabelText('代码排序题')).toHaveTextContent('低');
+  expect(screen.getByLabelText('提取知识点')).toHaveTextContent('中');
+  expect(screen.getByLabelText('改题与解析')).toHaveTextContent('跟随默认（高）');
+  expect(api.put).not.toHaveBeenCalled();
+  await user.click(screen.getByLabelText('输入构造题'));
+  await user.click(await screen.findByRole('option', { name: '高' }));
+  await user.click(screen.getByRole('button', { name: '保存设置' }));
+  expect(api.put).toHaveBeenCalledWith('/teacher/services/authoring', expect.objectContaining({
+    effort: 'high', expected_revision: 0, task_efforts: { plan: 'none', basic: 'none', code_order: 'low',
+      code_compare: 'low', code_input: 'high', coding: 'low', knowledge: 'medium' },
+  }));
+  await user.click(screen.getByRole('button', { name: '全部跟随默认' }));
+  expect(screen.getByLabelText('代码排序题')).toHaveTextContent('跟随默认（高）');
+  expect(api.post).not.toHaveBeenCalled();
 });

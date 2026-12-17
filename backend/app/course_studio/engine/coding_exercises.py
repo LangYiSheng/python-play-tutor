@@ -532,7 +532,7 @@ def _blind_solve(llm: llm_mod.LLMClient, item: dict[str, Any]) -> str:
             {"role": "system", "content": prompts.PROMPT_CODING_BLIND_SOLVE_SYSTEM},
             {"role": "user", "content": user_prompt},
         ],
-        temperature=0.2,
+        task="coding", temperature=0.2,
     )
     if not isinstance(data, dict):
         return ""
@@ -712,7 +712,7 @@ def generate_coding_exercises_from_pages(
                 )
             temp = 0.55 if is_fresh_redesign else (0.25 if attempt > 0 else 0.4)
             try:
-                raw, _ = llm.chat_json(messages, temperature=temp)
+                raw, _ = llm.chat_json(messages, task="coding", temperature=temp)
             except (llm_mod.LLMFailed, llm_mod.LLMUnavailable) as exc:
                 last_errors = [f"第 {attempt + 1} 轮模型调用失败：{exc}"]
                 if isinstance(exc, llm_mod.LLMUnavailable):

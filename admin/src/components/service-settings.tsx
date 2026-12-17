@@ -21,8 +21,21 @@ type SpeechCatalog = {
 };
 
 type Service = 'authoring' | 'speech';
-type Settings = Record<string, string | number | boolean> & { revision: number; key_configured: boolean };
-type Group = 'primary' | 'advanced';
+type TaskEfforts = Record<string, string>;
+type Settings = Record<string, string | number | boolean | TaskEfforts | undefined> & {
+  revision: number; key_configured: boolean; task_efforts?: TaskEfforts;
+};
+const efforts = ['none', 'minimal', 'low', 'medium', 'high'];
+const tasks = [
+  ['plan', 'AI 智能配题'], ['basic', '基础客观题'],
+  ['code_order', '代码排序题'], ['code_compare', '代码辨析题'],
+  ['code_input', '输入构造题'], ['coding', '编程题'],
+  ['knowledge', '提取知识点'], ['review', '改题与解析'],
+];
+const recommended = {
+  plan: 'none', basic: 'none', code_order: 'low', code_compare: 'low', code_input: 'low', coding: 'low',
+};
+type Group = 'primary' | 'advanced' | 'thinking';
 type Field = { key: string; label: string; group: Group; hint?: string; min?: number; max?: number; step?: number; options?: string[]; placeholder?: string };
 const fields: Record<Service, Field[]> = {
   authoring: [
@@ -30,7 +43,7 @@ const fields: Record<Service, Field[]> = {
     { key: 'model', label: '模型名称', group: 'primary', placeholder: 'deepseek-flash' },
     { key: 'vision_model', label: '页面图像模型', group: 'primary', placeholder: '可选，用于识别课件页图' },
     { key: 'daily_pages', label: '每门课程每日生成页数', group: 'primary', min: 1, max: 10000 },
-    { key: 'effort', label: '思考模式', group: 'advanced', options: ['none', 'minimal', 'low', 'medium', 'high'] },
+    { key: 'effort', label: '默认思考模式', group: 'thinking', options: efforts, hint: '用于讲稿生成和选择“跟随默认”的任务。' },
     { key: 'max_tokens', label: '每次回复上限（tokens）', group: 'advanced', min: 128, max: 65536, hint: '推荐 ≥ 8000' },
     { key: 'timeout', label: '请求超时（秒）', group: 'advanced', min: 10, max: 600 },
   ],
@@ -112,6 +125,7 @@ export function ServiceSettings({ service, active, onStatus }: SettingsActionPla
           return [name, min === undefined && typeof raw === 'string' ? raw.trim() : raw];
         }),
       );
+      if (!speech) cleaned.task_efforts = draft.task_efforts ?? {};
       if (speech && draft.instruction !== undefined) {
         cleaned.instruction = String(draft.instruction).trim();
       }
@@ -195,6 +209,28 @@ export function ServiceSettings({ service, active, onStatus }: SettingsActionPla
           </SettingsField>}
         </div>
       </SettingsGroup>
+      {!speech && <SettingsGroup title="按任务设置思考模式" headerAction={<>
+        <Button type="button" size="sm" variant="ghost" disabled={!Object.keys(draft.task_efforts ?? {}).length}
+          onClick={() => setDraft({ ...draft, task_efforts: {} })}>全部跟随默认</Button>
+        <Button type="button" size="sm" variant="outline" onClick={() =>
+          setDraft({ ...draft, task_efforts: { ...draft.task_efforts, ...recommended } })}>
+          <WandSparkles />应用出题推荐</Button>
+      </>}>
+        <div className="settings-grid">
+          {group('thinking')}
+          <p className="hint self-center">推荐关闭配题和基础客观题的思考，排序、辨析、构造和编程题用低档。思考会增加耗时和用量，保存后生效。</p>
+          {tasks.map(([task, label]) => <SettingsField key={task} id={`effort-${task}`} label={label}>
+            <SelectField id={`effort-${task}`} disabled={busy} value={draft.task_efforts?.[task] ?? 'inherit'} onValueChange={value => {
+              const next = { ...draft.task_efforts };
+              if (value === 'inherit') delete next[task]; else next[task] = value;
+              setDraft({ ...draft, task_efforts: next });
+            }}>
+              <option value="inherit">跟随默认（{labels[String(draft.effort)] ?? '关闭'}）</option>
+              {efforts.map(value => <option key={value} value={value}>{labels[value]}</option>)}
+            </SelectField>
+          </SettingsField>)}
+        </div>
+      </SettingsGroup>}
       <SettingsGroup title="高级设置" collapsible forceOpen={advancedInvalid}>
         <div className="settings-grid">{group('advanced')}</div>
         {deepseek && <div className="settings-group-footer">

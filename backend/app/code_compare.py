@@ -12,7 +12,7 @@ from .answer_values import same_json
 from .config import ROOT
 
 
-def _load_policy() -> tuple[Callable[[str], None], Callable[[object], str], Callable[[str, str], None]]:
+def _load_policy() -> tuple[Callable[[str], None], Callable[[object], str], Callable[[str, str], None], tuple[str, ...], tuple[str, ...]]:
     # The same trusted source is bundled into the browser worker. The repository's
     # shared/ directory is outside the backend package and its Python search path.
     spec = spec_from_file_location("compare_policy", ROOT / "shared/compare_policy.py")
@@ -20,10 +20,10 @@ def _load_policy() -> tuple[Callable[[str], None], Callable[[object], str], Call
         raise RuntimeError("缺少代码辨析题校验规则")
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.validate_program, module.encode_output, module.validate_module
+    return module.validate_program, module.encode_output, module.validate_module, module.COMPARE_METHODS, module.COMPARE_BUILTINS
 
 
-validate_program, encode_output, validate_module = _load_policy()
+validate_program, encode_output, validate_module, COMPARE_METHODS, COMPARE_BUILTINS = _load_policy()
 _OUTPUT_KEYS = {"A", "B"}
 _RECEIPT_KEYS = {"program", "input", *_OUTPUT_KEYS}
 _INPUT_TYPES = ("integer", "string", "integer_list", "integer_pair")

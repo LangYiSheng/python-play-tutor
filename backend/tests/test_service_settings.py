@@ -171,3 +171,19 @@ def test_speech_settings_trim_leading_and_trailing_whitespace(client, db, teache
     assert body["model"] == "qwen-audio-3.1-tts-flash"
     assert body["voice"] == "longanhuan_v3.1"
     assert configuration("speech", db)["api_key"] == "sk-test-key"
+
+def test_task_efforts_round_trip_and_validation(client, db, teacher):
+    db.get(User, teacher["id"]).role = "admin"
+    db.commit()
+    url = "/api/teacher/services/authoring"
+    headers = teacher["headers"]
+    assert client.get(url, headers=headers).json()["task_efforts"] == {}
+    data = dict(expected_revision=0, base_url="", model="writer", vision_model="vision", effort="high")
+    for invalid in ({"unknown": "low"}, {"plan": "bogus"}):
+        assert client.put(url, json={**data, "task_efforts": invalid}, headers=headers).status_code == 422
+    tasks = {"plan": "none", "coding": "low", "knowledge": "minimal", "code_compare": "medium"}
+    assert client.put(url, json={**data, "task_efforts": tasks}, headers=headers).status_code == 200
+    assert client.get(url, headers=headers).json()["task_efforts"] == tasks
+    assert config.settings(db)["effort"] == "high"
+    assert config.settings(db)["task_efforts"] == tasks
+    assert client.put(url, json={**data, "expected_revision": 1, "task_efforts": {}}, headers=headers).json()["task_efforts"] == {}

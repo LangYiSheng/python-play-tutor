@@ -204,7 +204,7 @@ def plan_activity(db: Session, user: User, course_id: int, body: ActivityPlanReq
     messages = _messages(body, inventory, _materials(pages), sources, codes)
     client = adapter.build_llm_client(db)
     try:
-        raw, _ = client.chat_json(messages, temperature=0.35, max_tokens=6000)
+        raw, _ = client.chat_json(messages, task="plan", temperature=0.35, max_tokens=6000)
         return _validate_plan(raw, body, ids, sources, codes, sections)
     except LLMUnavailable as exc:
         raise HTTPException(409, "配题模型暂不可用，请检查模型配置或手动配置") from exc

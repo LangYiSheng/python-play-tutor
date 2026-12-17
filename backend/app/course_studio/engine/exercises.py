@@ -10,9 +10,10 @@ import re
 import time
 import uuid
 from collections.abc import Callable, Iterator, Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 from ...case_verification import CaseVerificationUnavailable
+from ...code_compare import COMPARE_BUILTINS, COMPARE_METHODS
 from ...de_ai import strip_ai_crutches
 from ...question_types import STRUCTURED_KINDS
 from ...question_similarity import (
@@ -67,7 +68,7 @@ _PAGE_WORDS = re.compile(
 )
 _VISUAL_REF_RE = re.compile(
     r"如图所示|如下图所示|如上图所示|见下图|见上图|见图|下图|上图|图中所示|根据图示|看图|此图|该图"
-    r"|如表所示|见下表|见上表|见表|下表|上表|如下表|以下表格|上述表格|右侧图|左侧图"
+    r"|如表所示|[见上下]表(?!达)|以下表格|上述表格|右侧图|左侧图"
 )
 _SNIPPET_REF_RE = re.compile(
     r"(?:执行|运行|阅读|分析|观察|根据|按照|给定|已知|对于)\s*(?:如下|以下|下面|上述|上面|这段|该段|某段)?(?:的)?(?:Python\s*)?(?:代码|程序|语句|指令序列|指令|代码段|代码片段|函数代码|算法步骤|伪代码)"
@@ -1780,12 +1781,21 @@ def _question_fp(q: dict[str, Any], kind: str) -> QuestionFingerprint:
     )
 
 
+def _generation_task(kind: str) -> str:
+    return kind if kind in STRUCTURED_KINDS else "basic"
+
+
 def _generation_messages(kind: str, blocks: str, knowledge: str, notes: str) -> list[dict[str, Any]]:
     if kind in STRUCTURED_KINDS:
         if kind == "code_input":
             system = prompts.PROMPT_INPUT_SYSTEM.format()
         else:
             system = prompts.PROMPT_COMPARE_SYSTEM.format() if kind == "code_compare" else prompts.PROMPT_STRUCTURE_SYSTEM.format()
+        system += (
+            "\n执行环境只支持以下内置函数：" + "、".join(COMPARE_BUILTINS)
+            + "。内置类型的方法只可从以下名称中选择，须与实际类型匹配：" + "、".join(COMPARE_METHODS)
+            + "。集合差集可写 A.difference(B)，对称差集可写 (A - B).union(B - A)。"
+        )
         template = prompts.PROMPT_INPUT_USER if kind == "code_input" else prompts.PROMPT_STRUCTURE_USER
     else:
         system = prompts.PROMPT_EXERCISE_SYSTEM
@@ -1802,9 +1812,15 @@ def _generation_messages(kind: str, blocks: str, knowledge: str, notes: str) -> 
         )
     elif kind == "code_compare":
         user += (
-            "\n选定正确程序前，先用题干手算一遍，确认正确侧在最短合法输入、首项命中和重复值时也符合要求。"
+            "\n检查区分输入的长度和每个数是否在规定范围内。用该输入核对题意与正确程序的字母。"
+            "选定正确程序前，先用题干手算一遍，确认正确侧在最短合法输入、首项命中和重复值时也符合要求。"
             "例如找最大值的位置时，要检查最大值恰好在开头的情况。每侧最终都要定义 result。"
             "不得直接遍历集合或使用 list(集合)。最后核对解析、程序与答案字母一致，仍只提交一组区分输入。"
+        )
+    elif kind == "code_input":
+        user += (
+            "\n找错时检查差异是否传到了 result。例如覆盖字典的值不会改变键的个数，应比较受影响的值。"
+            "两边结果相同就换任务。目标题先选合法输入，逐步计算，再将同一个结果写入题干、expected 和解析。"
         )
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
@@ -1868,7 +1884,7 @@ def _generate_kind(
     total_attempts = 1 if kind in STRUCTURED_KINDS else max(1, int(max_attempts))
     for attempt in range(total_attempts):
         try:
-            raw_data, _usage = llm.chat_json(messages, model=model, temperature=0.5)
+            raw_data, _usage = llm.chat_json(messages, model=model, task=_generation_task(kind), temperature=0.5)
             questions, kind_summary, rejected = parse_questions(
                 raw_data, kind, valid_pages, single_blank_only=single_blank_only,
                 remaining=count - len(collected),
@@ -2189,6 +2205,14 @@ def generate_exercises_from_pages(
             **({"generation_stats": generation_stats} if generation_stats else {})}
 
 
+class _QuotaCall(NamedTuple):
+    batch_index: int
+    messages: list[dict[str, Any]]
+    pages: set[int]
+    response: futures.Future[Any]
+    started: float
+
+
 def generate_by_point_quotas(
     pages: Sequence[dict[str, Any]],
     llm: llm_mod.LLMClient,
@@ -2274,9 +2298,8 @@ def generate_by_point_quotas(
     now_str = time.strftime("%Y-%m-%d %H:%M:%S")
     total_batches = len(batches)
 
-    for b_idx, (k, batch) in enumerate(batches):
-        if callable(on_progress):
-            on_progress(b_idx, total_batches, f"正在按知识点配额生成{TYPE_LABELS[k]}（{b_idx + 1}/{total_batches} 批）…")
+    def prepare(b_idx: int) -> tuple[list[dict[str, Any]], set[int]]:
+        k, batch = batches[b_idx]
         batch_page_nums = sorted({p for kp, _ in batch for p in (kp.get("pages") or []) if p in by_page})
         target_pages = [by_page[n] for n in batch_page_nums] if batch_page_nums else [by_page[n] for n in sorted(by_page)]
         # Input construction benefits from the linked pages without long sample
@@ -2289,7 +2312,6 @@ def generate_by_point_quotas(
             for kp, cnt in batch
         ]
         k_block = knowledge_block(catalog or [kp for kp, _ in batch])
-        batch_need = sum(cnt for _, cnt in batch)
         batch_avoid = _select_avoid_stems(
             avoid_entries,
             kind=k,
@@ -2299,6 +2321,17 @@ def generate_by_point_quotas(
             k, build_quota_blocks(k, normalized_batch, batch_avoid, difficulty=difficulty), k_block, context,
         )
 
+        return messages, valid_pages
+
+    def request(kind: str, messages: list[dict[str, Any]]) -> Any:
+        data, _ = llm.chat_json(messages, model=model, task=_generation_task(kind), temperature=0.5)
+        return data
+
+    def consume(b_idx: int, messages: list[dict[str, Any]], valid_pages: set[int],
+                first: futures.Future[Any], started: float) -> None:
+        nonlocal summary
+        k, batch = batches[b_idx]
+        batch_need = sum(cnt for _, cnt in batch)
         title_by_key = {squeeze_text(kp["title"]): kp["title"] for kp, _ in batch}
         rem_quota = {kp["title"]: cnt for kp, cnt in batch}
         pages_by_title = {kp["title"]: set(kp["pages"]) for kp, _ in batch}
@@ -2415,15 +2448,10 @@ def generate_by_point_quotas(
                 added += 1
             return added, unassigned
 
-        started = time.monotonic()
         total_attempts = 1 if k in STRUCTURED_KINDS else MAX_QUOTA_ATTEMPTS
         for attempt in range(total_attempts):
             try:
-                raw_data, _ = llm.chat_json(
-                    messages,
-                    model=model,
-                    temperature=0.5,
-                )
+                raw_data = first.result() if attempt == 0 else request(k, messages)
                 batch_qs, batch_sum, rejected = parse_questions(
                     raw_data, k, valid_pages, single_blank_only=single_blank_only,
                     remaining=sum(rem_quota.values()),
@@ -2471,11 +2499,11 @@ def generate_by_point_quotas(
                 if attempt + 1 < total_attempts:
                     reasons = "、".join(sorted(set(rejected))) if rejected else f"返回数量不足（还缺 {remain_total} 道）"
                     missing_lines: list[str] = []
-                    for kp, _orig_cnt in normalized_batch:
+                    for kp, _orig_cnt in batch:
                         rem = rem_quota[kp["title"]]
                         if rem <= 0:
                             continue
-                        kp_pgs = sorted(int(p) for p in (kp.get("pages") or []) if int(p) > 0)
+                        kp_pgs = sorted(int(p) for p in (kp.get("pages") or valid_pages) if int(p) > 0)
                         pages_str = "、".join(str(p) for p in kp_pgs)
                         ceil_note = f"，且严禁超前引用第 {max(kp_pgs)} 页之后的未学内容" if kp_pgs else ""
                         missing_lines.append(f"- 知识点「{kp['title']}」（对应页码：{pages_str}{ceil_note}）：还需补充 {rem} 道{TYPE_LABELS[k]}")
@@ -2533,12 +2561,43 @@ def generate_by_point_quotas(
                 all_rejected.append(last_err)
         elif last_err and not batch_out:
             notes.append(f"{TYPE_LABELS[k]}第 {b_idx + 1} 批生成失败：{last_err}")
-            continue
+            return
         shortfall = sum(rem_quota.values())
         if shortfall > 0:
             notes.append(_shortfall_note(k, shortfall, all_rejected, batch=b_idx + 1))
         if batch_out and callable(on_batch):
             on_batch(batch_out)
+
+    # Only the model call runs on a worker. Keep validation, deduplication and
+    # ORM callbacks on the owner thread. Each kind sees its own prior batches.
+    queue = list(range(total_batches))
+    if queue and callable(on_progress):
+        on_progress(0, total_batches, f"正在按知识点配额生成题目（共 {total_batches} 批）…")
+    pending_calls: dict[str, _QuotaCall] = {}
+    with futures.ThreadPoolExecutor(max_workers=QUOTA_MAX_WORKERS) as pool:
+        try:
+            while queue or pending_calls:
+                for idx in queue.copy():
+                    if len(pending_calls) >= QUOTA_MAX_WORKERS:
+                        break
+                    kind = batches[idx][0]
+                    if kind in pending_calls:
+                        continue
+                    messages, valid_pages = prepare(idx)
+                    started = time.monotonic()
+                    pending_calls[kind] = _QuotaCall(idx, messages, valid_pages, pool.submit(request, kind, messages), started)
+                    queue.remove(idx)
+                ready, _ = futures.wait(
+                    [call.response for call in pending_calls.values()], return_when=futures.FIRST_COMPLETED,
+                )
+                kind = next(name for name, call in pending_calls.items() if call.response in ready)
+                consume(*pending_calls.pop(kind))
+                done = total_batches - len(queue) - len(pending_calls)
+                if callable(on_progress):
+                    on_progress(done, total_batches, f"已处理{TYPE_LABELS[kind]}（{done}/{total_batches} 批）")
+        finally:
+            for call in pending_calls.values():
+                call.response.cancel()
     return {"questions": out, "summary": summary, "notes": notes, "requested": requested_total,
             **({"generation_stats": generation_stats} if generation_stats else {})}
 
@@ -2948,6 +3007,7 @@ def generate_question_explanations(
     raw_data, _usage = llm.chat_json(
         messages,
         model=model,
+        task="review",
         temperature=0.2,
     )
     data = extract_json_payload(raw_data) if isinstance(raw_data, str) else raw_data
@@ -3045,7 +3105,7 @@ def ai_edit_objective_question(
         {"role": "user", "content": "\n\n".join(user_parts)},
     ]
 
-    raw_data, _usage = llm.chat_json(messages, model=model, temperature=0.4)
+    raw_data, _usage = llm.chat_json(messages, model=model, task="review", temperature=0.4)
     parsed = extract_json_payload(raw_data) if isinstance(raw_data, str) else raw_data
     if isinstance(parsed, dict) and "question" not in parsed and isinstance(parsed.get("questions"), list) and parsed["questions"]:
         parsed = parsed["questions"][0]

@@ -64,3 +64,46 @@ def test_cancel_during_validation_stops_remaining_candidates():
         exercises.generate_exercises_from_pages(
             PAGES, SimpleNamespace(chat_json=model, check_cancel=check_cancel), counts={"code_order": 1},
         )
+
+def test_expression_vs_missing_table():
+    for stem in ("以下表达式正确的是", "下列表达式中能得到 5 的是", "写出以上表达式的值", "常见表达式有哪些"):
+        assert not exercises.check_stem_self_contained(stem)
+    for stem in ("根据下表完成计算", "请见上表", "如下表所示", "阅读以下表格"):
+        assert exercises.check_stem_self_contained(stem)
+
+
+def test_task_effort_and_concurrent_quota_calls(monkeypatch):
+    import threading
+
+    import httpx
+
+    from app.course_studio.engine.llm import LLMClient
+
+    expected = {"code_order": "minimal", "code_input": "low", "code_compare": "medium"}
+    client = LLMClient(dict(base_url="https://example.invalid", api_key="test", model="test",
+                            effort="high", task_efforts={**expected, "basic": "none"}))
+    concurrent = threading.Barrier(3, timeout=5)
+    calls = []
+    owner = threading.get_ident()
+
+    def post(self, url, *, json, **kwargs):
+        calls.append(json["reasoning_effort"])
+        if len(calls) <= 3:
+            assert "difference" in json["messages"][0]["content"]
+            concurrent.wait()
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"questions":[]}'}}]})
+
+    monkeypatch.setattr(httpx.Client, "post", post)
+    progress = []
+    result = exercises.generate_by_point_quotas(
+        PAGES, client, [{"title": "列表", "pages": [1], **dict.fromkeys(expected, 1)}],
+        on_progress=lambda d, total, msg: progress.append((threading.get_ident(), d)),
+    )
+    assert not concurrent.broken
+    assert progress == [(owner, n) for n in range(4)]
+    assert sorted(calls) == sorted(expected.values())
+    assert len(result["generation_stats"]) == 3
+    client.chat_json([], task="basic")
+    client.chat_json([], task="review")
+    client.chat_json([], task="code_input", effort="none")
+    assert calls[-3:] == ["none", "high", "none"]

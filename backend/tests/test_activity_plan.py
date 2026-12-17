@@ -50,6 +50,7 @@ def test_plan_boundaries_and_budgets(client: Any, db: Any, teacher: Any, monkeyp
     rows = [dict(id=ws["kp1"], kinds="SC"), dict(id=ws["kp2"], kinds="T")]
 
     def chat(messages: Any, **kwargs: Any) -> Any:
+        assert kwargs["task"] == "plan"
         requests.append(str(messages))
         return {"strategy": "读懂赋值和循环", "rows": rows}, {}
 

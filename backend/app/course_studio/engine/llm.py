@@ -121,6 +121,7 @@ class LLMClient:
         self.timeout = max(10, int(settings.get("timeout") or 120))
         self.max_tokens = max(128, int(settings.get("max_tokens") or 8000))
         self.effort = str(settings.get("effort") or "").strip()
+        self.task_efforts = dict(settings.get("task_efforts") or {})
         self.check_cancel = check_cancel
 
     def chat_text(
@@ -237,6 +238,7 @@ class LLMClient:
         model: str | None = None,
         max_tokens: int | None = None,
         effort: str | None = None,
+        task: str = "",
         temperature: float | None = None,
     ) -> tuple[Any, dict[str, Any]]:
         """Execute a JSON-mode chat request and parse the returned payload."""
@@ -244,7 +246,7 @@ class LLMClient:
             messages,
             model=model,
             max_tokens=max_tokens,
-            effort=effort,
+            effort=effort if effort is not None else self.task_efforts.get(task),
             temperature=temperature,
             json_mode=True,
         )

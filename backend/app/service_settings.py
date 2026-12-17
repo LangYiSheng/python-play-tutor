@@ -48,10 +48,15 @@ class ConnectionInput(BaseModel):
         return self
 
 
+Effort = Literal["none", "minimal", "low", "medium", "high"]
+AuthoringTask = Literal["plan", "basic", "code_order", "code_compare", "code_input", "coding", "knowledge", "review"]
+
+
 class AuthoringInput(ConnectionInput):
     model: str = Field(min_length=1, max_length=200)
     vision_model: str = Field(min_length=1, max_length=200)
-    effort: Literal["none", "minimal", "low", "medium", "high"] = "none"
+    effort: Effort = "none"
+    task_efforts: dict[AuthoringTask, Effort] = Field(default_factory=dict)
     max_tokens: int = Field(default=8000, ge=128, le=65536)
     daily_pages: int = Field(default=300, ge=1, le=10000)
 
@@ -101,6 +106,8 @@ def read_service(service: Service, db: Annotated[Session, Depends(get_db)],
     row = db.get(AssistantModelSettings, IDS[service])
     value = configuration(service, db, include_key=False)
     value.pop("api_key", None)
+    if service == "authoring":
+        value.setdefault("task_efforts", {})
     configured = bool(row.encrypted_key) if row else bool(environment(service)["api_key"])
     return {**value, "revision": row.revision if row else 0, "key_configured": configured,
             "source": "database" if row else "environment"}

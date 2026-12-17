@@ -11,7 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 type SectionKey = "student" | "authoring" | "speech" | "roles";
 const sections: { key: SectionKey; label: string; icon: LucideIcon }[] = [
   { key: "student", label: "学生助教", icon: Bot },
-  { key: "authoring", label: "讲稿生成", icon: FileText },
+  { key: "authoring", label: "讲稿与出题", icon: FileText },
   { key: "speech", label: "语音合成", icon: Volume2 },
   { key: "roles", label: "教学角色", icon: UsersRound },
 ];
@@ -91,7 +91,7 @@ export function GlobalSettings() {
   return <div ref={containerRef} className="space-y-4">
     <PageHeader
       title="服务与角色设置"
-      description="配置全站学生助教、讲稿生成、语音合成模型与平台教学角色。"
+      description="配置全站学生助教、讲稿与出题、语音合成模型与平台教学角色。"
     />
     <Tabs className="settings-layout items-start" orientation="vertical" value={service} onValueChange={value => setService(value as SectionKey)}>
       <nav className="settings-nav-wrap self-start" aria-label="设置分类">

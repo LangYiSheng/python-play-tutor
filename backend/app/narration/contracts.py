@@ -14,6 +14,7 @@ class AuthoringSettings(TypedDict):
     model: str
     vision_model: str
     effort: str
+    task_efforts: NotRequired[dict[str, str]]
     max_tokens: int
     timeout: int
     daily_pages: int

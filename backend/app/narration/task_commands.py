@@ -402,6 +402,7 @@ class _AuthoringKnowledgeLLM:
         model: str | None = None,
         max_tokens: int | None = None,
         effort: str | None = None,
+        task: str = "knowledge",
         temperature: float | None = None,
     ) -> tuple[Any, dict[str, Any]]:
         if self._check_cancel is not None:
@@ -415,7 +416,7 @@ class _AuthoringKnowledgeLLM:
             settings=self._settings,  # type: ignore[arg-type]
             model=(model or self.model).strip(),
             max_tokens=max_tokens or self._settings["max_tokens"],
-            effort=effort or self._settings["effort"] or "none",
+            effort=effort or self._settings.get("task_efforts", {}).get(task) or self._settings["effort"] or "none",
             require_text=False,
         )
         return reply["raw"], dict(reply.get("usage") or {})
