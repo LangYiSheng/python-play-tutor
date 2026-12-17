@@ -90,6 +90,8 @@ def set_question_knowledge_points(db, question_id, ids):
 def set_activity_questions(db, activity, ids):
     activity_id = activity.id if isinstance(activity, Activity) else activity
     _validate_ids(db, Activity, activity_id, Question, ids)
+    if ids and db.scalar(select(Question.id).where(Question.id.in_(ids), Question.origin == "student")):
+        raise ValueError("学生作品不能绑定固定题单或考试")
     current_ids = list(db.scalars(select(ActivityQuestion.question_id).filter_by(activity_id=activity_id)
                                   .order_by(ActivityQuestion.order_index, ActivityQuestion.question_id)))
     if list(ids) == current_ids:

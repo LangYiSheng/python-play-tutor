@@ -581,6 +581,11 @@ def grade(db, user, room, activity, row, item, answer, key):
         "source_page_no": _source_number(item.source_page_no),
     }
     sub.feedback = {**sub.feedback, "correct_answer": format_objective_answer(question, secret, answer)}
+    if item.question_id.startswith("student-"):
+        from app.creation import Work, nickname
+        work = db.scalar(select(Work).filter_by(question=item.question_id, room=room.id))
+        if work:
+            sub.feedback = {**sub.feedback, "explanation": sub.feedback["explanation"] + " · 出题人 " + nickname(db, work)}
     item.status = "accepted" if sub.status == "accepted" else "wrong"
     item.submission_id = sub.id
     row.correct_count += int(item.status == "accepted")

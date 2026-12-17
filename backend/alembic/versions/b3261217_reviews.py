@@ -16,9 +16,14 @@ def change(rule):
 
 def upgrade():
     change(base + extra)
-    op.create_table("work_reviews", sa.Column("id", sa.Integer, primary_key=True),
-        sa.Column("work", sa.String, nullable=False), sa.Column("actor", sa.Integer, nullable=False),
-        sa.Column("result", sa.String, nullable=False), sa.Column("revision", sa.Integer))
+    op.create_table(
+        "work_reviews",
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("work", sa.String, nullable=False),
+        sa.Column("actor", sa.Integer, nullable=False),
+        sa.Column("result", sa.String, nullable=False),
+        sa.Column("revision", sa.Integer),
+    )
 
 
 def downgrade():

@@ -31,11 +31,12 @@ def eligible_questions(course_id, *, audience=None, exclude_question_ids=None, a
     if audience is None:
         stmt = stmt.where(Question.origin != "student")
     else:
-        from app.creation import Work
+        from app.creation import Work, Viewed
         from app.models import TownPreviewStudent
         uid, cid = audience
         allowed = select(Work.question).where(Work.room == cid, Work.author != uid, Work.state == "accepted",
-            Work.question.is_not(None), ~select(TownPreviewStudent).filter_by(student_user_id=uid).exists())
+            Work.question.is_not(None), ~select(Viewed).where(Viewed.work == Work.id, Viewed.learner == uid).exists(),
+            ~select(TownPreviewStudent).filter_by(student_user_id=uid).exists())
         stmt = stmt.where((Question.origin != "student") | Question.id.in_(allowed))
     if exclude_question_ids:
         stmt = stmt.where(Question.id.not_in(sorted(exclude_question_ids)))

@@ -483,7 +483,7 @@ export function AnalyticsHubPage({
             </TabsTrigger>
           ))}
         </TabsList>
-        {resolvedRoom && <PracticeRatings key={resolvedRoom.id} cid={resolvedRoom.id} />}
+        {resolvedRoom && <PracticeRatings key={resolvedRoom.id} cid={resolvedRoom.id} roomName={resolvedRoom.name} />}
 
         <TabsContent value="insights" className="pt-4">
           {activeTab === "insights" &&
