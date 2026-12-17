@@ -34,9 +34,16 @@ def eligible_questions(course_id, *, audience=None, exclude_question_ids=None, a
         from app.creation import Work, Viewed
         from app.models import TownPreviewStudent
         uid, cid = audience
-        allowed = select(Work.question).where(Work.room == cid, Work.author != uid, Work.state == "accepted",
-            Work.question.is_not(None), ~select(Viewed).where(Viewed.work == Work.id, Viewed.learner == uid).exists(),
-            ~select(TownPreviewStudent).filter_by(student_user_id=uid).exists())
+        # Preview students draw within their assigned class. Their attempts and
+        # feedback are excluded at aggregation, reward and dispute boundaries.
+        allowed = select(Work.question).where(
+            Work.room == cid, Work.author != uid, Work.state == "accepted",
+            Work.question.is_not(None),
+            ~select(Viewed).where(Viewed.work == Work.id, Viewed.learner == uid).exists(),
+            ~select(TownPreviewStudent).where(
+                TownPreviewStudent.student_user_id == uid, TownPreviewStudent.classroom_id != cid,
+            ).exists(),
+        )
         stmt = stmt.where((Question.origin != "student") | Question.id.in_(allowed))
     if exclude_question_ids:
         stmt = stmt.where(Question.id.not_in(sorted(exclude_question_ids)))

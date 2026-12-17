@@ -65,6 +65,55 @@ class CreationListsTest(unittest.TestCase):
         self.assertEqual(len(stats["items"]), 10)
         self.assertEqual(len(statistics(1, db, self.teacher, export=True, scope="none")["items"]), 11)
 
+    def test_preview_draws_only_own_class_and_feedback_stays_private(self):
+        from app.creation import Feedback, check_disputes, mine, rate
+        from app.models import Activity, ActivityQuestion, QuestionChapter, QuestionKnowledgePoint, QuestionSecret
+        from app.practice_rules import eligible_questions
+
+        db = self.db
+        for model in (Activity, ActivityQuestion, QuestionChapter, QuestionKnowledgePoint, QuestionSecret):
+            model.__table__.create(db.get_bind())
+        preview = db.get(User, 13)
+        other = db.get(Work, "other")
+        other.question = "cross"
+        for qid in ("q1", "cross"):
+            db.add(Question(id=qid, title=qid, prompt="判断", kind="boolean", status="ready",
+                            course_instance_id=1, origin="student"))
+        db.commit()
+
+        def available(audience):
+            return {q.id for q in db.scalars(eligible_questions(1, audience=audience))}
+
+        self.assertEqual(available((13, 1)), {"q1"})
+        self.assertEqual(available((13, 2)), set())
+        self.assertEqual(available((2, 2)), {"cross"})
+        self.assertEqual(available((1, 1)), set())
+        self.assertEqual(available(None), set())
+        self.assertEqual(available((2, 1)), {"q1"})
+        room = SimpleNamespace(id=1, course_id=1)
+        work = db.get(Work, "1")
+        question = db.get(Question, "q1")
+        before = statistics(1, db, self.teacher)["sums"]
+        db.add(Submission(id="preview", classroom_id=1, question_id="q1", user_id=13,
+                          idempotency_key="preview", mode="submit", status="accepted",
+                          practice_mode="arena", question_revision=1))
+        db.commit()
+        with patch("app.creation.authorize_classroom", return_value=room):
+            for vote in (1, -1):
+                body = Feedback(vote=vote, report=vote < 0, note="", reason="体验")
+                self.assertTrue(rate(1, "preview", body, db, preview)["preview"])
+                self.assertEqual(mine(1, "preview", db, preview)["vote"], vote)
+                self.assertEqual(statistics(1, db, self.teacher)["sums"], before)
+                self.assertEqual(ledger(1, db, self.student)["amount"], 0)
+                self.assertEqual(inbox(1, db, self.teacher, scope="feedback")["total"], 0)
+
+        for voter in (2, 3):
+            db.add(Rating(room=1, learner=voter, question="q1", revision=1, submission=str(voter),
+                          vote=-1, report=True, preview=False, resolved=False, note="", reason=""))
+        db.flush()
+        check_disputes(db, room, work, question)
+        self.assertEqual(work.state, "accepted")
+
     def test_receipts_never_identify_voters(self):
         db = self.db
         for i in (1, 10):
