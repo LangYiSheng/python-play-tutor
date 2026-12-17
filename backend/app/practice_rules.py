@@ -12,7 +12,7 @@ from app.question_types import KIND_LABELS, OBJECTIVE_KINDS, ObjectivePracticeKi
 Count = Annotated[int, Field(strict=True, ge=0, le=500)]
 
 
-def eligible_questions(course_id, *, exclude_question_ids=None, allow_inserted_page_usage: bool = False):
+def eligible_questions(course_id, *, audience=None, exclude_question_ids=None, allow_inserted_page_usage: bool = False):
     _ = allow_inserted_page_usage
     bound = (
         select(ActivityQuestion.question_id)
@@ -28,16 +28,25 @@ def eligible_questions(course_id, *, exclude_question_ids=None, allow_inserted_p
         usage.is_(None) | (usage != "assessment"),
         Question.id.not_in(bound),
     )
+    if audience is None:
+        stmt = stmt.where(Question.origin != "student")
+    else:
+        from app.creation import Work
+        from app.models import TownPreviewStudent
+        uid, cid = audience
+        allowed = select(Work.question).where(Work.room == cid, Work.author != uid, Work.state == "accepted",
+            Work.question.is_not(None), ~select(TownPreviewStudent).filter_by(student_user_id=uid).exists())
+        stmt = stmt.where((Question.origin != "student") | Question.id.in_(allowed))
     if exclude_question_ids:
         stmt = stmt.where(Question.id.not_in(sorted(exclude_question_ids)))
     return stmt
 
 
-def practice_eligible_questions(db, course_id):
+def practice_eligible_questions(db, course_id, audience=None):
     """Eligible objective questions for chapter practice and training arena (excludes assessments and inline exercises)."""
     from app.question_usages import inserted_page_question_ids
 
-    return eligible_questions(course_id, exclude_question_ids=inserted_page_question_ids(db, course_id))
+    return eligible_questions(course_id, audience=audience, exclude_question_ids=inserted_page_question_ids(db, course_id))
 
 
 class QuestionShortages(ValueError):
@@ -75,12 +84,12 @@ def practice_question_available(kind, status, has_public_samples, usage=None):
     return status == "ready" and usage != "assessment" and (kind in KIND_LABELS or (kind == "python" and has_public_samples))
 
 
-def candidate_pool(db, activity, *, rules=None):
+def candidate_pool(db, activity, *, rules=None, audience=None):
     """Return only approved, visible questions linked to both chapter and goal."""
     rules = rules if rules is not None else activity.content["practice_rules"]
     pool = {goal["knowledge_point_id"]: {} for goal in rules["goals"]}
     rows = db.execute(
-        practice_eligible_questions(db, activity.course_instance_id)
+        practice_eligible_questions(db, activity.course_instance_id, audience)
         .with_only_columns(QuestionKnowledgePoint.knowledge_point_id, Question.id, Question.kind)
         .select_from(Question)
         .join(QuestionKnowledgePoint, QuestionKnowledgePoint.question_id == Question.id)

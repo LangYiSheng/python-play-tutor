@@ -19,6 +19,8 @@ from .engine.llm import LLMClient
 def visible_query(model: Any, instance_id: int, user: User) -> Any:
     """Build course-scoped SELECT filtering private rows for non-admin teachers."""
     stmt = select(model).where(model.course_instance_id == instance_id)
+    if model.__tablename__ == "questions":
+        stmt = stmt.where(model.origin != "student")
     if user.role != "admin" and hasattr(model, "owner_id"):
         stmt = stmt.where(model.owner_id.is_(None) | (model.owner_id == user.id))
     return stmt

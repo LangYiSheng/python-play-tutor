@@ -286,7 +286,7 @@ def best_stars(db, uid, cid, activity):
 
 def assigned_questions(db, row, course_id):
     entries = items(db, row.id) if row else []
-    by_id = {q.id: q for q in db.scalars(eligible_questions(course_id).where(Question.id.in_([i.question_id for i in entries])))}
+    by_id = {q.id: q for q in db.scalars(eligible_questions(course_id, audience=(row.user_id, row.classroom_id)).where(Question.id.in_([i.question_id for i in entries])))}
     if row and row.status == "in_progress" and any(i.question_id not in by_id for i in entries):
         raise HTTPException(409, "本轮题目已变更，请联系教师")
     return issued_questions(db, [(i.question_id, i.question_revision) for i in entries], by_id)
@@ -485,7 +485,7 @@ def start(db, user, room, activity, mode):
             raise HTTPException(409, "剩余未见新题不足以提升星级，可开新一轮")
         draws = [(q, gap.knowledge_point_id, gap.id) for gap, q in recovery.draws]
     elif rules:
-        pool = candidate_pool(db, activity)
+        pool = candidate_pool(db, activity, audience=(user.id, room.id))
         seen = seen_ids(db, user.id, activity.course_instance_id)
         wrong = set(
             db.scalars(
@@ -563,7 +563,7 @@ def grade(db, user, room, activity, row, item, answer, key):
                     and same_json(saved.answer, answer)):
                 return {**public_submission(saved), **saved.practice_receipt}
         raise HTTPException(409, "本题已锁定")
-    question = db.scalar(eligible_questions(room.course_id).where(Question.id == item.question_id))
+    question = db.scalar(eligible_questions(room.course_id, audience=(user.id, room.id)).where(Question.id == item.question_id))
     if not question:
         raise HTTPException(409, "该题已不可用于练习")
     question, secret = issued_grading_pair(db, question, item.question_revision)

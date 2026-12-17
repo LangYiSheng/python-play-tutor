@@ -7,7 +7,7 @@
  </template><span role="status">{{status}}</span></header>
  <template v-if="!d">
  <p v-if="!chapters.length">完成一轮正式客观练习后即可为该章出题。训练场不计入解锁。</p>
- <article v-for="w in works" :key="w.id"><strong>{{w.data.title||'未命名题目'}}</strong>
+ <article v-for="w in works" :key="w.id"><span>{{states[w.state]}}</span><strong>{{w.data.title||'未命名题目'}}</strong>
  <button v-if="w.state==='draft'" class="town-secondary" @click="target.center?travel(w.id):resume(w)">续写</button>
  <details><summary>作品详情</summary>{{w.data.prompt}} · {{w.data.answer}} · {{w.data.explanation}}</details></article>
  </template>
@@ -24,7 +24,7 @@
  <div class="paper"><img v-if="image" :src="image" :style="{width:zoom+'%'}" alt="原课件页面"><p v-else>{{loading?'正在加载课件':'课件暂不可用，仍可编辑草稿'}}</p></div>
  </article>
  <article>
- <header><button @click="preview=!preview;trial=''">{{preview?'继续编辑':'试答预览'}}</button>
+ <header><button class="primary" :disabled="sending" @click="send">投稿审核</button><button @click="preview=!preview;trial=''">{{preview?'继续编辑':'试答预览'}}</button>
  <button v-if="d.citation" @click="d.page=d.citation;reading=true">已引用第 {{d.citation}} 页 ↗</button></header>
  <template v-if="preview"><h3>{{d.title}}</h3><p>{{d.prompt}}</p>
  <p v-if="d.kind.includes('choice')">{{d.options}}</p>
@@ -48,6 +48,18 @@ import {useSession} from '../shared/session'
 import {isMarketMap} from '../game/config/worldConfig'
 const props=defineProps<{target:{center?:boolean;chapter?:number;draft?:string}}>()
 const session=useSession(),base='/creation/'+session.classroomId
+const states:Record<string,string>={draft:'草稿',review:'待教师复核',accepted:'已采纳',paused:'暂停投放',preview:'体验投稿'}
+const sending=ref(false)
+async function send(){
+ if(sending.value)return
+ sending.value=true
+ try{
+ await flush()
+ if(status.value.startsWith('未保存'))return
+ const result=await api.post<{state:string}>(base+'/submit/'+id.value,{})
+ d.value=undefined;status.value=states[result.state]||'';await home()
+ }catch(e){status.value=String(e)}finally{sending.value=false}
+}
 const kinds={single_choice:'单选',multiple_choice:'多选',boolean:'判断',fill:'填空'}
 type Chapter={id:number,title:string,points:{id:number,title:string,refs:number[]}[],docs:{id:number,title:string,count:number,refs:Record<string,number>}[]}
 type Data={chapter:number,point:number,material:number|null,page:number,citation:number|null,title:string,prompt:string,kind:string,options:string,answer:string,explanation:string}

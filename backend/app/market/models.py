@@ -18,6 +18,9 @@ class CurrencyLedger(Base):
     __table_args__ = (
         UniqueConstraint("user_id", "classroom_id", "source_type", "source_key", name="uq_currency_source"),
         CheckConstraint("(source_type = 'star_gain' AND amount = 20) OR "
+                        "(source_type = 'adoption' AND amount = 10) OR "
+                        "(source_type = 'recognition' AND amount = 1) OR "
+                        "(source_type = 'featured' AND amount = 30) OR "
                         "(source_type IN ('purchase','code_frame') AND amount < 0)", name="ck_currency_source_amount"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)

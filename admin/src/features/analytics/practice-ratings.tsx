@@ -2,13 +2,19 @@ import { useState } from "react"
 import { request } from "../../lib/api"
 import { Button } from "../../components/ui/button"
 
+type Entry={id:string,state:string,featured:boolean,data:{title:string,prompt:string,options:string,answer:string,explanation:string,citation:number}}
 type Row={title:string,question:string,status:string,revision:number,vote:number,report:boolean,resolved:boolean,reason:string,note:string}
 export function PracticeRatings({cid}:{cid:number}){
+ const [entries,review]=useState<Entry[]>([])
+ async function decide(w:Entry,action:string){
+ try{await request(`/creation/${cid}/review/${w.id}?action=${action}`,{method:"POST"});await load()}catch(e){show(String(e))}
+ }
  const [rows,set]=useState<Row[]>([])
  const [error,show]=useState("")
  async function load(row?:Row,action?:string){
   try{
    if(row)await request(`/creation/${cid}/moderate?qid=${encodeURIComponent(row.question)}&action=${action}`,{method:"POST"})
+   review(await request<Entry[]>(`/creation/${cid}/reviews`))
    set(await request<Row[]>(`/creation/${cid}/feedback`))
    show("")
   }catch(e){show(String(e))}
@@ -17,6 +23,15 @@ export function PracticeRatings({cid}:{cid:number}){
  <summary className="cursor-pointer">本班练习反馈 · {rows.length}</summary>
  <p className="text-sm text-muted-foreground">请在题库修正后复核。暂停课程题目会影响同课程各班，并结束相关在途轮次。</p>
  {error}
+ <h3>本班学生投稿</h3>
+ {entries.map(w=><article key={w.id} className="space-y-2 border-t py-3">
+ <strong>{w.data.title} · 课件第 {w.data.citation} 页</strong>
+ <p>{w.data.prompt}</p><p className="whitespace-pre-line">{w.data.options}</p>
+ <p>答案 {w.data.answer} · {w.data.explanation}</p>
+ <Button onClick={()=>void decide(w,w.state==="accepted"?"pause":"accept")}>{w.state==="accepted"?"暂停投放":w.state==="paused"?"复核并恢复":"采纳"}</Button>
+ {w.state==="review"&&<Button variant="outline" onClick={()=>void decide(w,"return")}>退回修改</Button>}
+ {w.state==="accepted"&&<Button variant="outline" onClick={()=>void decide(w,w.featured?"unfeature":"feature")}>{w.featured?"取消精选":"教师精选"}</Button>}
+ </article>)}
  {rows.map((r,i)=><div key={i} className="flex flex-wrap items-center gap-3 border-t py-2">
  <strong>{r.title} · v{r.revision}</strong>{r.report?'问题报告':''} {r.vote===1?'有帮助':r.vote===-1?'没帮助':''} {r.reason} {r.note}
  <Button variant="outline" onClick={()=>void load(r,r.status==='ready'?'pause':'resume')}>{r.status==='ready'?'暂停':'恢复'}</Button>
