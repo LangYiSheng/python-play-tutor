@@ -38,7 +38,7 @@
           ><select
             aria-label="知识点"
             v-model="d.point"
-            @change="emit('locate')"
+            @change="locatePoint(chapter, d, true)"
           >
             <option v-for="p in chapter.points" :key="p.id" :value="p.id">
               {{ p.title }}
@@ -178,6 +178,7 @@ import CreationDialog from "./CreationDialog.vue";
 import QuestionTrial from "./QuestionTrial.vue";
 import {
   kinds,
+  locatePoint,
   options,
   answers,
   validate,
@@ -197,7 +198,7 @@ const props = defineProps<{
   awarded: boolean;
   error: string;
 }>();
-const emit = defineEmits<{ submit: []; locate: [] }>();
+const emit = defineEmits<{ submit: [] }>();
 const d = props.d,
   reading = ref(false),
   confirm = ref(false),

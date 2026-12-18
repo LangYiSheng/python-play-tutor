@@ -25,7 +25,6 @@
       :note="works.find((w) => w.id === id)?.note || ''"
       :revising="!!works.find((w) => w.id === id)?.published"
       :awarded="awarded.includes(chapter.id)"
-      @locate="locate"
       @submit="submit"
     />
     <template v-else>
@@ -60,7 +59,7 @@ import DraftEditor from "./creation/DraftEditor.vue";
 import CreationDialog from "./creation/CreationDialog.vue";
 import ClassExhibition from "./creation/ClassExhibition.vue";
 import CreationShelf from "./creation/CreationShelf.vue";
-import { states, type Work, type Chapter, type Draft } from "./creation/model";
+import { locatePoint, states, type Work, type Chapter, type Draft } from "./creation/model";
 const props = defineProps<{
   target: { center?: boolean; chapter?: number; draft?: string };
 }>();
@@ -95,18 +94,6 @@ function travel(key: string) {
   sessionStorage.setItem("create:" + session.user?.id + ":" + cid, key);
   session.guideTo("professor");
 }
-function locate() {
-  const x = d.value,
-    c = chapter.value;
-  if (!x || !c) return;
-  const target = c.points
-    .find((p) => p.id === x.point)
-    ?.locations.find((loc) => !x.citation || x.material === loc.material_id);
-  if (target) {
-    x.material = target.material_id;
-    x.page = target.page;
-  }
-}
 function begin(c: Chapter) {
   if (!c.points.length) {
     notify("本章暂无可用知识点");
@@ -127,7 +114,7 @@ function begin(c: Chapter) {
     explanation: "",
     kind: "single_choice",
   };
-  locate();
+  locatePoint(c, d.value, false);
   view.value = "editor";
 }
 function start() {

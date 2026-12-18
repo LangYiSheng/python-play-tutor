@@ -28,9 +28,10 @@
         type="number"
         min="1"
         :max="count"
-        :value="d.page"
+        v-model="pageInput"
         aria-label="跳页"
         @change="go"
+        @keydown.enter.stop.prevent="go"
       />
       / {{ count }}
       <button
@@ -71,7 +72,7 @@
         class="cite"
         :class="d.citation === d.page ? 'town-secondary cr-on' : 'town-primary'"
         :disabled="!url"
-        @click="d.citation = d.page"
+        @click="cite"
       >
         <GameIcon name="bookmark" />{{
           d.citation === d.page ? "已引用本页" : "引用本页"
@@ -125,11 +126,11 @@
 </template>
 <script setup lang="ts">
 import { computed, reactive, ref, watch, onUnmounted } from "vue";
-import { api } from "../../shared/api";
+import { api, notify } from "../../shared/api";
 import GamePanelHeader from "../../shared/GamePanelHeader.vue";
 import GameIcon from "../../shared/GameIcon.vue";
 import CreationDialog from "./CreationDialog.vue";
-import type { Chapter, Draft } from "./model";
+import { citeCurrentPage, type Chapter, type Draft } from "./model";
 const props = defineProps<{ chapter: Chapter; d: Draft; base: string }>();
 const d = props.d,
   zoom = ref(100),
@@ -143,13 +144,20 @@ const pages = computed(() => {
   const start = Math.max(1, Math.min(d.page - 2, count.value - 4));
   return Array.from({ length: Math.min(5, count.value) }, (_, i) => start + i);
 });
+function cite() {
+  if (!citeCurrentPage(props.chapter, d)) notify("本页没有关联知识点，请核对所选知识点");
+}
 function jump(n: number) {
   d.page = Math.min(count.value, Math.max(1, Math.trunc(n) || 1));
 }
-function go(e: Event) {
-  const el = e.target as HTMLInputElement;
-  jump(Number(el.value));
-  el.value = String(d.page);
+// Image and thumbnail updates must not reset a page number being typed.
+const pageInput = ref<number | string>(d.page);
+watch(() => d.page, (page) => {
+  pageInput.value = page;
+});
+function go() {
+  jump(Number(pageInput.value));
+  pageInput.value = d.page;
 }
 function changeDoc(e: Event) {
   d.material = Number((e.target as HTMLSelectElement).value);

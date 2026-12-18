@@ -34,6 +34,30 @@ export type Draft = Question & {
   point: number;
   title: string;
 };
+type PageSelection = Pick<Draft, "material" | "page" | "citation" | "point">;
+
+export function citeCurrentPage(chapter: Chapter, d: PageSelection) {
+  d.citation = d.page;
+  const matches = chapter.points.filter((p) =>
+    p.locations.some((loc) => loc.material_id === d.material && loc.page === d.page),
+  );
+  if (!matches.some((p) => p.id === d.point) && matches[0]) d.point = matches[0].id;
+  return matches.length > 0;
+}
+
+export function locatePoint(chapter: Chapter, d: PageSelection, cite: boolean) {
+  const locations = chapter.points.find((p) => p.id === d.point)?.locations ?? [];
+  const current = locations.filter((loc) => loc.material_id === d.material);
+  const target = current.find((loc) => loc.page === d.page)
+    ?? current.find((loc) => loc.page === d.citation)
+    ?? current[0]
+    ?? locations[0];
+  if (!target) return;
+  d.material = target.material_id;
+  d.page = target.page;
+  if (cite) d.citation = target.page;
+}
+
 export const states = {
   draft: "草稿",
   returned: "待修改",
