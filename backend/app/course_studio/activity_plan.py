@@ -97,33 +97,40 @@ def _messages(
          "stock": {k: p["ready_by_slot"][s] for k, s in codes.items() if p["ready_by_slot"].get(s)}}
         for p in inventory["points"]
     ]
-    guidance = """逐点判断学生学了什么，再选题型。历史、定义、工具介绍、环境操作、计算思维的概念流程等只考理解。概念章优先只用单选、多选、判断，允许只用其中一种或两种。只有答案唯一的具体表达式或术语才考虑填空。
+    if body.category == "programming_practice":
+        guidance = """本任务只允许 P、D、W。历史、定义、环境操作、概念流程、随机性或动态执行等不适合独立编程的知识点全部跳过，kinds 填 ""，不要改配客观题。
+入选点必须有本知识点课件明确讲授的算式、代码或数据处理规则，能给出具体输入和确定结果。从该点对应页逐字摘录一小段作 example，不能根据标题或库存虚构。"""
+    else:
+        guidance = """逐点判断学生学了什么，再选题型。历史、定义、工具介绍、环境操作、计算思维的概念流程等只考理解。概念章优先只用单选、多选、判断，允许只用其中一种或两种。只有答案唯一的具体表达式或术语才考虑填空。
 动手题必须有本知识点课件中明确讲授的代码、算式或可执行的数据处理规则，能给出具体输入和确定结果。不要根据题名、库存或常识虚构操作。仅出现“算法、编程、实现”等词不能证明能出程序题。安装、编辑器操作、依赖随机性或动态执行的内容不安排动手题。
-对每个适合编程的知识点，优先安排与之匹配的动手题。凡安排动手题（O、C、I、P、D、W），该行增加 example 字段，从该知识点对应页逐字摘录一小段实际代码、算式或具体操作规则作依据（建议 4 至 40 字，不写页码、标题或省略号）。没有依据就不分配动手题。其他行省略 example。eval 和 exec 的概念用选择或判断题考查，不安排需要动态执行的程序。"""
+对每个适合编程的知识点，优先安排与之匹配的动手题。凡安排动手题，该行增加 example 字段，从该知识点对应页逐字摘录一小段实际代码、算式或具体操作规则作依据（建议 4 至 40 字，不写页码、标题或省略号）。没有依据就不分配动手题。其他行省略 example。eval 和 exec 的概念用选择或判断题考查，不安排需要动态执行的程序。"""
     if body.category == "objective_practice":
         guidance += """
-先找出能用整数、整数列表或字符串独立练习的操作，优先分配动手题，再补概念题。不要因同页还讲了其他语法就放弃可用操作。摘录独立的操作作为 example。
-- 需要多步操作、次序会改变结果，适合 O 排序。例如列表增删、取值与排序。
-- 两种写法容易混淆，适合 C 辨析。例如字符串处理、比较条件、计数规则。
-- 适合找边界、举出错误输入或倒推目标，适合 I 输入构造。例如切片、下标、整除和取余。
-有足够操作时优先在不同知识点覆盖 O、C、I。同一知识点可混合基础题和动手题，不强求比例。
-O、C、I 不能依赖 input/print、导入模块、浮点数、真除法、幂或位运算、格式化、推导式、lambda、文件或网络。知识点只讲这些内容时选基础题。"""
+先根据课件中独立可运行的一小段操作选题，再考虑库存。stock 表示已备数量，缺题可以补，不能按库存比例配题。动手题用已给定的一个整数、整数列表或字符串，摘录核心运算作为 example，不抄外层输入输出或同页无关代码。
+逐点考虑以下三种不同能力。根据教学价值选择，可以在同一知识点的不同题位安排不同玩法。
+- I 输入构造：先问学生能否自己找出一组有意思的数据。能让错误程序算错、能从目标结果反推输入、能触发特定异常，都适合 I。尤其关注重复值、空输入、并列、切片边界、增删后位置变化、集合关系、缺键和累计统计。同一操作既能辨析又能由学生主动构造时，优先考虑 I。
+- O 代码排序：多步操作有先后依赖，调换顺序仍能运行但结果会变。如先保存再修改、去重与排序、更新与统计。
+- C 代码辨析：两种写法看起来都合理，需要比较它们在同一输入下的差异。如按值与按下标删除、原地改变与创建副本。
+全章回看：多处操作都适合动手时，让 I、O、C 各自发挥作用，避免只给其中一种大量重复机会，或把 I 当成最后的点缀。题型不设固定比例。操作不足时只选自然适用的题型，概念章可以全用基础题。
+O、C、I 不能依赖 input/print、导入模块、浮点数、真除法、幂或位运算、格式化、推导式、lambda、文件或网络。不要摘录 del、集合运算符（|、&、^）或不支持的方法。若课件也教了可用方法，如 remove、pop、union、difference，就选择对应方法的独立片段。只有标题或没有可用操作时选基础题。
+允许的方法：""" + "、".join(COMPARE_METHODS)
     if body.category == "assessment":
         guidance += "若本章包含可操作的编程实例，优先选择最有代表性的实例，按时间留出程序填空、改错或设计的题位，再选基础题。"
     if body.category == "programming_practice":
         guidance += """
-仅允许程序填空、改错和设计。有明确编程实例时，按步骤难度选择题型，完整小任务优先设计题，同一知识点可有不同形式。若全章不适合编程，所有行的 kinds 都写空字符串，在 strategy 说明原因并建议改用客观练习。"""
+按编程能力选任务。需要自己组织完整算法和输入输出的短任务选 W 程序设计，已有框架中练关键步骤选 P 程序填空，定位常见逻辑错误选 D 程序改错。先找到能让学生独立写出完整小程序的实例，再考虑补足其他能力。各取所长，不设题型比例，不用复杂场景拼凑多个知识点。若全章不适合编程，所有行的 kinds 都写空字符串，在 strategy 说明原因并建议改用客观练习。"""
     if body.mode == "goals":
         rule = """逐点规划，先定 draw（每轮抽几道，通常 1 或 2），再按这个知识点对初学者的难度选 factor。它与教学重要性 priority、整卷难度分开判断。
 3 倍用于直接记忆、概念识别、一步操作。4 倍用于需辨别易混规则或两步应用。5 倍用于多步推理、边界条件或常见错误较多的综合任务。逐点判断，不强求凑齐三档。
 pool 是该点整个题池，含当轮。各题型数量之和必须等于 draw × factor，最多 20 道。按适合的题型分配正整数，不要把一轮题型机械复制。只有一种合适题型也要备足。每轮从池中抽取，题型可变。
+当多个知识点有动手价值时，从能举出具体操作的点中分别挑选最适合构造输入、排列步骤、对比写法的点。检查题池里每种玩法实际能被抽到的机会（draw × 该题型数量 / 该点题池大小）。适合让学生主动试数据的知识点，给 I 留出充分的替换题，可以跨多个点安排。
 每轮估时按每点 draw × 该点题池的加权平均秒数求和。时长是上限，概念少可少抽，不能强行加编程题或重复考查来凑时长。库存 stock 由系统抵扣。
-只输出 JSON，例如 {"strategy":"一句话概括重点","rows":[{"id":1,"priority":3,"draw":2,"factor":4,"pool":{"S":5,"T":3}},{"id":2,"priority":1,"draw":0,"pool":{}}]}。跳过的点 draw 为 0，pool 为空，省略 factor。"""
+只输出 JSON 对象，顶层字段 strategy 和 rows。rows 每项给整数 id、priority、draw，入选点给整数 factor，pool 为题型代码到数量的对象，动手题加 example。跳过的点 draw 为 0，pool 为空，省略 factor。"""
     else:
         rule = """每个入选点先只放一道题，只有覆盖重点后时间还充裕才给重点加题。不要逐点罗列所有适用题型。
 已有库存 stock 只供参考，不足可后续补题。作答总时间为每个字母对应秒数之和，输出前核对并删减次要题。
-仅输出 JSON 对象，结构为 {"strategy":"一句话概括重点","rows":[{"id":知识点整数ID,"priority":2,"kinds":"题型代码串"}]}。
-kinds 每个字母代表一道题，按优先顺序写，无空格，跳过填空字符串。"""
+只输出 JSON 对象，顶层字段 strategy 和 rows。rows 每项为 {"id":知识点整数ID,"priority":2,"kinds":"题型代码串","example":"对应页原文中的操作片段"}。包含动手题的行必填 example，缺少依据会取消该行的动手题。其余行可省略 example。
+kinds 每个字母代表一道题，按优先顺序写，无空格，跳过填空字符串 ""。"""
     prompt = f"""为 Python 初学者安排{task}难度为{body.difficulty}，全章合计只有 {body.minutes} 分钟，即 {body.minutes * 60} 秒。
 题型代码及每题秒数 {json.dumps(costs, ensure_ascii=False)}
 {guidance}
@@ -193,8 +200,9 @@ def _supported(example: str, evidence: tuple[str, list[str]], *, structured: boo
     if structured:
         if not _structured_example(title) or not _structured_example(example):
             return False
-    if (len(sample) >= 3 and sample != _compact(title) and any(sample in page for page in pages)
-            and re.search(r"\d|[+*/%=÷×]|转换为|取余|求和|排序|计数|遍历|截取", sample)):
+    # A verified operation such as nums.sort() can share a slide with unsupported I/O.
+    concrete = _CODE_SIGNAL.search(sample) or re.search(r"\d|[+*/%=÷×]|转换为|取余|求和|排序|计数|遍历|截取", sample)
+    if concrete and len(sample) >= 3 and sample != _compact(title) and any(sample in page for page in pages):
         return True
     return any(
         _CODE_SIGNAL.search(page) and not _DYNAMIC.search(page) and (not structured or _structured_example(page))

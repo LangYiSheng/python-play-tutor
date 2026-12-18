@@ -79,6 +79,7 @@ def test_plan_boundaries_and_budgets(client: Any, db: Any, teacher: Any, monkeyp
     payload["mode"] = "fixed"
     rows[0]["kinds"] = "IIIIII"
     fixed = client.post(url, headers=headers, json=payload).json()
+    assert "输入构造" in requests[-1] and "必填 example" in requests[-1]
     assert fixed["trimmed"] == 2
     assert all(row["reserve"] == 0 for row in fixed["rows"])
     payload["category"] = "assessment"
@@ -87,6 +88,7 @@ def test_plan_boundaries_and_budgets(client: Any, db: Any, teacher: Any, monkeyp
     assert client.post(url, headers=headers, json=payload).json()["estimated_seconds"] == 210
     payload["category"] = "programming_practice"
     assert client.post(url, headers=headers, json=payload).status_code == 502
+    assert "概念章优先只用单选" not in requests[-1] and "程序设计" in requests[-1]
     rows[1]["kinds"] = "D"
     assert client.post(url, headers=headers, json=payload).json()["estimated_seconds"] == 480
     for bad in [ws["kp_other_ch"], ws["kp1"], True]:
@@ -203,3 +205,13 @@ def test_restricted_examples_do_not_force_structured_questions() -> None:
     raw = {"strategy": "计算圆面积", "rows": [{"id": 1, "kinds": "W", "example": "a = 3.14*r*r"}]}
     plan = _validate_plan(raw, coding, {1}, {}, _CODES, {}, {1: ("面积", ["a=3.14*r*r"])})
     assert plan.rows[0].slots == ["design"]
+
+
+def test_verified_operation_can_share_a_page_with_unsupported_io() -> None:
+    body = ActivityPlanRequest(chapter_id=1, category="objective_practice", mode="goals", minutes=20)
+    page = {1: ("原地排序", ["nums.sort()print(nums)"])}
+    for example, expected in (("nums.sort()", {"code_input": 3}), ("other.sort()", {"single_choice": 3}),
+                              ("print(nums)", {"single_choice": 3})):
+        row = {"id": 1, "draw": 1, "pool": {"I": 3}, "example": example}
+        plan = _validate_plan({"strategy": "检查排序", "rows": [row]}, body, {1}, {}, _CODES, {}, page)
+        assert plan.rows[0].pool_by_kind == expected
