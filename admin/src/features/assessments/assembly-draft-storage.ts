@@ -36,6 +36,7 @@ export interface AssemblyDraftSnapshot {
   includeUntagged: boolean;
   quotas: Record<string, number>;
   goalsMap: Record<number, ActivityAssemblyGoalItem>;
+  studentMaxPercent?: number;
   step: 1 | 2;
   preview: ActivityAssemblyPreviewResponse | null;
   draftQuestions: ActivityPreviewQuestion[];
@@ -286,6 +287,7 @@ export function readAssemblyDraft(courseId: number): AssemblyDraftSnapshot | nul
       includeUntagged: Boolean(parsed.includeUntagged),
       quotas,
       goalsMap,
+      studentMaxPercent: typeof parsed.studentMaxPercent === "number" ? parsed.studentMaxPercent : undefined,
       step,
       preview,
       draftQuestions,

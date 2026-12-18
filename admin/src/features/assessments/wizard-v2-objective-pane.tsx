@@ -1,3 +1,4 @@
+import { StudentQuestionLimit } from "@/features/activities/student-question-limit";
 import { minimumCount, type PracticeTarget } from "@/features/activities/practice-quotas";
 import { Fragment, useMemo, useState } from "react";
 import {
@@ -87,6 +88,8 @@ export interface ObjectiveFillPlanResult {
 }
 
 export interface ObjectiveLeftRailProps {
+  studentMaxPercent: number;
+  onStudentMaxPercentChange: (value: number) => void;
   paper: AssessmentPaper;
   fixedPlan: AssessmentFillPlan;
   mode: ActivityAssemblyMode;
@@ -130,6 +133,8 @@ export interface ObjectiveLeftRailProps {
 }
 
 export function ObjectiveLeftRail({
+  studentMaxPercent,
+  onStudentMaxPercentChange,
   paper,
   fixedPlan,
   mode,
@@ -291,6 +296,11 @@ export function ObjectiveLeftRail({
               <ChevronRight className="size-3.5" aria-hidden="true" />
             </button>
           </div>
+          <StudentQuestionLimit
+            value={studentMaxPercent}
+            goals={enabledRows.map((row) => row.goal)}
+            onChange={onStudentMaxPercentChange}
+          />
           <Button type="button" variant="outline" size="sm" className="w-full" onClick={onTuneGoals}>
             按知识点设置题型
             <ChevronRight aria-hidden="true" />

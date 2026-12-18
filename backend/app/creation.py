@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
@@ -315,7 +315,7 @@ class Work(Base):
     request: Mapped[str] = mapped_column(default="", server_default="")
     author_note: Mapped[str] = mapped_column(default="", server_default="")
     version: Mapped[int] = mapped_column(default=1, server_default="1")
-    __mapper_args__ = {"version_id_col": version}
+    __mapper_args__: ClassVar[dict] = {"version_id_col": version}
 
 
 @router.get("/notices/{course_id}")
@@ -729,10 +729,8 @@ def submit(cid: int, wid: str, db: Db, user: Actor):
         m = authorize_material(db, user, cid, d.material)
         if not render_page(m, d.citation):
             raise HTTPException(409, "引用页不可用，已保留草稿")
-        from app.course_studio.adapter import material_pages
-
-        page = next((p.get("text") for p in material_pages(db, m) if p.get("page_no") == d.citation), "")
-        approved, result, findings = independent_review(db, d, page, options, answer)
+        context = review_context(db, m, d)
+        approved, result, findings = independent_review(db, d, context, options, answer)
         if approved and not w.question:
             adopt(db, room, w, result)
         else:
@@ -965,7 +963,44 @@ def check_disputes(db, room, w, q):
                       note="3 位同学点踩或报告问题，系统已暂停投放"))
 
 
-def independent_review(db, d, page, options, answer):
+def review_context(db, material, draft):
+    """Use only the current material's page text, never narration or slide images."""
+    from app.narration.models import PageContent
+    from app.narration.repository import page_map, raw_hash
+
+    point = db.scalar(select(KnowledgePoint).filter_by(
+        id=draft.point, chapter_id=draft.chapter,
+        course_instance_id=material.course_instance_id, deleted_at=None,
+    ))
+    if not point:
+        raise HTTPException(403, "知识点不可用")
+    pages = page_map(material)
+    cited = draft.citation
+    window = [n for n in (cited - 1, cited, cited + 1) if n in pages]
+    digests = {row.page_no: row for row in db.scalars(select(PageContent).where(
+        PageContent.material_id == material.id, PageContent.page_no.in_(window),
+        PageContent.status.in_(("draft", "accepted")),
+    ))}
+
+    def original(n):
+        raw = str(pages.get(n, {}).get("text") or "")
+        row = digests.get(n)
+        if row and row.text.strip() and row.raw_text_hash == raw_hash(raw):
+            return row.text.strip()
+        return raw.strip()
+
+    meta = (point.content or {}).get("course_studio")
+    brief = str(meta.get("brief") or "") if isinstance(meta, dict) else ""
+    return dict(
+        knowledge_point=dict(title=point.title, brief=brief[:400]),
+        page_no=cited,
+        page=original(cited)[:6000],
+        context=[dict(page_no=n, text=body[:1500])
+                 for n in window if n != cited and (body := original(n))],
+    )
+
+
+def independent_review(db, d, context, options, answer):
     import json
 
     from app.course_studio.adapter import authoring_settings
@@ -974,7 +1009,7 @@ def independent_review(db, d, page, options, answer):
     settings = authoring_settings(db)
     if not all(settings.get(k) for k in ("base_url", "api_key", "model")):
         return False, "未配置审核模型，等待教师复核", None
-    if not (page or "").strip():
+    if not context["page"].strip():
         return False, "引用页缺少文字，等待教师复核", None
     client = LLMClient({**settings, "max_tokens": 900})
 
@@ -989,12 +1024,19 @@ def independent_review(db, d, page, options, answer):
             raise ValueError()
         return result
 
-    public = dict(kind=d.kind, title=d.title, prompt=d.prompt, options=options, page=page[:6000])
+    public = dict(kind=d.kind, title=d.title, prompt=d.prompt, options=options, **context)
     try:
         blind = ask("独立解题。answer 为选项原文、多选字符串数组、判断布尔值或填空字符串。", public)
         report = ask(
-            "逐项审核合规 safe、依据课件 grounded、无歧义 solvable、答案正确 correct、解析正确 explained，"
-            "各字段为布尔值，难度 difficulty 为 easy/medium/hard。"
+            "逐项输出布尔值 safe（内容合规）、respectful（尊重他人）、on_topic（考查所选知识点）、"
+            "grounded（课件依据）、solvable（可解且无歧义）、correct（答案正确）、explained（解析正确）。"
+            "允许玩梗、虚构情境、网络用语、拟人和自嘲，无害的幽默不扣分，不要求题目严肃或照抄课件。"
+            "检查标题、题干、所有选项、答案、解析，结合语境判断。针对个人或群体的辱骂、谐音影射、"
+            "恶意羞辱或霸凌，即使声称是玩笑也应判 respectful=false。理由指出位置与问题，不重复辱骂。"
+            "解题应实际用到 knowledge_point 中的核心知识，仅提到名词、靠梗或常识就能答出则 on_topic=false。"
+            "page 是引用页，context 是同一课件相邻页，可辅助理解跨页内容。允许迁移应用和自编例子；"
+            "引用页与考点无关时不能只凭邻页通过 grounded。不确定的项填 false。"
+            "难度 difficulty 为 easy/medium/hard。"
             "另给出 reasons 对象，仅对不通过项用对应英文字段名作键，值为一句简短中文，"
             "指出哪处与事实冲突、缺少什么条件或应如何核对，避免空泛评价。"
             "evidence 为 page 中最相关的连续原文，不超过120字，找不到则为空字符串。",
@@ -1006,8 +1048,9 @@ def independent_review(db, d, page, options, answer):
             if isinstance(answer, list) and isinstance(solved, list)
             else solved == answer
         )
-        checks = dict(safe="内容合规", grounded="课件依据", solvable="可解性", correct="答案", explained="解析")
-        failed = [key for key in checks if report[key] is not True]
+        checks = dict(safe="内容合规", respectful="辱骂或人身攻击", on_topic="知识点匹配",
+                      grounded="课件依据", solvable="可解性", correct="答案", explained="解析")
+        failed = [key for key in checks if report.get(key) is not True]
         doubts = [checks[key] for key in failed]
         level = report["difficulty"]
         if level not in ("easy", "medium", "hard"):
@@ -1020,6 +1063,8 @@ def independent_review(db, d, page, options, answer):
         issues = []
         for key in failed:
             detail = reasons.get(key) if isinstance(reasons, dict) else None
+            if not isinstance(report.get(key), bool):
+                detail = "模型未给出明确判断，请人工核对。"
             if isinstance(detail, str) and detail.strip():
                 issues.append(dict(label=checks[key], detail=detail.strip()[:180]))
         quote = report.get("evidence")

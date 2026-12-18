@@ -24,6 +24,7 @@ export interface PaperSettings {
   reassembled: boolean;
   required?: boolean;
   goalsMap?: Record<number, ActivityAssemblyGoalItem>;
+  studentMaxPercent?: number;
   kpFillOverrides?: Record<number, number>;
   fillScale?: "base" | "full";
 }

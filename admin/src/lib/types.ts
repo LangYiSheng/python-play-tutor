@@ -134,6 +134,7 @@ export interface PracticeGoal {
   by_kind: Partial<Record<ObjectivePracticeKind, number>>;
 }
 export interface PracticeRules {
+  student_max_percent?: number;
   goals: PracticeGoal[];
 }
 export interface Course {

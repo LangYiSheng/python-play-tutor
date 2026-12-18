@@ -486,7 +486,8 @@ def start(db, user, room, activity, mode):
             raise HTTPException(409, "剩余未见新题不足以提升星级，可开新一轮")
         draws = [(q, gap.knowledge_point_id, gap.id) for gap, q in recovery.draws]
     elif rules:
-        pool = candidate_pool(db, activity, audience=(user.id, room.id))
+        student_ids = set()
+        pool = candidate_pool(db, activity, audience=(user.id, room.id), student_ids=student_ids)
         seen = seen_ids(db, user.id, activity.course_instance_id)
         wrong = set(
             db.scalars(
@@ -507,7 +508,8 @@ def start(db, user, room, activity, mode):
             return bool(fp_a is not None and fp_b is not None and is_near_duplicate_question(fp_a, fp_b))
 
         try:
-            selections = allocate_initial(rules, pool, shuffle=False, is_similar=_is_similar_qid)
+            selections = allocate_initial(rules, pool, shuffle=False, is_similar=_is_similar_qid,
+                                          student_ids=student_ids)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
         draws = [(db.get(Question, qid), point, None) for point, ids in selections.items() for qid in ids]

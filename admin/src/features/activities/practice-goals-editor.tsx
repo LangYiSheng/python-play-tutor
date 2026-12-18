@@ -1,3 +1,4 @@
+import { StudentQuestionLimit } from "./student-question-limit";
 import { PracticeRequirements } from "./practice-requirements";
 import { useState } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -62,6 +63,11 @@ export function PracticeGoalsEditor({
       <p className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
         按以下知识点配额抽取每轮基础题；基础题首次答错将同页优先追加 1 道巩固题，结轮按正确率计 0–3★，支持薄弱点补星与整轮重刷。
       </p>
+      <StudentQuestionLimit
+        value={rules.student_max_percent}
+        goals={rules.goals}
+        onChange={(student_max_percent) => onChange({ ...rules, student_max_percent })}
+      />
       <fieldset className="min-w-0">
         <legend className="mb-2 text-sm font-medium">本章知识点每轮出题配置</legend>
         {excludedConflictCount > 0 && (

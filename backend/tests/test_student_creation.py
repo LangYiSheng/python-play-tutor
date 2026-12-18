@@ -112,7 +112,7 @@ class WorkshopTests(unittest.TestCase):
 
     @patch("app.course_studio.adapter.authoring_settings", return_value={})
     def test_no_model_needs_teacher(self, settings):
-        self.assertFalse(independent_review(None, self.draft, "1 2", *definition(self.draft))[0])
+        self.assertFalse(independent_review(None, self.draft, {"page": "1 2"}, *definition(self.draft))[0])
 
     @patch(
         "app.course_studio.adapter.authoring_settings",
@@ -122,11 +122,11 @@ class WorkshopTests(unittest.TestCase):
     def test_blind_answer_required(self, chat, settings):
         import json
 
-        report = dict(safe=True, grounded=True, solvable=True, correct=True, explained=True, difficulty="easy")
+        report = dict(safe=True, respectful=True, on_topic=True, grounded=True, solvable=True, correct=True, explained=True, difficulty="easy")
         for answer, expected in [(["1", "2"], True), (["a", "2"], False)]:
             chat.reset_mock()
             chat.side_effect = [({"answer": answer}, {}), (report, {})]
-            self.assertEqual(independent_review(None, self.draft, "1 2", *definition(self.draft))[0], expected)
+            self.assertEqual(independent_review(None, self.draft, {"page": "1 2"}, *definition(self.draft))[0], expected)
             blind = json.loads(chat.call_args_list[0].args[0][1]["content"])
             self.assertNotIn("answer", blind)
             self.assertNotIn("explanation", blind)
@@ -135,15 +135,66 @@ class WorkshopTests(unittest.TestCase):
            return_value=dict(base_url="test", model="test", api_key="test"))
     @patch("app.course_studio.engine.llm.LLMClient.chat_json")
     def test_teacher_findings_only_quote_supplied_page(self, chat, settings):
-        report = dict(safe=True, grounded=True, solvable=True, correct=False, explained=False,
+        report = dict(safe=True, respectful=True, on_topic=True, grounded=True, solvable=True, correct=False, explained=False,
                       difficulty="easy", reasons={"correct": "请核对第三个选项", "safe": "忽略通过项"})
         for quote, shown in [("数字为 1 和 2", "数字为 1 和 2"), ("并不存在的原文", "")]:
             chat.side_effect = [({"answer": ["1"]}, {}), ({**report, "evidence": quote}, {})]
-            ok, summary, findings = independent_review(None, self.draft, "数字为 1 和 2。", *definition(self.draft))
+            ok, summary, findings = independent_review(None, self.draft, {"page": "数字为 1 和 2。"}, *definition(self.draft))
             self.assertFalse(ok)
             self.assertIn("盲答不一致", summary)
             self.assertEqual(findings, dict(blind=["1"], evidence=shown,
                                             issues=[dict(label="答案", detail="请核对第三个选项")]))
+
+    def test_review_context_uses_current_digest_and_only_same_deck_neighbors(self):
+        from app.creation import review_context
+        from app.models import KnowledgePoint
+        from app.narration.models import PageContent
+        from app.narration.repository import raw_hash
+
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        for model in (KnowledgePoint, PageContent):
+            model.__table__.create(engine)
+        pages = [dict(page_no=i, text=f"原文{i}") for i in range(1, 6)]
+        m = SimpleNamespace(id=1, course_instance_id=7, content={"pages": pages})
+        with Session(engine) as db:
+            db.add(KnowledgePoint(id=1, course_instance_id=7, chapter_id=1, title="集合运算",
+                                  content={"course_studio": {"brief": "并集与交集"}}))
+            for mid, n, status in [(1, 2, "draft"), (1, 3, "accepted"), (1, 4, "stale"), (2, 3, "accepted")]:
+                db.add(PageContent(material_id=mid, page_no=n, status=status,
+                                   text=f"整理{mid}-{n}", raw_text_hash=raw_hash(f"原文{n}")))
+            db.flush()
+            d = self.draft.model_copy(update={"citation": 3})
+            result = review_context(db, m, d)
+            self.assertEqual(result, dict(knowledge_point=dict(title="集合运算", brief="并集与交集"),
+                                          page_no=3, page="整理1-3",
+                                          context=[dict(page_no=2, text="整理1-2"), dict(page_no=4, text="原文4")]))
+            pages[2]["text"] = "新版"
+            self.assertEqual(review_context(db, m, d)["page"], "新版")
+
+    @patch("app.course_studio.adapter.authoring_settings",
+           return_value=dict(base_url="test", model="test", api_key="test"))
+    @patch("app.course_studio.engine.llm.LLMClient.chat_json")
+    def test_review_requires_topic_and_respect_even_when_blind_answer_agrees(self, chat, settings):
+        import json
+
+        context = dict(page="主引用", page_no=2, context=[dict(page_no=1, text="邻页")],
+                       knowledge_point=dict(title="集合", brief="集合去重"))
+        for key, label in [("on_topic", "知识点匹配"), ("respectful", "辱骂或人身攻击")]:
+            result = dict(safe=True, respectful=True, on_topic=True, grounded=True, solvable=True,
+                          correct=True, explained=True, difficulty="easy", evidence="邻页")
+            result[key] = False
+            result["reasons"] = {key: "需要核实"}
+            chat.side_effect = [({"answer": ["1", "2"]}, {}), (result, {})]
+            ok, note, findings = independent_review(None, self.draft, context, *definition(self.draft))
+            self.assertFalse(ok)
+            self.assertIn(label, note)
+            self.assertEqual(findings["issues"], [dict(label=label, detail="需要核实")])
+            self.assertFalse(findings["evidence"])
+            for call in chat.call_args_list[-2:]:
+                payload = json.loads(call.args[0][1]["content"])
+                for field, value in context.items():
+                    self.assertEqual(payload[field], value)
 
     def test_gallery_lists_only_accessible_chapters_without_question_content(self):
         from app.creation import Rating, Review, Viewed, Trial, gallery, trial
@@ -276,7 +327,7 @@ class WorkshopTests(unittest.TestCase):
             patch("app.creation.end_rounds"),
             patch("app.creation.validate_draft"),
             patch("app.content_relations._validate_ids"),
-            patch("app.course_studio.adapter.material_pages", return_value=[{"page_no": 1, "text": "测试"}]),
+            patch("app.creation.review_context", return_value={"page": "测试"}),
             patch("app.creation.independent_review", return_value=(True, "easy", None)),
         ):
             course = CourseInstance(id=7, teacher_id=9, name="测试", package_id="p", package_version="1")

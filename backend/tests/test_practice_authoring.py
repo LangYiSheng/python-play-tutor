@@ -55,7 +55,7 @@ def test_rule_draft_publication_deletion_protection_and_package_roundtrip(client
     base = f"/api/teacher/courses/{classroom['course_id']}/activities"
     point = client.post(f"/api/teacher/courses/{classroom['course_id']}/knowledge-points" + scope, headers=headers,
                         json={"chapter_id": classroom["chapter_1"], "title": "专用抽题目标"}).json()["id"]
-    rules = {"goals": [{"knowledge_point_id": point, "by_kind": {"boolean": 1}}]}
+    rules = {"student_max_percent": 25, "goals": [{"knowledge_point_id": point, "by_kind": {"boolean": 1}}]}
     body = {"id": "adaptive", "chapter_id": classroom["chapter_1"], "title": "知识点练习", "kind": "practice", "practice_rules": rules}
     assert client.post(base + scope, headers=headers, json=body).status_code == 422
     assert client.post(base + scope, headers=headers, json={**body, "chapter_id": classroom["chapter_2"], "published": False}).status_code == 422
@@ -96,6 +96,7 @@ def test_rule_draft_publication_deletion_protection_and_package_roundtrip(client
     imported = db.scalar(select(Activity).where(Activity.course_instance_id == copied.id, Activity.stable_id == "adaptive"))
     mapped = db.scalar(select(KnowledgePoint).where(KnowledgePoint.course_instance_id == copied.id, KnowledgePoint.stable_id == stable_point))
     assert imported.content["practice_rules"]["goals"][0]["knowledge_point_id"] == mapped.id != point
+    assert imported.content["practice_rules"]["student_max_percent"] == 25
     db.commit()
 
     db.add(recorded_round(db, user_id=student["id"], classroom_id=classroom["id"], activity_id=activity_id,
@@ -762,6 +763,11 @@ def test_equivalent_practice_quotas_keep_existing_history(client, practice_histo
     db.commit()
     rules = deepcopy(configs["goals"]["practice_rules"])
     rules["goals"][0]["by_kind"] = {"boolean": 0}
+    response = client.put(f"{base}/{activity_id}", headers=teacher["headers"], json={"practice_rules": rules})
+    assert response.status_code == 200, response.text
+    db.expire_all()
+    assert activity.content["practice_rules"] == {**rules, "student_max_percent": 40}
+    rules["student_max_percent"] = 0
     response = client.put(f"{base}/{activity_id}", headers=teacher["headers"], json={"practice_rules": rules})
     assert response.status_code == 200, response.text
     db.expire_all()

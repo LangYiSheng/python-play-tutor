@@ -873,6 +873,7 @@ function ActivityWizardBody({
   const [kpInitialized, setKpInitialized] = useState(() => Boolean(editing));
   const [includeUntagged, setIncludeUntagged] = useState(false);
 
+  const [studentMaxPercent, setStudentMaxPercent] = useState(editing?.practice_rules?.student_max_percent ?? 40);
   const [goalsMap, setGoalsMap] = useState<Record<number, ActivityAssemblyGoalItem>>(() => {
     const map: Record<number, ActivityAssemblyGoalItem> = {};
     for (const g of editing?.practice_rules?.goals ?? []) {
@@ -973,7 +974,7 @@ function ActivityWizardBody({
       title, quotas, splitCoding, assessmentOnly, difficulty, assessmentTier,
       selectedKpIds, includeUntagged, fillDiff, fillPreset, fillRatios,
       reassembled: reassembled || reassembleOpen,
-      ...(isObjective ? { required, goalsMap, fillScale, kpFillOverrides, fixedTarget } : {}),
+      ...(isObjective ? { required, goalsMap, studentMaxPercent, fillScale, kpFillOverrides, fixedTarget } : {}),
     },
     restore: (saved, restoredMode) => {
       if (isObjective) {
@@ -981,6 +982,9 @@ function ActivityWizardBody({
         if (restoredMode === "fixed") setFixedTarget(restoredFixedTarget(saved.fixedTarget, saved.quotas));
         setRequired(editing?.published === false ? editing.required !== false : (saved.required ?? editing?.required !== false));
         if (saved.goalsMap) setGoalsMap(saved.goalsMap);
+        if (restoredMode === "goals") {
+          setStudentMaxPercent(saved.studentMaxPercent ?? editing?.practice_rules?.student_max_percent ?? 40);
+        }
         setFillScale(saved.fillScale ?? "full");
         setKpFillOverrides(saved.kpFillOverrides ?? {});
         setObjRightTab("preview");
@@ -2223,7 +2227,7 @@ function ActivityWizardBody({
         knowledge_point_ids: isGoalPractice
           ? runtimeGoals.map((g) => g.knowledge_point_id)
           : selectedKpIds.slice(0, MAX_KP_SELECTION),
-        ...(isGoalPractice ? { practice_rules: { goals: runtimeGoals } } : {}),
+        ...(isGoalPractice ? { practice_rules: { goals: runtimeGoals, student_max_percent: studentMaxPercent } } : {}),
         ...(kind === "practice" && !isGoalPractice ? { practice_rules: null } : {}),
       };
 
@@ -2438,6 +2442,8 @@ function ActivityWizardBody({
               />
             ) : category === "objective_practice" ? (
               <ObjectiveLeftRail
+                studentMaxPercent={studentMaxPercent}
+                onStudentMaxPercentChange={setStudentMaxPercent}
                 paper={paper!}
                 fixedPlan={assessmentFillPlan}
                 mode={mode}
