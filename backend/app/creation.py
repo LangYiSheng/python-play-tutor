@@ -781,8 +781,35 @@ def review_page(cid: int, mid: int, page: int, db: Db, user: Teacher):
     return Response(image, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
 
 
+def retire_bank_works(db, user, works, questions):
+    """Retire alongside the bank's soft deletion, in the same transaction."""
+    private = [w.id for w in works.values() if w.state == "draft"]
+    returned = {}
+    if private:
+        for entry in db.scalars(select(Review).where(
+            Review.work.in_(private), Review.result == "return"
+        ).order_by(Review.id.desc())):
+            returned.setdefault(entry.work, entry.snapshot)
+    for qid, w in works.items():
+        # Keep unsent edits for the author. All teacher views use the last submitted copy.
+        snapshot = returned.get(w.id) if w.state == "draft" else w.data
+        if not snapshot:
+            raise HTTPException(409, "原投稿快照不可用，请先核对退回记录")
+        if w.state != "archived":
+            w.state = "retired"
+        w.featured, w.request, w.author_note = False, "", ""
+        questions[qid].status = "disabled"
+        db.add(Review(work=w.id, actor=user.id, result="bank_delete", note="教师从题库删除了这道题，作品已下架。",
+                      snapshot=snapshot, revision=questions[qid].definition_revision))
+    for flag in db.scalars(select(Rating).where(
+        Rating.question.in_(works.keys()), Rating.resolved.is_(False), Rating.preview.is_(False)
+    )):
+        if flag.room == works[flag.question].room:
+            flag.resolved, flag.updated, flag.decision = True, now(), "作品已下架"
+
+
 def teacher_snapshot(w, correction):
-    if w.state == "draft" and correction and correction.snapshot:
+    if correction and correction.snapshot and (w.state == "draft" or correction.result == "bank_delete"):
         return correction.snapshot
     return w.data
 
@@ -793,11 +820,11 @@ def reviews(cid: int, db: Db, user: Teacher, wid: str | None = None):
     scope = (Work.id == wid,) if wid else ()
     latest = latest_reviews(db, cid, *scope)
     checks = latest_reviews(db, cid, *scope, Review.result.startswith("review:") | Review.result.startswith("accepted:"))
-    corrections = latest_reviews(db, cid, *scope, Review.result == "return")
+    corrections = latest_reviews(db, cid, *scope, Review.result.in_(("return", "bank_delete")))
     timeline = {}
     for entry in db.scalars(select(Review).join(Work, Work.id == Review.work).where(
         *scope, Work.room == cid, Work.state.not_in(("preview", "deleted")), Review.result.in_((
-            "accept", "return", "pause", "feature", "unfeature", "error", "approve_removal",
+            "accept", "return", "pause", "feature", "unfeature", "error", "approve_removal", "bank_delete",
             "decline_removal", "respond", "auto_pause", "withdraw", "cancel", "remove", "abandon", "explain"
         ))
     ).order_by(Review.id.desc())):

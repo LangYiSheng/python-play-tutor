@@ -64,6 +64,7 @@ class DeletionChanges:
     pause: set[str] = field(default_factory=set)
     assessments: set[str] = field(default_factory=set)
     rounds: list[PracticeRound] = field(default_factory=list)
+    student_works: dict = field(default_factory=dict)
 
 
 def _plan_practices(db, user, instance_id, rows, retiring, blockers, point_ids, questions_by_activity):
@@ -199,6 +200,29 @@ def _load_course_rows_and_selections(db, instance_id: int):
     return rows, selections
 
 
+def _student_work_targets(db, user, course_id, questions, question_ids):
+    from .creation import Work
+
+    ids = {qid for qid in question_ids if questions[qid].origin == "student"}
+    if not ids:
+        return {}
+    query = (select(Work, Classroom).join(Classroom, Classroom.id == Work.room)
+             .where(Work.question.in_(ids), Classroom.course_id == course_id,
+                    Work.state.in_(("accepted", "paused", "draft", "review", "retired", "archived")))
+             .order_by(Work.id).with_for_update(of=Work))
+    works = {}
+    for work, room in db.execute(query):
+        if user.role != "admin" and room.teacher_id != user.id:
+            raise HTTPException(403, "只能下架自己班级的作品")
+        if work.question in works:
+            raise HTTPException(409, "作品关联异常，请核对后重试")
+        works[work.question] = work
+        question_ids[work.question] = f"学生创作 · {room.name} · 从题库移除并同步下架"
+    if works.keys() != ids:
+        raise HTTPException(409, "学生作品已变更，请刷新题库")
+    return works
+
+
 def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded_selections=None):
     if preloaded_rows is not None and preloaded_selections is not None:
         rows, selections = preloaded_rows, preloaded_selections
@@ -220,8 +244,6 @@ def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded
     for target in targets:
         row = rows[target["kind"]].get(target["id"])
         require_scope(row, instance.id)
-        if target["kind"] == "question" and row.origin == "student":
-            raise HTTPException(409, "学生作品请从学生创作中暂停或退回")
         if user.role != "admin" and row.owner_id != user.id:
             raise HTTPException(403, "只能删除自己管理的内容，共享课程由管理员维护")
         add(target["kind"], target["id"], target.get("reason") or "本次选择")
@@ -345,6 +367,7 @@ def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded
                 "submissions": "提交与评测记录", "assessment_attempts": "试卷与成绩", "assistant_sessions": "助教会话",
                 "practice_round_items": "练习题位", "question_exposures": "题目接触记录",
                 "task_star_bests": "任务最高星级", "player_quests": "任务进度", "material_exercise_attempts": "随堂练习记录"}.get(table.name, "关联历史记录"), "count": len(found)})
+    changes.student_works = _student_work_targets(db, user, instance.id, rows["question"], retiring["question"])
     retiring_rows = [{"kind": kind, "id": key, "title": title(rows[kind][key]), "reason": reason}
                      for kind, items in retiring.items() for key, reason in sorted(items.items())]
     # Root chapter deletion never expands to independent material/question bank entries.
@@ -359,6 +382,15 @@ def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded
               "remove": retiring_rows, "detach": detach, "preserve": list({json.dumps(x, sort_keys=True): x for x in preserved}.values()),
               "blockers": blockers, "practice_adjustments": adjustments,
               "history_policy": "原始提交、已结束轮次、历史最高星级和阅读记录保留。删除的内容退出当前教学，历史所需文件保留。"}
+    if changes.student_works:
+        evidence["student_works"] = {
+            qid: (w.id, w.version, rows["question"][qid].definition_revision)
+            for qid, w in changes.student_works.items()
+        }
+        public["history_policy"] += (
+            f"其中 {len(changes.student_works)} 道学生题将同步下架、撤展并停止抽取。"
+            "保留作者作品、处理记录和已发松果。"
+        )
     # Hash actual evidence too: newly submitted work or session progress invalidates a stale preview.
     fingerprint = sha256(json.dumps({"plan": public, "evidence": evidence, "round_ids": round_ids,
                                      "rules": changes.rules}, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
@@ -478,6 +510,10 @@ def confirm_deletion(course_id: int, preview_id: str, body: ConfirmInput, user: 
     ended = end_rounds(db, (row.id for row in changes.rounds))
     if ended != plan["ending_sessions"]:
         raise HTTPException(409, "练习轮次已变化，请重新查看影响范围")
+    if changes.student_works:
+        from .creation import retire_bank_works
+
+        retire_bank_works(db, user, changes.student_works, rows["question"])
     at = now()
     for kind, items in retiring.items():
         for key in items:

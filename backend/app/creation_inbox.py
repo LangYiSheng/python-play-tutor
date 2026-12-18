@@ -1,7 +1,7 @@
 """Compact teacher queue. Full statements and personal feedback are read only on selection."""
 
 from fastapi import APIRouter, HTTPException
-from sqlalchemy import String, case, cast, func, literal, or_, select, union_all
+from sqlalchemy import case, cast, func, literal, or_, select, union_all
 from sqlalchemy.orm import aliased
 
 from app.classrooms.access import own_classroom
@@ -10,7 +10,7 @@ from app.creation_lists import bounded
 from app.models import KnowledgePoint, Question, QuestionVersion
 
 router = APIRouter(prefix="/creation")
-DECISIONS = ("accept", "return", "pause", "feature", "unfeature", "error", "approve_removal",
+DECISIONS = ("accept", "return", "pause", "feature", "unfeature", "error", "approve_removal", "bank_delete",
              "decline_removal", "respond", "auto_pause")
 
 
@@ -26,7 +26,7 @@ def work_rows(cid, course, term, history):
     previous = pending & decision.id.is_not(None) if history else literal(False)
 
     def field(name):
-        return case((previous, decision.snapshot[name].as_string()),
+        return case((previous | (decision.result == "bank_delete"), decision.snapshot[name].as_string()),
                     (private, returned.snapshot[name].as_string()), else_=Work.data[name].as_string())
 
     status = case((previous, decision.result), (Work.request != "", Work.request),

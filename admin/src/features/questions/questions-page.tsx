@@ -548,15 +548,16 @@ export function Questions({
     }
   }, [deletion.selected.length, allFilteredSelected]);
 
-  const selectedApprovable = deletion.selected.filter((row) => row.status !== "ready");
-  const selectedAssessmentRows = deletion.selected.filter((row) => row.usage === "assessment");
+  const selectedRegular = deletion.selected.filter((row) => row.origin !== "student");
+  const selectedApprovable = selectedRegular.filter((row) => row.status !== "ready");
+  const selectedAssessmentRows = selectedRegular.filter((row) => row.usage === "assessment");
   const selectedUsageTargets =
     selectedAssessmentRows.length > 0
       ? selectedAssessmentRows
       : usageFilter === "assessment"
-        ? deletion.selected
+        ? selectedRegular
         : [];
-  const pageAllSelected = visible.length > 0 && visible.every((row) => deletion.isSelected(row));
+  const pageAllSelected = list.rows.length > 0 && list.rows.every((row) => deletion.isSelected(row));
 
   async function selectAllFilteredResults() {
     if (selectingAllFiltered || list.pager.total <= deletion.selected.length) return;
@@ -614,7 +615,7 @@ export function Questions({
         pageNum += 1;
       }
       if (!controller.signal.aborted && collected.length > 0) {
-        deletion.togglePage(collected.filter(row => row.origin !== "student"), true);
+        deletion.togglePage(collected, true);
         setAllFilteredSelected(true);
       }
     } catch (cause) {
@@ -1278,7 +1279,7 @@ export function Questions({
             ) : (
               <div className="flex flex-wrap items-center gap-2">
                 <span>
-                  已选本页 <strong className="tabular-nums">{visible.length}</strong> 道，共{" "}
+                  已选本页 <strong className="tabular-nums">{list.rows.length}</strong> 道，共{" "}
                   <strong className="tabular-nums">{list.pager.total}</strong> 道筛选结果
                 </span>
                 <Button
@@ -1355,7 +1356,7 @@ export function Questions({
             <TableHeader>
               <TableRow>
                 <TableHead className="w-10">
-                  {visible.length > 0 && <SelectTablePage actions={deletion} rows={visible} />}
+                  <SelectTablePage actions={deletion} rows={list.rows} />
                 </TableHead>
                 <TableHead>题目与知识点</TableHead>
                 <TableHead className="w-24 2xl:w-32">来源</TableHead>
@@ -1418,7 +1419,7 @@ export function Questions({
                     }
                   >
                     <TableCell>
-                      {!isStudent && <SelectTableRow actions={deletion} row={q} />}
+                      <SelectTableRow actions={deletion} row={q} />
                     </TableCell>
 
                     {/* Column 2: 题目与知识点 */}
@@ -1625,6 +1626,7 @@ export function Questions({
                           <Pencil aria-hidden="true" />
                           编辑
                         </Button>
+                        </>}
                         <Button
                           type="button"
                           variant="ghost"
@@ -1636,7 +1638,6 @@ export function Questions({
                           <Trash2 aria-hidden="true" />
                           删除
                         </Button>
-                        </>}
                       </div>
                     </TableCell>
                   </TableRow>

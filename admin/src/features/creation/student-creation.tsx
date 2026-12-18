@@ -120,6 +120,7 @@ const states: Record<string, string> = {
 };
 const verbs: Record<string, string> = {
   approve_removal: "同意下架",
+  bank_delete: "题库删除",
   decline_removal: "驳回申请",
   respond: "回复作者",
   remove: "申请下架",

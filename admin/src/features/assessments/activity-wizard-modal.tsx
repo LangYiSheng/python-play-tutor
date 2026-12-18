@@ -1,3 +1,4 @@
+import { StudentQuestionLimit } from "@/features/activities/student-question-limit";
 import { fixedPracticeQuotas, restoredFixedTarget, type PracticeTarget } from "@/features/activities/practice-quotas";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -2350,6 +2351,13 @@ function ActivityWizardBody({
   return (
     <>
       <WizardStudioHeader
+        practiceSettings={isObjective && mode === "goals" && (
+          <StudentQuestionLimit
+            value={studentMaxPercent}
+            goals={allGoalRows.filter((row) => row.enabled).map((row) => row.goal)}
+            onChange={setStudentMaxPercent}
+          />
+        )}
         editing={editing}
         category={category}
         chapterTitle={chapterTitle}
@@ -2442,8 +2450,6 @@ function ActivityWizardBody({
               />
             ) : category === "objective_practice" ? (
               <ObjectiveLeftRail
-                studentMaxPercent={studentMaxPercent}
-                onStudentMaxPercentChange={setStudentMaxPercent}
                 paper={paper!}
                 fixedPlan={assessmentFillPlan}
                 mode={mode}

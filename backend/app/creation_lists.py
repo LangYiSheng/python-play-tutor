@@ -6,7 +6,7 @@ from sqlalchemy import case, func, select, union_all
 from app.classrooms.access import own_classroom
 from app.course_content.access import authorize_classroom
 from app.creation import (
-    Actor, Db, Rating, Review, Teacher, Viewed, Work, alias, empty_draft, latest_reviews,
+    Actor, Db, Rating, Review, Teacher, Viewed, Work, alias, empty_draft, latest_reviews, teacher_snapshot,
 )
 from app.market.models import CurrencyLedger as Coin
 from app.models import Membership, Submission, TownPreviewStudent, User, now
@@ -136,7 +136,7 @@ def works_page(cid: int, db: Db, user: Actor, category: str = "all", chapter: in
             stats=stats[w.id], version=w.version, request=w.request, author_note=w.author_note,
             expires=w.expires, empty=empty_draft(w), returned=bool(correction),
             note=correction.note if correction else "", pause=reason,
-            reply=last.note if last and last.result in ("decline_removal", "approve_removal", "respond") else "",
+            reply=last.note if last and last.result in ("decline_removal", "approve_removal", "respond", "bank_delete") else "",
         ))
     earned = db.scalar(select(func.sum(Coin.amount)).where(*income(cid, user.id))) or 0
     return dict(items=items, page=page, counts=counts, total=total, earned=earned)
@@ -229,8 +229,8 @@ def statistics(cid: int, db: Db, user: Teacher, page: int = 1, search: str = "",
         rows = db.execute(select(values).where(values.c.author == uid).order_by(values.c.id)
                           .offset(min(1_000_000, max(0, page - 1)) * 10).limit(10)).mappings().all()
         ids = [r["id"] for r in rows]
-        corrections = latest_reviews(db, cid, Work.id.in_(ids), Review.result == "return")
-        titles = {w.id: (corrections[w.id].snapshot if w.state == "draft" else w.data) or {}
+        corrections = latest_reviews(db, cid, Work.id.in_(ids), Review.result.in_(("return", "bank_delete")))
+        titles = {w.id: teacher_snapshot(w, corrections.get(w.id)) or {}
                   for w in db.scalars(select(Work).where(Work.room == cid, Work.id.in_(ids)))}
         return dict(items=[dict(title=titles[r["id"]].get("title", "旧稿无标题"), accepted=bool(r["question"]),
                                 likes=r["likes"] or 0, reach=r["reach"] or 0, featured=r["featured"]) for r in rows])

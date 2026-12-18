@@ -26,6 +26,49 @@ def confirm(client, teacher, classroom, plan):
                        json={"confirmation": plan["confirmation"], "confirmed": True})
 
 
+@pytest.mark.parametrize("state", ["accepted", "paused", "draft", "review", "archived"])
+def test_bank_deletion_retires_work_and_keeps_private_revision(client, db, teacher, classroom, student, state):
+    from app.creation import Rating, Review, Work
+    from app.creation_inbox import work_rows
+
+    cid, course = classroom["id"], classroom["course_id"]
+    published = dict(title="已投稿", point=1, prompt="公开题面")
+    q = Question(id="student-bank", title="已投稿", kind="boolean", prompt="公开题面",
+                 owner_id=teacher["id"], status="ready" if state == "accepted" else "disabled", origin="student")
+    w = Work(id="bank", room=cid, chapter=179, author=student["id"], question=q.id, state=state,
+             data={**published, "title": "私有编辑"} if state == "draft" else published, featured=state == "accepted",
+             request="remove" if state == "accepted" else "")
+    flag = Rating(room=cid, learner=student["id"], question=q.id, submission="test", revision=1, vote=-1,
+                  reason="题意不清", note="", report=True, preview=False, resolved=False)
+    db.add_all([q, w, flag, Review(work=w.id, actor=teacher["id"], result="return", snapshot=published)])
+    db.commit()
+    base = f"/api/teacher/courses/{course}/content-deletions"
+    body = {"targets": [{"kind": "question", "id": q.id}]}
+    assert client.post(base + "/preview", headers=student["headers"], json=body).status_code == 403
+    plan = preview(client, teacher, classroom, "question", q.id)
+    assert "下架" in plan["history_policy"]
+    assert "私有编辑" not in str(plan)
+    if state == "accepted":
+        w.featured = False
+        db.commit()
+        assert confirm(client, teacher, classroom, plan).status_code == 409
+        db.rollback()
+        plan = preview(client, teacher, classroom, "question", q.id)
+    done = confirm(client, teacher, classroom, plan)
+    assert done.status_code == 200, done.text
+    assert confirm(client, teacher, classroom, plan).json() == done.json()
+    db.expire_all()
+    assert not db.scalar(select(Question).where(Question.id == "student-bank"))
+    assert w.state == ("archived" if state == "archived" else "retired")
+    assert not w.featured and not w.request and flag.resolved
+    assert w.data["title"] == ("私有编辑" if state == "draft" else "已投稿")
+    event = db.scalars(select(Review).filter_by(work="bank", result="bank_delete")).one()
+    assert event.snapshot == published
+    assert db.execute(work_rows(cid, course, "", True)).one().title == "已投稿"
+    res = client.get(f"/api/creation/{cid}/record/bank", headers=teacher["headers"])
+    assert res.status_code == 200 and res.json()["data"] == published
+
+
 def test_unused_activity_preview_and_confirmation(client, db, teacher, classroom):
     result = client.post(f"/api/teacher/courses/{classroom['course_id']}/activities", headers=teacher["headers"],
                          json={"id": "delete-me", "title": "可删除练习", "kind": "practice", "chapter_id": 179, "published": False})

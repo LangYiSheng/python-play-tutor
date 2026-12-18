@@ -477,6 +477,7 @@ export function WizardStudioHeader({
   chapterTitle,
   chapterId,
   effectiveTitle,
+  practiceSettings,
   required,
   isChapterFillRunning,
   runningCount,
@@ -488,6 +489,7 @@ export function WizardStudioHeader({
   chapterTitle: string;
   chapterId: number;
   effectiveTitle: string;
+  practiceSettings?: ReactNode;
   required: boolean;
   isChapterFillRunning: boolean;
   runningCount: number;
@@ -529,6 +531,7 @@ export function WizardStudioHeader({
             <span className="whitespace-nowrap">必做任务（计入星级门槛）</span>
           </label>
         )}
+        {practiceSettings}
         {isChapterFillRunning && (
           <Badge variant="info" className="h-6 gap-1 px-2 text-xs">
             <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />

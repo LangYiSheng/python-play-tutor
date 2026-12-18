@@ -237,7 +237,7 @@ GET /teacher/course/packages 返回个人导出及历史共享目录。DELETE /t
 
 ## Content deletion preview and confirmation
 
-- `POST /teacher/courses/{course_id}/content-deletions/preview` 接收 1 至 100 项 `targets`，每项含 `kind`（`chapter|material|question|activity|knowledge_point`）和 `id`。可用 `include_related_questions` 将符合条件的关联题纳入删除范围。返回 `id,revision,confirmation,expires_at,remove,detach,preserve,blockers,affected_students,ending_sessions,history_policy,related_question_count`，预览绑定发起人和课程，有效期 15 分钟。
+- `POST /teacher/courses/{course_id}/content-deletions/preview` 接收 1 至 100 项 `targets`，每项含 `kind`（`chapter|material|question|activity|knowledge_point`）和 `id`。可用 `include_related_questions` 将符合条件的关联题纳入删除范围。学生题仅可显式选中，预览绑定作品版本。确认后同步下架作品、撤展并关闭待处理反馈，已归档作品保持归档。返回 `id,revision,confirmation,expires_at,remove,detach,preserve,blockers,affected_students,ending_sessions,history_policy,related_question_count`，预览绑定发起人和课程，有效期 15 分钟。
 - `POST /teacher/courses/{course_id}/content-deletions/{preview_id}/confirm` 接收 `confirmation` 和 `confirmed:true`。提交时复查权限、课程修订和影响范围，在同一事务中撤下内容并解除关联。成功返回 `{ok:true,removed,detached,history_preserved:true}`，重复确认返回原回执。过期、变更或受阻返回 409，确认文字不匹配返回 422，预览不属于当前课程或发起人时返回 404。
 - Retired content is excluded from current teaching and export. Learner evidence and required private files remain. Judge history queries explicitly include retired question/activity metadata; student GET /submissions/{id} can read only their own retained receipt in an authorized class, with existing hidden-case redaction. A still-current submitted assessment retains its original questions, even if those questions were retired from the bank. No restore, purge, regrade or arbitrary force-delete endpoint is introduced.
 
