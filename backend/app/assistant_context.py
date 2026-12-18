@@ -15,7 +15,7 @@ from .course_assistant import session_npc, decorate_context
 from .de_ai import ASSISTANT_DE_AI_PROMPT
 from .question_types import KIND_LABELS, STRUCTURED_KINDS
 
-TEMPLATE_VERSION = 7
+TEMPLATE_VERSION = 8
 
 
 class LocalCase(BaseModel):
@@ -128,15 +128,51 @@ class LocalTextRetrieval:
         return {**{k: v for k, v in page.items() if k != "excerpt"}, **segment(page["excerpt"], offset, limit)}
 
 
+def _practice_question(question):
+    from app.course_content.presentation import public_question
+
+    data = public_question(question)
+    # The browser needs an oracle to evaluate a probe. The tutor only needs the displayed program.
+    if question.kind == "code_input":
+        goal = data["structure"].get("goal", {})
+        goal.pop("reference", None)
+    return data
+
+
+def _round_view(entries, questions, focus):
+    """Number main questions exactly as the student UI does. Only attach a child to its own parent."""
+    public = {q["id"] for q in questions}
+    visible = [i for i in entries if i.question_id in public]
+    primary_ids = {i.id for i in visible if i.depth == 0}
+    children = {i.parent_item_id: i for i in visible if i.depth == 1 and i.parent_item_id in primary_ids}
+
+    def entry(item):
+        return {"id": item.id, "question_id": item.question_id, "status": item.status}
+
+    groups = []
+    current = None
+    for item in visible:
+        if item.depth == 1 and item.parent_item_id in primary_ids:
+            continue
+        child = children.get(item.id)
+        groups.append({"main": entry(item), "child": entry(child) if child else None})
+        if focus is item or focus is child:
+            current = {"number": len(groups), "child_focus": focus is child,
+                       "partner": groups[-1]["main" if focus is child else "child"]}
+    if current:
+        return {"groups": groups, **current}
+    raise HTTPException(422, "请提供当前轮次题位")
+
+
 def build_context(db, user, session, activity, body):
     from app.course_content.access import authorize_material
     from app.course_content.learning import learning_questions
-    from app.course_content.presentation import public_question, progress_payload
+    from app.course_content.presentation import progress_payload
     state = body.turn_state()
     arena = (getattr(session, "runtime", None) or {}).get("arena_target")
     practice = bool(arena or (activity and activity.kind == "practice"))
     questions = []
-    point_names = {}
+    round_entries = []
     item = None
     if arena:
         from app.arena_access import arena_question
@@ -150,7 +186,8 @@ def build_context(db, user, session, activity, body):
         from app.practice_rounds import latest, items, assigned_questions
         row = latest(db, user.id, session.classroom_id, activity.id)
         if row and state.round_id in (None, row.id):
-            item = next((i for i in items(db, row.id) if i.id == state.round_item_id and i.question_id == state.question_id), None)
+            round_entries = items(db, row.id)
+            item = next((i for i in round_entries if i.id == state.round_item_id and i.question_id == state.question_id), None)
         if not item:
             raise HTTPException(422, "请提供当前轮次题位")
         state.round_id = row.id
@@ -260,11 +297,12 @@ def build_context(db, user, session, activity, body):
         if row:
             submission = {"id": row.id, "status": row.status, "feedback": row.feedback, "code": row.code,
                           "answer": row.answer, "created_at": row.created_at.isoformat(), "source": "正式提交"}
+    if submission and current and current.kind != "python":
+        submission["feedback"] = {k: v for k, v in (submission["feedback"] or {}).items()
+                                  if k in ("detail", "status", "passed_count", "total_count")}
     if current and current.kind in STRUCTURED_KINDS:
         if submission:
             submission["answer"] = _selection(submission["answer"])
-            submission["feedback"] = {k: v for k, v in (submission["feedback"] or {}).items()
-                                      if k in ("detail", "status", "passed_count", "total_count")}
         if isinstance(state.answer, dict):
             state = state.model_copy(update={"answer": _selection(state.answer)})
     local = state.local_run.model_dump() if state.local_run else None
@@ -277,14 +315,25 @@ def build_context(db, user, session, activity, body):
         local["code_changed"] = local["code"] != (state.code or "")
     if submission:
         submission["code_changed"] = bool(current.kind == "python" and submission["code"] != (state.code or ""))
+    public = [_practice_question(q) for q in questions]
+    by_id = {q["id"]: q for q in public}
+    view = _round_view(round_entries, public, item) if round_entries else None
+    partner_answer = None
+    if view and (partner := view["partner"]) and partner["status"] != "unanswered":
+        partner_answer = db.scalar(select(Submission.answer).filter_by(
+            user_id=user.id, classroom_id=session.classroom_id, activity_id=activity.id,
+            round_id=state.round_id, round_item_id=partner["id"], question_id=partner["question_id"], mode="submit",
+        ))
+        if isinstance(partner_answer, dict):
+            partner_answer = _selection(partner_answer)
     npc = session_npc(db, session.classroom_id, activity, arena)
     context = decorate_context(db, session.classroom_id, activity, npc, {
         "kind": "practice" if practice else "learning", "pages": pages, "current_page": page,
         "activity": {"id": activity.id if activity else None, "title": activity.title if activity else "无限训练场" if arena else material.title,
-                     "kind": activity.kind if activity else "arena" if arena else "reading", "questions": [public_question(q) for q in questions]},
-        "current_question": public_question(current) if current else None,
-        "point_names": point_names,
-        "question_no": next((i + 1 for i, q in enumerate(questions) if q.id == state.question_id), None),
+                     "kind": activity.kind if activity else "arena" if arena else "reading", "questions": public},
+        "current_question": by_id.get(state.question_id),
+        "round_view": view, "partner_answer": partner_answer,
+        "question_no": view["number"] if view else next((i + 1 for i, q in enumerate(questions) if q.id == state.question_id), None),
         "progress": progress, "state": state.model_dump(), "submission": submission, "local_run": local,
         "video_time": state.video_time, "student_code": state.code,
     })
@@ -299,6 +348,8 @@ def _selection(answer):
     if "order" in answer:
         return {"order": answer["order"]}
     probe = answer.get("probe")
+    if "program" not in answer:
+        return {"input": answer.get("input")}
     return {"program": answer.get("program"), "input": (probe if isinstance(probe, dict) else answer).get("input")}
 
 
@@ -324,15 +375,32 @@ def snapshot(context):
         result["视频位置"] = f"{state['video_time']} 秒"
     question = context["current_question"]
     if question:
-        result["当前题"] = f"第 {context['question_no']} 题 / 共 {len(context['activity']['questions'])} 题：{question['title']}（{question['id']}）"
+        view = context.get("round_view")
+        total = len(view["groups"]) if view else len(context["activity"]["questions"])
+        suffix = ("的巩固题" if view["child_focus"] else "原题") if view and view["partner"] else ""
+        result["当前题"] = f"第 {context['question_no']} 题{suffix} / 共 {total} 题：{question['title']}"
+        if view and (partner := view["partner"]):
+            other = next(q for q in context["activity"]["questions"] if q["id"] == partner["question_id"])
+            where = "上方原题" if view["child_focus"] else "下方巩固题"
+            result["同屏另一题"] = f"{where}「{other['title']}」\n" + inline(question_text(other), "read_activity_question")
+            result["同屏另一题的提交"] = (f"{partner['status']}，作答 {context['partner_answer']}"
+                                  if context["partner_answer"] is not None else partner["status"])
         result["题目内容"] = inline(question_text(question), "read_activity_question")
         attempt = state["code"] if question["kind"] == "python" else state["answer"]
+        if view and context["submission"]:
+            attempt = context["submission"]["answer"]
         result["当前作答"] = inline(str(attempt), "read_current_attempt") if attempt not in (None, "") else "尚未填写"
         if question["kind"] == "python":
             result["作答标识"] = hashlib.sha256((state["code"] or "").encode()).hexdigest()[:16]
     progress = context["progress"]
     if question:
-        result["活动进度"] = f"已通过 {len(progress.get('accepted_question_ids', []))} / {len(context['activity']['questions'])} 题"
+        if view:
+            groups = view["groups"]
+            passed = sum(g["main"]["status"] == "accepted" for g in groups)
+            extras = sum(g["child"] is not None for g in groups)
+            result["活动进度"] = f"原题已通过 {passed} / {len(groups)} 题，另有 {extras} 道巩固题，不单独编号。"
+        else:
+            result["活动进度"] = f"已通过 {len(progress.get('accepted_question_ids', []))} / {len(context['activity']['questions'])} 题"
         if state.get("round_item_id"):
             result["轮次题位"] = state["round_item_id"]
             result["作答规则"] = "训练场每个题位只能提交一次，不计星级。" if context["activity"]["kind"] == "arena" else "本轮每题只能提交一次，整轮结算星级。"
@@ -388,6 +456,8 @@ def system_prompt(context):
     if context.get("kind") == "practice":
         guidance = (
             "你是高校 Python 课程练习助教，负责结合当前题目、学生最新尝试与公开运行/提交反馈，用启发式分层引导帮助学生自己想通并改对。\n"
+            "同屏时，原题在上、巩固题在下，共用一个题号。优先讲当前题，学生问两题的联系时对照两题。已提交的题只复盘，别让学生再提交同一道。\n"
+            "可查本轮已分配的公开题面和目录。问及可见范围时区分当前题、同屏题和可按题号查阅的题，别把目录说成只能看标题。\n"
             "【引导策略】\n"
             "1. 先肯定学生已经想对或写对的部分，再聚焦最关键的 1 个卡点，每次只给 1 个学生立刻能自己验证的下一步。\n"
             "2. 尚未动手时，帮学生拆解题意并挑 1 个极小样例手工推演；已有作答或代码时，直接从具体的判断依据、操作步骤或代码行谈起，说明为什么值得检查。\n"
@@ -461,23 +531,33 @@ def build_tools(context, references):
             return {"error": "目录分页参数无效"}
         questions = context["activity"]["questions"]
         accepted = context["progress"].get("accepted_question_ids", [])
-        assigned = {item["question_id"]: item for item in context["progress"].get("practice", {}).get("items", [])}
-        def item_details(question_id):
-            if question_id not in assigned:
-                return {}
-            item = assigned[question_id]
-            return {"knowledge_point": context["point_names"].get(item["knowledge_point_id"]),
-                    "status": item["status"], "appended": item["appended"]}
-        return {"items": [{"question_no": i + 1, "title": q["title"], "accepted": q["id"] in accepted, **item_details(q["id"])}
+        if view := context.get("round_view"):
+            by_id = {q["id"]: q for q in questions}
+            def summary(item):
+                return {"title": by_id[item["question_id"]]["title"], "status": item["status"], "accepted": item["status"] == "accepted"}
+            groups = view["groups"]
+            return {"items": [{"question_no": i + 1, **summary(g["main"]),
+                               "follow_up": summary(g["child"]) if g["child"] else None}
+                              for i, g in enumerate(groups) if offset <= i < offset + limit], "total": len(groups)}
+        return {"items": [{"question_no": i + 1, "title": q["title"], "accepted": q["id"] in accepted}
                           for i, q in enumerate(questions) if offset <= i < offset + limit], "total": len(questions)}
 
     @tool
-    def read_activity_question(question_no: int, offset: int = 0, limit: int = 2000) -> dict:
-        """按本活动题号读取公开题干、选项和样例，可按字符分段。"""
+    def read_activity_question(question_no: int, offset: int = 0, limit: int = 2000, follow_up: bool = False) -> dict:
+        """按学生页面的题号读取公开题面。默认读原题，follow_up 为真时读同一题号下的巩固题。"""
         questions = context["activity"]["questions"]
-        if not 1 <= question_no <= len(questions):
+        view = context.get("round_view")
+        if not 1 <= question_no <= (len(view["groups"]) if view else len(questions)):
             return {"error": "题号不属于当前活动"}
-        q = questions[question_no - 1]
+        if view:
+            target = view["groups"][question_no - 1]["child" if follow_up else "main"]
+            if not target:
+                return {"error": "这道题没有巩固题"}
+            q = next(q for q in questions if q["id"] == target["question_id"])
+        elif follow_up:
+            return {"error": "这道题没有巩固题"}
+        else:
+            q = questions[question_no - 1]
         return {"question_no": question_no, "title": q["title"], **segment(question_text(q), offset, limit)}
 
     @tool
@@ -485,6 +565,8 @@ def build_tools(context, references):
         """读取本次提问时当前题的作答或代码，可分段。"""
         state = context["state"]
         value = state["code"] if context["current_question"]["kind"] == "python" else state["answer"]
+        if context.get("round_view") and context["submission"]:
+            value = context["submission"]["answer"]
         return segment(str(value) if value is not None else "", offset, limit)
 
     @tool

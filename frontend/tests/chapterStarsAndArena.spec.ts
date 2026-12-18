@@ -270,6 +270,13 @@ describe("multi-case objective submissions", () => {
     expect(wrapper.find(".round-settlement-card").exists()).toBe(false);
     expect(wrapper.get(".case-probe").text()).toContain("输入 0");
     expect(wrapper.get(".case-probe").text()).toContain("False");
+    const support = wrapper.getComponent({name:"LearningSupportPanel"});
+    await wrapper.get(".consolidation-followup-card .submission-review-btn").trigger("click");
+    await flushPromises();
+    expect(support.props("assistantState").round_item_id).toBe(302);
+    await wrapper.get(".practice-question-card .submission-review-btn").trigger("click");
+    await flushPromises();
+    expect(support.props("assistantState").round_item_id).toBe(301);
   });
 
   it("uses the server's submitted attempt on a conflict and never forwards test outputs to the tutor", async () => {

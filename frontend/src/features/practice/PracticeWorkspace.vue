@@ -393,6 +393,8 @@
             :show-submit="!isAssessment && !isEntrySubmissionBlocked(entry)"
             :pending-mode="drafts[entry.draftKey]?.pending?.mode"
             :result="entryResult(entry)"
+            :assistant-allowed="activity.assistant_allowed && !isAssessment"
+            @ask-assistant="askAbout(entry, $event)"
             :assistant-feedback="assistantFeedback[entry.draftKey]"
             :is-assessment="isAssessment"
             :show-trial-star-hint="isProgrammingPractice"
@@ -506,6 +508,8 @@
               :show-submit="!isEntrySubmissionBlocked(inlineConsolidationEntry)"
               :pending-mode="drafts[inlineConsolidationEntry.draftKey]?.pending?.mode"
               :result="entryResult(inlineConsolidationEntry)"
+              :assistant-allowed="activity.assistant_allowed && !isAssessment"
+              @ask-assistant="askAbout(inlineConsolidationEntry!, $event)"
               :assistant-feedback="assistantFeedback[inlineConsolidationEntry.draftKey]"
               :source-material-id="inlineConsolidationEntry.roundItem?.source_material_id ?? null"
               :source-page-no="inlineConsolidationEntry.roundItem?.source_page_no ?? null"
@@ -581,6 +585,7 @@
     <LearningSupportPanel
       v-if="activity"
       :key="activity.id"
+      ref="supportPanel"
       id="practice-assistant-region"
       tabindex="-1"
       :hidden="compact && !showAssistant"
@@ -841,6 +846,7 @@ const questionIndex = ref(0);
 const viewMode = ref<"single" | "paper">("single");
 const questionRegion = ref<HTMLElement>();
 const consolidationCardEl = ref<HTMLElement | HTMLElement[]>();
+const supportPanel = ref<InstanceType<typeof LearningSupportPanel>>();
 const focusedAssistantDraftKey = ref<string | null>(null);
 const loading = ref(true);
 const error = ref("");
@@ -1839,6 +1845,13 @@ function updateCompact() {
     );
   }
   compact.value = compactMedia.matches;
+}
+
+async function askAbout(entry: DisplayEntry, draft: string) {
+  if (!activity.value?.assistant_allowed || isAssessment.value) return;
+  focusedAssistantDraftKey.value = entry.draftKey;
+  if (compact.value) await switchView(true);
+  await supportPanel.value?.openAssistant({ draft, preserveExistingDraft: true });
 }
 
 async function switchView(support: boolean) {

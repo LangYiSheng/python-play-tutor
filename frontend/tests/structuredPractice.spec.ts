@@ -1,7 +1,7 @@
 import { mount } from "@vue/test-utils";
 import { expect, it, vi } from "vitest";
 import {
-  parseProbe, differentOutputs, restoreComparison, completeComparison, comparisonSelection, isReturnValue,
+  inspectProbe, parseProbe, differentOutputs, restoreComparison, completeComparison, comparisonSelection, isReturnValue,
   isStructuredReceipt, orderSource, displayOrderSolution, type ComparisonStructureV2, type OrderStructureV2,
 } from "../../shared/structuredQuestions";
 import { executeTests } from "../../shared/structuredRuns";
@@ -253,4 +253,27 @@ it("compares independent programs on the same input and discards a failed oracle
   schedule.mockResolvedValue([{ stdout: '{"status":"ok","actual":0}' },
     {stdout: '{"status":"runtime_error","error_type":"IndexError"}'}]);
   await expect(executeTests(schedule, spec, 1, {input: [1]}, signal)).rejects.toThrow("标准程序");
+});
+
+it("shows one actionable message with an example inside the allowed range", async () => {
+  const spec = {type: "string" as const, min_length: 3, max_length: 8};
+  const question = { ...inputQuestion, structure: { ...construct, parameter: "s", input: spec } };
+  const view = mount(CodeInputAnswer, {props:{question, headingId:"s", disabled:false, answer:{text:"baaa",input:null}}});
+  expect(view.get('[role="alert"]').text()).toContain('字符串要用英文双引号括起来。例如 s = "python"');
+  expect(view.get("input").attributes("aria-describedby")).toBe(view.get("small").attributes("id"));
+  await view.setProps({answer:{text:'"aa"',input:null}});
+  expect(view.get("small").text()).toContain("现在有 2 个字符，请填 3 至 8 个字符");
+  await view.setProps({answer:{text:'"baaa"',input:"baaa"}});
+  expect(view.find('[role="alert"]').exists()).toBe(false);
+  expect(view.get("input").attributes("aria-invalid")).toBe("false");
+  expect(inspectProbe('"abc',spec).error).toContain("末尾");
+  expect(inspectProbe('s = "abc"',spec).error).toContain("等号右边");
+  const list = {type:"integer_list" as const, min:1, max:5, min_length:2};
+  expect(inspectProbe("[1,6]",list).error).toContain("第 2 项超出范围");
+  expect(inspectProbe("[1,]",list).error).toContain("第 2 项为空");
+  expect(inspectProbe("[1,2.5]",list).error).toContain("第 2 项应为整数");
+  expect(inspectProbe("[1]",list).error).toContain("现在有 1 项");
+  expect(inspectProbe("(1)",{type:"integer_pair"}).error).toContain("2 个整数");
+  expect(inspectProbe("6",{type:"integer",max:5}).error).toContain("至 5");
+  view.unmount();
 });

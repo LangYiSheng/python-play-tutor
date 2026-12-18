@@ -153,6 +153,28 @@ def test_practice_assistant_sees_only_personal_goals_and_assigned_questions(clie
     assert data["current_question"]["id"] == assigned["id"]
     assert len(data["activity"]["questions"]) == 2
     assert data["submission"]["status"] == "wrong_answer"
+    assert data["question_no"] == 1
+    assert "下方巩固题" in data["snapshot"]["同屏另一题"]
+    assert "private-answer" not in json.dumps(data)
+    tools = {tool.name: tool for tool in build_tools(data, {})}
+    assert tools["read_current_attempt"].invoke({})["text"] == "wrong"
+    listing = tools["list_activity_questions"].invoke({})
+    assert listing["total"] == 1
+    primary, child = data["activity"]["questions"]
+    assert listing["items"][0]["follow_up"]["title"] == child["title"]
+    read = tools["read_activity_question"]
+    assert read.invoke({"question_no": 1})["text"] == primary["prompt"]
+    assert read.invoke({"question_no": 1, "follow_up": True})["text"] == child["prompt"]
+    assert "error" in read.invoke({"question_no": 2})
+    child_state = {"question_id": child["id"], "round_id": data["state"]["round_id"],
+                   "round_item_id": data["round_view"]["partner"]["id"]}
+    other = assistant.build_context(db, user, session, activity, MessageInput(message="下方这题呢", state=child_state))
+    assert other["question_no"] == 1
+    assert "第 1 题的巩固题" in other["snapshot"]["当前题"]
+    assert "上方原题" in other["snapshot"]["同屏另一题"]
+    assert "wrong" in other["snapshot"]["同屏另一题的提交"]
+    assert "private-answer" not in json.dumps(other)
+
     [unassigned] = pool - {q["id"] for q in data["activity"]["questions"]}
     assert unassigned not in json.dumps(data, ensure_ascii=False)
     assert all("answer" not in question for question in data["activity"]["questions"])
@@ -312,3 +334,13 @@ def test_student_material_exposes_digest_titles_and_practice_assistant_links_sou
     assert ctx["current_page"]["page_no"] == 6
     assert "手动式计算工具：中国算盘" in ctx["snapshot"]["关联课件页"]
     assert "上二珠下五珠" in ctx["snapshot"]["关联课件内容"]
+
+def test_round_view_keeps_the_student_number_after_a_follow_up():
+    from types import SimpleNamespace
+    from app.assistant_context import _round_view
+
+    entries = [SimpleNamespace(id=i, question_id=str(i), depth=int(i == 2), parent_item_id=1 if i == 2 else None,
+                               status="wrong") for i in (1, 2, 3)]
+    view = _round_view(entries, [{"id": str(i)} for i in (1, 2, 3)], entries[2])
+    assert view["number"] == 2 and len(view["groups"]) == 2
+    assert view["partner"] is None

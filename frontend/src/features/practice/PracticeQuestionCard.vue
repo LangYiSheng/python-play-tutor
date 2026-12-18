@@ -21,6 +21,11 @@
     @submit="(mode: 'submit', runSample?: RunPythonSample) => $emit('submit', mode, runSample)"
   >
     <template v-if="$slots.next" #next><slot name="next" /></template>
+    <template v-if="canAsk" #ask>
+      <button type="button" class="town-secondary submission-review-btn" @click="ask">
+        <GameIcon name="message" />再问问 AI 助教
+      </button>
+    </template>
     <template v-if="$slots.metadata" #metadata><slot name="metadata" /></template>
   </component>
   <article v-else class="practice-question-card" :data-question-id="question.id" :aria-labelledby="headingId">
@@ -93,8 +98,11 @@
           <p>{{ resultExplanation }}</p>
         </template>
       </section>
-      <div v-if="canReviewMaterial" class="submission-review-actions">
-        <button
+      <div v-if="canAsk || canReviewMaterial" class="submission-review-actions">
+        <button v-if="canAsk" type="button" class="town-secondary submission-review-btn" @click="ask">
+          <GameIcon name="message" />再问问 AI 助教
+        </button>
+        <button v-if="canReviewMaterial"
           type="button"
           class="town-secondary submission-review-btn"
           @click="$emit('reviewMaterial', resolvedSourceMaterialId!, resolvedSourcePageNo!)"
@@ -143,6 +151,7 @@ const props = withDefaults(
     result?: Submission;
     assistantFeedback?: AssistantFeedback;
     isAssessment?: boolean;
+    assistantAllowed?: boolean;
     showTrialStarHint?: boolean;
     amendmentTag?: "added" | "modified" | "locked" | null;
     sourceMaterialId?: number | null;
@@ -163,6 +172,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   openSingle: [];
+  askAssistant: [draft: string];
   runningChange: [running: boolean];
   "update:answer": [value: AnswerValue];
   "update:code": [value: string];
@@ -174,6 +184,17 @@ const emit = defineEmits<{
   assistantFeedback: [feedback: AssistantFeedback];
   reviewMaterial: [materialId: number, pageNo: number];
 }>();
+
+const canAsk = computed(() => props.assistantAllowed && !props.isAssessment && props.result?.mode === "submit"
+  && ["accepted", "wrong_answer", "compile_error", "runtime_error", "time_limit", "memory_limit"].includes(props.result.status));
+
+function ask() {
+  if (!canAsk.value) return;
+  const title = `「${props.question.title}」`;
+  emit("askAssistant", props.result?.status === "accepted"
+    ? `我做对了${title}。能结合我的作答，讲讲其中的关键步骤和原因吗？`
+    : `我没做对${title}。能结合我的作答，指出我在哪里想错了，再举个例子吗？`);
+}
 
 const multi = computed(() => isStructuredV2(props.question.structure) ? props.question.structure : null);
 const runsCode = computed(() => needsStructuredRun(props.question));

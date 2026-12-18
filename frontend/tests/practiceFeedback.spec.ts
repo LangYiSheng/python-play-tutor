@@ -220,3 +220,16 @@ questions: [
     wrapper.unmount();
   });
 });
+
+it.each(["accepted", "wrong_answer"] as const)("offers an editable question only for authorized graded practice (%s)", async status => {
+  const question = { id: "q1", title: "切片", kind: "boolean" as const, prompt: "请选择", options: [], samples: [] };
+  const result: Submission = { id: "s", activity_id: "p", question_id:"q1", mode:"submit", status, feedback:{}, created_at:"" };
+  const wrapper = mount(PracticeQuestionCard, {props:{question, index:0, answer:true, code:"", result, readOnly:true}});
+  expect(wrapper.text()).not.toContain("再问问 AI 助教");
+  await wrapper.setProps({assistantAllowed:true});
+  await wrapper.get(".submission-review-btn").trigger("click");
+  expect(wrapper.emitted("askAssistant")?.[0]?.[0]).toContain(status === "accepted" ? "我做对了「切片」" : "我没做对「切片」");
+  await wrapper.setProps({isAssessment:true});
+  expect(wrapper.text()).not.toContain("再问问 AI 助教");
+  wrapper.unmount();
+});

@@ -420,6 +420,8 @@
                   :busy="drawing || clearing || (submitting && submittingItemId === currentItem.id)"
                   :show-submit="currentItem.status === 'unanswered'"
                   :result="itemResult(currentItem)"
+                  assistant-allowed
+                  @ask-assistant="askAbout"
                   :source-material-id="currentItem.source_material_id"
                   :source-page-no="currentItem.source_page_no"
                   @update:answer="updateDraft(currentItem.id, $event)"
@@ -554,6 +556,7 @@
       </GamePanelHeader>
       <section class="support-chat">
         <AssistantPanel
+          ref="assistantPanel"
           :active="assistantOpen"
           :round-id="arenaSession.id"
           :round-item-id="currentItem?.id"
@@ -672,6 +675,14 @@ async function switchView(assistant: boolean) {
   document
     .getElementById(assistant ? "arena-assistant-region" : "arena-main-region")
     ?.focus({ preventScroll: true });
+}
+
+const assistantPanel = ref<InstanceType<typeof AssistantPanel>>();
+async function askAbout(draft: string) {
+  if (!arenaSession.value || !currentItem.value) return;
+  sidebar.collapsed.value = false;
+  await switchView(true);
+  await assistantPanel.value?.setComposerDraft({ draft, preserveExistingDraft: true });
 }
 
 async function toggleAssistant() {

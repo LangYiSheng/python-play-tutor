@@ -109,23 +109,54 @@ export function differentOutputs(results: ComparisonOutputs): boolean {
 }
 
 export function parseProbe(raw: string, spec: ComparisonInput): Probe | null {
+  return inspectProbe(raw, spec).value;
+}
+
+type ProbeCheck = { value: Probe; error?: never } | { value: null; error: string };
+
+/** Keep the submission gate and the field's diagnostic in sync. */
+export function inspectProbe(raw: string, spec: ComparisonInput): ProbeCheck {
   const text = raw.trim();
-  if (!text || text.length > 1024) return null;
-  let value: unknown;
+  const fail = (error: string): ProbeCheck => ({ value: null, error });
+  if (!text) return fail('请填写输入值。');
+  if (text.length > 1024) return fail('输入不能超过 1024 个字符。');
+  if (/^[a-zA-Z_]\w*\s*=/.test(text)) return fail('只填等号右边的值，不用写变量名。');
+  const bounds = `${spec.min ?? -10000} 至 ${spec.max ?? 10000}`;
+  const length = (size: number, unit: string) => {
+    const min = spec.min_length ?? 0;
+    const max = spec.max_length ?? (spec.type === 'string' ? 100 : 20);
+    return `现在有 ${size} ${unit}，请填 ${min === max ? min : min + ' 至 ' + max} ${unit}。`;
+  };
+  const integer = /^[+-]?\d+$/;
   if (spec.type === 'string') {
-    try { value = JSON.parse(text); } catch { return null; }
-  } else if (spec.type === 'integer') {
-    if (!/^[+-]?\d+$/.test(text)) return null;
-    value = Number(text);
-  } else {
-    if (!(text.startsWith('[') && text.endsWith(']')) &&
-        !(spec.type === 'integer_pair' && text.startsWith('(') && text.endsWith(')'))) return null;
-    const inside = text.slice(1, -1).trim();
-    const parts = inside ? inside.split(/[,，]/).map(token => token.trim()) : [];
-    if (!parts.every(token => /^[+-]?\d+$/.test(token))) return null;
-    value = parts.map(Number);
+    if (!text.startsWith('"')) return fail('字符串要用英文双引号括起来。');
+    if (text.length === 1 || !text.endsWith('"')) return fail('末尾缺少英文双引号。');
+    let value: unknown;
+    try { value = JSON.parse(text); } catch { return fail('请检查字符串中的双引号和反斜杠。'); }
+    if (validProbe(value, spec)) return { value };
+    if (!validCaseText(value)) return fail('字符串含有无效字符，请重新输入。');
+    return fail(length(Array.from(value).length, '个字符'));
   }
-  return validProbe(value, spec) ? value : null;
+  if (spec.type === 'integer') {
+    if (!integer.test(text)) return fail('请填一个整数，不要加引号或小数点。');
+    const value = Number(text);
+    return validProbe(value, spec) ? { value } : fail(`请填 ${bounds} 之间的整数。`);
+  }
+  const pair = spec.type === 'integer_pair';
+  if (!(text.startsWith('[') && text.endsWith(']')) &&
+      !(pair && text.startsWith('(') && text.endsWith(')'))) {
+    return fail(pair ? '请用英文圆括号或方括号括住两个整数。' : '请用英文方括号括住列表。');
+  }
+  const inside = text.slice(1, -1).trim();
+  const parts = inside ? inside.split(/[,，]/).map(token => token.trim()) : [];
+  const values = parts.map(Number);
+  for (const [i, token] of parts.entries()) {
+    if (!token) return fail(`第 ${i + 1} 项为空，请补上整数或删掉多余的逗号。`);
+    if (!integer.test(token)) return fail(`第 ${i + 1} 项应为整数，各项之间用逗号隔开。`);
+    if (!validProbe(values[i], { ...spec, type: 'integer' })) return fail(`第 ${i + 1} 项超出范围，请填 ${bounds} 之间的整数。`);
+  }
+  if (validProbe(values, spec)) return { value: values };
+  return fail(pair ? `现在有 ${parts.length} 项，请填 2 个整数。` : length(parts.length, '项'));
 }
 
 export function validCaseText(value: unknown): value is string {

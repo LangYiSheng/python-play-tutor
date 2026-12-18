@@ -683,8 +683,10 @@
   height: 13px;
 }
 
-/* Review source slide CTA inside submission result */
 .game-workspace .submission-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px dashed var(--learn-border);

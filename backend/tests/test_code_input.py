@@ -63,6 +63,14 @@ def test_new_input_modes(client, db, classroom, student, teacher, sandbox, mode,
     auth = student["headers"]
     view = client.get(f"/api/activities/ch1-practice?classroom_id={classroom['id']}", headers=auth)
     assert "witness" not in view.text and "control_observed" not in view.text and "verification" not in view.text
+    if mode == "bug":
+        from app.assistant_context import _practice_question
+        from app.models import Question
+        q = db.get(Question, body["question_id"])
+        projected = _practice_question(q)
+        assert "reference" not in projected["structure"]["goal"]
+        assert "reference" not in projected["definition"]["body"]["goal"]
+        assert q.structure["goal"]["reference"]
     answer = {"version": 2, "revision": 1, "input": value, "observation": row}
 
     def submit(**delta):
@@ -85,6 +93,7 @@ def test_generated_questions_use_one_call_and_verify(mode, sandbox):
 
     def chat_json(messages, **kwargs):
         responses.append(messages)
+        assert "怎样想到这组输入" in messages[1]["content"]
         assert all(word in messages[0]["content"] for word in ("target", "exception", "bug", "reference"))
         raw = dict(type="code_input", question=data["prompt"], structure=data["structure"], answer=data["answer"],
                    page_number=1, explanation="根据给定的输入，仔细检查程序中的判断条件。")

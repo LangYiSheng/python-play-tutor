@@ -26,7 +26,7 @@
   "starter_code": "...",
   "reference_solution": "...",
   "hints": ["提示1（fill_code 先说明保留填空区注释仅替换中间代码；易/中 design/debug 说明 input()/print() 读入输出方式与思路方向）", "提示2（关键语法或边界提醒，不直接给完整代码）"],
-  "explanation": "解题思路：...（自然点出核心知识点）\n关键细节：...\n易错提醒：...（70–220字纯文本分段，禁用**等Markdown符号，客观第三人称，严禁草稿独白或引用课件页码）",
+  "explanation": "通过公开样例说明思路、关键中间值和结论，必要时解释边界。纯文本自然分段。",
   "samples": [
     {{"input": "公开输入1\n", "expected_output": "公开输出1\n"}},
     {{"input": "公开输入2\n", "expected_output": "公开输出2\n"}},

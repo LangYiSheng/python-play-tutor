@@ -68,6 +68,7 @@
         ref="textareaRef"
         :id="inputId"
         v-model="question"
+        @input="suggestedDraft = undefined"
         placeholder="向助教提问"
         rows="2"
         :disabled="(active && !checkingStatus && !available) || !allowed || busy || startingConversation"
@@ -198,6 +199,12 @@ function clearContext() {
   contextClearedLocally.value = true;
   emit("clearContext");
 }
+// Drop only an untouched suggestion when the active practice question changes.
+let suggestedDraft: string | undefined;
+watch(() => props.state?.round_item_id ?? props.state?.question_id, () => {
+  if (question.value === suggestedDraft) question.value = "";
+  suggestedDraft = undefined;
+});
 async function setComposerDraft(options?: {
   draft?: string;
   contextLabel?: string;
@@ -211,6 +218,7 @@ async function setComposerDraft(options?: {
     const shouldPreserve = options.preserveExistingDraft !== false;
     if (!shouldPreserve || !question.value.trim()) {
       question.value = options.draft;
+      suggestedDraft = options.draft;
     }
   }
   await nextTick();

@@ -78,6 +78,7 @@
               <h4>答案解析</h4>
               <p>{{ resultExplanation }}</p>
             </section>
+            <slot v-if="resultSource === 'submission'" name="ask" />
             <pre v-if="runError && resultSource === 'local'" class="coding-error" role="alert">{{ runError }}</pre>
           </template>
           <template v-if="tab === 'cases' || resultSource === 'local'">
@@ -129,7 +130,7 @@ import type { Question, Submission, SubmissionStatus } from "../../shared/types"
 import { pendingSubmissionStates, submissionStatusName } from "./practicePresentation";
 const CodeEditor = defineAsyncComponent(() => import("./CodeEditor.vue"));
 const FillCodeWorkbench = defineAsyncComponent(() => import("./FillCodeWorkbench.vue"));
-const props = withDefaults(defineProps<{ question: Question; index: number; answer: AnswerValue; code: string; readOnly?: boolean; busy?: boolean; showSubmit?: boolean; pendingMode?: 'submit'; toolbarTarget?: string; result?: Submission; assistantFeedback?: AssistantFeedback; showTrialStarHint?: boolean; amendmentTag?: 'added' | 'modified' | 'locked' | null; isAssessment?: boolean; sourceMaterialId?: number | null; sourcePageNo?: number | null }>(), { readOnly: false, busy: false, showSubmit: true, showTrialStarHint: false, amendmentTag: null, isAssessment: false });
+const props = withDefaults(defineProps<{ question: Question; index: number; answer: AnswerValue; code: string; readOnly?: boolean; busy?: boolean; showSubmit?: boolean; pendingMode?: 'submit'; toolbarTarget?: string; result?: Submission; assistantFeedback?: AssistantFeedback; showTrialStarHint?: boolean; amendmentTag?: 'added' | 'modified' | 'locked' | null; isAssessment?: boolean; assistantAllowed?: boolean; sourceMaterialId?: number | null; sourcePageNo?: number | null }>(), { readOnly: false, busy: false, showSubmit: true, showTrialStarHint: false, amendmentTag: null, isAssessment: false });
 const emit = defineEmits<{ runningChange: [running: boolean]; "update:answer": [value: string]; "update:code": [value: string]; submit: [mode: "submit", runSample?: RunPythonSample]; assistantFeedback: [feedback: AssistantFeedback] }>();
 const workbench = ref<HTMLElement>();
 const problemWidth = ref(47), editorHeight = ref(57);
