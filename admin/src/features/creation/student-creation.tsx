@@ -4,6 +4,8 @@ import {
   BookOpen,
   ChartColumn,
   Check,
+  CircleCheck,
+  Inbox,
   ChevronLeft,
   ChevronRight,
   Maximize2,
@@ -14,6 +16,10 @@ import {
   Star,
 } from "lucide-react";
 import { request, errorMessage, fileBlob } from "@/lib/api";
+import { ClassPicker } from "@/components/class-picker";
+import { Empty, ErrorNotice, Loading, PageHeader } from "@/components/common";
+import { Skeleton } from "@/components/ui/skeleton";
+import type { Classroom } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -744,7 +750,7 @@ function Detail({
 type Props = {
   initialTab: string;
   onUpdate: () => void;
-  rooms: { id: number; name: string }[];
+  rooms: Classroom[];
   cid: number | null;
   change: (id: number) => void;
   error: string;
@@ -753,28 +759,34 @@ type Props = {
 export function StudentCreation({ rooms, cid, change, error, loading, initialTab, onUpdate }: Props) {
   const [tab, set] = useState("pending");
   const memory = useRef<Record<string, Filters>>({});
+  const [tick, refresh] = useState(0);
+  function refreshRecords() {
+    refresh((n) => n + 1);
+    onUpdate();
+  }
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold font-serif">学生创作</h1>
+      <PageHeader title="学生创作" description="按班级审核学生投稿、处理练习反馈，查看作品的采纳与认可情况。">
         {cid !== null && (
-          <div className="flex items-center gap-2 text-sm">
-            教学班
-            <SelectField aria-label="教学班" value={cid} onValueChange={(v) => change(+v)}>
-              {rooms.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name}
-                </option>
-              ))}
-            </SelectField>
-          </div>
+          <>
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="shrink-0 text-sm text-muted-foreground">当前班级</span>
+              <ClassPicker activeClasses={rooms} archivedClasses={[]} value={cid} onChange={change} />
+            </div>
+            <Button size="sm" variant="outline" onClick={refreshRecords}>
+              <RefreshCw aria-hidden />
+              刷新
+            </Button>
+          </>
         )}
-      </div>
+      </PageHeader>
       {cid === null ? (
-        <p>{error || (loading ? "正在加载班级…" : "请先创建在教班级")}</p>
+        error ? <ErrorNotice message={error} /> : loading ? <Loading /> : <Empty title="请先创建教学班" />
       ) : (
         <Room
           memory={memory.current}
+          tick={tick}
+          refresh={refreshRecords}
           initialTab={initialTab}
           onUpdate={onUpdate}
           key={cid}
@@ -787,6 +799,8 @@ export function StudentCreation({ rooms, cid, change, error, loading, initialTab
   );
 }
 function Room({
+  tick,
+  refresh,
   memory,
   initialTab,
   onUpdate,
@@ -794,6 +808,8 @@ function Room({
   tab,
   set,
 }: {
+  tick: number;
+  refresh: () => void;
   memory: Record<string, Filters>;
   onUpdate: () => void;
   initialTab: string;
@@ -802,8 +818,7 @@ function Room({
   set: (s: string) => void;
 }) {
   const base = "/creation/" + cid;
-  const [tick, refresh] = useState(0);
-  const [counts, update] = useState({ pending: 0, handled: 0 });
+  const [counts, update] = useState<{ pending: number; handled: number }>();
   const key = cid + ":" + tab;
   function jump(row: Summary, current: boolean) {
     const next = current ? "pending" : tab;
@@ -812,30 +827,29 @@ function Room({
       target: current ? row.id : "",
       related: current ? "" : row.question || "",
     };
-    if (next === tab) refresh((n) => n + 1);
+    if (next === tab) refresh();
     else set(next);
   }
   return (
     <>
-      <div className="flex items-center gap-2">
-        <Tabs className="min-w-0 flex-1" value={tab} onValueChange={(v) => set(String(v))}>
-          <TabsList variant="line">
-            <TabsTrigger value="pending">
-              需要处理 <Badge variant="secondary">{counts.pending}</Badge>
-            </TabsTrigger>
-            <TabsTrigger value="handled">
-              已处理 <Badge variant="secondary">{counts.handled}</Badge>
-            </TabsTrigger>
-            <TabsTrigger value="stats">
-              <ChartColumn />
-              创作统计
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
-        <Button size="icon-sm" variant="ghost" aria-label="刷新记录" onClick={() => refresh((n) => n + 1)}>
-          <RefreshCw />
-        </Button>
-      </div>
+      <Tabs value={tab} onValueChange={(v) => set(String(v))}>
+        <TabsList variant="line" aria-label="学生创作">
+          <TabsTrigger value="pending">
+            <Inbox aria-hidden />
+            需要处理
+            {counts && <Badge variant="secondary" className="h-4.5 px-1.5 text-[11px] tabular-nums">{counts.pending}</Badge>}
+          </TabsTrigger>
+          <TabsTrigger value="handled">
+            <CircleCheck aria-hidden />
+            已处理
+            {counts && <Badge variant="secondary" className="h-4.5 px-1.5 text-[11px] tabular-nums">{counts.handled}</Badge>}
+          </TabsTrigger>
+          <TabsTrigger value="stats">
+            <ChartColumn aria-hidden />
+            创作统计
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
       {tab === "stats" ? (
         <CreationStatistics key={tick} cid={cid} />
       ) : (
@@ -850,6 +864,7 @@ function Room({
           update={update}
           onUpdate={onUpdate}
           jump={jump}
+          switchTab={set}
         />
       )}
     </>
@@ -960,7 +975,9 @@ function Queue({
   update,
   onUpdate,
   jump,
+  switchTab,
 }: {
+  switchTab: (tab: string) => void;
   base: string;
   tab: string;
   initial: Filters;
@@ -1062,6 +1079,7 @@ function Queue({
     change({ ...f, page: Math.floor(pos / 20) + 1, index: pos % 20 });
   }
   useEffect(() => {
+    if (loading || !current) return;
     function key(e: KeyboardEvent) {
       if (
         e.altKey ||
@@ -1082,8 +1100,28 @@ function Queue({
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
+  const pending = tab === "pending";
+  if (loading && !data) return <Loading />;
+  if (data && !all && !f.related && !f.target && !f.search && !f.category) {
+    return (
+      <div className="rounded-xl border bg-card py-6">
+        <Empty
+          icon={pending ? <CircleCheck aria-hidden /> : <Inbox aria-hidden />}
+          title={pending ? "当前没有待办" : "暂无处理记录"}
+          description={pending ? "新的学生投稿和练习反馈会显示在这里。" : "处理过的投稿和反馈会保存在这里。"}
+        >
+          {data.opposite > 0 && (
+            <Button size="sm" variant="outline" onClick={() => switchTab(pending ? "handled" : "pending")}>
+              {pending ? "查看已处理" : "查看待办"}
+              <ChevronRight aria-hidden />
+            </Button>
+          )}
+        </Empty>
+      </div>
+    );
+  }
   return (
-    <div className="grid gap-4 lg:grid-cols-[clamp(305px,32%,410px)_minmax(0,1fr)] lg:h-[max(530px,calc(100dvh-225px))] text-sm">
+    <div className={`grid gap-4 text-sm lg:grid-cols-[clamp(305px,32%,410px)_minmax(0,1fr)] ${current ? "lg:h-[max(500px,calc(100dvh-270px))]" : ""}`}>
       <section className="flex flex-col min-h-0 overflow-hidden rounded-xl border">
         <div className="space-y-2 p-3">
           <Tabs value={f.scope} onValueChange={(v) => filter({ scope: String(v), category: "" })}>
@@ -1145,13 +1183,13 @@ function Queue({
               <option value="new">最新优先</option>
             </SelectField>
           </div>
-          {(f.related || f.target || f.search || f.category) && (
+          {(f.related || f.target || f.search || f.category || f.scope !== "all") && (
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               {f.related ? "关联记录" : f.target ? "当前投稿" : "匹配"} {total} /{" "}
               {f.related ? all + (data?.opposite ?? 0) : all}
-              <button className="underline" onClick={() => change(defaults(tab))}>
-                清除筛选
-              </button>
+              <Button size="xs" variant="ghost" onClick={() => change(defaults(tab))}>
+                重置筛选
+              </Button>
             </div>
           )}
         </div>
@@ -1204,17 +1242,6 @@ function Queue({
               </span>
             </button>
           ))}
-          {!rows.length && (
-            <p className="text-center text-muted-foreground p-6">
-              {loading
-                ? "读取中…"
-                : f.search || f.category || f.related
-                  ? "没有匹配项"
-                  : tab === "pending"
-                    ? "当前没有待办"
-                    : "暂无处理记录"}
-            </p>
-          )}
         </div>
         <Pages page={page} total={total} size={20} move={(page) => filter({ page })} />
       </section>
@@ -1239,7 +1266,7 @@ function Queue({
           </div>
         ) : null}
         {error ? (
-          <p role="alert">{error}</p>
+          <ErrorNotice message={error} />
         ) : !loading && current && detail?.summary === current ? (
           <Detail
             key={current.type + current.id + current.version}
@@ -1259,8 +1286,16 @@ function Queue({
             }}
           />
         ) : (
-          <div className="border rounded-xl grid place-items-center flex-1 text-muted-foreground">
-            {loading || current ? "正在读取…" : "暂无可查看的记录"}
+          <div className="flex flex-1 flex-col rounded-xl border bg-card">
+            {loading || current ? (
+              <Skeleton className="m-4 h-36" />
+            ) : (
+              <Empty
+                icon={<Search aria-hidden />}
+                title="没有匹配的结果"
+                description="调整搜索词或筛选条件后再试。"
+              />
+            )}
           </div>
         )}
       </div>
