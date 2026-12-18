@@ -1,4 +1,4 @@
-import type { ActivityAssemblyGoalItem, ActivityInventoryResponse, ActivityPlan, PointQuotaPayload } from "@/lib/course-studio-api";
+import type { ActivityAssemblyGoalItem, ActivityInventoryResponse, ActivityPlan } from "@/lib/course-studio-api";
 import type { PracticeCounts } from "./studio-v2-shared";
 import type { FixedTarget } from "../activities/practice-quotas";
 import { SLOT_TO_OBJECTIVE_API, slotForQuestion, type QuotaRowView } from "./wizard-v2-shared-ui";
@@ -57,13 +57,13 @@ function matchPositions(places: Position[], bank: Candidate[]) {
 }
 
 export function applyActivityPlan(plan: ActivityPlan, bank: Candidate[], level: PlanLevel) {
-  const selected = plan.rows.filter(r => r.slots.length > 0 || (r.draw ?? 0) > 0);
+  const selected = plan.rows.filter(r => r.slots.length > 0 || r.draw > 0);
   const goals: Record<number, ActivityAssemblyGoalItem> = {};
   for (const row of selected) {
+    if (!row.draw) continue;
     goals[row.knowledge_point_id] = {
-      knowledge_point_id: row.knowledge_point_id, total: row.draw || row.slots.length,
-      reserve: row.reserve, by_kind: row.draw ? {} : countSlots(row.slots),
-      ...(row.draw ? { pool_by_kind: row.pool_by_kind } : {}),
+      knowledge_point_id: row.knowledge_point_id, total: row.draw,
+      reserve: row.reserve, by_kind: {}, pool_by_kind: row.pool_by_kind,
     };
   }
   const sorted = [...bank].sort((a, b) => Number(b.difficulty === level) - Number(a.difficulty === level)
@@ -79,21 +79,16 @@ export function applyActivityPlan(plan: ActivityPlan, bank: Candidate[], level: 
   };
 }
 
-export function planGaps(plan: ActivityPlan, occupied: Candidate[], rows: QuotaRowView[]) {
+export function missingCodingPoints(plan: ActivityPlan, occupied: Candidate[], rows: QuotaRowView[]) {
   const remaining = new Map(rows.map(r => [r.slot, r.gap]));
-  const objective = new Map<number, string[]>();
   const coding = new Set<number>();
   for (const { id, slot, qid } of matchPositions(positions(plan), occupied)) {
     const n = remaining.get(slot) ?? 0;
     if (qid || !n) continue;
     remaining.set(slot, n - 1);
-    if (SLOT_TO_OBJECTIVE_API[slot]) objective.set(id, [...objective.get(id) ?? [], slot]);
-    else coding.add(id);
+    coding.add(id);
   }
-  const quotas: PointQuotaPayload[] = Array.from(objective, ([knowledge_point_id, slots]) => ({
-    knowledge_point_id, ...objectiveWeights(slots),
-  }));
-  return { quotas, coding: Array.from(coding), exact: [...remaining.values()].every(v => !v) };
+  return [...remaining.values()].every(v => !v) ? [...coding] : null;
 }
 
 export type PracticeSlot = { slot: string; index: number; pointId: number | null };

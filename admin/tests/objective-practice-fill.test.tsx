@@ -178,6 +178,7 @@ it("固定题单按老师删题后的空位补题，部分生成失败时保留�
     w.mode === "fixed" && w.category === "objective_practice" && w.chapter === "17" && w.activity === null)).toBe(true);
   view.unmount();
   openPractice();
+  await openFixed(user);
   expect(await screen.findByRole("tab", { name: /已选题单/ })).toHaveAttribute("aria-selected", "true");
   expect(await screen.findByText("本次生成乙")).toBeVisible();
   expect(screen.getByRole("button", { name: "重试 2 道" })).toBeEnabled();
@@ -483,6 +484,7 @@ it("迁移后的工作稿恢复自定义配比，生成期间禁止调整", asyn
   });
   render(<ActivityWizardModal open courseId={12} chapterId={17} initialKind="objective"
     onOpenChange={vi.fn()} onSaved={vi.fn()} />);
+  await openFixed(userEvent.setup());
   const current = await screen.findByRole("radio", { name: /自定义/ });
   await waitFor(() => expect(server.polls.length).toBeGreaterThan(0));
   expect(current).toHaveAttribute("aria-checked", "true");
@@ -519,7 +521,7 @@ it("读取草稿报错后只能重读，恢复上轮部分成果并展示原因�
   let reads = 0;
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     const url = new URL(path, location.origin);
-    if (url.pathname.endsWith("/activity-assembly/paper") && (init?.method ?? "GET") === "GET" && ++reads === 1) {
+    if (url.pathname.endsWith("/activity-assembly/paper") && (init?.method ?? "GET") === "GET" && url.searchParams.get("mode") === "fixed" && ++reads === 1) {
       return new Response("Internal Server Error", { status: 500 });
     }
     const response = await handle(path, init);
@@ -542,6 +544,7 @@ it("读取草稿报错后只能重读，恢复上轮部分成果并展示原因�
   });
   render(<ActivityWizardModal open courseId={12} chapterId={17} initialKind="objective"
     onOpenChange={vi.fn()} onSaved={vi.fn()} />);
+  await user.click(await screen.findByRole("button", { name: /改用固定题单/ }));
   const retry = await screen.findByRole("button", { name: "重新加载草稿" });
   expect(screen.getByRole("button", { name: "保存草稿" })).toBeDisabled();
   expect(server.writes).toHaveLength(0);

@@ -50,6 +50,14 @@ export type ProgrammingTierKey = "lite" | "standard" | "custom";
 
 export const CODING_SLOTS: readonly CodingSlotKey[] = ["fill_code", "debug", "design"];
 export const PAPER_PAGE_SIZES = [8, 16, 30] as const;
+export const DEFAULT_GOAL_BASE = 1;
+export const DEFAULT_GOAL_RESERVE = 4;
+export type PublishGateStatus = "blocked" | "degraded" | "full";
+export interface PublishGateState {
+  status: PublishGateStatus;
+  reason: string;
+}
+
 export const MAX_KP_SELECTION = 65;
 
 export const SLOT_LABELS: Record<string, string> = {
@@ -381,7 +389,7 @@ export function summarizeAvoidedReasons(
   return category === "assessment" ? "题型不适用于测验或已停用" : "用途或题型不适用";
 }
 
-export function mapObjectiveDifficulty(diff: "易" | "中" | "难"): ExerciseDifficulty {
+export function mapObjectiveDifficulty(diff: ActivityDifficultyFilter): ExerciseDifficulty {
   if (diff === "易") return "foundational";
   if (diff === "难") return "challenging";
   return "balanced";

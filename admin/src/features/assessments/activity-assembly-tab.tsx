@@ -1,5 +1,4 @@
 import { PracticeRequirements } from "@/features/activities/practice-requirements";
-import { objectivePracticeKinds } from "../../../../shared/questions";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -53,7 +52,6 @@ import {
   type ActivityPreviewQuestion,
   type CodingExerciseDifficulty,
   type CourseStudioJob,
-  type ExerciseDifficulty,
   type KnowledgeChapter,
 } from "@/lib/course-studio-api";
 import { newId } from "@/lib/id";
@@ -67,13 +65,15 @@ import { ActivityDraftReviewDialog } from "./activity-draft-review-dialog";
 import { ActivitySwapDialog } from "./activity-swap-dialog";
 import {
   BatchAiFillPanel,
-  DEFAULT_GOAL_BASE,
-  DEFAULT_GOAL_RESERVE,
   GOAL_POOL_PRESETS,
   type BatchAiFillPointItem,
   type BatchAiFillSlotItem,
-  type PublishGateState,
-} from "./activity-wizard-modal";
+} from "./batch-ai-fill-panel";
+import {
+  DEFAULT_GOAL_BASE, DEFAULT_GOAL_RESERVE, MAX_KP_SELECTION, SLOT_LABELS, type PublishGateState,
+  categoryShortDefaultTitle, defaultModeForCategory, defaultQuotasForCategory, mapObjectiveDifficulty,
+  visibleSlotsForCategory,
+} from "./wizard-v2-shared-ui";
 import { AiGenerateDialog } from "./ai-generate-dialog";
 import {
   clearAssemblyDraftStorage,
@@ -90,48 +90,28 @@ export { clearAssemblyDraftStorage };
 const CATEGORY_CARDS: {
   key: ActivityAssemblyCategory;
   title: string;
-  shortLabel: string;
   description: string;
   icon: typeof FileCheck2;
 }[] = [
   {
     key: "assessment",
     title: "章节测验",
-    shortLabel: "测验",
     description: "一次作答，计入正式成绩（最多 100 题），可混排客观题与 Python 编程题",
     icon: FileCheck2,
   },
   {
     key: "objective_practice",
     title: "客观题练习",
-    shortLabel: "客观题练习",
     description: "支持知识点练习（动态抽题与巩固补星）或固定题单（整轮重刷取最高星），支持代码排序题和代码辨析题",
     icon: ClipboardList,
   },
   {
     key: "programming_practice",
     title: "编程题练习",
-    shortLabel: "编程题练习",
     description: "仅支持固定题单，选用含公开样例的 Python 编程题，按公开样例通过率计星，不涉及隐藏用例",
     icon: Code2,
   },
 ];
-
-const SLOT_LABELS: Record<string, string> = {
-  single_choice: "单选题",
-  multiple_choice: "多选题",
-  boolean: "判断题",
-  fill: "填空题",
-  code_order: "代码排序题",
-  code_compare: "代码辨析题",
-  code_input: "输入构造题",
-  python: "Python 编程题",
-  fill_code: "程序填空",
-  debug: "程序改错",
-  design: "程序设计",
-};
-
-const MAX_KP_SELECTION = 65;
 
 const DIFFICULTY_OPTIONS: { value: ActivityDifficultyFilter; label: string }[] = [
   { value: "all", label: "全部难度" },
@@ -140,63 +120,10 @@ const DIFFICULTY_OPTIONS: { value: ActivityDifficultyFilter; label: string }[] =
   { value: "难", label: "难" },
 ];
 
-function defaultModeFor(category: ActivityAssemblyCategory): ActivityAssemblyMode {
-  return category === "objective_practice" ? "goals" : "fixed";
-}
-
 function defaultQuotasFor(category: ActivityAssemblyCategory): Record<string, number> {
-  if (category === "assessment") {
-    return {
-      single_choice: 5,
-      multiple_choice: 2,
-      boolean: 5,
-      fill: 2,
-      python: 1,
-      fill_code: 0,
-      debug: 0,
-      design: 0,
-    };
-  }
-  if (category === "objective_practice") {
-    return {
-      single_choice: 5,
-      multiple_choice: 2,
-      boolean: 3,
-      fill: 2,
-      code_order: 0,
-      code_compare: 0,
-      code_input: 0,
-    };
-  }
-  return {
-    python: 3,
-    fill_code: 1,
-    debug: 1,
-    design: 1,
-  };
-}
-
-function visibleSlotsFor(category: ActivityAssemblyCategory, splitCoding: boolean): string[] {
-  if (category === "objective_practice") {
-    return [...objectivePracticeKinds];
-  }
-  if (category === "programming_practice") {
-    return splitCoding ? ["fill_code", "debug", "design"] : ["python"];
-  }
-  return splitCoding
-    ? ["single_choice", "multiple_choice", "boolean", "fill", "fill_code", "debug", "design"]
-    : ["single_choice", "multiple_choice", "boolean", "fill", "python"];
-}
-
-function defaultTitleFor(chapterTitle: string | undefined, category: ActivityAssemblyCategory): string {
-  const shortLabel = CATEGORY_CARDS.find((c) => c.key === category)?.shortLabel ?? "活动";
-  return [chapterTitle, shortLabel].filter(Boolean).join(" ");
-}
-
-function mapObjectiveDifficulty(difficulty: ActivityDifficultyFilter): ExerciseDifficulty {
-  if (difficulty === "易") return "foundational";
-  if (difficulty === "难") return "challenging";
-  return "balanced";
+  const quotas = defaultQuotasForCategory(category);
+  // This page starts with a twelve-question paper.
+  return category === "objective_practice" ? { ...quotas, single_choice: 5, boolean: 3 } : quotas;
 }
 
 function mapCodingDifficulty(difficulty: ActivityDifficultyFilter): CodingExerciseDifficulty {
@@ -243,7 +170,7 @@ function ActivityAssemblyInner({
   const [mode, setMode] = useState<ActivityAssemblyMode>(() => {
     const startCategory = initialDraft?.category ?? initialCategory ?? "assessment";
     return startCategory === "objective_practice"
-      ? (initialDraft?.mode ?? defaultModeFor(startCategory))
+      ? (initialDraft?.mode ?? defaultModeForCategory(startCategory))
       : "fixed";
   });
   const [difficulty, setDifficulty] = useState<ActivityDifficultyFilter>(
@@ -406,7 +333,7 @@ function ActivityAssemblyInner({
     [chapters, chapterId],
   );
 
-  const effectiveTitle = titleEdited ? title : defaultTitleFor(activeChapter?.title, category);
+  const effectiveTitle = titleEdited ? title : [activeChapter?.title, categoryShortDefaultTitle(category)].filter(Boolean).join(" ");
 
   const effectiveDifficulty: ActivityDifficultyFilter = mode === "fixed" ? difficulty : "all";
 
@@ -471,7 +398,7 @@ function ActivityAssemblyInner({
 
   const coursewareChapterHref = `/teacher/courseware?course=${courseId}${chapterId ? `&chapter=${chapterId}` : ""}`;
 
-  const activeSlots = useMemo(() => visibleSlotsFor(category, splitCoding), [category, splitCoding]);
+  const activeSlots = useMemo(() => visibleSlotsForCategory(category, splitCoding), [category, splitCoding]);
 
   const totalPlannedFixed = useMemo(
     () => activeSlots.reduce((sum, slot) => sum + Math.max(0, quotas[slot] ?? 0), 0),
@@ -562,7 +489,7 @@ function ActivityAssemblyInner({
     cancelPendingPreview();
     setPersistEnabled(true);
     setCategory(next);
-    setMode(defaultModeFor(next));
+    setMode(defaultModeForCategory(next));
     setSplitCoding(false);
     if (next === "assessment") {
       setAssessmentOnly(true);

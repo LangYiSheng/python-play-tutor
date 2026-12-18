@@ -2,12 +2,12 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ActivityWizardModal } from "@/features/assessments/activity-wizard-modal";
-import { applyActivityPlan, estimatePlan, openPracticeSlots, planGaps, poolShortages } from "@/features/assessments/activity-plan";
+import { applyActivityPlan, estimatePlan, openPracticeSlots, missingCodingPoints, poolShortages } from "@/features/assessments/activity-plan";
 import { assessmentBindings, submitAssessmentJobs, submitFixedSlots } from "@/features/assessments/assessment-fill";
 import type { ActivityPlan } from "@/lib/course-studio-api";
 
 const row = (id: number, slots: string[], reserve = 0) => ({
-  knowledge_point_id: id, slots, pages: [2], reserve,
+  knowledge_point_id: id, slots, pages: [2], reserve, draw: 0, pool_by_kind: {},
 });
 const suggestion = (rows: ActivityPlan["rows"]) => ({
   rows, strategy: "理解边界与下标", trimmed: 0, estimated_seconds: 90,
@@ -88,9 +88,19 @@ it("多标签题只占一位，缺口保留知识点和题型，预估排除备�
   ];
   const applied = applyActivityPlan(plan, bank, "中");
   expect(applied.questions).toEqual(["b","a"]);
-  expect(estimatePlan(costs, "中", Object.values(applied.goals), [], []).minutes).toBe(3);
-  const gaps = planGaps(plan, bank, [{ slot: "code_order", gap: 1, need: 1, draft: 0, label: "排序", avail: 0 }]);
-  expect(gaps.quotas).toEqual([expect.objectContaining({ knowledge_point_id: 1, code_order: 1 })]);
+  expect(applied.goals).toEqual({});
+  const rows = [{ slot: "code_order", gap: 1, need: 1, draft: 0, label: "排序", avail: 0 }];
+  expect(estimatePlan(costs, "中", null, bank, rows).minutes).toBe(3);
+  expect(openPracticeSlots(applied.pointIds, rows, bank, new Set([1,2])))
+    .toEqual([{slot:"code_order", index:0, pointId:1}]);
+});
+
+it("编程练习只补缺题点，手动改变题型后按选择范围补题", () => {
+  const plan = suggestion([row(1, ["design"]), row(2, ["design"])]);
+  const occupied = [{id:"a", kind:"python", coding_type:"design", knowledge_point_ids:[1]}];
+  const gap = {slot:"design", gap:1, need:2, draft:0, label:"设计", avail:1};
+  expect(missingCodingPoints(plan, occupied, [gap])).toEqual([2]);
+  expect(missingCodingPoints(plan, occupied, [{...gap,slot:"debug"}])).toBeNull();
 });
 
 it.each(["goals","fixed","programming","assessment","concept"] as const)("工作台 %s 仅点击后配题，按方案补题，手动配置可用", async scene => {

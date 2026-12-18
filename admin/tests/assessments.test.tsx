@@ -3,7 +3,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { AssessmentsPage } from "../src/features/assessments/assessments-page";
 import { ActivityAssemblyTab, clearAssemblyDraftStorage } from "../src/features/assessments/activity-assembly-tab";
-import { ActivityWizardModal, allocateCountsByRatios } from "../src/features/assessments/activity-wizard-modal";
+import { allocateStudioCounts } from "../src/features/assessments/studio-v2-shared";
+import { ActivityWizardModal } from "../src/features/assessments/activity-wizard-modal";
 import { ActivityDraftReviewDialog } from "../src/features/assessments/activity-draft-review-dialog";
 import { assemblyDraftKey, readAssemblyDraft } from "../src/features/assessments/assembly-draft-storage";
 import { DraftProvider } from "../src/lib/drafts";
@@ -2426,7 +2427,7 @@ it("renders the 应用位置 column right after 题目 in the question bank with
 
 it("computes largest-remainder ratios accurately and supports Mode A batch AI fill + dual-pane swap in ActivityWizardModal", async () => {
   expect(
-    allocateCountsByRatios(
+    allocateStudioCounts(
       10,
       { single: 40, multiple: 20, true_false: 20, fill_blank: 20 },
       ["single", "multiple", "true_false", "fill_blank"],
