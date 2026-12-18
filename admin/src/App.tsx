@@ -506,6 +506,7 @@ function suspenseScopeKey(
 ): string {
   if (isStudioRoute(page)) return `course:${courseId}:studio`;
   if (isClassesRoute(page)) return `course:${courseId}:classes`;
+  if (page === "student-creation") return `course:${courseId}:student-creation`;
   if (isAnalyticsHubRoute(page)) return `course:${courseId}:analytics`;
   if (
     page === "global-courses" ||

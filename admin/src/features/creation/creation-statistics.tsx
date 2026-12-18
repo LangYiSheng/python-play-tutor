@@ -3,6 +3,10 @@ import { Download, Settings2 } from "lucide-react";
 import { request, errorMessage } from "@/lib/api";
 import { SelectField } from "@/components/select-field";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { TableSkeleton } from "@/components/skeletons";
+import { ErrorNotice } from "@/components/common";
+import { toast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "@/components/ui/table";
@@ -10,53 +14,46 @@ type Row = Record<string, string | number>;
 const columns = ["投稿", "采纳", "触达", "评价样本", "认可", "精选", "确认错误"];
 type Stats = { items: Row[]; sums: Row; authors: number; enrolled: number; total: number };
 type StudentWork = { title: string; accepted: boolean; likes: number; reach: number; featured: boolean };
-export function CreationStatistics({ cid }: { cid: number }) {
-  const [data, set] = useState<Stats>(),
-    [search, find] = useState(""),
-    [scope, filter] = useState("all"),
-    [student, select] = useState<Row>(),
-    [works, show] = useState<StudentWork[]>(),
-    [workError, setWorkError] = useState(""),
-    [workPage, flip] = useState(1),
-    [error, fail] = useState(""),
-    [hidden, hide] = useState<string[]>([]),
-    [open, toggle] = useState(false),
-    [page, move] = useState(0);
-  const url = "/creation/" + cid + "/statistics?" + new URLSearchParams({ search, scope });
+
+// Only render the response belonging to the current class, filters and page.
+function useStatisticsRequest<T>(url: string | null, delay = 0) {
+  const [result, setResult] = useState<{ url: string; data?: T; error?: string }>();
   useEffect(() => {
+    if (!url) return;
     const c = new AbortController();
-    fail("");
     const timer = setTimeout(() => {
-      request<Stats>(url + "&page=" + (page + 1), { signal: c.signal })
-        .then((r) => {
-          if (!c.signal.aborted) set(r);
+      request<T>(url, { signal: c.signal })
+        .then((data) => {
+          if (!c.signal.aborted) setResult({ url, data });
         })
         .catch((e) => {
-          if (!c.signal.aborted) fail(errorMessage(e));
+          if (!c.signal.aborted) setResult({ url, error: errorMessage(e) });
         });
-    }, 160);
+    }, delay);
     return () => {
       clearTimeout(timer);
       c.abort();
     };
-  }, [url, page]);
-  useEffect(() => {
-    if (!student) return;
-    const c = new AbortController();
-    show(undefined);
-    setWorkError("");
-    request<{ items: StudentWork[] }>(
-      url + "&student=" + encodeURIComponent(student.学号!) + "&page=" + workPage,
-      { signal: c.signal },
-    )
-      .then((r) => {
-        if (!c.signal.aborted) show(r.items);
-      })
-      .catch((e) => {
-        if (!c.signal.aborted) setWorkError(errorMessage(e));
-      });
-    return () => c.abort();
-  }, [student, workPage, url]);
+  }, [url, delay]);
+  // Invalidate on close as well, so reopening the same student starts with a skeleton.
+  if (result && result.url !== url) setResult(undefined);
+  return { data: result?.data, error: result?.error, loading: !!url && !result };
+}
+
+export function CreationStatistics({ cid }: { cid: number }) {
+  const [search, find] = useState(""),
+    [scope, filter] = useState("all"),
+    [student, select] = useState<Row>(),
+    [workPage, flip] = useState(1),
+    [hidden, hide] = useState<string[]>([]),
+    [open, toggle] = useState(false),
+    [page, move] = useState(0);
+  const url = "/creation/" + cid + "/statistics?" + new URLSearchParams({ search, scope });
+  const { data, error, loading } = useStatisticsRequest<Stats>(url + "&page=" + (page + 1), search ? 160 : 0);
+  const { data: details, error: workError } = useStatisticsRequest<{ items: StudentWork[] }>(
+    student ? url + "&student=" + encodeURIComponent(student.学号) + "&page=" + workPage : null,
+  );
+  const works = details?.items;
   const visible = data?.items ?? [],
     total = data?.total ?? 0,
     cols = columns.filter((c) => !hidden.includes(c));
@@ -65,7 +62,7 @@ export function CreationStatistics({ cid }: { cid: number }) {
     try {
       records = (await request<Stats>(url + "&export=true")).items;
     } catch (e) {
-      fail(errorMessage(e));
+      toast.add({ title: errorMessage(e), type: "error" });
       return;
     }
     const keys = ["作者", "学号", ...cols];
@@ -87,18 +84,36 @@ export function CreationStatistics({ cid }: { cid: number }) {
 
   return (
     <div className="space-y-4">
-      {error && <p role="alert">{error}</p>}
-      <p className="text-sm text-muted-foreground">
-        {data ? data.authors + " / " + data.enrolled + " 人已投稿" : "正在统计…"}　·　匹配 {total} 人
-      </p>
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        {["投稿", "采纳", "认可", "确认错误"].map((c) => (
-          <div key={c} className="rounded-xl border p-4">
-            <p className="text-muted-foreground text-sm">{c}</p>
-            <b className="text-2xl">{data?.sums[c] ?? 0}</b>
+      {error ? (
+        <ErrorNotice message={error} />
+      ) : (
+        <div className="space-y-4" aria-busy={loading}>
+          {data ? (
+            <p className="text-sm text-muted-foreground">
+              {data.authors} / {data.enrolled} 人已投稿　·　匹配 {data.total} 人
+            </p>
+          ) : (
+            <Skeleton className="h-5 w-48" />
+          )}
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            {["投稿", "采纳", "认可", "确认错误"].map((c) => (
+              <div key={c} className="rounded-xl border p-4">
+                {data ? (
+                  <>
+                    <p className="text-sm text-muted-foreground">{c}</p>
+                    <b className="block text-2xl">{data.sums[c]}</b>
+                  </>
+                ) : (
+                  <div className="flex h-[52px] flex-col justify-center gap-2">
+                    <Skeleton className="h-4 w-16" />
+                    <Skeleton className="h-6 w-10" />
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
+        </div>
+      )}
       <div className="border rounded-xl">
         <div className="p-3 flex gap-2 flex-wrap">
           <Input
@@ -132,7 +147,9 @@ export function CreationStatistics({ cid }: { cid: number }) {
             导出统计
           </Button>
         </div>
-        {visible.length ? (
+        {loading ? (
+          <TableSkeleton rows={10} framed={false} />
+        ) : error ? null : visible.length ? (
           <Table>
             <TableHeader>
               <TableRow>
@@ -150,8 +167,6 @@ export function CreationStatistics({ cid }: { cid: number }) {
                       <button
                         className="font-medium underline underline-offset-4"
                         onClick={() => {
-                          show(undefined);
-                          setWorkError("");
                           select(r);
                           flip(1);
                         }}
@@ -202,7 +217,14 @@ export function CreationStatistics({ cid }: { cid: number }) {
                 {workError}
               </p>
             ) : !works ? (
-              <p role="status">正在读取作品…</p>
+              <div role="status" aria-label="正在读取作品" className="space-y-4 py-2">
+                {Array.from({ length: Math.min(3, Number(student?.投稿)) }, (_, i) => (
+                  <div key={i} className="space-y-2">
+                    <Skeleton className="h-4 w-2/3" />
+                    <Skeleton className="h-3 w-1/2" />
+                  </div>
+                ))}
+              </div>
             ) : !works.length ? (
               <p>本页暂无作品</p>
             ) : (
