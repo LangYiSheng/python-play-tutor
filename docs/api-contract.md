@@ -43,7 +43,7 @@ All routes use /api. JSON fields use snake_case. Bearer session authentication i
 
 - `GET /activities/{id}?classroom_id=…` 返回已授权的练习或测验、公开题面和本人进度。公开题面的 `source` 仅按白名单放行公开元信息标量与列表，阻断嵌套字典或私有字段外泄。打开内容、保存测验草稿及正式提交均检查本班章节开放状态和当前前置要求。已交试卷继续判定。
 - `GET /library?classroom_id=…` 列出学生有权阅读的资料及开放章节关联。`GET /materials/{id}?classroom_id=…` 返回资料详情，同路径的 `/file` 支持 HTTP Range 和私有缓存控制。阅读任务的证据写入章节参与接口。
-- 教师创建或更新知识点练习时传入 `practice_rules`，例如 `{"goals":[{"knowledge_point_id":7,"total":3,"by_kind":{"boolean":1}}]}`。知识点限同一章节，发布时校验全局去重后能否满足各项配额。可通过 `published: false` 保存题量不足的草稿。更新练习时省略 `practice_rules` 保留当前方式，显式传 `null` 切换为固定题单。切换为已发布的固定题单时，须在同一请求中提交有效的 `question_ids`。
+- 教师创建或更新知识点练习时传入 `practice_rules`，例如 `{"student_max_percent":40,"goals":[{"knowledge_point_id":7,"total":3,"by_kind":{"boolean":1}}]}`。`student_max_percent` 取 0 到 100 的整数，缺省为 40。学生题上限按整轮基础题数乘百分比向下取整，各知识点基础题数取 `total` 和题型最低数量之和两者中的较大值。仅调整占比时，已开始的轮次沿用原题单。知识点限同一章节，发布时校验全局去重后能否满足各项配额。可通过 `published: false` 保存题量不足的草稿。更新练习时省略 `practice_rules` 保留当前方式，显式传 `null` 切换为固定题单。切换为已发布的固定题单时，须在同一请求中提交有效的 `question_ids`。
 - 新建未发布的客观练习可附 `practice_paper_revision`。服务端按练习模式将当前教师的对应新建工作稿及关联补题任务转入这个活动，工作稿版本不符返回 409。活动只绑定已就绪题，待审位置和补题进度留在编辑器。固定题单仍有待审题或本轮补题尚未核对时，应从编辑器处理后再发布。
 - 学生首次打开 `GET /activities/{id}?classroom_id=…` 时生成个人题单。响应的 `questions` 只包含本人已分配的公开题目。`progress.practice` 提供各知识点目标和通过数（`goals` 中的 `total/by_kind/accepted/accepted_by_kind`），以及每次分配的 `question_id/knowledge_point_id/status/appended`。单独查询进度不触发抽题。正式提交后重新读取活动可获得新增题面和最新通过状态；非本人题单中的题拒绝提交。
 - POST /submissions {classroom_id,activity_id,question_id,idempotency_key,mode:submit,answer?,code?,browser_cases?}; GET /submissions/{id}?classroom_id. Return id, activity/question/mode/status/feedback/created_at. Knowledge-point practice allows immediate retries of incorrect assigned questions. The retired server run mode returns 422; the ordinary Run action executes only in the browser and creates no Submission. Python practice submissions require browser_cases[{input,output,stdout,stderr}] for every current public sample (1–20 cases, stdout/stderr at most 16000 characters each). The server validates the current samples and compares returned output, persisting feedback.source=browser_practice with passed_count/total_count and public sample diagnostics, without creating a judge payload. Missing, partial, stale or invalid receipts return 422. Retries bind the same code and complete receipt to the same idempotency key; changed evidence returns 409. This is client-reported practice evidence, not proof of trusted execution or an exam grade. Assessment rejects single-question submissions. Existing historical receipts remain readable.
@@ -244,7 +244,7 @@ GET /teacher/course/packages 返回个人导出及历史共享目录。DELETE /t
 
 ## Content deletion preview and confirmation
 
-- `POST /teacher/courses/{course_id}/content-deletions/preview` 接收 1 至 100 项 `targets`，每项含 `kind`（`chapter|material|question|activity|knowledge_point`）和 `id`。可用 `include_related_questions` 将符合条件的关联题纳入删除范围。返回 `id,revision,confirmation,expires_at,remove,detach,preserve,blockers,affected_students,ending_sessions,history_policy,related_question_count`，预览绑定发起人和课程，有效期 15 分钟。
+- `POST /teacher/courses/{course_id}/content-deletions/preview` 接收 1 至 100 项 `targets`，每项含 `kind`（`chapter|material|question|activity|knowledge_point`）和 `id`。可用 `include_related_questions` 将符合条件的关联题纳入删除范围。学生题仅可显式选中，预览绑定作品版本。确认后同步下架作品、撤展并关闭待处理反馈，已归档作品保持归档。返回 `id,revision,confirmation,expires_at,remove,detach,preserve,blockers,affected_students,ending_sessions,history_policy,related_question_count`，预览绑定发起人和课程，有效期 15 分钟。
 - `POST /teacher/courses/{course_id}/content-deletions/{preview_id}/confirm` 接收 `confirmation` 和 `confirmed:true`。提交时复查权限、课程修订和影响范围，在同一事务中撤下内容并解除关联。成功返回 `{ok:true,removed,detached,history_preserved:true}`，重复确认返回原回执。过期、变更或受阻返回 409，确认文字不匹配返回 422，预览不属于当前课程或发起人时返回 404。
 - Retired content is excluded from current teaching and export. Learner evidence and required private files remain. Judge history queries explicitly include retired question/activity metadata; student GET /submissions/{id} can read only their own retained receipt in an authorized class, with existing hidden-case redaction. A still-current submitted assessment retains its original questions, even if those questions were retired from the bank. No restore, purge, regrade or arbitrary force-delete endpoint is introduced.
 
@@ -289,9 +289,19 @@ GET /teacher/course/packages 返回个人导出及历史共享目录。DELETE /t
 
 ## 统一题目定义与历史回执
 
-完整题目附带 `definition`，兼容已有平面字段。教师题库分页摘要附带 `origin,definition_revision`，筛选候选和离线交换文件继续使用各自的轻量形式。`schema_version: 1` 标识定义格式，`revision` 标识本题不可变版本，`content_revision` 用于判分内容及测验增量重发。排序、辨析与输入构造题自身的 `structure.version` 仍标识代码用例格式。
+完整题目附带 `definition`，兼容已有平面字段。教师题库分页摘要附带 `origin,definition_revision`。智能题库列表和详情使用 `bank=true`，该列表按 `origin` 筛选来源，学生题摘要附带 `student_work` 的班级、作者昵称和状态，仅返回已发表题面。普通选题接口仍排除学生题。筛选候选和离线交换文件继续使用各自的轻量形式。`schema_version: 1` 标识定义格式，`revision` 标识本题不可变版本，`content_revision` 用于判分内容及测验增量重发。排序、辨析与输入构造题自身的 `structure.version` 仍标识代码用例格式。
 
-- 共同字段包括 `kind,origin,usage,difficulty,body`。来源标记教师手工、AI 生成或导入。难度规范为 `easy,medium,hard` 或空。`body` 按题型区分稳定选项 ID、判断、填空位、代码块与程序、公开用例及编程子类型。
+- 共同字段包括 `kind,origin,usage,difficulty,body`。来源标记教师手工、AI 生成、导入或学生创作。难度规范为 `easy,medium,hard` 或空。`body` 按题型区分稳定选项 ID、判断、填空位、代码块与程序、公开用例及编程子类型。
 - 教师详情额外包含章节、知识点和资料页引用，`answer_key` 承载私有答案、隐藏用例与解析。学生题面只给公开字段。浏览器练习使用现行公开样例，正式测验继续走原有提交与判题通道。
 - 客观练习和训练场在原 `answer` 字段提交 `{schema_version:1, revision, kind, response}`。单选提交 `{choice_id}`，多选提交 `{choice_ids}`，判断提交 `{value}`，填空提交 `{blanks:{b1:内容}}`。排序与辨析的 `response` 使用该题原有作答或多用例回执。服务端按所领题位版本解析，版本冲突返回 409，格式不符返回 422。旧作答格式仍可用。
 - 新提交记录 `question_revision`。`grading` 包含版本、题目 ID、状态和旧记录标记。`GET /submissions/{submission_id}?classroom_id=…&include_question=true` 在原有授权范围内附加该次提交的公开题面。旧记录版本为空时使用升级时留存的首版作为回看基线，真实历史版本未知。旧回执不强制补写字段。
+
+## 学生创作与反馈
+
+以下接口以 `/api/creation/{cid}` 为前缀。学生经 `GET /studio` 查看解锁章节和课件资源，知识点的 `locations` 包含本章已授权课件的 `material_id` 与 `page`，兼容课程包页面标识和备课抽取的课件页码。学生经 `GET /works` 按状态、章节、标题和排序查询自己的作品及退回意见，每页 12 件，`wid` 定位单件作品。`GET /ledger` 按作品汇总本班个人创作奖励，支持标题、奖励类型和起止日期筛选，指定 `wid` 后按时间倒序返回到账记录，均每页 10 条，不返回评价人标识。学生经 `PUT /draft/{wid}` 保存草稿，主动 `POST /submit/{wid}` 投稿。课件页图 `GET /page/{chapter}/{mid}/{page}` 不产生阅读证据。作品展 `GET /gallery` 按分类、章节和作品名、作者昵称或知识点筛选，每页 24 件，返回 `items`、`page`、`total`、`counts` 和可选章节 `chapters`。仅返回本班可见作品，含所属章节编号 `chapter`、标题 `chapter_title` 和顺序 `chapter_order`，不携带题干与答案，`POST /trial/{wid}` 首次打开即标记已看过，试答后返回解析。
+
+学生题作答后，提交回执和已答题位的 `feedback.author_nickname` 返回出题人昵称，`feedback.explanation` 只返回解析。学生可经 `GET /feedback/mine/{sid}` 和 `PUT /feedback/{sid}` 读取和修改已有作答的评价，问题报告另存原因及说明。教师经 `GET /inbox` 按班级、页签、来源、事项和关键词查询摘要，每页 20 条。用 `GET /record/{wid}` 查看投稿，`history` 指定该作品的处理快照。用 `GET /feedback?qid=…&version=…` 查看该题指定版本的反馈，每页 10 条。`GET /statistics` 返回本班正式学生的汇总、匹配人数与分页结果，`student` 按学号查看投稿，`export=true` 取全部匹配学生。列表页码 `page` 从 1 开始。`GET /reviews` 的 `audit` 提供审核摘要，`findings` 仅在有详细复核记录时返回盲答、存疑项说明及可核验的引用页文字，学生接口不返回这些字段。教师页图 `GET /review-page/{mid}/{page}` 校验班级和课程归属。`POST /review/{wid}?action=return` 要求非空的 `note`，退回后教师仅能查看该次投稿快照。已采纳或暂停的作品退回后保留作品与原题关联，重投为待审，教师通过 `POST /review/{wid}?action=accept` 发布新版本。`expected_review` 对应投稿列表的 `order`，从反馈退回时 `expected_revision` 对应当前题目版本。校验失败返回 409。学生题暂停或确认错误时，只有教师明确提交 `share_reason=true` 的当次意见才作为暂停说明展示给作者，旧备注默认不公开。`POST /moderate` 按题号及指定版本处理反馈，不能直接恢复已退回或待审的作品。展区试答提交携带打开题目时的 `revision`，版本不匹配时须重新打开。
+
+作者通过 `POST /works/{wid}` 提交 `action`、`version` 和可选的 `note`。动作包括删除草稿、恢复、彻底删除（`delete/restore/purge`）、撤回投稿（`withdraw`）、申请下架或放弃修订（`remove/abandon`）、取消申请（`cancel`）、补充说明（`explain`）、归档和取消归档（`archive/unarchive`）。`GET /studio` 同时返回已领取采纳奖的章节编号 `awarded`。作品版本过期返回 409。教师经 `POST /review/{wid}` 使用 `approve_removal/decline_removal/respond` 处理申请或回复说明。退回后的私有编辑不会进入教师列表和统计。
+
+教师通过 `GET /api/creation/notices/{course_id}` 获取有权限的在教班级待审作品数与待处理问题数。问题按班级、题目和版本合并，仅统计正式学生未处理的负评或问题报告。

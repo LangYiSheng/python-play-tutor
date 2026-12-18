@@ -72,6 +72,7 @@ def chapters_with_maps(rows, course_id):
 
 def package_snapshot(db, instance):
     rows = content_rows(db, instance)
+    rows[Question] = [q for q in rows[Question] if q.origin != "student"]
     material_chapters = _grouped_ids(db, instance, Material, MaterialChapter.material_id, MaterialChapter.chapter_id)
     question_chapters = _grouped_ids(db, instance, Question, QuestionChapter.question_id, QuestionChapter.chapter_id)
     question_points = _grouped_ids(db, instance, Question, QuestionKnowledgePoint.question_id, QuestionKnowledgePoint.knowledge_point_id)

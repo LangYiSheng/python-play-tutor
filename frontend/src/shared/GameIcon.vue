@@ -10,7 +10,7 @@ import {
   Check, Circle, CircleX, Clock, CircleAlert, PanelRightClose, PanelRightOpen, Search,
   SkipBack, SkipForward, Volume2, Volume1, VolumeX, Maximize2, Minimize2, StretchHorizontal, Star, Lock,
   Award, Shield, SlidersHorizontal, Sparkles, Trophy, Infinity as InfinityIcon, RotateCcw,
-  Map as MapIcon, Crosshair, Flag, Navigation,
+  Bookmark, ThumbsUp, ThumbsDown, Map as MapIcon, Crosshair, Flag, Navigation,
 } from "@lucide/vue";
 const icons = {
   spinner: LoaderCircle, description: FileText, code: CodeXml, cases: ListChecks, terminal: Terminal, target: Target, list: List,
@@ -27,7 +27,7 @@ const icons = {
   skipBack: SkipBack, skipForward: SkipForward, volume: Volume2, volumeLow: Volume1, volumeMute: VolumeX,
   maximize: Maximize2, minimize: Minimize2, wide: StretchHorizontal, star: Star, lock: Lock,
   award: Award, shield: Shield, filter: SlidersHorizontal, sparkles: Sparkles, trophy: Trophy, infinity: InfinityIcon, reset: RotateCcw,
-  map: MapIcon, crosshair: Crosshair, flag: Flag, navigation: Navigation,
+  bookmark: Bookmark, like: ThumbsUp, dislike: ThumbsDown, map: MapIcon, crosshair: Crosshair, flag: Flag, navigation: Navigation,
 };
 defineProps<{ name: keyof typeof icons }>();
 </script>

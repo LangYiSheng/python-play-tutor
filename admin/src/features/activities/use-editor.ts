@@ -47,6 +47,7 @@ export function formatAmendmentSummary(summary?: AssessmentAmendmentSummary | nu
 function sanitizePracticeRules(raw: PracticeRules | null | undefined): PracticeRules {
   if (!raw?.goals) return { goals: [] };
   return {
+    student_max_percent: raw.student_max_percent,
     goals: raw.goals.map((goal) => {
       const by_kind: PracticeGoal["by_kind"] = {};
       for (const [k, v] of Object.entries(goal.by_kind ?? {})) {

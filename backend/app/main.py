@@ -49,6 +49,7 @@ APP_VERSION = "0.2.1"
 @asynccontextmanager
 async def lifespan(app):
     from .bootstrap import initialize_admin
+    from .creation import trash_worker
 
     role = process_role()
     if role in {"all", "api"}:
@@ -63,6 +64,7 @@ async def lifespan(app):
             asyncio.create_task(practice.judge_worker()),
             asyncio.create_task(materials_jobs.material_worker()),
             asyncio.create_task(cleanup_worker()),
+            asyncio.create_task(trash_worker()),
             # 整册生成/校准/音频在后台线程里跑，老师关掉页面也不中止。
             asyncio.create_task(narration_jobs.worker()),
             asyncio.create_task(course_studio.worker()),
@@ -145,6 +147,10 @@ def create_app() -> FastAPI:
     from app.experience.router import router as experience_router
 
     app.include_router(experience_router, prefix="/api/teacher-town")
+    from app import creation, creation_lists, creation_inbox
+    app.include_router(creation.router, prefix="/api")
+    app.include_router(creation_lists.router, prefix="/api")
+    app.include_router(creation_inbox.router, prefix="/api")
     app.include_router(judge_management.router, prefix="/api")
     app.include_router(content_deletions.router, prefix="/api")
     app.include_router(assistant_settings.router, prefix="/api")

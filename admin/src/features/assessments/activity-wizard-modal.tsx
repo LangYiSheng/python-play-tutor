@@ -1,4 +1,5 @@
 import { fixedPracticeQuotas, type FixedTarget } from "@/features/activities/practice-quotas";
+import { StudentQuestionLimit } from "@/features/activities/student-question-limit";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, Info, Loader2, LoaderCircle, Sparkles } from "lucide-react";
 import { ErrorNotice } from "@/components/common";
@@ -165,6 +166,7 @@ function ActivityWizardBody({
   const [kpInitialized, setKpInitialized] = useState(() => Boolean(editing));
   const [includeUntagged, setIncludeUntagged] = useState(false);
 
+  const [studentMaxPercent, setStudentMaxPercent] = useState(editing?.practice_rules?.student_max_percent ?? 40);
   const [goalsMap, setGoalsMap] = useState<Record<number, ActivityAssemblyGoalItem>>(() => {
     const map: Record<number, ActivityAssemblyGoalItem> = {};
     for (const g of editing?.practice_rules?.goals ?? []) {
@@ -277,7 +279,7 @@ function ActivityWizardBody({
       title, quotas, splitCoding, assessmentOnly, difficulty, assessmentTier, assessmentPointIds,
       selectedKpIds, includeUntagged, fillDiff, fillPreset, fillRatios,
       reassembled: reassembled || reassembleOpen,
-      ...(isObjective ? { required, goalsMap, fillScale, kpFillOverrides, fixedTarget, poolMinutes } : {}),
+      ...(isObjective ? { required, goalsMap, studentMaxPercent, fillScale, kpFillOverrides, fixedTarget, poolMinutes } : {}),
     },
     restore: (saved, restoredMode) => {
       setAllocation(null);
@@ -290,6 +292,9 @@ function ActivityWizardBody({
         if (restoredMode === "fixed" && saved.fixedTarget) setFixedTarget(saved.fixedTarget);
         setRequired(editing?.published === false ? editing.required !== false : (saved.required ?? editing?.required !== false));
         if (saved.goalsMap) setGoalsMap(saved.goalsMap);
+        if (restoredMode === "goals") {
+          setStudentMaxPercent(saved.studentMaxPercent ?? editing?.practice_rules?.student_max_percent ?? 40);
+        }
         setFillScale(saved.fillScale ?? "full");
         setKpFillOverrides(saved.kpFillOverrides ?? {});
         setObjRightTab("preview");
@@ -1631,7 +1636,7 @@ function ActivityWizardBody({
         knowledge_point_ids: isGoalPractice
           ? runtimeGoals.map((g) => g.knowledge_point_id)
           : selectedKpIds.slice(0, MAX_KP_SELECTION),
-        ...(isGoalPractice ? { practice_rules: { goals: runtimeGoals, ...(runtimeGoals.some(g => g.pool_by_kind) ? { target_seconds: poolMinutes * 60 } : {}) } } : {}),
+        ...(isGoalPractice ? { practice_rules: { goals: runtimeGoals, student_max_percent: studentMaxPercent, ...(runtimeGoals.some(g => g.pool_by_kind) ? { target_seconds: poolMinutes * 60 } : {}) } } : {}),
         ...(kind === "practice" && !isGoalPractice ? { practice_rules: null } : {}),
       };
 
@@ -1798,6 +1803,13 @@ function ActivityWizardBody({
             {smart ? "手动配置" : <><Sparkles /> AI 智能配题</>}
           </Button>
         ) : undefined}
+        practiceSettings={isObjective && mode === "goals" && (
+          <StudentQuestionLimit
+            value={studentMaxPercent}
+            goals={allGoalRows.filter((row) => row.enabled).map((row) => row.goal)}
+            onChange={setStudentMaxPercent}
+          />
+        )}
         editing={editing}
         category={category}
         chapterTitle={chapterTitle}

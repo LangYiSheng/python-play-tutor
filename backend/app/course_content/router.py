@@ -183,7 +183,7 @@ def list_questions(db: Annotated[Session, Depends(get_db)], user: Annotated[User
                    difficulty: str | None = None, coding_type: Literal["fill_code", "debug", "design"] | None = None, usage: str | None = None,
                    usage_state: Literal["used", "unused"] | None = None,
                    knowledge_point_id: int | None = None, chapter_id: int | None = None, reviewable: bool = False,
-                   projection: Literal["list", "approval"] = "list"):
+                   projection: Literal["list", "approval"] = "list", bank: bool = False):
     if (
         page is not None
         or kind is not None
@@ -194,17 +194,19 @@ def list_questions(db: Annotated[Session, Depends(get_db)], user: Annotated[User
         or coding_type is not None
         or usage is not None
         or usage_state is not None
+        or bank
     ):
         return question_page(db, user, course_id, page or 1, size, search, kind, status, source,
                              knowledge_point_id, chapter_id, reviewable=reviewable,
                              difficulty=difficulty, coding_type=coding_type, usage=usage, usage_state=usage_state,
-                             approval_only=projection == "approval" and reviewable)
+                             approval_only=projection == "approval" and reviewable, bank=bank)
     return _list_questions(db=db, user=user, course_id=course_id)
 
 
 @router.get("/teacher/courses/{course_id}/questions/{question_id:path}")
-def get_question(question_id: str, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)], course_id: int):
-    return question_detail(db, user, course_id, question_id)
+def get_question(question_id: str, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)],
+                 course_id: int, bank: bool = False):
+    return question_detail(db, user, course_id, question_id, bank=bank)
 
 
 @router.get("/teacher/courses/{course_id}/activities/{activity_id}/question-previews")

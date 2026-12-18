@@ -1,3 +1,4 @@
+import { QuestionDetail } from "@/features/activities/question-choice";
 import { QuestionKindSelect } from "@/components/question-kind-select";
 import { isCodingType } from "../../../../shared/codingQuestions";
 import {
@@ -100,6 +101,8 @@ type QuestionRow = Pick<
   | "used_in_inserted_page"
   | "activities"
 > & {
+  origin?: "manual" | "imported" | "ai_generated" | "student";
+  student_work?: { classroom_id: number; classroom: string; author: string; state: string };
   needs_example_run?: boolean;
   usages?: QuestionUsageEntry[] | null;
   used_in_dynamic_practice?: boolean | null;
@@ -116,6 +119,11 @@ type QuestionRow = Pick<
   source?: Record<string, unknown> | null;
   material_id?: number | null;
   page_no?: number | null;
+};
+
+const originLabels = { imported: "课程导入", manual: "教师手动", ai_generated: "AI 生成", student: "学生创作" };
+const publicationLabels: Record<string, string> = {
+  accepted: "投放中", paused: "已暂停", draft: "退回修改", review: "修订待审", retired: "已下架", archived: "已下架",
 };
 
 type QuestionPageResponse = {
@@ -316,6 +324,7 @@ export function Questions({
 }) {
   const [query, setQuery] = useState(""),
     [localChapterFilter, setLocalChapterFilter] = useState(() => chapterId ?? "all"),
+    [studentPreview, setStudentPreview] = useState<QuestionRow>(),
     [sourceFilter, setSourceFilter] = useState("all"),
     [difficultyFilter, setDifficultyFilter] = useState("all"),
     [usageFilter, setUsageFilter] = useState<"all" | QuestionUsage>("all"),
@@ -342,6 +351,7 @@ export function Questions({
   const list = useCatalogPage<QuestionRow>("/teacher/questions", courseId, query, {
     status: status === "reviewable" ? "draft" : status,
     reviewable: status === "reviewable" ? "true" : "all",
+    bank: "true",
     source: sourceFilter,
     difficulty: difficultyFilter,
     usage: usageFilter,
@@ -483,6 +493,10 @@ export function Questions({
         openEditor(null);
         return;
       }
+      if (row.origin === "student") {
+        setStudentPreview(row);
+        return;
+      }
       setHighlightedQuestionId((prev) => (prev === row.id ? prev : null));
       const controller = new AbortController();
       pending.current = controller;
@@ -517,7 +531,7 @@ export function Questions({
     };
   }, [actionsRef, edit]);
 
-  const visible = list.rows;
+  const visible = useMemo(() => list.rows.filter(row => row.origin !== "student"), [list.rows]);
   const draftRows = useMemo(
     () => visible.filter((row) => row.status === "draft"),
     [visible],
@@ -534,15 +548,16 @@ export function Questions({
     }
   }, [deletion.selected.length, allFilteredSelected]);
 
-  const selectedApprovable = deletion.selected.filter((row) => row.status !== "ready");
-  const selectedAssessmentRows = deletion.selected.filter((row) => row.usage === "assessment");
+  const selectedRegular = deletion.selected.filter((row) => row.origin !== "student");
+  const selectedApprovable = selectedRegular.filter((row) => row.status !== "ready");
+  const selectedAssessmentRows = selectedRegular.filter((row) => row.usage === "assessment");
   const selectedUsageTargets =
     selectedAssessmentRows.length > 0
       ? selectedAssessmentRows
       : usageFilter === "assessment"
-        ? deletion.selected
+        ? selectedRegular
         : [];
-  const pageAllSelected = visible.length > 0 && visible.every((row) => deletion.isSelected(row));
+  const pageAllSelected = list.rows.length > 0 && list.rows.every((row) => deletion.isSelected(row));
 
   async function selectAllFilteredResults() {
     if (selectingAllFiltered || list.pager.total <= deletion.selected.length) return;
@@ -559,6 +574,7 @@ export function Questions({
       let total = list.pager.total;
       while (pageNum <= SELECT_ALL_MAX_PAGES) {
         const params = new URLSearchParams({
+          bank: "true",
           page: String(pageNum),
           size: String(APPROVE_ALL_PAGE_SIZE),
         });
@@ -761,6 +777,7 @@ export function Questions({
           status: "draft",
           reviewable: "true",
           projection: "approval",
+          bank: "true",
         });
         if (trimmedQuery) params.set("search", trimmedQuery);
         if (sourceFilter !== "all") params.set("source", sourceFilter);
@@ -869,7 +886,7 @@ export function Questions({
   }, [draftRows, edit, visible]);
 
   useEffect(() => {
-    if (open || approveAllOpen) return;
+    if (open || approveAllOpen || studentPreview) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (isEditableElement(event.target)) return;
@@ -880,7 +897,7 @@ export function Questions({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, approveAllOpen, startFastReview, visible.length]);
+  }, [open, approveAllOpen, studentPreview, startFastReview, visible.length]);
 
   const activeIndex = editor.editing
     ? visible.findIndex((row) => row.id === editor.editing?.id)
@@ -918,8 +935,7 @@ export function Questions({
         }
       : undefined;
 
-  const extraFilterCount =
-    (difficultyFilter !== "all" ? 1 : 0) + (sourceFilter !== "all" ? 1 : 0);
+  const extraFilterCount = difficultyFilter !== "all" ? 1 : 0;
 
   const hasActiveFilters =
     chapterFilter !== "all" ||
@@ -1093,6 +1109,21 @@ export function Questions({
           </SelectField>
 
           <SelectField
+            aria-label="题目来源"
+            className="h-8 bg-background text-xs"
+            value={sourceFilter}
+            onValueChange={(value) => {
+              setSourceFilter(value);
+              clearSelectionAndFirstPage();
+            }}
+          >
+            <option value="all">全部来源</option>
+            {Object.entries(originLabels).map(([key, label]) => (
+              <option key={key} value={key}>{label}</option>
+            ))}
+          </SelectField>
+
+          <SelectField
             aria-label="教学用途"
             className="h-8 bg-background text-xs"
             value={usageFilter}
@@ -1213,7 +1244,7 @@ export function Questions({
           </div>
         </div>
 
-        {/* Collapsible secondary filters (difficulty / source) */}
+        {/* Collapsible difficulty filter */}
         {moreFiltersOpen && (
           <div className="flex flex-wrap items-center gap-2 border-b bg-muted/10 px-5 py-2 text-xs">
             <span className="text-muted-foreground">扩展筛选：</span>
@@ -1232,36 +1263,23 @@ export function Questions({
               <option value="难">难度：难</option>
               <option value="unset">难度：未标注</option>
             </SelectField>
-            <SelectField
-              aria-label="题目来源"
-              className="h-7 bg-background text-xs"
-              value={sourceFilter}
-              onValueChange={(value) => {
-                setSourceFilter(value);
-                clearSelectionAndFirstPage();
-              }}
-            >
-              <option value="all">全部来源</option>
-              <option value="imported">来源：导入/手动</option>
-              <option value="ai_generated">来源：AI 生成</option>
-            </SelectField>
           </div>
         )}
 
         {/* Cross-page select-all filtered results banner */}
-        {pageAllSelected && list.pager.total > visible.length && (
+        {pageAllSelected && list.pager.total > list.rows.length && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-blue-50/70 px-5 py-2 text-xs text-blue-950 dark:bg-blue-950/30 dark:text-blue-100">
             {allFilteredSelected ? (
               <span>
-                已选中全部筛选结果中的 <strong className="tabular-nums">{deletion.selected.length}</strong> 道题目
-                {list.pager.total > deletion.selected.length
+                已选中筛选结果中可管理的 <strong className="tabular-nums">{deletion.selected.length}</strong> 道题目
+                {list.pager.total > SELECT_ALL_MAX_PAGES * APPROVE_ALL_PAGE_SIZE
                   ? `（单次最多跨页选中前 ${SELECT_ALL_MAX_PAGES * APPROVE_ALL_PAGE_SIZE} 道）`
                   : ""}
               </span>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
                 <span>
-                  已选本页 <strong className="tabular-nums">{visible.length}</strong> 道，共{" "}
+                  已选本页 <strong className="tabular-nums">{list.rows.length}</strong> 道，共{" "}
                   <strong className="tabular-nums">{list.pager.total}</strong> 道筛选结果
                 </span>
                 <Button
@@ -1277,7 +1295,7 @@ export function Questions({
                   ) : (
                     <CheckSquare aria-hidden="true" />
                   )}
-                  选中全部筛选结果 ({list.pager.total} 道)
+                  选中全部可管理题目
                 </Button>
               </div>
             )}
@@ -1331,16 +1349,17 @@ export function Questions({
 
         {list.loading ? (
           <TableSkeleton framed={false} />
-        ) : !visible.length ? (
+        ) : !list.rows.length ? (
           <Empty title="没有匹配的题目" />
         ) : (
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead className="w-10">
-                  <SelectTablePage actions={deletion} rows={visible} />
+                  <SelectTablePage actions={deletion} rows={list.rows} />
                 </TableHead>
                 <TableHead>题目与知识点</TableHead>
+                <TableHead className="w-24 2xl:w-32">来源</TableHead>
                 <TableHead className="w-[132px] 2xl:w-40">题型 / 难度</TableHead>
                 <TableHead className="w-[136px] 2xl:w-[176px]">用途与占用</TableHead>
                 <TableHead className="w-20 2xl:w-24">状态</TableHead>
@@ -1348,7 +1367,10 @@ export function Questions({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {visible.map((q) => {
+              {list.rows.map((q) => {
+                const isStudent = q.origin === "student";
+                const student = q.student_work;
+                const sourceLabel = originLabels[q.origin ?? (q.source_type === "ai_generated" ? "ai_generated" : "imported")];
                 const fresh = isFreshQuestion(q, combinedRecentIds);
                 const focused = highlightedQuestionId === q.id;
                 const createdLabel = formatCreatedAtLabel(q.created_at);
@@ -1470,12 +1492,6 @@ export function Questions({
                         )
                       )}
                       <div className="mt-1 flex flex-wrap items-center gap-1">
-                        {q.source_type === "ai_generated" && (
-                          <Badge variant="info" className="h-4.5 px-1.5 text-[10px]">
-                            <Sparkles className="size-2.5" aria-hidden="true" />
-                            AI 生成
-                          </Badge>
-                        )}
                         {kpTitles.slice(0, 3).map((kp, idx) => (
                           <Badge
                             key={`${q.id}-kp-${idx}`}
@@ -1519,7 +1535,14 @@ export function Questions({
                       </div>
                     </TableCell>
 
-                    {/* Column 3: 题型 / 难度 */}
+                    <TableCell className="whitespace-normal">
+                      <Badge variant={isStudent ? "secondary" : q.source_type === "ai_generated" ? "info" : "outline"}>
+                        {sourceLabel}
+                      </Badge>
+                      {student && <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{student.author}</p>}
+                    </TableCell>
+
+                    {/* 题型 / 难度 */}
                     <TableCell className="whitespace-normal">
                       <div className="flex flex-wrap items-center gap-1">
                         <Badge variant="secondary" className="h-5 px-1.5 text-[11px]">
@@ -1541,7 +1564,11 @@ export function Questions({
                     {/* Column 4: 用途与占用 */}
                     <TableCell className="whitespace-normal">
                       <div className="flex flex-wrap items-center gap-1">
-                        {q.usage === "assessment" ? (
+                        {isStudent ? (
+                          <span className="text-xs [overflow-wrap:anywhere]">
+                            {student?.classroom}<br /><span className="text-muted-foreground">仅限本班练习</span>
+                          </span>
+                        ) : q.usage === "assessment" ? (
                           <Badge
                             variant="outline"
                             className="h-5 border-violet-300 bg-violet-50 px-1.5 text-[11px] text-violet-800 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-200"
@@ -1553,20 +1580,23 @@ export function Questions({
                             {isStructuredKind(q.kind) ? "仅限练习" : "通用"}
                           </Badge>
                         )}
-                        <QuestionUsageBadges source={q} showEmpty onUsageClick={onUsageClick} />
+                        {!isStudent && <QuestionUsageBadges source={q} showEmpty onUsageClick={onUsageClick} />}
                       </div>
                     </TableCell>
 
                     {/* Column 5: 状态 */}
                     <TableCell>
                       <Badge variant={statusBadgeVariant(q.status)}>
-                        {statuses[q.status]}
+                        {student ? publicationLabels[student.state] ?? statuses[q.status] : statuses[q.status]}
                       </Badge>
                     </TableCell>
 
                     {/* Column 6: 操作 (clear icon + text buttons) */}
                     <TableCell>
                       <div className="flex items-center justify-end gap-1">
+                        {isStudent ? (
+                          <Button size="xs" variant="outline" onClick={() => void edit(q)}>查看题目</Button>
+                        ) : <>
                         {q.status !== "ready" && (
                           <Button
                             type="button"
@@ -1596,6 +1626,7 @@ export function Questions({
                           <Pencil aria-hidden="true" />
                           编辑
                         </Button>
+                        </>}
                         <Button
                           type="button"
                           variant="ghost"
@@ -1620,6 +1651,17 @@ export function Questions({
         </div>
       </Card>
 
+      <Dialog open={!!studentPreview} onOpenChange={(open) => { if (!open) setStudentPreview(undefined); }}>
+        <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-xl [overflow-wrap:anywhere]">
+          <DialogHeader>
+            <DialogTitle className="pr-6">{studentPreview?.title}</DialogTitle>
+            <DialogDescription>
+              学生创作 · {studentPreview?.student_work?.classroom} · {studentPreview?.student_work?.author} · 已发表版本
+            </DialogDescription>
+          </DialogHeader>
+          {studentPreview && <QuestionDetail courseId={courseId} questionId={studentPreview.id} bank showAnswer />}
+        </DialogContent>
+      </Dialog>
       <QuestionDialog
         editor={editor}
         courseId={courseId}

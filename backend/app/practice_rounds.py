@@ -33,6 +33,7 @@ from app.models import (
     User,
     now,
 )
+from app.submission_grading import public_feedback
 from app.practice_rules import eligible_questions
 from app.practice_rules import allocate_initial, candidate_pool
 from app.question_types import STRUCTURED_KINDS, question_type
@@ -226,7 +227,7 @@ def item_payload(item, repaired=(), feedback=None):
                 "submission_id",
             )
         },
-        "feedback": feedback,
+        "feedback": public_feedback(item.question_id, feedback),
         "repaired": item.id in repaired,
     }
 
@@ -288,7 +289,7 @@ def best_stars(db, uid, cid, activity):
 
 def assigned_questions(db, row, course_id):
     entries = items(db, row.id) if row else []
-    by_id = {q.id: q for q in db.scalars(eligible_questions(course_id).where(Question.id.in_([i.question_id for i in entries])))}
+    by_id = {q.id: q for q in db.scalars(eligible_questions(course_id, audience=(row.user_id, row.classroom_id)).where(Question.id.in_([i.question_id for i in entries])))}
     if row and row.status == "in_progress" and any(i.question_id not in by_id for i in entries):
         raise HTTPException(409, "本轮题目已变更，请联系教师")
     return issued_questions(db, [(i.question_id, i.question_revision) for i in entries], by_id)
@@ -467,7 +468,7 @@ def fixed_objectives(db, activity, room):
     return questions
 
 
-def draw_pool_round(rules, pool, seconds, seen, wrong, is_similar=None):
+def draw_pool_round(rules, pool, seconds, seen, wrong, is_similar=None, *, student_ids=None):
     """Try bounded draws. Teacher minima stay mandatory, pool proportions are preferences."""
     target = rules.get("target_seconds")
     weights = {g["knowledge_point_id"]: g.get("pool_by_kind", {}) for g in rules["goals"]}
@@ -502,7 +503,7 @@ def draw_pool_round(rules, pool, seconds, seen, wrong, is_similar=None):
                 priority = ranks[kind].pop() if ranks[kind] else len(tickets)
                 rank[qid] = (qid in seen, bool(mix) and not mix.get(kind), priority)
             ordered[pid] = {qid: choices[qid] for qid in sorted(ids, key=rank.__getitem__)}
-        selection = allocate_initial(rules, ordered, shuffle=False, is_similar=similar)
+        selection = allocate_initial(rules, ordered, shuffle=False, is_similar=similar, student_ids=student_ids)
         repeats = outside = duplicates = elapsed = 0
         missing = practical.copy()
         for pid, ids in selection.items():
@@ -544,7 +545,8 @@ def start(db, user, room, activity, mode):
             raise HTTPException(409, "剩余未见新题不足以提升星级，可开新一轮")
         draws = [(q, gap.knowledge_point_id, gap.id) for gap, q in recovery.draws]
     elif rules:
-        pool = candidate_pool(db, activity)
+        student_ids = set()
+        pool = candidate_pool(db, activity, audience=(user.id, room.id), student_ids=student_ids)
         seen = seen_ids(db, user.id, activity.course_instance_id)
         wrong = set(
             db.scalars(
@@ -572,9 +574,11 @@ def start(db, user, room, activity, mode):
                     for qid, kind, source in db.execute(stmt):
                         level = (source or {}).get("difficulty")
                         seconds[qid] = SLOT_SECONDS[kind][{"易": 0, "难": 2}.get(level, 1)]
-                selections = draw_pool_round(rules, pool, seconds, seen, wrong, _is_similar_qid)
+                selections = draw_pool_round(rules, pool, seconds, seen, wrong, _is_similar_qid,
+                                             student_ids=student_ids)
             else:
-                selections = allocate_initial(rules, pool, shuffle=False, is_similar=_is_similar_qid)
+                selections = allocate_initial(rules, pool, shuffle=False, is_similar=_is_similar_qid,
+                                              student_ids=student_ids)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
         draws = [(db.get(Question, qid), point, None) for point, ids in selections.items() for qid in ids]
@@ -631,7 +635,7 @@ def grade(db, user, room, activity, row, item, answer, key):
                     and same_json(saved.answer, answer)):
                 return {**public_submission(saved), **saved.practice_receipt}
         raise HTTPException(409, "本题已锁定")
-    question = db.scalar(eligible_questions(room.course_id).where(Question.id == item.question_id))
+    question = db.scalar(eligible_questions(room.course_id, audience=(user.id, room.id)).where(Question.id == item.question_id))
     if not question:
         raise HTTPException(409, "该题已不可用于练习")
     question, secret = issued_grading_pair(db, question, item.question_revision)
@@ -649,6 +653,11 @@ def grade(db, user, room, activity, row, item, answer, key):
         "source_page_no": _source_number(item.source_page_no),
     }
     sub.feedback = {**sub.feedback, "correct_answer": format_objective_answer(question, secret, answer)}
+    if item.question_id.startswith("student-"):
+        from app.creation import Work, nickname
+        work = db.scalar(select(Work).filter_by(question=item.question_id, room=room.id))
+        if work:
+            sub.feedback = {**sub.feedback, "author_nickname": nickname(db, work)}
     item.status = "accepted" if sub.status == "accepted" else "wrong"
     item.submission_id = sub.id
     row.correct_count += int(item.status == "accepted")

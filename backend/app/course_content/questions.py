@@ -634,11 +634,28 @@ def create_question(body: QuestionInput, db: Session, user: User, course_id: int
     return save_question(db, user, question, body)
 
 
-def visible_questions(db, user, course_id, *, reviewable=False):
+def bank_works(instance_id):
+    from app.creation import Work
+    from app.models import Classroom
+
+    # Use the published question for content. Work.data may be a private revision.
+    return (select(Work.question, Work.room, Classroom.name, Work.author, Work.state)
+            .join(Classroom, Classroom.id == Work.room)
+            .where(Classroom.course_id == instance_id, Work.question.is_not(None),
+                   Work.state.not_in(("preview", "deleted", "trash"))))
+
+
+def visible_questions(db, user, course_id, *, reviewable=False, bank=False):
     instance_id = teacher_instance_id(db, user, course_id)
     if reviewable:
         return select(Question).where(*question_scope(instance_id, user))
     query = select(Question).where(Question.course_instance_id == instance_id)
+    regular = Question.origin != "student"
+    if bank:
+        published = bank_works(instance_id).subquery()
+        query = query.where(regular | Question.id.in_(select(published.c.question)))
+    else:
+        query = query.where(regular)
     if user.role != "admin":
         query = query.where(Question.owner_id.is_(None) | (Question.owner_id == user.id))
     return query
@@ -690,6 +707,7 @@ def question_page(
     usage=None,
     usage_state=None,
     approval_only=False,
+    bank=False,
 ):
     from app.course_content.catalog import page_window, point_detail
 
@@ -698,7 +716,16 @@ def question_page(
     coding_type_col = Question.source["coding_type"].as_string()
     usage_col = Question.source["usage"].as_string()
     created_at_col = Question.source["created_at"].as_string()
-    query = visible_questions(db, user, course_id, reviewable=reviewable).with_only_columns(
+    source_column = Question.origin if bank or source in ("student", "manual") else Question.source_type
+    bank = bank and not reviewable and not approval_only
+    if bank:
+        from app.question_domain import DIFFICULTY_LABELS
+
+        difficulty_col = case(
+            (Question.origin == "student", case(DIFFICULTY_LABELS, value=difficulty_col, else_=difficulty_col)),
+            else_=difficulty_col,
+        )
+    query = visible_questions(db, user, course_id, reviewable=reviewable, bank=bank).with_only_columns(
         Question.id,
         Question.title,
         Question.prompt.label("prompt_raw"),
@@ -726,7 +753,7 @@ def question_page(
         query = query.where(Question.kind.in_(OBJECTIVE_KINDS))
     elif kind is not None:
         query = query.where(Question.kind == kind)
-    for column, value in ((Question.status, status), (Question.source_type, source)):
+    for column, value in ((Question.status, status), (source_column, source)):
         if value is not None:
             query = query.where(column == value)
     if difficulty == "unset":
@@ -763,11 +790,15 @@ def question_page(
         )
         if usage_state == "used":
             clauses = [Question.id.in_(bound_activities)]
+            if bank:
+                clauses.append((Question.origin == "student") & (Question.status == "ready"))
             for chunk in batched(extra_used_qids, 500):
                 clauses.append(Question.id.in_(chunk))
             query = query.where(or_(*clauses))
         else:
             query = query.where(Question.id.not_in(bound_activities))
+            if bank:
+                query = query.where((Question.origin != "student") | (Question.status != "ready"))
             for chunk in batched(extra_used_qids, 500):
                 query = query.where(Question.id.not_in(chunk))
     if approval_only:
@@ -803,6 +834,16 @@ def question_page(
             }
         )
     by_id = {item["id"]: item for item in items}
+    if bank:
+        from app.creation import alias
+
+        student_ids = [q["id"] for q in items if q["origin"] == "student"]
+        if student_ids:
+            published = bank_works(instance_id).subquery()
+            for row in db.execute(select(published).where(published.c.question.in_(student_ids))):
+                by_id[row.question]["student_work"] = dict(
+                    classroom_id=row.room, classroom=row.name, author=alias(row.room, row.author), state=row.state,
+                )
     if by_id:
         usage_by_id = question_usages(db, instance_id, user, by_id)
         for qid, item in by_id.items():
@@ -846,8 +887,8 @@ def question_page(
     return {**meta, "items": items}
 
 
-def question_detail(db, user, course_id, question_id):
-    question = db.scalar(visible_questions(db, user, course_id).where(Question.id == question_id))
+def question_detail(db, user, course_id, question_id, *, bank=False):
+    question = db.scalar(visible_questions(db, user, course_id, bank=bank).where(Question.id == question_id))
     if question is None:
         raise HTTPException(404, "题目不存在")
     return teacher_question_payload(db, question, user)
@@ -901,6 +942,7 @@ def chapter_candidates(db, user, course_id, chapter_id):
         Question.course_instance_id == instance_id,
         Chapter.course_instance_id == instance_id,
         Chapter.id == chapter_id,
+        Question.origin != "student",
         Question.owner_id.is_(None) | (Question.owner_id == owner_id),
     )
     if user.role != "admin":

@@ -17,11 +17,13 @@ import {
   Inbox,
   ListTodo,
   LoaderCircle,
+  NotebookPen,
   Pencil,
   Presentation,
   RefreshCw,
   Search,
   Trash2,
+  UsersRound,
 } from "lucide-react";
 import { readReferenceSolution } from "../../../../shared/codingQuestions";
 import { questionKindLabels } from "../../../../shared/questions";
@@ -273,6 +275,8 @@ function studioJobFailedDetails(job: CourseStudioJob): string[] {
 }
 
 export interface GlobalInboxSheetProps {
+  creation?: { count: number; rooms: { id: number; name: string; feedback: number; reviews: number }[] };
+  onOpenCreation?: (id: number, queue: "feedback" | "reviews") => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   mode?: "course" | "admin";
@@ -294,6 +298,7 @@ export function GlobalInboxSheet(props: GlobalInboxSheetProps) {
 }
 
 function InboxDrawer({
+  creation, onOpenCreation,
   feed,
   onTabChange,
   open,
@@ -528,7 +533,7 @@ function InboxDrawer({
     (matPage?.items ?? []).reduce((sum, m) => sum + (m.narration_count || 0), 0);
   const totalDraftQuestions = review?.question_count ?? matPage?.question_count ?? qData?.total ?? 0;
   const reviewCountsLoaded = Boolean(review || qData || matPage);
-  const reviewBadgeCount = totalDraftPages + totalDraftQuestions;
+  const reviewBadgeCount = totalDraftPages + totalDraftQuestions + (creation?.count ?? 0);
   const qTotal = qData?.total ?? 0;
   const qTotalPages = Math.max(1, Math.ceil(qTotal / qPageSize));
   const qStart = qTotal === 0 ? 0 : (qPageNum - 1) * qPageSize + 1;
@@ -1043,7 +1048,7 @@ function InboxDrawer({
           <SheetDescription>
             {isAdminMode
               ? "查看全站讲稿、配音与 AI 工作室运行队列及异常恢复"
-              : "待审讲稿、完整题目审校与后台异常任务恢复"}
+              : "处理学生投稿与练习反馈，审校讲稿和题目，恢复异常任务"}
           </SheetDescription>
         </SheetHeader>
 
@@ -1089,6 +1094,60 @@ function InboxDrawer({
               value="review"
               className="min-h-0 flex-1 overflow-y-auto px-5 py-4 space-y-5"
             >
+              {!!creation?.count && (
+                <>
+                  <section className="space-y-2.5">
+                    <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+                      <NotebookPen className="size-4 text-muted-foreground" aria-hidden />
+                      学生创作与练习反馈（{creation.count} 项）
+                    </h3>
+                    <div className="space-y-2">
+                      {creation.rooms.map((room) => (
+                        <Card key={room.id} size="sm" className="gap-0 py-0">
+                          <CardContent className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+                            <div className="flex min-w-0 flex-1 basis-40 items-center gap-2.5">
+                              <UsersRound className="size-4 shrink-0 text-primary" aria-hidden />
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-medium" title={room.name}>{room.name}</p>
+                                <p className="text-xs text-muted-foreground">
+                                  {room.reviews > 0 && `学生投稿 ${room.reviews} 项`}
+                                  {room.reviews > 0 && room.feedback > 0 && " · "}
+                                  {room.feedback > 0 && `练习反馈 ${room.feedback} 项`}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="ml-auto flex flex-wrap justify-end gap-1.5">
+                              {room.reviews > 0 && (
+                                <Button
+                                  size="xs"
+                                  variant="outline"
+                                  aria-label={`${room.name}，处理投稿`}
+                                  onClick={() => onOpenCreation?.(room.id, "reviews")}
+                                >
+                                  <ArrowUpRight aria-hidden />
+                                  处理投稿
+                                </Button>
+                              )}
+                              {room.feedback > 0 && (
+                                <Button
+                                  size="xs"
+                                  variant="outline"
+                                  aria-label={`${room.name}，处理反馈`}
+                                  onClick={() => onOpenCreation?.(room.id, "feedback")}
+                                >
+                                  <ArrowUpRight aria-hidden />
+                                  处理反馈
+                                </Button>
+                              )}
+                            </div>
+                          </CardContent>
+                        </Card>
+                      ))}
+                    </div>
+                  </section>
+                  <Separator />
+                </>
+              )}
               {/* Section 1: Pending narration decks */}
               <section className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">

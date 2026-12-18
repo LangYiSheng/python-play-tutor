@@ -193,6 +193,10 @@
           </div>
         </header>
 
+        <button
+          class="town-secondary"
+          @click="session.open({ kind: 'creation', chapter: activity?.chapter_id ?? session.currentChapterId ?? undefined, draft: 'new' })"
+        >给同学出一道本章题</button>
         <div class="round-settlement-stats">
           <template v-if="settledRound.mode === 'weak_recovery'">
             <div class="round-stat-item">
@@ -468,7 +472,17 @@
                 <span>下一题</span><GameIcon name="arrowRight" />
               </button>
             </template>
+            <template v-if="!isAssessment && entry.question.kind==='python' && entryResult(entry)?.mode==='submit'" #rating>
+              <PracticeRating :key="entryResult(entry)!.id" :cid="contextClassroomId" :sid="entryResult(entry)!.id" />
+            </template>
           </PracticeQuestionCard>
+          <PracticeRating
+            v-if="!isAssessment && entry.question.kind !== 'python' && entryResult(entry)?.mode === 'submit'"
+            :key="entryResult(entry)!.id"
+            :cid="contextClassroomId"
+            :sid="entryResult(entry)!.id"
+            :author="entryResult(entry)!.feedback.author_nickname"
+          />
 
           <!-- Smooth inline Depth-1 Consolidation Follow-Up right below wrong Depth-0 parent -->
           <section
@@ -530,6 +544,13 @@
                 </button>
               </template>
             </PracticeQuestionCard>
+            <PracticeRating
+              v-if="entryResult(inlineConsolidationEntry)?.mode === 'submit'"
+              :key="entryResult(inlineConsolidationEntry)!.id"
+              :cid="contextClassroomId"
+              :sid="entryResult(inlineConsolidationEntry)!.id"
+              :author="entryResult(inlineConsolidationEntry)!.feedback.author_nickname"
+            />
           </section>
         </template>
       </div>
@@ -753,6 +774,7 @@ import type { RunStructured } from "./useStructuredRun";
 import {
   isStructuredV2, needsStructuredRun, isStructuredReceipt,
 } from "../../../../shared/structuredQuestions";
+import PracticeRating from "./PracticeRating.vue";
 import PracticeQuestionCard from "./PracticeQuestionCard.vue";
 import type { QuestionOutlineItem } from "../support/questionOutline";
 import "../support/learningUi.css";
@@ -2839,6 +2861,7 @@ async function handleEntryResult(
           detail: result.feedback.detail,
           correct_answer: result.feedback.correct_answer,
           explanation: result.feedback.explanation,
+          author_nickname: result.feedback.author_nickname,
           source_material_id: result.feedback.source_material_id ?? item.source_material_id,
           source_page_no: result.feedback.source_page_no ?? item.source_page_no,
         },

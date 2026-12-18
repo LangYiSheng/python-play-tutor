@@ -31,6 +31,8 @@ def editable(item, user, instance_id=None):
     if not item:
         raise HTTPException(404, "条目不存在")
     require_scope(item, instance_id)
+    if getattr(item, "origin", None) == "student":
+        raise HTTPException(409, "学生作品请从学生创作中退回修改")
     if user.role != "admin" and item.owner_id != user.id:
         raise HTTPException(403, "只能编辑自己创建的条目，共享课程由管理员维护")
     return item

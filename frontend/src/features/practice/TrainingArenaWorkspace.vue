@@ -461,6 +461,13 @@
                     </button>
                   </template>
                 </PracticeQuestionCard>
+                <PracticeRating
+                  v-if="itemResult(currentItem)"
+                  :key="itemResult(currentItem)!.id"
+                  :sid="itemResult(currentItem)!.id"
+                  :cid="contextClassroomId"
+                  :author="itemResult(currentItem)!.feedback.author_nickname"
+                />
               </div>
               <div v-else class="town-empty arena-empty-state">
                 <GameIcon :name="availableItemCount > 0 ? 'alertCircle' : 'infinity'" />
@@ -608,6 +615,7 @@ import "../support/learningUi.css";
 import "../support/supportUi.css";
 import type { RunStructured } from "./useStructuredRun";
 import { needsStructuredRun, isStructuredV2, isStructuredReceipt } from "../../../../shared/structuredQuestions";
+import PracticeRating from "./PracticeRating.vue";
 import PracticeQuestionCard from "./PracticeQuestionCard.vue";
 import "./practiceUi.css";
 

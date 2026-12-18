@@ -136,6 +136,7 @@ export interface PracticeGoal {
 }
 export interface PracticeRules {
   target_seconds?: number;
+  student_max_percent?: number;
   goals: PracticeGoal[];
 }
 export interface Course {

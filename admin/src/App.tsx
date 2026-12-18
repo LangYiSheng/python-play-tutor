@@ -19,6 +19,7 @@ import {
   LogOut,
   Menu,
   Mic,
+  NotebookPen,
   Package,
   Plus,
   School,
@@ -62,6 +63,7 @@ import {
 } from "@/components/skeletons";
 import { PasswordDialog } from "@/components/password-dialog";
 import { toast } from "@/components/ui/toast";
+import { useCreationNotices } from "@/features/creation/use-creation-notices";
 import { api, errorMessage, scoped, setToken, token } from "@/lib/api";
 import {
   analyticsScopeKey,
@@ -130,6 +132,7 @@ const ClassesHubPage = lazyRoute(() =>
     default: m.ClassesHubPage,
   })),
 );
+const StudentCreation = lazyRoute(() => import("@/features/creation/student-creation").then(m => ({default:m.StudentCreation})));
 const AnalyticsHubPage = lazyRoute(() =>
   import("@/features/analytics/analytics-hub-page").then((m) => ({
     default: m.AnalyticsHubPage,
@@ -200,6 +203,7 @@ const coursePrimaryNav = [
   { key: "courseware", title: "备课与章节", icon: Layers, group: "备课" },
   { key: "assessments", title: "题库与试卷", icon: FileQuestionMark, group: "备课" },
   { key: "classes", title: "班级与安排", icon: Users, group: "教学" },
+  { key: "student-creation", title: "学生创作", icon: NotebookPen, group: "教学" },
   { key: "insights", title: "学期统计", icon: ChartNoAxesCombined, group: "教学" },
 ] as const;
 
@@ -502,6 +506,7 @@ function suspenseScopeKey(
 ): string {
   if (isStudioRoute(page)) return `course:${courseId}:studio`;
   if (isClassesRoute(page)) return `course:${courseId}:classes`;
+  if (page === "student-creation") return `course:${courseId}:student-creation`;
   if (isAnalyticsHubRoute(page)) return `course:${courseId}:analytics`;
   if (
     page === "global-courses" ||
@@ -572,6 +577,7 @@ function Workbench() {
     useState<AnalyticsScope | null>(() =>
       readHistoryAnalyticsScope(history.state),
     );
+  const [creationVisit, setCreationVisit] = useState(0);
   const [analyticsScopeNotice, setAnalyticsScopeNotice] = useState("");
   const [hubCreateOpen, setHubCreateOpen] = useState(false);
   const [hubPackageCount, setHubPackageCount] = useState<number | null>(null);
@@ -721,6 +727,7 @@ function Workbench() {
     user && !user.must_change_password && !hub && !globalPage && course
       ? course.id
       : null;
+  const creation = useCreationNotices(activeCourseIdForBadge, user?.id, inboxOpen);
   const inboxBadge = useCourseInboxBadge(
     activeCourseIdForBadge, inboxRevision, inboxOpen && inboxTab === "jobs", user?.id,
   );
@@ -773,7 +780,7 @@ function Workbench() {
   const guideClassroomId = isArchivedClassroom
     ? (inCourseActive[0]?.id ?? null)
     : classroomId;
-  const classPage = ["students", "teaching", "judge", "details", "grades"].includes(
+  const classPage = ["student-creation", "students", "teaching", "judge", "details", "grades"].includes(
     page,
   );
   const usesClassPicker = classPage || page === "activities" || page === "classes";
@@ -909,6 +916,7 @@ function Workbench() {
       const params = new URLSearchParams();
       params.set("course", String(cid));
       const roomScoped = [
+        "student-creation",
         "students",
         "teaching",
         "judge",
@@ -1508,7 +1516,7 @@ function Workbench() {
       return;
     }
     const smartTab: InboxTab =
-      preferredTab ?? (inboxBadge.reviewCount > 0 ? "review" : "jobs");
+      preferredTab ?? (inboxBadge.reviewCount + creation.count > 0 ? "review" : "jobs");
     setInboxTab(smartTab);
     setInboxOpen(true);
   }
@@ -1695,6 +1703,9 @@ function Workbench() {
       );
     }
 
+    if (page === "student-creation") {
+      return <StudentCreation key={creationVisit} initialTab={new URLSearchParams(routeSearch).get("queue") === "feedback" ? "1" : "0"} onUpdate={creation.refresh} rooms={inCourseActive} cid={guideClassroomId} change={changeClass} error={classError} loading={classes === null && !classError} />;
+    }
     if (isAnalyticsHubRoute(page)) {
       return (
         <AnalyticsHubPage
@@ -1768,13 +1779,13 @@ function Workbench() {
     : inboxBadge.activeJobsCount;
   const pillTotalCount = globalPage
     ? adminBadge.totalBadge
-    : inboxBadge.totalBadge;
+    : inboxBadge.totalBadge + creation.count;
   const pillDotClass =
     pillFailedCount > 0
       ? "bg-red-500"
       : pillRunningCount > 0
         ? "bg-blue-500 animate-pulse"
-        : !globalPage && inboxBadge.reviewCount > 0
+        : !globalPage && inboxBadge.reviewCount + creation.count > 0
           ? "bg-amber-500"
           : null;
 
@@ -1870,6 +1881,7 @@ function Workbench() {
     if (key === "courseware") return isStudioRoute(page);
     if (key === "assessments") return page === "assessments";
     if (key === "classes") return isClassesRoute(page);
+    if (key === "student-creation") return page === key;
     if (key === "insights") return isAnalyticsHubRoute(page);
     return false;
   }
@@ -2231,6 +2243,9 @@ function Workbench() {
                               badgeText = `${inCourseActive.length} 班`;
                               badgeVariant = "secondary";
                             }
+                          } else if (item.key === "student-creation" && creation.count > 0) {
+                            badgeText = creation.count + " 待处理";
+                            badgeVariant = "warning";
                           } else if (item.key === "insights") {
                             if (judgeStatus.paused) {
                               badgeText = "判题暂停";
@@ -2345,6 +2360,15 @@ function Workbench() {
         initialTab={inboxTab}
         feed={globalPage ? adminBadge : inboxBadge}
         onTabChange={setInboxTab}
+        creation={creation}
+        onOpenCreation={(id, queue) => {
+          if (!course || !canLeave()) return;
+          setInboxOpen(false);
+          setRequestedClass(id);
+          setCreationVisit(n => n + 1);
+          pushUrl(pageUrl("student-creation", course.id, id, { queue }));
+          setPage("student-creation");
+        }}
         onOpenMaterial={(materialId, pageNo) =>
           openCoursewarePage(materialId, pageNo)
         }

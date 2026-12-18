@@ -66,6 +66,14 @@ def append(db, user, room, row, count):
     questions.sort(key=lambda q: (q.id in last, q.id in seen, last.get(q.id, -1)))
     fresh_count = sum(q.id not in last for q in questions)
     batch = questions[: min(count, fresh_count) if fresh_count else count]
+    # Keep the unseen-first ordering. Reserve one place for an eligible classmate
+    # within the same exposure tier, without pulling repeats into a fresh batch.
+    if len(batch) >= 5 and fresh_count > len(batch) and not any(q.origin == "student" for q in batch):
+        peer = next((q for q in questions[len(batch):fresh_count]
+                     if q.origin == "student" and (q.id in seen) == (batch[-1].id in seen)), None)
+        if peer is not None:
+            first = next(i for i, q in enumerate(batch) if (q.id in seen) == (peer.id in seen))
+            batch[rng.randrange(first, len(batch))] = peer
     for q in batch:
         add_item(db, row, room.course_id, q, None, row.total_count, row.total_count, seen=seen)
     result = {"session": payload(db, row), "questions": [public_question(q) for q in batch], "exhausted": fresh_count <= count}

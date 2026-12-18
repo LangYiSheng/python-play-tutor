@@ -248,6 +248,7 @@ def _load_chapter_records(
                 Question.course_instance_id == instance_id,
                 Question.owner_id.is_(None) | (Question.owner_id == activity_owner_id),
                 QuestionChapter.chapter_id == chapter_id,
+                Question.origin != "student",
                 Question.status.in_(("ready", "draft")),
                 Question.deleted_at.is_(None),
             )

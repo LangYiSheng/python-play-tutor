@@ -1,3 +1,4 @@
+import { StudentQuestionLimit } from "@/features/activities/student-question-limit";
 import { PracticeRequirements } from "@/features/activities/practice-requirements";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -189,6 +190,7 @@ function ActivityAssemblyInner({
   const [quotas, setQuotas] = useState<Record<string, number>>(
     () => initialDraft?.quotas ?? defaultQuotasFor(initialCategory ?? "assessment"),
   );
+  const [studentMaxPercent, setStudentMaxPercent] = useState(initialDraft?.studentMaxPercent ?? 40);
   const [goalsMap, setGoalsMap] = useState<Record<number, ActivityAssemblyGoalItem>>(
     () => initialDraft?.goalsMap ?? {},
   );
@@ -467,6 +469,7 @@ function ActivityAssemblyInner({
     cancelPendingPreview();
     setPersistEnabled(true);
     setChapterId(nextId);
+    setStudentMaxPercent(40);
     setInventory(null);
     setSelectedKpIds([]);
     setIncludeUntagged(false);
@@ -859,6 +862,7 @@ function ActivityAssemblyInner({
       includeUntagged,
       quotas,
       goalsMap,
+      studentMaxPercent,
       step,
       preview,
       draftQuestions,
@@ -886,6 +890,7 @@ function ActivityAssemblyInner({
     includeUntagged,
     quotas,
     goalsMap,
+    studentMaxPercent,
     step,
     preview,
     draftQuestions,
@@ -1177,7 +1182,7 @@ function ActivityAssemblyInner({
           required,
           published,
           knowledge_point_ids: runtimeGoals.map((g) => g.knowledge_point_id),
-          practice_rules: { goals: runtimeGoals },
+          practice_rules: { goals: runtimeGoals, student_max_percent: studentMaxPercent },
         });
       }
       const successTitle = !published
@@ -1995,6 +2000,7 @@ function ActivityAssemblyInner({
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-3">
+                  <StudentQuestionLimit value={studentMaxPercent} goals={runtimeGoals} onChange={setStudentMaxPercent} />
                   {selectedKpIds.length === 0 ? (
                     <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
                       请先在上方勾选要覆盖的知识点，随后在此配置各知识点的每轮出题数与补充配额。

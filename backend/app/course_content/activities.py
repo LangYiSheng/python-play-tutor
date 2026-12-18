@@ -328,6 +328,8 @@ def update_activity_questions(activity_id: str, body: ActivityQuestionsInput, db
 
 
 def assign_activity_questions(db, activity, question_ids, instance_id):
+    if db.scalar(select(Question.id).where(Question.id.in_(question_ids), Question.origin == "student")):
+        raise HTTPException(422, "学生作品仅供本班动态练习")
     if activity.content.get("practice_rules") is not None:
         raise HTTPException(422, "知识点练习按目标抽题，不能设置固定题单")
     if activity.kind not in {"practice", "assessment"}:

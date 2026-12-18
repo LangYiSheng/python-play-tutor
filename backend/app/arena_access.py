@@ -32,7 +32,7 @@ def arena_pool(db, user, room, filters=None, *, unlocked_ids=None):
             MaterialChapter.chapter_id.in_(unlocked_ids),
         )
     )
-    stmt = practice_eligible_questions(db, room.course_id).where(
+    stmt = practice_eligible_questions(db, room.course_id, (user.id, room.id)).where(
         Question.kind.in_(ARENA_KINDS),
         Question.id.in_(select(QuestionChapter.question_id).where(QuestionChapter.chapter_id.in_(selected))),
         Question.owner_id.is_(None) | (Question.owner_id == room.teacher_id),
@@ -52,7 +52,14 @@ def arena_pool(db, user, room, filters=None, *, unlocked_ids=None):
     if filters.get("kinds"):
         stmt = stmt.where(Question.kind.in_(filters.get("kinds")))
     if filters.get("difficulty"):
-        stmt = stmt.where(Question.source["difficulty"].as_string() == filters.get("difficulty"))
+        from app.question_domain import DIFFICULTIES
+
+        level = filters["difficulty"]
+        difficulty = Question.source["difficulty"].as_string()
+        # Student works accepted before labels were normalized use the AI code.
+        stmt = stmt.where((difficulty == level) | (
+            (Question.origin == "student") & (difficulty == DIFFICULTIES.get(level, level))
+        ))
     return stmt
 
 

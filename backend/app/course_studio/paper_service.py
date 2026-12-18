@@ -145,6 +145,7 @@ def _eligible_ids(scope: PaperScope, ids: list[str]) -> Select[str]:
             QuestionChapter.chapter_id == scope.chapter_id,
             Question.owner_id.is_(None) | (Question.owner_id == scope.owner_id),
             Question.deleted_at.is_(None),
+            Question.origin != "student",
             Question.status.in_(("draft", "ready")),
             Question.id.not_in(opposite),
         )
