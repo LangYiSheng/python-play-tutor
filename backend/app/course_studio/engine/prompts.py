@@ -6,6 +6,7 @@ import hashlib
 import string
 from pathlib import Path
 
+from ...code_compare import COMPARE_BUILTINS, COMPARE_METHODS
 from .pacing import count_spoken_chars
 from .text_utils import PAUSE_MARK
 
@@ -41,6 +42,7 @@ _SPECS: dict[str, tuple[str, frozenset[str]]] = {
         "script_expand",
         frozenset({"script", "note", "raw_text", "char_budget", "current_chars", "pause_mark"}),
     ),
+    "STRUCTURED_RULES": ("structured_rules", frozenset()),
     "PROMPT_STRUCTURE_SYSTEM": ("structure_system", frozenset()),
     "PROMPT_INPUT_USER": ("input_user", frozenset({"blocks", "knowledge", "notes"})),
     "PROMPT_INPUT_SYSTEM": ("input_system", frozenset()),
@@ -126,6 +128,11 @@ PROMPT_COHERENCE: str = _TEXTS["coherence"]
 PROMPT_NOTE_TO_SCRIPT: str = _TEXTS["script"]
 PROMPT_SCRIPT_COMPRESS: str = _TEXTS["script_compress"]
 PROMPT_SCRIPT_EXPAND: str = _TEXTS["script_expand"]
+STRUCTURED_RULES: str = (
+    _TEXTS["structured_rules"].strip()
+    + "\n内置函数 " + "、".join(COMPARE_BUILTINS)
+    + "\n内置类型的方法 " + "、".join(COMPARE_METHODS)
+)
 PROMPT_STRUCTURE_SYSTEM: str = _TEXTS["structure_system"]
 PROMPT_INPUT_USER: str = _TEXTS["input_user"]
 PROMPT_INPUT_SYSTEM: str = _TEXTS["input_system"]

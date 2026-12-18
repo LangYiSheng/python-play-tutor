@@ -369,3 +369,15 @@ def test_order_generation_varies_sizes_and_preserves_suites():
     ]:
         with pytest.raises(ValueError, match=r"多个独立|三个实际|读回末项"):
             normalize_structure("code_order", {**sample, "ordered_blocks": candidate})
+
+def test_structured_prompts_share_the_runtime_rules_only_for_special_tasks():
+    from app.code_compare import COMPARE_BUILTINS, COMPARE_METHODS
+    from app.course_studio.engine import prompts
+
+    for kind in ("code_order", "code_compare", "code_input"):
+        system = exercises._generation_messages(kind, "", "", "")[0]["content"]
+        assert system.count(prompts.STRUCTURED_RULES) == 1
+        assert "、".join(COMPARE_BUILTINS) in system
+        assert "、".join(COMPARE_METHODS) in system
+        assert all(word in system for word in ("eval", "浮点数", "推导式", "位运算", "try/raise"))
+    assert prompts.STRUCTURED_RULES not in exercises._generation_messages("single", "", "", "")[0]["content"]

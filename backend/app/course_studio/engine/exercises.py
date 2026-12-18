@@ -13,7 +13,6 @@ from collections.abc import Callable, Iterator, Sequence
 from typing import Any, NamedTuple
 
 from ...case_verification import CaseVerificationUnavailable
-from ...code_compare import COMPARE_BUILTINS, COMPARE_METHODS
 from ...de_ai import strip_ai_crutches
 from ...question_types import STRUCTURED_KINDS
 from ...question_similarity import (
@@ -1423,7 +1422,7 @@ def build_blocks(kind: str, count: int, avoid: Sequence[str] = (), *, difficulty
     if canon == "code_order":
         lines.append(_order_plan(difficulty, count))
     elif canon == "multiple":
-        lines.append("多选题的正确选项至少两个，answer 用数组。")
+        lines.append("多选题只能有 a、b、c、d 四个选项。至少两个正确项，answer 数组只能引用这四项。")
     elif canon == "true_false":
         lines.append('判断题的 options 固定为 {"a": "正确", "b": "错误"}，正确与错误的题各占一半左右。')
     elif canon == "fill_blank":
@@ -1457,7 +1456,7 @@ def build_quota_blocks(
     if canon == "code_order":
         lines.append(_order_plan(difficulty, batch_total))
     elif canon == "multiple":
-        lines.append("多选题的正确选项至少两个，answer 用数组。")
+        lines.append("多选题只能有 a、b、c、d 四个选项。至少两个正确项，answer 数组只能引用这四项。")
     elif canon == "true_false":
         lines.append('判断题的 options 固定为 {"a": "正确", "b": "错误"}，正确与错误的题各占一半左右。')
     elif canon == "fill_blank":
@@ -1568,12 +1567,16 @@ def normalize_question(
         answer = ans_text
         options = {}
     else:
-        options = {k: options[k] for k in "abcd" if k in options}
-        if len(options) != 4:
+        if len(options_raw) != 4 or set(options) != set("abcd"):
             return None, "选项不是四个"
+        options = {k: options[k] for k in "abcd"}
         if len({re.sub(r"\s+", " ", v).strip().lower() for v in options.values()}) != 4:
             return None, "选项有重复"
-        letters = _letters(raw.get("answer"))
+        choice = raw.get("answer")
+        letters = _letters(choice)
+        tokens = choice if isinstance(choice, list) else re.findall(r"[A-Za-z]", str(choice))
+        if any(str(token).strip().lower() not in options for token in tokens):
+            return None, "答案引用了不存在的选项"
         if canon == "single":
             if len(letters) != 1:
                 return None, "单选题答案不是一个"
@@ -1791,11 +1794,7 @@ def _generation_messages(kind: str, blocks: str, knowledge: str, notes: str) -> 
             system = prompts.PROMPT_INPUT_SYSTEM.format()
         else:
             system = prompts.PROMPT_COMPARE_SYSTEM.format() if kind == "code_compare" else prompts.PROMPT_STRUCTURE_SYSTEM.format()
-        system += (
-            "\n执行环境只支持以下内置函数：" + "、".join(COMPARE_BUILTINS)
-            + "。内置类型的方法只可从以下名称中选择，须与实际类型匹配：" + "、".join(COMPARE_METHODS)
-            + "。集合差集可写 A.difference(B)，对称差集可写 (A - B).union(B - A)。"
-        )
+        system += "\n" + prompts.STRUCTURED_RULES
         template = prompts.PROMPT_INPUT_USER if kind == "code_input" else prompts.PROMPT_STRUCTURE_USER
     else:
         system = prompts.PROMPT_EXERCISE_SYSTEM
@@ -1815,7 +1814,7 @@ def _generation_messages(kind: str, blocks: str, knowledge: str, notes: str) -> 
             "\n检查区分输入的长度和每个数是否在规定范围内。用该输入核对题意与正确程序的字母。"
             "选定正确程序前，先用题干手算一遍，确认正确侧在最短合法输入、首项命中和重复值时也符合要求。"
             "例如找最大值的位置时，要检查最大值恰好在开头的情况。每侧最终都要定义 result。"
-            "不得直接遍历集合或使用 list(集合)。最后核对解析、程序与答案字母一致，仍只提交一组区分输入。"
+            "最后核对解析、程序与答案字母一致，仍只提交一组区分输入。"
         )
     elif kind == "code_input":
         user += (

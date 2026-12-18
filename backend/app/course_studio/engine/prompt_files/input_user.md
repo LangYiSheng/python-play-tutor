@@ -5,7 +5,7 @@
 请按上面的题量依次出题。每道题只考一件事，给一组数据就能手算，学生不用写代码。题干讲清正确规则，不说错在哪。解析按教材例题的写法，讲清怎样想到这组输入、程序实际做了什么、为什么能达到目标。用易、中、难标难度。
 优先出找错题。先按规则写对 reference，再改一处得到 code。错误只在特定数据下出现，例如漏掉边界值、重复值被多算、遇到并列时选错了位置。禁止在最终结果上无条件加减常数或直接把判断取反。找不到自然的逻辑漏洞时，改为倒推多步操作后的结果，避免直接返回首项、末项或长度。涉及越界、缺键、除零时可选异常触发，输入范围内应有正常情况。
 优先用单个短整数列表 nums 作为唯一输入，元素值在 0 到 9，长度按题意选择。只有确实需要时才用整数 n 或字符串 s。input.type 分别是 integer_list、integer、string。整数和列表元素用 min 和 max 限制，列表与字符串用 min_length、max_length 限制长度。witness 写成一个合法的 JSON 原生值。
-每份程序尽量 1~4 行，用最简单的语法，最后赋值给 result。变量全部在各自的程序中初始化。不要 import、del、推导式、位运算、lambda。禁止 random，随机问题用参数表示已抽到的序号或数列，核对取值范围或下标。集合可用 len、in、add、discard、intersection、union、difference，不遍历集合，不用 | & 或 isdisjoint。字典可用 get、pop 或方括号，只返回某个统计值，不返回字典或集合。
+每份程序尽量 1~4 行，用最简单的语法，最后赋值给 result。变量全部在各自的程序中初始化。
 格式示范（题材不要照抄）。字段一律平铺，代码换行用反斜线 n，Python 内部字符串用单引号。只写本模式需要的字段。
 {{"questions":[
 {{"title":"谁可以入场","knowledge_points":["知识点原名"],"page_number":1,"difficulty":"中","mode":"bug","parameter":"nums","input":{{"type":"integer_list","min":0,"max":9,"min_length":1,"max_length":6}},"question":"名单中每人有一个积分，达到 5 分就能入场。填一份名单，让程序算错入场人数。","reference":"result = 0\nfor x in nums:\n    if x >= 5:\n        result += 1","code":"result = 0\nfor x in nums:\n    if x > 5:\n        result += 1","witness":[5,7],"explanation":"规则中的“达到 5 分”包括 5 分。要检验这个边界，可以让一人得 5 分，另一人得 7 分。两人都符合条件，人数应为 2。程序用 x > 5 判断，只有 7 分通过，所以只统计了 1 人。"}},

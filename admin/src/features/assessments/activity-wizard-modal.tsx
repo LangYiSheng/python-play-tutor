@@ -923,6 +923,7 @@ function ActivityWizardBody({
   const initialSeconds = editing?.practice_rules?.target_seconds;
   const [poolMinutes, setPoolMinutes] = useState<PlanMinutes>(initialSeconds === 600 ? 10 : initialSeconds === 1800 ? 30 : 20);
   const [minutes, setMinutes] = useState<PlanMinutes>(poolMinutes);
+  const [planAdvice, setPlanAdvice] = useState("");
   const [allocation, setAllocation] = useState<ActivityPlan | null>(null);
   const [planning, setPlanning] = useState(false);
   const planRequest = useRef<AbortController | null>(null);
@@ -1857,6 +1858,11 @@ function ActivityWizardBody({
         chapter_id: chapterId, category, mode, minutes, difficulty: fillDiff, assessment_only: assessmentOnly,
       }, request.signal);
       if (request.signal.aborted) return;
+      if (category === "programming_practice" && result.rows.length === 0 && result.estimated_seconds === 0) {
+        setPlanAdvice(result.strategy);
+        return;
+      }
+      setPlanAdvice("");
       const plan = applyActivityPlan(result, isGoals ? [] : eligibleAll, fillDiff);
       if (!plan.ids.length || plan.ids.some(id => !allChapterKpIds.includes(id))) {
         throw new Error("章节知识点已变更，请重新打开工作台。");
@@ -2610,7 +2616,7 @@ function ActivityWizardBody({
             ) : smart && inventory && estimate ? (
               <ActivityPlanSidebar
                 inventory={inventory} goals={isGoals} minutes={minutes} level={fillDiff}
-                only={assessmentOnly} plan={allocation} estimate={estimate} showSummary={!choosingPlan}
+                only={assessmentOnly} advice={planAdvice} plan={allocation} estimate={estimate} showSummary={!choosingPlan}
                 reserve={isGoals ? goalsList.reduce((n,g) => n + (g.reserve ?? 0), 0) : 0}
                 blocked={planBusy} pending={planning} reviewing={reviewCount}
                 gap={!quotaModeActive ? 0 : fillCount}
@@ -2880,7 +2886,7 @@ function ActivityWizardBody({
       <DialogFooter className="m-0 shrink-0 flex-row flex-wrap items-center justify-between gap-3 rounded-b-xl border-t border-border bg-muted/50 px-5 py-3 sm:flex-row sm:justify-between">
         <div className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground tabular-nums">
           {choosingPlan || planning ? (
-            <span role="status">{planning ? "正在根据课件和现有题库分配题型…" : "选择答题时长后点击「AI 智能分配」，也可切换到手动配置。"}</span>
+            <span role="status">{planning ? "正在根据课件和现有题库分配题型…" : (smart && planAdvice) ? "可以返回章节新建客观练习，或切换到手动配置。" : "选择答题时长后点击「AI 智能分配」，也可切换到手动配置。"}</span>
           ) : isChapterFillRunning ? (
             <>
               <Loader2 className="size-3.5 shrink-0 animate-spin text-primary motion-reduce:animate-none" aria-hidden="true" />

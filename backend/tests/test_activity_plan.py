@@ -5,7 +5,7 @@ from test_course_studio_activity_assembly import _assert_no_secret_leak, _seed_q
 from test_curriculum import another_teacher
 
 from app.course_studio import adapter, exercise_service
-from app.course_studio.activity_plan import _CODES, _materials, _validate_plan
+from app.course_studio.activity_plan import _CODES, _evidence, _materials, _validate_plan
 from app.course_studio.contracts import ActivityPlanRequest
 
 
@@ -19,7 +19,7 @@ def test_budget_uses_the_whole_chapter_and_prefers_practical_tasks() -> None:
         raw = {"strategy": "跨小节配题", "rows": [
             {"id": i, "kinds": ks} for i, ks in enumerate(kinds)
         ]}
-        result = _validate_plan(raw, body, set(sections), {}, _CODES, sections)
+        result = _validate_plan(raw, body, set(sections), {}, _CODES, sections, {i: ("列表", ["x=2"]) for i in sections})
         selected = [r for r in result.rows if r.slots]
         slots = [slot for row in selected for slot in row.slots]
         assert {sections[r.knowledge_point_id] for r in selected} == set(sections.values())
@@ -62,16 +62,18 @@ def test_plan_boundaries_and_budgets(client: Any, db: Any, teacher: Any, monkeyp
 
     def pages(db: Any, course: int, chapter: int, *, owner_filter_id: int) -> Any:
         assert (course, chapter, owner_filter_id) == (ws["course_id"], ws["ch1"], teacher["id"])
-        return [{"page_no": 4, "text": "课件变量赋值"}], {}
+        return [{"page_no": 4, "text": "课件变量赋值 x=2"}], {}
 
     monkeypatch.setattr(exercise_service, "collect_chapter_pages", pages)
+    monkeypatch.setattr(exercise_service, "chapter_knowledge_catalog",
+                        lambda *a, **kw: (None, {ws["kp1"]: [4], ws["kp2"]: [4]}))
     result = client.post(url, headers=headers, json=payload)
     assert result.status_code == 200, result.text
     assert len(requests) == 1 and "课件变量赋值" in requests[0] and "NOT_FOR_MODEL" not in requests[0]
     _assert_no_secret_leak(result.json(), requests[0] + result.text)
     assert result.json()["estimated_seconds"] == 225
-    assert [row["reserve"] for row in result.json()["rows"]] == [2, 1]
-    assert result.json()["rows"][0]["pool_by_kind"] == {"single_choice": 2, "code_compare": 2}
+    assert [row["reserve"] for row in result.json()["rows"]] == [4, 2]
+    assert result.json()["rows"][0]["pool_by_kind"] == {"single_choice": 3, "code_compare": 3}
     assert result.json()["rows"][0]["draw"] == 2
     rows = [dict(id=ws["kp1"], kinds="SC"), dict(id=ws["kp2"], kinds="T")]
     payload["mode"] = "fixed"
@@ -99,12 +101,12 @@ def test_pool_plan_and_draw_keep_manual_constraints():
 
     body = ActivityPlanRequest(chapter_id=60, category="objective_practice", mode="goals", minutes=10)
     raw = {"strategy": "不同题型交替", "rows": [{"id": 1, "draw": 1, "pool": {"S": 1, "C": 2}}]}
-    plan = _validate_plan(raw, body, {1}, {}, _CODES, {})
+    plan = _validate_plan(raw, body, {1}, {}, _CODES, {}, {1: ("表达式", ["x=2"])})
     assert plan.estimated_seconds == 115 and plan.rows[0].reserve == 2
     for invalid in ({"I": -1}, {"P": 2}, {}, {"S": 21}):
         raw["rows"][0]["pool"] = invalid
         with pytest.raises(ValueError):
-            _validate_plan(raw, body, {1}, {}, {k: _CODES[k] for k in "SCI"}, {})
+            _validate_plan(raw, body, {1}, {}, {k: _CODES[k] for k in "SCI"}, {}, {1: ("表达式", ["x=2"])})
     rules = PracticeRules.model_validate({"target_seconds": 210, "goals": [
         {"knowledge_point_id": 1, "total": 2, "pool_by_kind": {"single_choice": 2, "code_compare": 1},
          "by_kind": {"single_choice": 1}},
@@ -136,3 +138,68 @@ def test_pool_inventory_shortages_do_not_become_round_minima(client, db, teacher
     assert data["feasible_goals"][0]["total"] == 1
     assert data["ai_point_quotas"][0]["code_input"] == 2
     assert data["total_shortage"] == 2
+
+def test_practical_topics_stay_on_their_own_pages() -> None:
+    points = [{"id": i, "title": title} for i, title in enumerate(["算法概念", "eval 函数", "列表", "历史"], 1)]
+    pages = [{"page_no": 1, "text": "算法概念与流程"}, {"page_no": 2, "text": "ls = [1, 2]"}]
+    evidence = _evidence(points, pages, {1: [1], 2: [2], 3: [2]})
+    raw = {"strategy": "分配", "rows": [{"id": i, "kinds": "W", "example": "ls=[1,2]"} for i in evidence]}
+    body = ActivityPlanRequest(chapter_id=1, category="assessment", mode="fixed", minutes=20)
+    plan = _validate_plan(raw, body, set(evidence), {}, _CODES, {}, evidence)
+    assert [r.slots for r in plan.rows] == [["single_choice"], ["single_choice"], ["design"], ["single_choice"]]
+    body = body.model_copy(update={"category": "programming_practice"})
+    for kinds in ("W", ""):
+        raw = {"strategy": "无例题", "rows": [{"id": 1, "kinds": kinds}]}
+        plan = _validate_plan(raw, body, {1}, {}, _CODES, {}, evidence)
+        assert plan.rows == [] and plan.estimated_seconds == 0 and "客观练习" in plan.strategy
+
+
+def test_single_kind_pool_keeps_reserve_even_after_trimming() -> None:
+    body = ActivityPlanRequest(chapter_id=1, category="objective_practice", mode="goals", minutes=10)
+    evidence = {1: ("定义", ["计算思维"])}
+    for requested, actual in [(2, 2), (10, 6)]:
+        raw = {"strategy": "概念", "rows": [{"id": 1, "draw": requested, "pool": {"I": 1}}]}
+        plan = _validate_plan(raw, body, {1}, {}, _CODES, {}, evidence)
+        assert plan.rows[0].draw == actual
+        assert plan.rows[0].pool_by_kind == {"single_choice": actual * 3}
+        assert plan.rows[0].reserve == actual * 2
+        assert plan.estimated_seconds == actual * 45
+
+def test_pool_factor_depends_on_each_point_and_follows_actual_draw() -> None:
+    body = ActivityPlanRequest(chapter_id=1, category="objective_practice", mode="goals", minutes=20)
+    evidence = {i: ("概念", []) for i in (1, 2, 3)}
+    raw = {"strategy": "不同的练习需求", "rows": [
+        {"id": 1, "factor": 3, "priority": 3, "draw": 1, "pool": {"S": 7, "M": 1}},
+        {"id": 2, "factor": 4, "priority": 3, "draw": 2, "pool": {"S": 3, "T": 1}},
+        {"id": 3, "factor": 5, "priority": 1, "draw": 1, "pool": {"T": 1}},
+    ]}
+    plan = _validate_plan(raw, body, set(evidence), {}, _CODES, {}, evidence)
+    assert [row.pool_by_kind for row in plan.rows] == [
+        {"single_choice": 2, "multiple_choice": 1},
+        {"single_choice": 6, "boolean": 2},
+        {"boolean": 5},
+    ]
+    assert [row.reserve for row in plan.rows] == [2, 6, 4]
+    raw = {"strategy": "时长有限", "rows": [{"id": 1, "factor": 5, "draw": 4, "pool": {"C": 20}}]}
+    plan = _validate_plan(raw, body.model_copy(update={"minutes": 10}), {1}, {}, _CODES, {}, {1: ("循环", ["x=2"])})
+    assert plan.estimated_seconds == 600 and plan.rows[0].draw == 4
+    raw["rows"].append({"id": 2, "factor": 3, "draw": 1, "pool": {"T": 3}})
+    plan = _validate_plan(raw, body.model_copy(update={"minutes": 10}), {1, 2}, {}, _CODES, {},
+                          {1: ("循环", ["x=2"]), 2: ("定义", [])})
+    assert plan.rows[0].draw == 3 and plan.rows[0].pool_by_kind == {"code_compare": 15}
+    assert plan.estimated_seconds == 480 and plan.trimmed == 1
+
+
+def test_restricted_examples_do_not_force_structured_questions() -> None:
+    body = ActivityPlanRequest(chapter_id=1, category="objective_practice", mode="fixed", minutes=20)
+    for sample in ("r = 3.14 * x", "print(x)", "x = eval(s)", "m = a ** b", "x = n / 2",
+                   "x = s.format(n)", "x = a | b", "x = random.choice(a)", "x = bin(n)"):
+        raw = {"strategy": "考查概念", "rows": [{"id": 1, "kinds": "OCI", "example": sample}]}
+        plan = _validate_plan(raw, body, {1}, {}, _CODES, {}, {1: ("运算", [sample])})
+        assert plan.rows[0].slots == ["single_choice"] * 3, sample
+    raw = {"strategy": "整数运算", "rows": [{"id": 1, "kinds": "I", "example": "n // 2"}]}
+    assert _validate_plan(raw, body, {1}, {}, _CODES, {}, {1: ("计算", ["n//2"])}).rows[0].slots == ["code_input"]
+    coding = body.model_copy(update={"category": "programming_practice"})
+    raw = {"strategy": "计算圆面积", "rows": [{"id": 1, "kinds": "W", "example": "a = 3.14*r*r"}]}
+    plan = _validate_plan(raw, coding, {1}, {}, _CODES, {}, {1: ("面积", ["a=3.14*r*r"])})
+    assert plan.rows[0].slots == ["design"]

@@ -1745,3 +1745,15 @@ def test_verify_python_option_expressions_and_choice_explanation_contradiction()
         )
         is None
     )
+
+def test_multiple_choice_never_truncates_options_or_silently_drops_answers() -> None:
+    for keys, answers, reason in [
+        ("abcdefgh", ["a", "b", "e"], "选项不是四个"),
+        ("abcd", ["a", "b", "e"], "答案引用了不存在的选项"),
+        ("abcd", ["a", "b", "z"], "答案引用了不存在的选项"),
+    ]:
+        question, issue = exercises.normalize_question({
+            "question": "以下哪些字母是元音字母？", "options": {k: k for k in keys},
+            "answer": answers, "explanation": "元音字母包括 a 和 e。", "page_number": 1,
+        }, "multiple", {1})
+        assert question is None and issue == reason

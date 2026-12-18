@@ -93,11 +93,11 @@ it("多标签题只占一位，缺口保留知识点和题型，预估排除备�
   expect(gaps.quotas).toEqual([expect.objectContaining({ knowledge_point_id: 1, code_order: 1 })]);
 });
 
-it.each(["goals","fixed","programming","assessment"] as const)("工作台 %s 仅点击后配题，按方案补题，手动配置可用", async scene => {
+it.each(["goals","fixed","programming","assessment","concept"] as const)("工作台 %s 仅点击后配题，按方案补题，手动配置可用", async scene => {
   const user = userEvent.setup();
   const plans: Record<string,unknown>[] = [];
   const jobs: Record<string,unknown>[] = [];
-  const category = scene === "assessment" ? "assessment" : scene === "programming" ? "programming_practice" : "objective_practice";
+  const category = scene === "assessment" ? "assessment" : scene === "programming" || scene === "concept" ? "programming_practice" : "objective_practice";
   const slot = scene === "programming" ? "design" : "single_choice";
   let approved = false;
   const code = {id:"c1", title:"切片取值", kind:"python", slot:"design", coding_type:"design",
@@ -114,6 +114,7 @@ it.each(["goals","fixed","programming","assessment"] as const)("工作台 %s 仅
     });
     if (url.pathname.endsWith("/plan")) {
       plans.push(body);
+      if (scene === "concept") return Response.json({...suggestion([]), strategy:"建议改用客观练习。", estimated_seconds:0});
       return Response.json(suggestion([scene === "goals" ? {...row(81, [], 2), draw: 1, pool_by_kind: {single_choice:1, code_order:2}} : row(81, [slot])]));
     }
     if (url.pathname.endsWith("/question-candidates")) return Response.json(approved ? [{...code,status:"ready"}] : []);
@@ -144,7 +145,7 @@ it.each(["goals","fixed","programming","assessment"] as const)("工作台 %s 仅
     return Response.json({});
   });
   render(<ActivityWizardModal open courseId={12} chapterId={17}
-    initialKind={scene === "assessment" || scene === "programming" ? scene : "objective"}
+    initialKind={scene === "concept" ? "programming" : scene === "assessment" || scene === "programming" ? scene : "objective"}
     onOpenChange={vi.fn()} onSaved={vi.fn()} />);
   const click = async (name: string | RegExp) => user.click(await screen.findByRole("button",{name}));
   expect(await screen.findByRole("button",{name:"AI 智能分配"})).toBeVisible();
@@ -160,9 +161,18 @@ it.each(["goals","fixed","programming","assessment"] as const)("工作台 %s 仅
   await click(/30\s*分钟/);
   expect(plans).toHaveLength(0);
   await click("AI 智能分配");
+  if (scene === "concept") {
+    expect(await screen.findByText("建议改用客观练习。")).toBeVisible();
+    expect(screen.queryByRole("button",{name:/AI 补齐/})).toBeNull();
+    expect(screen.getByRole("button",{name:"创建并发布"})).toBeDisabled();
+    expect(jobs).toHaveLength(0);
+    await click("手动配置");
+    expect(screen.getByRole("button",{name:"AI 智能配题"})).toBeVisible();
+    return;
+  }
   expect(await screen.findByText("理解边界与下标")).toBeVisible();
   expect(screen.queryByRole("button",{name:"查看配题理由"})).toBeNull();
-  if (scene === "goals") expect(screen.getByText(/题池目标 3 道/)).toBeVisible();
+  if (scene === "goals") expect(screen.getByText(/题池目标 3 道，含 2 道备用题/)).toBeVisible();
   if (scene === "fixed" || scene === "assessment") expect(screen.getByLabelText("第 1 题知识点")).toHaveTextContent("索引");
   expect(plans).toEqual([expect.objectContaining({
     minutes:30, chapter_id:17, category, mode:scene === "goals" ? "goals" : "fixed",

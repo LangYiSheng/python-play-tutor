@@ -39,6 +39,7 @@ interface PlanRailProps {
   level: PlanLevel;
   only: boolean;
   plan: ActivityPlan | null;
+  advice?: string;
   showSummary: boolean;
   estimate: ReturnType<typeof estimatePlan>;
   reserve: number;
@@ -57,7 +58,7 @@ interface PlanRailProps {
 }
 
 export function ActivityPlanSidebar({
-  inventory, goals, minutes, level, only, plan, showSummary, estimate, reserve, blocked, pending,
+  inventory, goals, minutes, level, only, plan, advice, showSummary, estimate, reserve, blocked, pending,
   reviewing, gap, onOnly, onMinutes, onLevel, onPlan, onFill, onReview, onTune, onMode,
 }: PlanRailProps) {
   const plannedPool = goals && Object.keys(estimate.poolCounts).length > 0;
@@ -94,17 +95,20 @@ export function ActivityPlanSidebar({
       </label>}
       <Button className="w-full" variant={plan ? "outline" : "default"} disabled={blocked || !canPlan || (reviewing > 0 && inventory.category !== "programming_practice")} onClick={onPlan}>
         {pending ? <LoaderCircle className="animate-spin" /> : <Sparkles />}
-        {pending ? "正在分析课件…" : plan ? "重新分配" : "AI 智能分配"}
+        {pending ? "正在分析课件…" : plan || advice ? "重新分配" : "AI 智能分配"}
       </Button>
     </fieldset>
     {!canPlan && <p className="text-xs text-muted-foreground">智能配题支持 1 至 65 个知识点，请使用手动配置。</p>}
-    {!showSummary && <p className="text-xs leading-5 text-muted-foreground">根据课件重点分配题量和题型，优先从题库选题。确认后再补题。</p>}
+    {advice && !pending && <p role="status" className="rounded-md bg-muted p-3 text-xs leading-5">
+      {advice}{showSummary && " 已保留原配置。"}
+    </p>}
+    {!showSummary && !advice && <p className="text-xs leading-5 text-muted-foreground">根据课件重点分配题量和题型，优先从题库选题。确认后再补题。</p>}
     {showSummary && <section className="space-y-3 border-t pt-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span>{goals ? "每轮" : "共"} <b className="text-xl">{total}</b> 道</span>
         <span className="flex items-center gap-1"><Clock3 className="size-3.5" />约 {estimate.minutes} 分钟</span>
       </div>
-      {plannedPool && <p className="font-medium">题池目标 {total + reserve} 道</p>}
+      {plannedPool && <p className="font-medium">题池目标 {total + reserve} 道，含 {reserve} 道备用题</p>}
       <div className="flex h-1.5 gap-0.5 overflow-hidden rounded-full" aria-hidden>
         {items.map(([k,n]) => <span key={k} style={{ flex: n, background: questionKindMeta(k).colorVar }} />)}
       </div>
