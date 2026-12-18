@@ -1408,13 +1408,12 @@ def _stem_requirements(kind: str) -> list[str]:
     ]
 
 
-def build_blocks(kind: str, count: int, avoid: Sequence[str] = (), *, difficulty: str = "balanced") -> str:
-    """Build generation requirements block for a question type."""
-    canon = canonical_type(kind)
+def _question_requirements(canon: str, count: int, difficulty: str, *, by_point: bool) -> list[str]:
+    scope = [] if by_point else ["题目要分散在不同的知识点上，不要集中在同一页。"]
     prompt_kind = {"true_false": "judge", "fill_blank": "blank", "short_answer": "short"}.get(canon, canon)
     lines = [
         f'题型：{TYPE_LABELS[canon]}（type 填 "{prompt_kind}"），共 {count} 道。',
-        "题目要分散在不同的知识点上，不要集中在同一页。",
+        *scope,
         "page_number 填题目依据的那一块材料的编号（只填数字）。",
         DIFFICULTY_PROFILES.get(difficulty, DIFFICULTY_PROFILES["balanced"]),
         *_stem_requirements(canon),
@@ -1428,11 +1427,21 @@ def build_blocks(kind: str, count: int, avoid: Sequence[str] = (), *, difficulty
     elif canon == "fill_blank":
         lines.append("填空题每题只允许有且仅有 1 个空位（用 ____ 标出），严禁多空；严禁在题干中列举 3~4 个候选项再问「其中符合/正确/错误的是____」的伪选择型填空；options 填 {}，answer 填单个唯一简短标准答案字符串；若考函数/方法名或输出值有格式歧义，必须在题干写明格式（如“仅填函数名，不带括号”或直接写 ____()）。")
     elif canon == "short_answer":
-        lines.append("简答题的 options 填 {}，answer 写分点清晰的参考答案（含采分要点，不少于 25 字），explanation 写评分标准或考点提示。")
+        rubric = "，explanation 写评分标准或考点提示" if not by_point else ""
+        lines.append(f"简答题的 options 填 {{}}，answer 写分点清晰的参考答案（含采分要点，不少于 25 字）{rubric}。")
+    return lines
+
+
+def _with_avoidance(lines: list[str], avoid: Sequence[str]) -> str:
     if avoid:
         lines.append("下面这些题（含选项或代码片段）已经有了，严禁出重复题、只改措辞/换一两个干扰项的同构题，或把单选题改写成填空/判断题的跨题型重复题：")
         lines.extend(f"- {q}" for q in avoid[:AVOID_PROMPT_LIMIT])
     return "\n".join(lines)
+
+
+def build_blocks(kind: str, count: int, avoid: Sequence[str] = (), *, difficulty: str = "balanced") -> str:
+    lines = _question_requirements(canonical_type(kind), count, difficulty, by_point=False)
+    return _with_avoidance(lines, avoid)
 
 
 def build_quota_blocks(
@@ -1442,27 +1451,10 @@ def build_quota_blocks(
     *,
     difficulty: str = "balanced",
 ) -> str:
-    """Build knowledge-point quota generation block."""
     canon = canonical_type(kind)
-    prompt_kind = {"true_false": "judge", "fill_blank": "blank", "short_answer": "short"}.get(canon, canon)
     batch_total = sum(int(n) for _, n in batch_items)
     label = TYPE_LABELS[canon]
-    lines = [
-        f'题型：{label}（type 填 "{prompt_kind}"），共 {batch_total} 道。',
-        "page_number 填题目依据的那一块材料的编号（只填数字）。",
-        DIFFICULTY_PROFILES.get(difficulty, DIFFICULTY_PROFILES["balanced"]),
-        *_stem_requirements(canon),
-    ]
-    if canon == "code_order":
-        lines.append(_order_plan(difficulty, batch_total))
-    elif canon == "multiple":
-        lines.append("多选题只能有 a、b、c、d 四个选项。至少两个正确项，answer 数组只能引用这四项。")
-    elif canon == "true_false":
-        lines.append('判断题的 options 固定为 {"a": "正确", "b": "错误"}，正确与错误的题各占一半左右。')
-    elif canon == "fill_blank":
-        lines.append("填空题每题只允许有且仅有 1 个空位（用 ____ 标出），严禁多空；严禁在题干中列举 3~4 个候选项再问「其中符合/正确/错误的是____」的伪选择型填空；options 填 {}，answer 填单个唯一简短标准答案字符串；若考函数/方法名或输出值有格式歧义，必须在题干写明格式（如“仅填函数名，不带括号”或直接写 ____()）。")
-    elif canon == "short_answer":
-        lines.append("简答题的 options 填 {}，answer 写分点清晰的参考答案（含采分要点，不少于 25 字）。")
+    lines = _question_requirements(canon, batch_total, difficulty, by_point=True)
     lines.append("请严格按照以下每个知识点的指定题量命题（knowledge_points 数组必须包含对应知识点原名，page_number 填本题真实依据的具体材料编号）：")
     for kp, n in batch_items:
         kp_pgs = sorted(int(p) for p in (kp.get("pages") or []) if int(p) > 0)
@@ -1470,10 +1462,7 @@ def build_quota_blocks(
         ceil_note = f"，且本题题干与全部选项严禁超前引用第 {max(kp_pgs)} 页之后的未学内容" if kp_pgs else ""
         lines.append(f"- 知识点「{kp['title']}」（对应页码：{pages_str}{ceil_note}）：必须出 {n} 道{label}")
     lines.append(f"本批合计共 {batch_total} 道{label}，各知识点题量必须严格对齐。")
-    if avoid:
-        lines.append("下面这些题（含选项或代码片段）已经有了，严禁出重复题、只改措辞/换一两个干扰项的同构题，或把单选题改写成填空/判断题的跨题型重复题：")
-        lines.extend(f"- {q}" for q in avoid[:AVOID_PROMPT_LIMIT])
-    return "\n".join(lines)
+    return _with_avoidance(lines, avoid)
 
 
 def _letters(raw: Any) -> list[str]:
@@ -1824,6 +1813,32 @@ def _generation_messages(kind: str, blocks: str, knowledge: str, notes: str) -> 
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
+def _avoidance_hint(
+    kind: str, collected: Sequence[dict[str, Any]], rejected_dup_stems: Sequence[str],
+) -> str:
+    hint_lines: list[str] = [
+        _format_avoid_entry(
+            {
+                "stem": q["question"],
+                "kind": kind,
+                "title": q.get("title"),
+                "options": q.get("options"),
+                "answer": q.get("answer"),
+                "structure": q.get("structure"),
+            }
+        )
+        for q in collected[-20:]
+    ]
+    for dup_s in rejected_dup_stems[-10:]:
+        if dup_s and dup_s not in hint_lines:
+            hint_lines.append(dup_s)
+    return (
+        "\n以下题目已采用或被判定与现有题库重复，严禁再次出类似题：\n" + "\n".join(f"- {h}" for h in hint_lines)
+        if hint_lines
+        else ""
+    )
+
+
 def _retry_guidance() -> str:
     return (
         "务必改用概念辨析、报错诊断、写法对比、场景应用或边界条件等不同角度，"
@@ -1948,27 +1963,7 @@ def _generate_kind(
             break
         if attempt + 1 < total_attempts:
             reasons = "、".join(sorted(set(rejected))) if rejected else f"返回数量不足（还缺 {need} 道）"
-            hint_lines: list[str] = [
-                _format_avoid_entry(
-                    {
-                        "stem": q["question"],
-                        "kind": kind,
-                        "title": q.get("title"),
-                        "options": q.get("options"),
-                        "answer": q.get("answer"),
-                        "structure": q.get("structure"),
-                    }
-                )
-                for q in collected[-20:]
-            ]
-            for dup_s in rejected_dup_stems[-10:]:
-                if dup_s and dup_s not in hint_lines:
-                    hint_lines.append(dup_s)
-            existing_hint = (
-                "\n以下题目已采用或被判定与现有题库重复，严禁再次出类似题：\n" + "\n".join(f"- {h}" for h in hint_lines)
-                if hint_lines
-                else ""
-            )
+            existing_hint = _avoidance_hint(kind, collected, rejected_dup_stems)
             request = f"请严格补充生成 {need} 道全新、互不重复的{TYPE_LABELS[kind]}。"
             messages = [
                 *messages[:2],
@@ -2506,27 +2501,7 @@ def generate_by_point_quotas(
                         pages_str = "、".join(str(p) for p in kp_pgs)
                         ceil_note = f"，且严禁超前引用第 {max(kp_pgs)} 页之后的未学内容" if kp_pgs else ""
                         missing_lines.append(f"- 知识点「{kp['title']}」（对应页码：{pages_str}{ceil_note}）：还需补充 {rem} 道{TYPE_LABELS[k]}")
-                    hint_lines = [
-                        _format_avoid_entry(
-                            {
-                                "stem": q["question"],
-                                "kind": k,
-                                "title": q.get("title"),
-                                "options": q.get("options"),
-                                "answer": q.get("answer"),
-                                "structure": q.get("structure"),
-                            }
-                        )
-                        for q in batch_out[-20:]
-                    ]
-                    for dup_s in rejected_dup_stems[-10:]:
-                        if dup_s and dup_s not in hint_lines:
-                            hint_lines.append(dup_s)
-                    existing_hint = (
-                        "\n以下题目已采用或被判定与现有题库重复，严禁再次出类似题：\n" + "\n".join(f"- {h}" for h in hint_lines)
-                        if hint_lines
-                        else ""
-                    )
+                    existing_hint = _avoidance_hint(k, batch_out, rejected_dup_stems)
                     missing_block = "\n".join(missing_lines)
                     messages = [
                         *messages[:2],
