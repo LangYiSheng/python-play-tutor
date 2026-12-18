@@ -241,3 +241,25 @@ def test_practice_round_avoids_cross_kind_near_duplicate_twins(client, db, stude
     assert opened.status_code == 200, opened.text
     drawn_ids = {item["question_id"] for item in opened.json()["round"]["items"]}
     assert drawn_ids == {"dup-q3-single", "dup-fill-distinct"}
+
+
+def test_round_variety_is_a_preference_below_unseen_questions_and_within_time_slack(monkeypatch):
+    from random import Random
+    from app import practice_rounds
+
+    monkeypatch.setattr(practice_rounds, "rng", Random(17))
+    pool = {1: {"s": "single_choice", "o": "code_order", "i": "code_input"}}
+    rules = {"target_seconds": 195, "goals": [
+        {"knowledge_point_id": 1, "total": 2, "pool_by_kind": dict.fromkeys(pool[1].values(), 1)},
+    ]}
+    seconds = {"s": 90, "o": 100, "i": 110}
+
+    def draw(*seen):
+        return set(practice_rounds.draw_pool_round(rules, pool, seconds, set(seen), set())[1])
+
+    assert draw() == {"o", "i"}
+    assert draw("i") == {"s", "o"}
+    seconds["i"] = 300
+    assert draw() == {"s", "o"}
+    rules["goals"][0]["by_kind"] = {"code_input": 1}
+    assert "i" in draw("i")

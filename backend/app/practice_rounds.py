@@ -35,7 +35,7 @@ from app.models import (
 )
 from app.practice_rules import eligible_questions
 from app.practice_rules import allocate_initial, candidate_pool
-from app.question_types import question_type
+from app.question_types import STRUCTURED_KINDS, question_type
 from app.question_pacing import SLOT_SECONDS
 
 rng = SystemRandom()
@@ -473,6 +473,10 @@ def draw_pool_round(rules, pool, seconds, seen, wrong, is_similar=None):
     weights = {g["knowledge_point_id"]: g.get("pool_by_kind", {}) for g in rules["goals"]}
     required = {g["knowledge_point_id"]: g.get("by_kind", {}) for g in rules["goals"]}
     count = sum(max(g["total"], sum(g.get("by_kind", {}).values())) for g in rules["goals"])
+    practical = {
+        kind for pid, choices in pool.items() for kind in set(choices.values())
+        if kind in STRUCTURED_KINDS and weights[pid].get(kind)
+    }
     # Large manually expanded pools should not turn a round start into an exhaustive search.
     attempts = min(40, max(1, 1600 // max(1, count)), max(1, 60000 // max(1, sum(map(len, pool.values())))))
     similar = lru_cache(maxsize=4096)(is_similar) if is_similar else None
@@ -500,15 +504,19 @@ def draw_pool_round(rules, pool, seconds, seen, wrong, is_similar=None):
             ordered[pid] = {qid: choices[qid] for qid in sorted(ids, key=rank.__getitem__)}
         selection = allocate_initial(rules, ordered, shuffle=False, is_similar=similar)
         repeats = outside = duplicates = elapsed = 0
+        missing = practical.copy()
         for pid, ids in selection.items():
             kinds = Counter(pool[pid][qid] for qid in ids)
             duplicates += sum(max(0, n - max(1, required[pid].get(k, 0))) for k, n in kinds.items())
             if weights[pid]:
+                missing.difference_update(k for k in kinds if weights[pid].get(k))
                 outside += sum(max(0, n - weights[pid].get(k, 0)) for k, n in kinds.items())
             repeats += sum(qid in seen for qid in ids)
             elapsed += sum(seconds[qid] for qid in ids)
         deviation = abs(elapsed - target) + max(0, elapsed - target) if target else 0
-        score = (repeats, outside, deviation + 60 * duplicates)
+        # One short question of slack for each extra skill covered, never a quota.
+        variety = 30 * len(missing) if len(practical) > 1 else 0
+        score = (repeats, outside, deviation + 60 * duplicates + variety)
         if best is None or score < best[0]:
             best = (score, selection)
         if score == (0, 0, 0):
