@@ -30,6 +30,7 @@ from .defaults import environment_protocol
 DEEPSEEK_FORMATS = {"wav", "pcm"}
 DASHSCOPE_FORMATS = {"mp3", "wav", "pcm", "opus"}
 DASHSCOPE_SAMPLE_RATE = 24000
+DASHSCOPE_RESULT_HOST = "dashscope-result-bj.oss-cn-beijing.aliyuncs.com"
 MAX_TTS_RETRIES = 3
 TTS_RETRY_DELAYS = (0.8, 1.8, 3.2)
 NO_RETRY_TRANSPORT = (httpx.LocalProtocolError, httpx.UnsupportedProtocol, httpx.InvalidURL)
@@ -222,7 +223,11 @@ def _validate_audio_download_url(url: str) -> str:
         _ = parts.port
     except ValueError as exc:
         raise SpeechFailed("语音合成返回的音频地址格式无效") from exc
-    if scheme != "https" or not host or parts.username or parts.password:
+    # 百炼可能返回 HTTP 签名链接。仅匹配完整的北京结果域名，不接受额外端口或凭据。
+    if scheme == "http" and parts.netloc.lower() == DASHSCOPE_RESULT_HOST:
+        parts = parts._replace(scheme="https")
+        raw = parts.geturl()
+    if parts.scheme != "https" or not host or parts.username is not None or parts.password is not None:
         raise SpeechFailed("语音合成返回的音频地址不安全")
     if host == "localhost" or host.endswith(".localhost"):
         raise SpeechFailed("语音合成返回的音频地址不允许指向本机或内网")
@@ -266,13 +271,12 @@ def _dashscope_audio(config: SpeechSettings, response: httpx.Response) -> bytes:
         if len(audio) > MAX_AUDIO_DOWNLOAD_BYTES:
             raise SpeechFailed("语音合成返回的音频体积过大")
     else:
-        url = _validate_audio_download_url(str(audio_info.get("url") or "").strip())
+        current_url = str(audio_info.get("url") or "").strip()
         audio = b""
         try:
             with httpx.Client(timeout=config["timeout"], follow_redirects=False) as client:
-                current_url = url
                 for _hop in range(MAX_AUDIO_REDIRECTS + 1):
-                    _validate_audio_download_url(current_url)
+                    current_url = _validate_audio_download_url(current_url)
                     download = client.get(current_url)
                     if download.status_code in {301, 302, 303, 307, 308}:
                         headers = getattr(download, "headers", None) or {}

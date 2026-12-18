@@ -268,6 +268,8 @@ docker compose --env-file deploy/.env -p pythontopia-reborn -f deploy/compose.ym
 
 项目使用云端语音，配置入口见上方“资料讲解与语音合成”；当前支持的协议及参数见环境模板和后台配置。仓库不提供自托管语音镜像，部署者需在自己的授权环境验证音质、格式和容量。
 
+百炼返回的音频链接和每次重定向都要经过校验。若北京结果域名 `dashscope-result-bj.oss-cn-beijing.aliyuncs.com` 返回 HTTP 链接且未携带用户信息或显式端口，服务端保留路径和签名参数，改用 HTTPS 下载，失败时不回退到 HTTP。其他 HTTP 地址以及本机、内网地址仍会被拦截。排查时只记录协议和域名，避免泄露签名链接。
+
 ### PPT / PPTX转换
 
 基础 Compose 默认启动转换器。首次部署时，在私有环境文件中设置独立的随机令牌 `REBORN_CONVERTER_TOKEN`（至少 24 个字符）。API 与转换器读取同一份令牌。地址默认使用 `http://converter:8090`，连接其他转换服务时才需设置 `REBORN_CONVERTER_URL`。

@@ -204,10 +204,19 @@ def test_tts_retries_429_and_recovers(monkeypatch):
     assert audio[:4] == b"RIFF"
 
 
-def test_dashscope_posts_native_body_and_downloads_the_audio(monkeypatch):
+@pytest.fixture
+def public_dns(monkeypatch):
+    # 模拟下载不应依赖宿主机代理对 .example 域名的解析结果。
+    monkeypatch.setattr(tts.socket, "getaddrinfo", lambda *args, **kwargs: [(0, 0, 0, "", ("1.1.1.1", 0))])
+
+
+@pytest.mark.parametrize("delivery", ["https", "signed_http", "redirect"])
+def test_dashscope_posts_native_body_and_downloads_the_audio(monkeypatch, public_dns, delivery):
     posts: list[tuple[str, dict]] = []
     downloads: list[str] = []
     payload = wav_bytes(1.0)
+    https_url = "https://oss.example/audio.wav"
+    signed_url = "http://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/a%2Fb.wav?Expires=123&Signature=a%2Bb%3D"
 
     class FakeResponse:
         def __init__(self, json_body=None, content=b""):
@@ -230,10 +239,13 @@ def test_dashscope_posts_native_body_and_downloads_the_audio(monkeypatch):
 
         def post(self, url, headers=None, json=None):
             posts.append((url, json))
-            return FakeResponse({"output": {"audio": {"data": "", "url": "https://oss.example/audio.wav"}}})
+            link = signed_url if delivery == "signed_http" else https_url
+            return FakeResponse({"output": {"audio": {"data": "", "url": link}}})
 
         def get(self, url):
             downloads.append(url)
+            if delivery == "redirect" and len(downloads) == 1:
+                return tts.httpx.Response(302, headers={"Location": signed_url})
             return FakeResponse(content=payload)
 
     monkeypatch.setattr(tts.httpx, "Client", FakeClient)
@@ -250,7 +262,10 @@ def test_dashscope_posts_native_body_and_downloads_the_audio(monkeypatch):
     assert body == {"model": "qwen-audio-3.0-tts-flash",
                     "input": {"text": "这一页讲变量。", "voice": "longanhuan_v3.6",
                               "format": "wav", "sample_rate": 24000}}
-    assert downloads == ["https://oss.example/audio.wav"]
+    expected = [https_url] if delivery != "signed_http" else []
+    if delivery != "https":
+        expected.append(signed_url.replace("http://", "https://"))
+    assert downloads == expected
     assert audio[:4] == b"RIFF"
 
 
@@ -274,7 +289,7 @@ def test_endpoint_accepts_a_full_dashscope_url():
         assert tts.endpoint(base, "/v1/tools/tts") == "https://api.deepseek.com/v1/tools/tts"
 
 
-def test_dashscope_instruction_respects_model_support_and_cosyvoice_weight(monkeypatch):
+def test_dashscope_instruction_respects_model_support_and_cosyvoice_weight(monkeypatch, public_dns):
     posts: list[dict] = []
     payload = wav_bytes(1.0)
 
@@ -350,6 +365,10 @@ def test_dashscope_instruction_respects_model_support_and_cosyvoice_weight(monke
     "bad_url",
     [
         "http://oss.example/audio.wav",
+        "http://dashscope-result-bj.oss-cn-beijing.aliyuncs.com.example/audio.wav",
+        "http://another-bucket.oss-cn-beijing.aliyuncs.com/audio.wav",
+        "http://dashscope-result-bj.oss-cn-beijing.aliyuncs.com:8000/audio.wav",
+        "http://user@dashscope-result-bj.oss-cn-beijing.aliyuncs.com/audio.wav",
         "https://127.0.0.1/audio.wav",
         "https://169.254.169.254/latest/meta-data",
         "https://10.0.0.5/audio.wav",
@@ -402,7 +421,13 @@ def test_dashscope_audio_download_blocks_ssrf_urls(monkeypatch, bad_url):
     assert get_called is False
 
 
-def test_dashscope_audio_download_blocks_unsafe_redirect(monkeypatch):
+def test_dashscope_result_upgrade_still_checks_dns(monkeypatch):
+    monkeypatch.setattr(tts.socket, "getaddrinfo", lambda *args, **kwargs: [(0, 0, 0, "", ("10.0.0.1", 0))])
+    with pytest.raises(tts.SpeechFailed, match="解析为内网"):
+        tts._validate_audio_download_url("http://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/audio.wav")
+
+
+def test_dashscope_audio_download_blocks_unsafe_redirect(monkeypatch, public_dns):
     class FakeResponse:
         def __init__(self, status_code=200, json_body=None, headers=None):
             self.status_code = status_code
