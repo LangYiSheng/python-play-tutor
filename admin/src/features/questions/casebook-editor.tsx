@@ -7,10 +7,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, errorMessage, scoped } from "@/lib/api";
 import { runStructuredTests } from "../../../../shared/pythonRunner";
-import { inputExamples, parseProbe, type ComparisonAnswer, type OrderAnswer, type InputDraft } from "../../../../shared/structuredQuestions";
+import { flatIndents, inputExamples, parseProbe, type ComparisonAnswer, type OrderAnswer, type InputDraft } from "../../../../shared/structuredQuestions";
 import { ComparisonPrograms, InputBoundsFields } from "./code-compare-fields";
 import { shuffleOrder } from "./code-order";
 import { ReferenceBlocks, TrialBlocks } from "./code-order-fields";
+import { IndentTrial, toggleIndent } from "./indent-order";
 import { InputGoalFields } from "./input-goal-fields";
 import { casebookPayload, type Casebook, type OrderCasebook, type Verification } from "./casebook";
 import { CaseFields } from "./case-fields";
@@ -22,7 +23,7 @@ function OrderSetup({ draft, change }: { draft: OrderCasebook; change: (value: O
   return <>
     <div className="flex flex-wrap items-center gap-2">
       <Label>运行方式</Label>
-      <SelectField aria-label="运行方式" value={draft.mode}
+      <SelectField aria-label="运行方式" value={draft.mode} disabled={!!draft.indents}
         onValueChange={mode => change({ ...draft, mode: mode as OrderCasebook["mode"] })}>
         <option value="body">函数体</option>
         <option value="module">完整模块</option>
@@ -45,7 +46,7 @@ function OrderSetup({ draft, change }: { draft: OrderCasebook; change: (value: O
 export function CasebookEditor({ draft, courseId, onChange, onRunning }: {
   draft: Casebook; courseId: number; onChange: (value: Casebook) => void; onRunning: (value: boolean) => void;
 }) {
-  const [order, setOrder] = useState<string[]>();
+  const [trial, setTrial] = useState<OrderAnswer>();
   const [program, setProgram] = useState<"A" | "B" | null>(null);
   const [text, setText] = useState("");
   const [report, setReport] = useState<ReturnType<typeof trialReport>>();
@@ -96,7 +97,7 @@ export function CasebookEditor({ draft, courseId, onChange, onRunning }: {
       } else {
         let selection: OrderAnswer | ComparisonAnswer | InputDraft;
         if (draft.kind === "code_order") {
-          selection = { order: order ?? draft.initial };
+          selection = trial ?? { order: draft.initial, ...(draft.indents && {indents: flatIndents(draft.initial)}) };
         } else {
           if (draft.kind === "code_compare" && !program) throw new Error("请在试答区选择程序");
           if (structure.input.type === "stdin") throw new Error("请输入函数参数");
@@ -125,7 +126,7 @@ export function CasebookEditor({ draft, courseId, onChange, onRunning }: {
   const running = !!operation;
   const stopButton = <Button type="button" size="sm" variant="outline" onClick={stop}><Square/>停止运行</Button>;
   const errorText = error && <p role="alert" className="break-all text-sm text-destructive">{error.message}</p>;
-  const current = draft.kind === "code_order" ? order ?? draft.initial : [];
+  const current = draft.kind === "code_order" ? trial?.order ?? draft.initial : [];
   const stdio = draft.kind === "code_order" && draft.mode === "stdio";
   return <div className="space-y-3">
     <fieldset className="min-w-0 space-y-3" disabled={running}>
@@ -147,10 +148,22 @@ export function CasebookEditor({ draft, courseId, onChange, onRunning }: {
         change(draft.kind === "code_input" && domain.type !== draft.domain.type
           ? { ...draft, domain, witness: "" } : { ...draft, domain });
       }}/>}
-      {draft.kind === "code_input" ? <InputGoalFields draft={draft} change={change}/> : draft.kind === "code_order" ? <ReferenceBlocks blocks={draft.blocks} update={(blocks, resized) => {
+      {draft.kind === "code_order" && draft.mode === "body" && <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" variant="outline" size="sm" onClick={()=>{
+          try {
+            const next = toggleIndent(draft);
+            setTrial(undefined);
+            change(next);
+          } catch (cause) { setError({action:'verify',message:errorMessage(cause)}); }
+        }}>{draft.indents ? '合并为普通排序' : '拆成单行，让学生调整缩进'}</Button>
+        <span className="text-xs text-muted-foreground">{draft.indents ? '合并后循环和分支将整块移动。' : '可先粘贴完整代码，再按行拆分，保留参考缩进。'}</span>
+      </div>}
+      {draft.kind === "code_input" ? <InputGoalFields draft={draft} change={change}/> : draft.kind === "code_order" ? <ReferenceBlocks blocks={draft.blocks}
+        indents={draft.indents} setDepth={(id,n)=>change({...draft,missingReference:false,indents:{...draft.indents,[id]:n}})} update={(blocks, resized) => {
         const ids = blocks.map(block => block.id);
-        if (resized) setOrder(undefined);
-        change({ ...draft, blocks, missingReference: false, initial: resized ? shuffleOrder(ids, [ids]) : draft.initial });
+        if (resized) setTrial(undefined);
+        const indents = draft.indents && Object.fromEntries(ids.map(id => [id, draft.indents?.[id] ?? 0]));
+        change({ ...draft, blocks, indents, missingReference: false, initial: resized ? shuffleOrder(ids, [ids]) : draft.initial });
       }}/> : <>
         {draft.setup === undefined && <p className="text-xs text-muted-foreground">每段程序都须包含一个单参数 solve 函数，用 return 返回结果。可定义辅助函数和类。</p>}
         <ComparisonPrograms statements={draft.setup !== undefined} programs={draft.programs} maxLength={12000}
@@ -172,7 +185,7 @@ export function CasebookEditor({ draft, courseId, onChange, onRunning }: {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <strong className="text-sm">学生视角试答</strong>
         {draft.kind === "code_order" && <Button type="button" size="sm" variant="outline" disabled={running} onClick={() => {
-          setOrder(undefined);
+          setTrial(undefined);
           const ids = draft.blocks.map(block => block.id);
           change({ ...draft, initial: shuffleOrder(ids, [ids]) });
         }}><Shuffle/>重新打乱题面</Button>}
@@ -192,8 +205,9 @@ export function CasebookEditor({ draft, courseId, onChange, onRunning }: {
             <Input aria-label="试答输入" className="font-mono" value={text} maxLength={1024}
               placeholder={inputExamples[draft.domain.type]} onChange={e => {setText(e.target.value); resetResult();}}/>
           </label>
-        </> : draft.kind === "code_order" ? <TrialBlocks blocks={draft.blocks} current={current} onMove={ids => {
-          setOrder(ids);
+        </> : draft.kind === "code_order" && draft.indents ? <IndentTrial blocks={draft.blocks} order={current} indents={trial?.indents}
+          update={next=>{setTrial(next);resetResult();}}/> : draft.kind === "code_order" ? <TrialBlocks blocks={draft.blocks} current={current} onMove={ids => {
+          setTrial({order:ids});
           resetResult();
         }}/> : <>
           <div className="flex flex-wrap items-center gap-3 text-sm">
@@ -211,7 +225,7 @@ export function CasebookEditor({ draft, courseId, onChange, onRunning }: {
         {operation === "trial" ? stopButton : <Button type="button" size="sm" disabled={running}
           onClick={() => void run("trial")}><Play/>运行试答</Button>}
         <Button type="button" size="sm" variant="ghost" disabled={running} onClick={() => {
-          setOrder(undefined); setText(""); setProgram(null); resetResult();
+          setTrial(undefined); setText(""); setProgram(null); resetResult();
         }}><RotateCcw/>重置试答</Button>
         <span className="text-xs text-muted-foreground">{operation === "trial"
           ? "浏览器运行中 " + progress : "在浏览器运行，不记录成绩。"}</span>

@@ -4,7 +4,27 @@ export { validProbe, type ComparisonInput, type ComparisonOutputs, type InputTyp
 /** Public data and student drafts only. Bug exercises include a public comparator. Witness inputs stay private. */
 export interface CodeBlock { id: string; code: string }
 export interface OrderStructure { blocks: CodeBlock[] }
-export interface OrderAnswer { order: string[] }
+export type Indents = Record<string, number>;
+export interface OrderAnswer { order: string[]; indents?: Indents }
+export const maxOrderDepth = 2;
+
+/** The same horizontal thresholds apply to teacher trials and student gestures. */
+export function draggedDepth(start: number, dx: number): number {
+  const steps = Math.abs(dx) < 22 ? 0 : Math.abs(dx) < 56 ? 1 : 2;
+  return Math.max(0, Math.min(maxOrderDepth, start + Math.sign(dx) * steps));
+}
+
+export function flatIndents(ids: readonly string[]): Indents {
+  return Object.fromEntries(ids.map(id => [id, 0]));
+}
+
+function validIndents(ids: readonly string[], levels: unknown): levels is Indents {
+  if (!levels || typeof levels !== 'object' || Array.isArray(levels) || Object.keys(levels).length !== ids.length) return false;
+  return ids.every(id => {
+    const n = (levels as Indents)[id];
+    return Object.prototype.hasOwnProperty.call(levels, id) && typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= maxOrderDepth;
+  });
+}
 export interface ComparisonStructure { setup?: string; parameter?: string; programs: { A: string; B: string }; input: ComparisonInput }
 export interface ComparisonAnswer {
   program: 'A' | 'B' | null;
@@ -15,7 +35,7 @@ export interface ComparisonAnswer {
   B?: ReturnValue;
 }
 export interface PublicTest { id: string; input: Probe; expected: ReturnValue }
-export type OrderStructureV2 = OrderStructure & { version: 2; tests: PublicTest[] } & (
+export type OrderStructureV2 = OrderStructure & { version: 2; tests: PublicTest[]; can_indent?: true } & (
   | { runner: 'solve'; layout: 'body'; parameter: string; setup?: string; input: ComparisonInput }
   | { runner: 'solve'; layout: 'module'; parameter?: never; input: ComparisonInput }
   | { runner: 'stdio'; layout: 'module'; parameter?: never; input: { type: 'stdin' } }
@@ -203,8 +223,9 @@ export function comparisonSelection(value: unknown): ComparisonAnswer | null {
 export function restoreOrder(value: unknown): OrderAnswer | null {
   if (!value || typeof value !== 'object' || !('order' in value)) return null;
   const ids = value.order;
-  return Array.isArray(ids) && ids.length <= 12 && ids.every(id => typeof id === 'string')
-    ? { order: [...ids] } : null;
+  if (!Array.isArray(ids) || ids.length > 12 || !ids.every(id => typeof id === 'string')) return null;
+  if (!('indents' in value)) return { order: [...ids] };
+  return validIndents(ids, value.indents) ? { order: [...ids], indents: { ...value.indents } } : null;
 }
 
 export function orderBlocks(structure?: QuestionStructure | null): CodeBlock[] {
@@ -220,7 +241,9 @@ export function completeOrder(blocks: readonly CodeBlock[], draft: unknown, allo
 }
 
 export function orderSelection(structure: OrderStructureV2, value: unknown): OrderAnswer | null {
-  const answer = value == null ? { order: structure.blocks.map(block => block.id) } : restoreOrder(value);
+  const ids = structure.blocks.map(block => block.id);
+  const answer = value == null ? { order: ids, ...(structure.can_indent && { indents: flatIndents(ids) }) } : restoreOrder(value);
+  if (!answer || !!structure.can_indent !== !!answer.indents) return null;
   return completeOrder(structure.blocks, answer, true) ? answer : null;
 }
 
@@ -232,10 +255,14 @@ export function displayOrderSolution(structure: StructuredV2 | null | undefined,
   return lines.slice(1, -1).map(line => line.replace(/^ {4}/, '')).join('\n');
 }
 
-export function orderSource(structure: OrderStructureV2, order: readonly string[]): string {
-  if (!completeOrder(structure.blocks, { order }, true)) throw new Error('请完整排列所有代码块');
+export function orderedStatements(structure: OrderStructureV2, order: readonly string[], indents?: Indents): string {
+  if (!orderSelection(structure, indents ? { order, indents } : { order })) throw new Error('请检查代码块顺序和缩进');
   const blocks = new Map(structure.blocks.map(block => [block.id, block.code]));
-  const source = order.map(id => blocks.get(id)!).join('\n').replace(/\r\n?/g, '\n');
+  return order.map(id => '    '.repeat(indents?.[id] ?? 0) + blocks.get(id)!).join('\n').replace(/\r\n?/g, '\n');
+}
+
+export function orderSource(structure: OrderStructureV2, order: readonly string[], indents?: Indents): string {
+  const source = orderedStatements(structure, order, indents);
   if (structure.layout === 'module') return source;
   return programSource(structure, source);
 }

@@ -10,6 +10,7 @@ import { useQuestionEditor } from "@/features/questions/use-editor";
 import { approveDrafts } from "@/features/questions/approve-drafts";
 import { casebookPayload, parseExpected, readCasebook } from "@/features/questions/casebook";
 import { StructuredPreview } from "@/features/questions/structured-preview";
+import { toggleIndent } from "@/features/questions/indent-order";
 import { trialReport } from "@/features/questions/case-results";
 import { CaseSubmission } from "@/features/analytics/case-submission";
 import * as runner from "../../shared/pythonRunner";
@@ -69,6 +70,34 @@ it("保留纯类型、测试标识、输入域默认值、参考顺序和签名�
       });
     }
   }
+});
+
+it("拆分循环保留私有层级，题面顶格，往返和合并都保持语义", () => {
+  const draft=readCasebook('code_order',question)!;
+  if(draft.kind!=='code_order') throw new Error();
+  const blocks=[{id:'a',code:'for n in nums:\n    if n > 0:\n        result.append(n)'},{id:'b',code:'result.sort()'}];
+  const split=toggleIndent({...draft,blocks,setup:'result = []'});
+  expect(split.verification).toBeUndefined();
+  expect(split.blocks.map(b=>split.indents?.[b.id])).toEqual([0,1,2,0]);
+  expect(split.blocks.every(b=>b.code.trimStart()===b.code)).toBe(true);
+  const data=casebookPayload(split);
+  expect(data.structure).toMatchObject({can_indent:true});
+  expect(data.answer).toMatchObject({reference_indents:split.indents});
+  expect(casebookPayload(readCasebook('code_order',{...question,...data})!)).toEqual(data);
+  expect(toggleIndent(split).blocks.map(b=>b.code)).toEqual(blocks.map(b=>b.code));
+});
+
+it("教师试答从零级开始，调整试答不改变参考缩进",async()=>{
+  const user=await start({...question,structure:{...order,can_indent:true,blocks:[{id:'a',code:'if nums:'},{id:'b',code:'return 1'},{id:'c',code:'return 0'}]},
+    answer:{reference_order:['a','b','c'],reference_indents:{a:0,b:1,c:0}}});
+  const inc=screen.getByRole('button',{name:'增加试答块 2缩进'});
+  expect(inc).toHaveAttribute('title',expect.stringContaining('0 级'));
+  await user.click(inc);
+  await user.click(inc);
+  expect(inc).toBeDisabled();
+  expect(screen.getByRole('button',{name:'增加参考块 2缩进'})).toHaveAttribute('title',expect.stringContaining('1 级'));
+  await user.click(screen.getByText('重置试答'));
+  expect(inc).toHaveAttribute('title',expect.stringContaining('0 级'));
 });
 
 it("完整模块不附参数名，标准输入输出原样保留空字符串、缩进和多行文本", () => {

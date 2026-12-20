@@ -109,6 +109,23 @@ it("preserves complete typed receipts on reload, while sending only the learner'
   expect(isStructuredReceipt({ ...syntax, results: [] })).toBe(false);
 });
 
+it("reconstructs nested statements for the worker and keeps the exact layout on errors and draft restore", async () => {
+  const body: OrderStructureV2 = { ...order, runner:'solve', layout:'body', parameter:'x', input:{type:'integer'}, can_indent:true, setup:'result = 0',
+    blocks:[{id:'b',code:'result = x'},{id:'a',code:'if x:'}] };
+  const layout = {order:['a','b'],indents:{a:0,b:1}};
+  const run = vi.fn().mockResolvedValue([{stdout:'{"status":"ok","actual":1}'}]);
+  const receipt = await executeTests(run,body,3,layout,new AbortController().signal);
+  expect(run.mock.calls[0]![0][0].code).toBe('def solve(x):\n    result = 0\n    if x:\n        result = x\n    return result');
+  const policy = questionType('code_order');
+  expect(policy.serialize(policy.restore(receipt))).toEqual(layout);
+  expect(policy.restore({...layout,indents:{a:0,b:3}})).toBeNull();
+  expect(() => orderSource(body,layout.order)).toThrow();
+  run.mockResolvedValue([{stdout:'{"status":"compile_error","error_type":"IndentationError"}'}]);
+  const invalid = {...layout,indents:{a:0,b:0}};
+  const error = await executeTests(run,body,3,invalid,new AbortController().signal);
+  expect(policy.restore(error)).toEqual({...invalid,version:2,revision:3,compile_error:'IndentationError'});
+});
+
 it("rejects missing or duplicate cases before execution and does not score an exception in a candidate", async () => {
   const signal = new AbortController().signal;
   const schedule = vi.fn();

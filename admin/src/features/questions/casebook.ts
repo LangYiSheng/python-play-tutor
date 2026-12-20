@@ -3,7 +3,7 @@ import type { Question } from "@/lib/types";
 import {
   type InputGoal, type InputReceipt, displayProbe, isReturnValue, isStructuredV2, parseProbe,
   type CodeBlock, type ComparisonInput, type ComparisonOutputs, type Probe,
-  type PublicTest, type ReturnValue, type StructuredV2,
+  flatIndents, type Indents, type PublicTest, type ReturnValue, type StructuredV2,
 } from "../../../../shared/structuredQuestions";
 import { comparisonDraft, inputSpec, type ComparisonDraft, type InputBounds } from "./code-compare";
 import { orderDraft, type OrderDraft } from "./code-order";
@@ -14,7 +14,7 @@ export interface CompareKeyV2 {
   program: "A" | "B";
   example: { input: Probe } & Partial<ComparisonOutputs>;
 }
-export interface OrderKeyV2 { reference_order: string[] }
+export interface OrderKeyV2 { reference_order: string[]; reference_indents?: Indents }
 interface InputKey { witness: Probe; observed?: InputReceipt["observation"] }
 type Key = CompareKeyV2 | OrderKeyV2 | InputKey;
 export interface Verification {
@@ -34,6 +34,7 @@ export interface OrderCasebook extends CasebookBase {
   parameter: string;
   blocks: CodeBlock[];
   initial: string[];
+  indents?: Indents;
   missingReference?: boolean;
 }
 export interface CompareCasebook extends CasebookBase {
@@ -118,6 +119,7 @@ export function readCasebook(kind: CasebookKind, q?: Question | null): Casebook 
       parameter: structure.layout === "body" ? structure.parameter : "x",
       tests: structure.tests.map(row => restoreCase(row, structure, row.id)),
       initial, blocks: reference.map(id => structure.blocks.find(block => block.id === id)!),
+      indents: structure.can_indent ? (answer && 'reference_order' in answer && answer.reference_indents) || flatIndents(initial) : undefined,
       missingReference: !answer,
     };
   }
@@ -186,8 +188,11 @@ export function casebookPayload(draft: Casebook, options: { forRun?: boolean; al
     });
     const blocks = draft.initial.map(id => draft.blocks.find(block => block.id === id)!);
     if (blocks.some(block => !block?.code.trim())) throw new Error("请填写每个代码块");
+    if (draft.indents && (draft.mode !== 'body' || blocks.some(b => /^\s|[\r\n\t]/.test(b.code)))) {
+      throw new Error('可调整缩进的题目须使用函数体，每块一行顶格代码，层级用左右箭头设置');
+    }
     const answer = verified ?? (draft.missingReference && options.allowEmptyAnswer
-      ? null : { reference_order: draft.blocks.map(block => block.id) });
+      ? null : { reference_order: draft.blocks.map(block => block.id), ...(draft.indents && {reference_indents: draft.indents}) });
     if (spec.type === "stdin") {
       return { structure: { version: 2, runner: "stdio", layout: "module", input: spec, blocks, tests }, answer };
     }
@@ -196,7 +201,7 @@ export function casebookPayload(draft: Casebook, options: { forRun?: boolean; al
     if (!/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(draft.parameter.trim()) || draft.parameter.trim() === "solve") {
       throw new Error("参数名须以英文字母开头，只能含字母、数字和下划线，最多 40 位，不能使用 solve");
     }
-    return { structure: { ...common, ...statements, layout: "body", parameter: draft.parameter.trim() }, answer };
+    return { structure: { ...common, ...statements, ...(draft.indents && {can_indent: true as const}), layout: "body", parameter: draft.parameter.trim() }, answer };
   }
   if (spec.type === "stdin") throw new Error("辨析题需要函数输入");
   if (!draft.programs.A.trim() || !draft.programs.B.trim()) throw new Error("请填写两段程序");

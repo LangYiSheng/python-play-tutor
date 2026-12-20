@@ -4,7 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { newId } from "@/lib/id";
-import { moveBlock, type CodeBlock } from "../../../../shared/structuredQuestions";
+import { moveBlock, type CodeBlock, type Indents } from "../../../../shared/structuredQuestions";
+import { DepthButtons } from "./indent-order";
 import { orderPayload, shuffleOrder, type OrderDraft } from "./code-order";
 
 export function CodeOrderFields({ order, setOrder, setDirty }: {
@@ -64,8 +65,9 @@ export function CodeOrderFields({ order, setOrder, setDirty }: {
   </div>;
 }
 
-export function ReferenceBlocks({ blocks, update, legacy }: {
+export function ReferenceBlocks({ blocks, update, legacy, indents, setDepth }: {
   blocks: CodeBlock[]; update: (blocks: CodeBlock[], resized: boolean) => void; legacy?: boolean;
+  indents?: Indents; setDepth?: (id: string, level: number) => void;
 }) {
   return <>
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -73,11 +75,13 @@ export function ReferenceBlocks({ blocks, update, legacy }: {
       <Button type="button" size="sm" variant="outline" disabled={blocks.length >= 12}
         onClick={() => update([...blocks, { id: newId("b"), code: "" }], true)}><Plus/>添加代码块</Button>
     </div>
-    <p className="text-xs text-muted-foreground">每块可写多行，缩进保持原样。学生须用完全部代码块。{legacy ? "若有多种正确排法，请在下方逐一列出。" : "其他排法只要通过全部公开用例也算正确。"}</p>
+    <p className="text-xs text-muted-foreground">{indents ? "每块一行顶格代码。用左右箭头设置参考缩进（0–2 级），学生初始看到的代码均顶格。" : "每块可写多行，缩进保持原样。"}学生须用完全部代码块。{legacy ? "若有多种正确排法，请在下方逐一列出。" : "其他排法只要通过全部公开用例也算正确。"}</p>
     {blocks.map((b, i) => <div key={b.id} className="flex items-start gap-2">
       <span className="pt-2 text-sm tabular-nums">{i + 1}</span>
-      <Textarea rows={1} className="min-h-10 font-mono" aria-label={"代码块 " + (i + 1)} maxLength={2000} spellCheck={false}
+      <Textarea rows={1} className="min-h-10 min-w-0 font-mono" aria-label={"代码块 " + (i + 1)} maxLength={2000} spellCheck={false}
+        style={indents ? {paddingLeft:`calc(0.75rem + ${4 * indents[b.id]}ch)`} : undefined}
         value={b.code} onChange={e => update(blocks.map(block => block === b ? { ...b, code: e.target.value } : block), false)}/>
+      {indents && setDepth && <DepthButtons depth={indents[b.id]} label={`参考块 ${i+1}`} set={n=>setDepth(b.id,n)}/>}
       {!legacy && [-1, 1].map(step => <Button type="button" key={step} size="icon-sm" variant="ghost"
         title={step < 0 ? "上移参考块" : "下移参考块"} disabled={!blocks[i + step]}
         aria-label={(step < 0 ? "上移" : "下移") + "参考块 " + (i + 1)} onClick={() => {

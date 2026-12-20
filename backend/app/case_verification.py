@@ -170,7 +170,7 @@ def verify_cases(
         sources = {k: program_source(structure, code) for k, code in structure["programs"].items()}
     else:
         tests = structure["tests"]
-        sources = {"actual": order_source(structure, answer["reference_order"])}
+        sources = {"actual": order_source(structure, answer["reference_order"], answer.get("reference_indents"))}
     for side, source in sources.items():
         try:
             validate_module(source, runner)

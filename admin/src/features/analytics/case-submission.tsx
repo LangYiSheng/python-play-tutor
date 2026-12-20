@@ -41,7 +41,8 @@ export function CaseSubmission({ receipt, feedback }: { receipt: StructuredRecei
   }
   return <div className="space-y-2 text-xs">
     {"order" in receipt
-      ? <p>{data.order_numbers?.length ? "学生排法 " + data.order_numbers.join(" → ") : "已排列 " + receipt.order.length + " 个代码块"}</p>
+      ? <><p>{data.order_numbers?.length ? "学生排法 " + data.order_numbers.join(" → ") : "已排列 " + receipt.order.length + " 个代码块"}</p>
+        {receipt.indents && <p>各行缩进（级） {receipt.order.map(id => receipt.indents?.[id]).join(" → ")}</p>}</>
       : "observation" in receipt ? <p>学生输入 <code>{displayReturn(receipt.input)}</code></p>
       : <p>选择程序 {receipt.program}
         {data.program_correct !== undefined && (data.program_correct ? " · 选项正确" : " · 选项错误")}

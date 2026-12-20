@@ -2,7 +2,7 @@
   <fieldset class="order-answer" :disabled="disabled" :aria-labelledby="headingId"
     :data-escape-layer="armed || picked !== null ? 'true' : undefined">
     <p class="question-answer-hint">
-      {{ disabled ? "已提交的代码顺序" : "把代码块拖到留出的空位，或用上下按钮调整。缩进随代码块一起移动。" }}
+      {{ disabled ? "已提交的代码顺序" : canIndent ? "上下拖动换行，左右拖动调缩进。斜拖可以同时调整，也可以用方向键。每级 4 个空格。" : "把代码块拖到留出的空位，或用上下按钮调整。缩进随代码块一起移动。" }}
     </p>
     <div v-if="setup" class="order-fixed" role="group" aria-label="第 0 块，已锁定的起始代码">
       <div class="order-content">
@@ -31,14 +31,14 @@
             class="order-grab order-content"
             :type="disabled ? undefined : 'button'"
             :aria-pressed="disabled ? undefined : picked === index"
-            :aria-label="disabled ? undefined : '第 ' + (index + 1) + ' 个代码块，' + block.code + '，可用上下方向键移动'"
+            :aria-label="disabled ? undefined : '第 ' + (index + 1) + ' 个代码块，' + block.code + (canIndent ? '，缩进 ' + depth(block.id) + ' 级，上下移动，左右调整缩进' : '，可用上下方向键移动')"
             @pointerdown="!disabled && begin($event, index)"
             @keydown="keyMove(index, $event)"
             @click="activate(index, $event)"
           >
             <span v-if="!disabled" class="order-grip" aria-hidden="true"></span>
             <span class="position">{{ index + 1 }}</span>
-            <code>{{ block.code }}</code>
+            <code :class="{ indented: canIndent }" :style="canIndent ? { '--depth': depth(block.id) } : undefined">{{ block.code }}</code>
           </component>
           <div v-if="!disabled" class="order-controls">
             <button
@@ -49,10 +49,25 @@
             >
               <GameIcon :name="step < 0 ? 'arrowUp' : 'arrowDown'" />
             </button>
+            <template v-if="canIndent">
+              <button v-for="step in steps" :key="'indent'+step" type="button" class="town-secondary depth-control"
+                :disabled="depth(block.id)+step < 0 || depth(block.id)+step > maxOrderDepth"
+                :title="(step < 0 ? '减少缩进' : '增加缩进') + ' · 当前 ' + depth(block.id) + ' 级'"
+                :aria-label="(step < 0 ? '减少' : '增加') + '第 ' + (index + 1) + ' 块缩进'"
+                @click="indent(index, step, $event)">
+                <GameIcon :name="step < 0 ? 'arrowLeft' : 'arrowRight'" />
+              </button>
+            </template>
           </div>
         </li>
       </ol>
-      <template v-if="preview">
+      <div v-if="preview && canIndent" class="plane-preview" :class="{outside:preview.outside}"
+        :style="{top:preview.gapTop+'px',height:preview.height+'px'}" aria-hidden="true">
+        <span class="position">{{ preview.to+1 }}</span>
+        <code class="indented" :style="{'--depth':preview.depth}">{{ firstLine }}</code>
+        <strong>{{ preview.outside ? '松手取消' : '缩进 '+preview.depth+' 级' }}</strong>
+      </div>
+      <template v-else-if="preview">
         <div v-if="preview.to !== preview.from" class="order-gap" aria-hidden="true"
           :style="{ top: preview.gapTop + 'px', height: preview.height + 'px' }">
           放入第 {{ preview.to + 1 }} 位
@@ -68,7 +83,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { AnswerValue } from "../../../../../shared/questions";
-import { completeOrder, isStructuredV2, moveBlock, orderBlocks, restoreOrder } from "../../../../../shared/structuredQuestions";
+import { completeOrder, isStructuredV2, maxOrderDepth, moveBlock, orderBlocks, restoreOrder, orderSelection } from "../../../../../shared/structuredQuestions";
 import type { Question } from "../../../shared/types";
 import GameIcon from "../../../shared/GameIcon.vue";
 import { useOrderDrag } from "./useOrderDrag";
@@ -88,17 +103,29 @@ const signature = computed(() => {
   const data = props.question.structure;
   return isStructuredV2(data) && "blocks" in data && data.layout === "body" ? `def solve(${data.parameter}):` : "";
 });
+const selection = computed(() => {
+  const data = props.question.structure;
+  return isStructuredV2(data) && 'blocks' in data ? orderSelection(data, props.answer) : restoreOrder(props.answer);
+});
+const canIndent = computed(() => {
+  const data = props.question.structure;
+  return isStructuredV2(data) && 'blocks' in data && data.can_indent === true;
+});
+const depth = (id: string) => selection.value?.indents?.[id] ?? 0;
 const ordered = computed(() => {
   const blocks = orderBlocks(props.question.structure);
-  const draft = restoreOrder(props.answer);
+  const draft = selection.value;
   if (!draft || !completeOrder(blocks, draft, true)) return blocks;
   return draft.order.map(id => blocks.find(block => block.id === id)!);
 });
-const { preview, armed, begin, cancel } = useOrderDrag(stack, shift, select);
+const { preview, armed, begin, cancel } = useOrderDrag(stack,
+  (from, to, level) => shift(from, to, undefined, level), select,
+  index => canIndent.value ? depth(ordered.value[index]!.id) : undefined);
 watch(armed, active => emit("dragging", active), { flush: "sync" });
 const firstLine = computed(() => ordered.value[preview.value?.from ?? 0]?.code.trim().split("\n", 1)[0]);
 const status = computed(() => {
   const drag = preview.value;
+  if (drag && !drag.outside && drag.depth !== undefined) return `第 ${drag.to + 1} 行，缩进 ${drag.depth} 级`;
   if (drag) return drag.outside ? "松手取消" : drag.from === drag.to ? "保持原位" : "松手放到第 " + (drag.to + 1) + " 位";
   if (picked.value !== null) return "已选第 " + (picked.value + 1) + " 块。再点另一块移到该位置，点原块取消。";
   return notice.value;
@@ -140,6 +167,12 @@ function activate(index: number, event: MouseEvent) {
 }
 function keyMove(index: number, event: KeyboardEvent) {
   if (props.disabled || armed.value) return;
+  if (canIndent.value && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+    event.preventDefault();
+    event.stopPropagation();
+    indent(index, event.key === 'ArrowLeft' ? -1 : 1, event);
+    return;
+  }
   const targets: Record<string, number> = {
     ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: ordered.value.length - 1,
   };
@@ -150,13 +183,23 @@ function keyMove(index: number, event: KeyboardEvent) {
   shift(index, to, event);
 }
 
-function shift(from: number, to: number, event?: MouseEvent | KeyboardEvent) {
-  if (props.disabled || armed.value || !ordered.value[to] || !ordered.value[from] || from === to) return;
+function indent(index: number, step: number, event: MouseEvent | KeyboardEvent) {
+  const level = depth(ordered.value[index]!.id) + step;
+  if (level >= 0 && level <= maxOrderDepth) shift(index, index, event, level);
+}
+function shift(from: number, to: number, event?: MouseEvent | KeyboardEvent, level?: number) {
+  const block = ordered.value[from];
+  if (props.disabled || armed.value || !ordered.value[to] || !block) return;
+  const targetDepth = level ?? depth(block.id);
+  if (from === to && targetDepth === depth(block.id)) return;
   picked.value = null;
   const control = event?.currentTarget as HTMLButtonElement | undefined;
   const ids = ordered.value.map(b => b.id);
-  emit("update:answer", { order: moveBlock(ids, from, to) });
-  notice.value = "第 " + (from + 1) + " 个代码块已移至第 " + (to + 1) + " 位";
+  const order = moveBlock(ids, from, to);
+  emit("update:answer", canIndent.value ? {
+    order, indents: Object.fromEntries(ids.map(id => [id, id === block.id ? targetDepth : depth(id)])),
+  } : { order });
+  notice.value = `第 ${from + 1} 个代码块已移至第 ${to + 1} 位` + (canIndent.value ? `，缩进 ${targetDepth} 级` : '');
   if (control) void nextTick(() => {
     const next = control.disabled ? control.parentElement?.querySelector<HTMLButtonElement>("button:enabled") : control;
     next?.focus({ preventScroll: true });
@@ -265,11 +308,20 @@ function shift(from: number, to: number, event?: MouseEvent | KeyboardEvent) {
   box-shadow: 0 4px 12px rgb(16 42 33 / 12%);
 }
 .order-controls { display: flex; flex: none; gap: 4px; }
+.order-answer .indented { --step: 4ch; flex: 1; min-width: 0; padding-left: calc(var(--depth) * var(--step)); position: relative; }
+.indented::before { content: ''; position: absolute; inset: 0 auto 0 0; width: calc(var(--depth) * var(--step)); background: repeating-linear-gradient(90deg, #b4bda9 0 1px, transparent 1px var(--step)); }
+.plane-preview { position: absolute; inset-inline: 0; pointer-events: none; z-index: 2; display: flex; align-items: center; padding: 0 8px 0 28px; gap: 8px; background: #edf5e6; color: var(--game-forest); border: 1px dashed var(--game-forest); border-radius: 8px; overflow: hidden; }
+.plane-preview.outside { background: var(--game-paper); border-color: var(--game-muted); }
+.plane-preview strong { flex: none; padding: 4px 9px; background: var(--game-forest); border-radius: 6px; color: var(--game-paper); font-size: var(--game-caption-size); }
+.order-answer .plane-preview code { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .order-controls button { padding: 0; width: var(--game-control-height, 2.125rem); min-height: var(--game-control-height, 2.125rem); }
 .order-status.is-picking { display: block; margin-top: 6px; color: var(--game-forest); font-size: .875rem; }
 .order-status:not(.is-picking) { position: absolute; height: 1px; width: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (pointer: coarse) { .order-controls button { width: 44px; min-height: 44px; } }
 @media (max-width: 520px) {
+  .order-answer .indented { --step: 1.3em; }
+  .order-answer li:has(.indented) .order-controls { display: grid; grid-template-columns: repeat(2,auto); }
+  .plane-preview { padding-left: 5px; gap: 4px; }
   .order-controls { flex-direction: column; gap: 0; }
   .order-answer .order-content { gap: 5px; padding-left: 6px; }
   .order-answer code { font-size: .875rem; }

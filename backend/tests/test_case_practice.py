@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from app import case_verification
 from app.case_evidence import prepared_answer
 from app.case_receipts import grade_cases
+from app.code_order import order_example
 from app.course_content.question_contracts import QuestionInput
 from app.models import Question, QuestionSecret, Submission
 from test_code_practice import open_question
@@ -124,6 +125,42 @@ def test_practice_receipts_are_complete_private_and_replayable(client, db, class
     assert edited.status_code == 200, edited.text
     assert edited.json()["content_revision"] == 2
     assert client.get(f"/api/submissions/{record['id']}?classroom_id={classroom['id']}", headers=auth).json() == record
+
+
+def test_indent_submission_round_trip(client, db, classroom, student, teacher, runs, monkeypatch):
+    q = definition()
+    structure = q['structure']
+    structure.update(can_indent=True, setup='result = 0', blocks=[
+        {'id': 'r', 'code': 'result += 1'}, {'id': 'p', 'code': 'if x >= -1:'}, {'id': 'q', 'code': 'result = x'},
+    ])
+    q['answer'] = {'reference_order': ['p', 'q', 'r'], 'reference_indents': {'p': 0, 'q': 1, 'r': 0}}
+
+    def check(source, runner, pair, inputs, label):
+        assert '    if x >= -1:\n        result = x\n    result += 1' in source
+        return [{'actual': x + 1} for x in inputs]
+
+    monkeypatch.setattr(case_verification, '_run', check)
+    body = open_question(client, db, teacher, student, classroom, q)
+    auth = student['headers']
+    view = client.get(f"/api/activities/ch1-practice?classroom_id={classroom['id']}", headers=auth)
+    assert view.json()['questions'][0]['structure'] == structure
+    assert 'reference_indents' not in view.text and 'reference_order' not in view.text
+
+    def submit(data):
+        return client.post('/api/submissions', headers=auth, json={**body, 'answer': data})
+
+    assert submit(receipt()).status_code == 422
+    levels = {'p': 0, 'q': 1, 'r': 1}
+    for invalid in [None, {}, {**levels, 'r': True}, {**levels, 'r': 3}, {**levels, 'z': 0}, [0, 1, 1]]:
+        assert submit({**receipt(), 'indents': invalid}).status_code == 422
+    # The last statement can also be inside the if for these tests.
+    alternative = {**receipt(), 'indents': levels}
+    response = submit(alternative)
+    assert response.status_code == 201, response.text
+    assert response.json()['feedback']['passed_count'] == 3
+    assert submit(alternative).json() == response.json()
+    assert order_example(SimpleNamespace(structure=structure), q['answer']) == (
+        'result = 0\nif x >= -1:\n    result = x\nresult += 1')
 
 
 def test_multi_order_grade_partial_wrong_errors_types_and_text():

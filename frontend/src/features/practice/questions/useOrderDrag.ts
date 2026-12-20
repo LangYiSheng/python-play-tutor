@@ -1,4 +1,5 @@
 import { onBeforeUnmount, ref, shallowRef, type Ref } from "vue";
+import { draggedDepth } from "../../../../../shared/structuredQuestions";
 
 interface DragPreview {
   from: number;
@@ -8,6 +9,7 @@ interface DragPreview {
   gapTop: number;
   ghostTop: number;
   shift: number;
+  depth?: number;
 }
 
 /** Use the untransformed row boundaries, with a little slack at either edge.
@@ -32,8 +34,9 @@ function scrollContainer(stack: HTMLElement) {
  * No reorder of live nodes during the gesture, so capture and the draft stay intact. */
 export function useOrderDrag(
   stack: Ref<HTMLElement | undefined>,
-  commit: (from: number, to: number) => void,
+  commit: (from: number, to: number, depth?: number) => void,
   tap: (index: number) => void,
+  readDepth?: (index: number) => number | undefined,
 ) {
   const preview = shallowRef<DragPreview>();
   const armed = ref(false);
@@ -54,6 +57,7 @@ export function useOrderDrag(
     const gap = rows[1]!.top - rows[0]!.bottom;
     const scroller = scrollContainer(list);
     const id = event.pointerId;
+    const startDepth = readDepth?.(from);
     const events = new AbortController();
     const options = { signal: events.signal };
     let x = event.clientX, y = event.clientY;
@@ -80,6 +84,7 @@ export function useOrderDrag(
       const height = source!.height;
       preview.value = {
         from, to, outside, height,
+        depth: startDepth === undefined || outside ? startDepth : draggedDepth(startDepth, x - event.clientX),
         gapTop: (to < from ? target.top : target.bottom - height) - initial.top,
         ghostTop: Math.max(0, Math.min(rect.height - 32, localY - 16)),
         shift: height + gap,
@@ -112,7 +117,7 @@ export function useOrderDrag(
       const drag = preview.value;
       cancel();
       if (!drag) tap(from);
-      else if (drag.to !== from) commit(from, drag.to);
+      else if (!drag.outside && (drag.to !== from || drag.depth !== startDepth)) commit(from, drag.to, drag.depth);
     }
     function lost(e: PointerEvent) {
       if (e.pointerId === id) cancel();

@@ -84,13 +84,15 @@ def reference_source(structure: dict[str, Any]) -> str:
     return program_source({**structure, "setup": ""}, structure["goal"]["reference"])
 
 
-def _check_statements(structure: dict[str, Any]) -> None:
+def _check_statements(structure: dict[str, Any], assembled: str | None = None) -> None:
     name = structure.get("parameter")
     if (not isinstance(name, str) or not name.isascii() or not name.isidentifier() or keyword.iskeyword(name)
             or name.startswith("_") or len(name) > 40 or name in ("solve", "result")):
         raise ValueError("请指定有效的输入变量名，不能用 result 或 solve")
     _text(structure["setup"], 2000, empty=True)
-    if "code" in structure:
+    if structure.get("can_indent"):
+        parts = [assembled] if assembled is not None else []
+    elif "code" in structure:
         parts = [structure["code"]]
         if structure["goal"]["type"] == "bug":
             parts.append(structure["goal"]["reference"])
@@ -102,28 +104,62 @@ def _check_statements(structure: dict[str, Any]) -> None:
         try:
             tree = ast.parse(part)
         except (SyntaxError, RecursionError, ValueError) as exc:
+            if structure.get("can_indent"):
+                raise ValueError("已给代码或参考排列无法解析，请检查语法和缩进") from exc
             raise ValueError("已给代码和每块代码都要能单独解析，请检查缩进和语法") from exc
         if any(isinstance(node, (ast.Return, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
                for node in ast.walk(tree)):
             raise ValueError("基础代码请直接把结果存入 result，不要写函数定义、类或 return")
 
 
-def ordered_statements(structure: dict[str, Any], order: list[str]) -> str:
+def ordered_statements(structure: dict[str, Any], order: list[str], indents: Any = None) -> str:
     blocks = {block["id"]: block["code"] for block in structure["blocks"]}
     if (not isinstance(order, list) or len(order) != len(blocks)
             or not all(isinstance(key, str) for key in order) or set(order) != blocks.keys()):
         raise ValueError("每个代码块必须且只能使用一次")
+    if structure.get("can_indent"):
+        if (not isinstance(indents, dict) or indents.keys() != blocks.keys()
+                or any(type(n) is not int or not 0 <= n <= 2 for n in indents.values())):
+            raise ValueError("请为每个代码块提供 0 至 2 级缩进，旧页面请刷新后重试")
+        return "\n".join("    " * indents[key] + blocks[key] for key in order)
     return "\n".join(blocks[key] for key in order).replace("\r\n", "\n").replace("\r", "\n")
 
 
-def order_source(structure: dict[str, Any], order: list[str]) -> str:
-    code = program_source(structure, ordered_statements(structure, order))
+def order_source(structure: dict[str, Any], order: list[str], indents: Any = None) -> str:
+    code = program_source(structure, ordered_statements(structure, order, indents))
     if len(code) > 12000:
         raise ValueError("拼接后的程序最多 12000 字")
     return code
 
 
+def _check_indented_program(source: str) -> None:
+    """One statement or suite header per row; incomplete headers cannot be parsed separately."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, RecursionError, ValueError) as exc:
+        raise ValueError("请检查参考排列的语法和缩进") from exc
+    nodes = [node for node in ast.walk(tree) if isinstance(node, ast.stmt)]
+    if not any(isinstance(node, (ast.If, ast.For)) for node in nodes):
+        raise ValueError("请使用包含 for 或 if 的嵌套语句，或改用普通排序")
+    lines = source.split("\n")
+    seen: set[int] = set()
+    for node in nodes:
+        if isinstance(node, (ast.If, ast.For)):
+            if node.body[0].lineno != node.lineno + 1:
+                raise ValueError("请将分支或循环头和内部语句分别放在单独一行")
+        elif node.end_lineno != node.lineno:
+            raise ValueError("缩进题不支持跨行表达式或其它复合语句")
+        if node.lineno in seen:
+            raise ValueError("每个代码块只能有一条语句")
+        seen.add(node.lineno)
+    if any(i not in seen and line.strip() != 'else:' for i, line in enumerate(lines, 1)):
+        raise ValueError("缩进题每行必须是一条独立语句或分支、循环头")
+
+
 def _order(structure: dict[str, Any], answer: dict[str, Any] | None) -> None:
+    indent = "can_indent" in structure
+    if indent and (structure["can_indent"] is not True or structure["layout"] != "body" or structure["runner"] != "solve"):
+        raise ValueError("仅函数体排序题可启用缩进")
     if structure["layout"] == "body" and structure["runner"] == "solve":
         name = structure.get("parameter")
         if (not isinstance(name, str) or not name.isascii() or not name.isidentifier() or keyword.iskeyword(name)
@@ -135,11 +171,19 @@ def _order(structure: dict[str, Any], answer: dict[str, Any] | None) -> None:
     for block in structure["blocks"]:
         require_fields(block, {"id", "code"})
         _text(block["code"], 2000)
-    if "setup" in structure:
-        _check_statements(structure)
+        if indent and (block["code"][0].isspace() or len(block["code"].splitlines()) != 1
+                       or block["code"].endswith(("\n", "\r")) or "\t" in block["code"]):
+            raise ValueError("缩进题的题面每块只能有一行顶格代码，不含制表符")
+    assembled = None
     if answer is not None:
-        require_fields(answer, {"reference_order"}, ("verification",))
-        order_source(structure, answer["reference_order"])
+        require_fields(answer, {"reference_order", "reference_indents"} if indent else {"reference_order"}, ("verification",))
+        if indent:
+            assembled = ordered_statements(structure, answer["reference_order"], answer["reference_indents"])
+            _check_indented_program(assembled)
+    if "setup" in structure:
+        _check_statements(structure, assembled)
+    if answer is not None:
+        order_source(structure, answer["reference_order"], answer.get("reference_indents"))
 
 
 def _comparison(structure: dict[str, Any], answer: dict[str, Any] | None) -> None:
@@ -184,7 +228,7 @@ def validate_cases(kind: str, structure: dict[str, Any], answer: dict[str, Any] 
     if kind == "code_input":
         require_fields(structure, common | {"parameter", "setup", "code", "goal"})
     elif kind == "code_order":
-        require_fields(structure, common | {"layout", "blocks", "tests"}, ("parameter", "setup"))
+        require_fields(structure, common | {"layout", "blocks", "tests"}, ("parameter", "setup", "can_indent"))
         if "setup" in structure and structure["layout"] != "body":
             raise ValueError("只有函数体布局可使用已给代码")
     else:

@@ -1791,9 +1791,11 @@ def _generation_messages(kind: str, blocks: str, knowledge: str, notes: str) -> 
     user = template.format(blocks=blocks, knowledge=knowledge, notes=notes)
     if kind == "code_order":
         user += (
-            "\n出题时先设计 ordered_blocks，再据此写题干、用例。每题至少 3 条不同的、有用的顶层操作。"
-            "一整段循环或分支只算 1 条！把空容器放在 setup，计算、取值、处理数据留给学生排序。"
-            "不要选只需一次循环的任务。给不同知识点搭配不同的数据处理过程，例如："
+            "\n先设计 ordered_blocks，再写题干、用例。依据材料选择排序方式。"
+            "涉及循环和分支归属时，适量用缩进排序，合适的一批中约三分之一，可上下浮动；单题按考点选，不凑比例。"
+            "优先让学生判断 for 内的 if/else 和循环结束后的结果处理。设置 structure.can_indent=true 并保留行首空格。"
+            "纯顺序处理不加缩进任务。普通排序每题至少 3 条不同的、有用的顶层操作，一整段循环或分支只算 1 条。"
+            "把空容器放在 setup。普通排序可选："
             "统计次数→挑出重复的数→按大小排序→取前两名；取出队首→放到队尾→截取指定队员；"
             "保留原值→排序→定位原值→计算名次；切片→反转→在指定位置插入元素。"
             "要能手算，选小整数，两个测试都要满足取值和长度限制。只输出单个值或一维结果。"

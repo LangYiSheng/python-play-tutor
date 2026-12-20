@@ -21,12 +21,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderOrder() {
+function renderOrder(value = question) {
   const host = document.createElement("div");
   document.body.append(host);
   const wrapper = mount(CodeOrderAnswer, {
     attachTo: host,
-    props: { question, answer: null, disabled: false, headingId: "test" },
+    props: { question: value, answer: null, disabled: false, headingId: "test" },
   });
   cleanup.push(() => { wrapper.unmount(); host.remove(); });
   const rows = wrapper.findAll("li");
@@ -50,6 +50,34 @@ function renderOrder() {
   }
   return { wrapper, host, rows, handle, pointer, emitted: () => wrapper.emitted("update:answer") ?? [] };
 }
+
+it("commits diagonal movement and indentation together, keeps levels by id and suppresses controls for ordinary questions", async () => {
+  const { wrapper, pointer, handle, emitted } = renderOrder({ ...question, structure: {
+    version: 2, runner: "solve", layout: "body", can_indent: true, setup: "result = []", parameter: "nums",
+    input: { type: "integer_list" }, tests: [], blocks: ["result.append(x)", "if x:", "for x in nums:", "result.sort()"].map((code, i) => ({id:blocks[i]!.id,code})),
+  } });
+  expect(wrapper.findAll('.depth-control')).toHaveLength(8);
+  await pointer('pointerdown',120);
+  await pointer('pointermove',261,0,165);
+  expect(wrapper.get('.plane-preview').text()).toContain('缩进 2 级');
+  expect(emitted()).toHaveLength(0);
+  await pointer('pointerup',261,0,165);
+  const answer = {order:['b','c','a','d'],indents:{a:2,b:0,c:0,d:0}};
+  expect(emitted()).toEqual([[answer]]);
+  await wrapper.setProps({answer});
+  await handle(0).trigger('keydown',{key:'ArrowLeft'});
+  expect(emitted()[1]).toEqual([{...answer,indents:{...answer.indents,a:1}}]);
+  // Restore the original keyed DOM order for the fixed row rectangles above.
+  await wrapper.setProps({answer:null});
+  await pointer('pointerdown',120);
+  await pointer('pointerup',120,0,136);
+  expect(emitted()[2]).toEqual([{order:['a','b','c','d'],indents:{a:1,b:0,c:0,d:0}}]);
+  await pointer('pointerdown',120);
+  await pointer('pointerup',120,0,118);
+  expect(emitted()).toHaveLength(3);
+  await wrapper.setProps({question,answer:null});
+  expect(wrapper.find('.depth-control').exists()).toBe(false);
+});
 
 it("moves unequal-height neighbours to leave a source-sized gap, committing only on release", async () => {
   const { wrapper, pointer, emitted, rows } = renderOrder();

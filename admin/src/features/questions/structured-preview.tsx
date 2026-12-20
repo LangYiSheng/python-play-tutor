@@ -1,6 +1,6 @@
 import {
   goalText, goalLabels, orderBlocks, comparisonData, displayProbe, displayReturn, inputHint,
-  isStructuredV2, unknownStructure, orderSource, type QuestionStructure, type Probe,
+  isStructuredV2, unknownStructure, orderSource, orderedStatements, type QuestionStructure, type Probe,
 } from "../../../../shared/structuredQuestions";
 import { CaseResults, trialReport } from "./case-results";
 import type { CompareKeyV2, OrderKeyV2 } from "./casebook";
@@ -67,11 +67,12 @@ export function StructuredPreview({ question, showAnswer }: { question: PreviewQ
   if (question.kind !== "code_order") return null;
   const blocks = orderBlocks(question.structure);
   const reference = secret && "reference_order" in secret ? secret.reference_order : undefined;
+  const indents = secret && "reference_order" in secret ? secret.reference_indents : undefined;
   return <div className="space-y-2">
     {structure && <p className="text-muted-foreground">
       {structure.input.type === "stdin" ? "标准输入输出" : inputHint(structure.input)}
     </p>}
-    <strong>初始代码块</strong>
+    <strong>初始代码块{structure && 'blocks' in structure && structure.can_indent ? ' · 可调整缩进' : ''}</strong>
     {structure && "blocks" in structure && structure.layout === "body" &&
       (structure.setup !== undefined
         ? <><p>输入变量 {structure.parameter}，检查 result</p><pre className="whitespace-pre-wrap font-mono">{structure.setup}</pre></>
@@ -84,8 +85,8 @@ export function StructuredPreview({ question, showAnswer }: { question: PreviewQ
     {reference && structure && "blocks" in structure && <div className="space-y-1 rounded bg-muted/50 p-2">
       <strong>一种参考解 · {reference.map(id => blocks.findIndex(block => block.id === id) + 1).join(" → ")}</strong>
       <pre className="whitespace-pre-wrap break-all font-mono">{"setup" in structure
-        ? [structure.setup, ...reference.map(id => blocks.find(b => b.id === id)?.code)].filter(Boolean).join("\n")
-        : orderSource(structure, reference)}</pre>
+        ? [structure.setup, orderedStatements(structure, reference, indents)].filter(Boolean).join("\n")
+        : orderSource(structure, reference, indents)}</pre>
       <p className="text-xs text-muted-foreground">通过全部公开用例的其他排法也算正确。</p>
     </div>}
     {!structure && showAnswer && readOrders(question.answer).map(row => <p key={row.join()}>

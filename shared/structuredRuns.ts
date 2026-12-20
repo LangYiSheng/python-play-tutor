@@ -83,8 +83,8 @@ export async function executeTests(
   const cases = tests.map(t => ({ id: t.id, input: payload(t.input) }));
   const answer = orderSelection(structure, selection);
   if (!answer) throw new Error('请完整排列所有代码块');
-  const code = orderSource(structure, answer.order);
-  const base = { version: 2 as const, revision, order: answer.order };
+  const code = orderSource(structure, answer.order, answer.indents);
+  const base = { version: 2 as const, revision, ...answer };
   const results: OrderTestResult[] = [];
   for (const [index, test] of cases.entries()) {
     signal.throwIfAborted();

@@ -346,7 +346,7 @@ def _selection(answer):
     if not isinstance(answer, dict):
         return None
     if "order" in answer:
-        return {"order": answer["order"]}
+        return {key: answer[key] for key in ("order", "indents") if key in answer}
     probe = answer.get("probe")
     if "program" not in answer:
         return {"input": answer.get("input")}

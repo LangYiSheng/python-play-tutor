@@ -77,8 +77,8 @@ def order_example(question: Any, expected: Any) -> str:
 
     if is_v2(question.structure):
         if "setup" in question.structure:
-            body = ordered_statements(question.structure, expected["reference_order"])
+            body = ordered_statements(question.structure, expected["reference_order"], expected.get("reference_indents"))
             return "\n".join(filter(None, [question.structure["setup"], body]))
-        return order_source(question.structure, expected["reference_order"])
+        return order_source(question.structure, expected["reference_order"], expected.get("reference_indents"))
     blocks = {block["id"]: block["code"] for block in question.structure["blocks"]}
     return "\n".join(blocks[key] for key in expected["orders"][0])

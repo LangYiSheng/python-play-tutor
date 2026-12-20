@@ -119,14 +119,32 @@ def _prepare_order(structure: dict[str, Any], raw: dict[str, Any]) -> dict[str, 
             raise ValueError("请提供 ordered_blocks 或参考排列")
         validate_cases("code_order", structure, answer)
         index = {b["id"]: b["code"] for b in structure["blocks"]}
-        parts = [index[k] for k in answer["reference_order"]]
+        levels = answer.get("reference_indents", {})
+        parts = ["    " * levels.get(k, 0) + index[k] for k in answer["reference_order"]]
     elif "blocks" in structure:
         raise ValueError("请仅提供 ordered_blocks，不要同时提供乱序代码块")
     if not isinstance(parts, list) or not 1 <= len(parts) <= 12 or not all(
         isinstance(part, str) and part.strip() and len(part) <= 2000 for part in parts
     ):
         raise ValueError("需要 2 至 12 个非空代码块，每块最多 2000 字符")
-    if "setup" in structure:
+    depths = []
+    if structure.get("can_indent") is True:
+        if "setup" not in structure:
+            raise ValueError("生成缩进题时须提供 setup，可为空字符串")
+        lines = [line.rstrip() for part in parts for line in part.splitlines() if line.strip()]
+        if not 4 <= len(lines) <= 8:
+            raise ValueError("生成的缩进题需要 4 至 8 行代码，请将初始化移入 setup")
+        parts = []
+        for line in lines:
+            text = line.lstrip()
+            width = len(line) - len(text)
+            if width not in (0, 4, 8) or line[:width] != ' ' * width:
+                raise ValueError("请用 4 个空格表示一级缩进，最多两级")
+            parts.append(text)
+            depths.append(width // 4)
+        if len(set(parts)) != len(parts):
+            raise ValueError("缩进题不要使用重复的代码行")
+    elif "setup" in structure:
         parts = _order_steps(structure, _statement_blocks(parts))
     elif len(parts) < 2:
         raise ValueError("需要多个独立的代码块，不要把所有操作写在同一段循环中")
@@ -136,6 +154,8 @@ def _prepare_order(structure: dict[str, Any], raw: dict[str, Any]) -> dict[str, 
     if order == [b["id"] for b in blocks]:
         blocks[0], blocks[1] = blocks[1], blocks[0]
     structure["blocks"] = blocks
+    if depths:
+        return {"reference_order": order, "reference_indents": dict(zip(order, depths, strict=True))}
     return {"reference_order": order}
 
 
@@ -188,7 +208,7 @@ def normalize_structure(kind: str, raw: dict[str, Any]) -> tuple[dict[str, Any],
         raise ValueError("不支持此题型")
     validate_cases(kind, structure, answer)
     if kind == "code_order":
-        sources = [order_source(structure, answer["reference_order"])]
+        sources = [order_source(structure, answer["reference_order"], answer.get("reference_indents"))]
     elif kind == "code_input":
         sources = [program_source(structure, structure["code"])]
         if structure["goal"]["type"] == "bug":

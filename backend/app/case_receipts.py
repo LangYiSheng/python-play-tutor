@@ -28,9 +28,13 @@ def _ordered_results(answer: dict[str, Any], tests: list[dict[str, Any]]) -> lis
 
 def _order(structure: dict[str, Any], answer: dict[str, Any]) -> list[dict[str, Any]]:
     base = {"version", "revision", "order"}
+    if structure.get("can_indent"):
+        base.add("indents")
+        if "indents" not in answer:
+            raise ValueError("缺少缩进信息，请刷新后重新作答")
     failed = "compile_error" in answer
     require_fields(answer, base | ({"compile_error"} if failed else {"results"}))
-    order_source(structure, answer["order"])
+    order_source(structure, answer["order"], answer.get("indents"))
     tests = structure["tests"]
     if failed:
         _error(answer["compile_error"])

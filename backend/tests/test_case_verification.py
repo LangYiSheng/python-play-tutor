@@ -345,6 +345,30 @@ def test_beginner_generation_examples_use_result_and_reject_comprehensions(polic
             with pytest.raises(ValueError):
                 normalize_structure(kind, sample)
 
+def test_generated_conditional_counts_are_split_without_revealing_depths(policy):
+    from app.case_contracts import order_source, validate_cases
+    from app.course_studio.engine.structured_exercises import normalize_structure
+
+    system = exercises._generation_messages('code_order', '', '', '')[0]['content']
+    item = json.loads(next(row for row in system.splitlines() if row.startswith('{"structure":') and 'can_indent' in row))
+    item['type'] = 'code_order'
+    structure, answer = normalize_structure('code_order', item)
+    assert structure['can_indent'] and all(not b['code'][0].isspace() for b in structure['blocks'])
+    assert [answer['reference_indents'][k] for k in answer['reference_order']] == [0, 1, 2, 1, 2, 0]
+    assert [b['id'] for b in structure['blocks']] != answer['reference_order']
+    module = policy.compile_module(order_source(structure, answer['reference_order'], answer['reference_indents']))
+    for case in structure['tests']:
+        assert json.loads(policy.run_module(module, json.dumps(case['input']))) == case['expected']
+    for invalid in (False, 1, 'true'):
+        with pytest.raises(ValueError):
+            validate_cases('code_order', {**structure, 'can_indent': invalid}, answer)
+    with pytest.raises(ValueError):
+        validate_cases('code_order', structure, {**answer, 'reference_indents': dict.fromkeys(answer['reference_order'], 0)})
+    item['ordered_blocks'][1] = '  if g in counts:'
+    with pytest.raises(ValueError, match='4 个空格'):
+        normalize_structure('code_order', item)
+
+
 def test_order_generation_varies_sizes_and_preserves_suites():
     from app.case_contracts import ordered_statements
     from app.course_studio.engine.structured_exercises import normalize_structure
