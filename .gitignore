@@ -31,6 +31,7 @@ qa-screens/
 playwright-report/
 test-results/
 output/
+/tmp/
 .tmp/
 .local/dev-notes/
 assets/inbox/incoming/
