@@ -12,7 +12,7 @@ from app.materials.access import teacher_material
 from app.models import MaterialChapter, User
 from app.teacher_scope import commit_content, own_course
 
-from . import authoring, contracts as c, learner, stats
+from . import authoring, batch_jobs, contracts as c, learner, stats
 from .service import Catalog, remove_page, validate
 
 router = APIRouter(tags=["material exercises"])
@@ -86,7 +86,10 @@ def candidates(
 @teacher.post("/recommend")
 def recommend(cat: Read, body: c.Recommend | None = None) -> c.Recommendations:
     req = body or c.Recommend()
-    return cat.recommendations(req.questions_per_page, randomize=req.randomize)
+    result = cat.recommendations(req.questions_per_page, randomize=req.randomize)
+    job = batch_jobs.latest(cat)
+    result.batch_job_id = job.id if job else None
+    return result
 
 
 @teacher.post("/apply-recommendations", status_code=201)
@@ -117,6 +120,22 @@ def draft_batch(cat: Read, body: c.BatchDraftRequest) -> c.BatchDrafts:
     return authoring.generate_batch(cat, body)
 
 
+@teacher.post("/ai-draft-batch/jobs", status_code=202)
+def start_batch_job(cat: Edit, body: c.BatchJobRequest) -> dict:
+    return batch_jobs.review(batch_jobs.enqueue(cat, body))
+
+
+@teacher.get("/ai-draft-batch/jobs/{job_id}")
+def read_batch_job(cat: Read, job_id: str) -> dict:
+    return batch_jobs.review(batch_jobs.owned(cat, job_id))
+
+
+@teacher.post("/ai-draft-batch/jobs/{job_id}/retry", status_code=202)
+def retry_batch_job(cat: Edit, job_id: str, knowledge_point_id: QueryId | None = None) -> dict:
+    source = batch_jobs.owned(cat, job_id)
+    return batch_jobs.review(batch_jobs.retry(cat.db, cat.actor, source, knowledge_point_id))
+
+
 @teacher.post("/approve-and-insert", status_code=201)
 def approve(body: c.Approve, cat: Edit, user: Teacher) -> c.Approval:
     with edit(cat):
@@ -125,8 +144,16 @@ def approve(body: c.Approve, cat: Edit, user: Teacher) -> c.Approval:
 
 @teacher.post("/approve-and-insert-batch", status_code=201)
 def approve_batch(body: c.BatchApproveRequest, cat: Edit, user: Teacher) -> c.BatchApproval:
+    job = batch_jobs.owned(cat, body.draft_job_id) if body.draft_job_id else None
+    if job:
+        prior = batch_jobs.previous_approval(cat, job, body)
+        if prior:
+            return prior
     with edit(cat):
-        return authoring.approve_batch(cat, user, body)
+        result = authoring.approve_batch(cat, user, body)
+        if job:
+            batch_jobs.record_approval(job, body, result)
+        return result
 
 
 @teacher.put("/{page_id}")

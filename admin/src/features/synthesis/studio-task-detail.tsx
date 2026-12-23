@@ -87,7 +87,7 @@ export function StudioTaskDetail({
   const unavailable = Math.max(0, strings(result.question_ids).length - questions.length);
   const knowledge = job.kind === "knowledge_extract";
   const counts = [
-    ["created", knowledge ? "新增知识点" : "新增题目"],
+    ["created", knowledge ? "新增知识点" : job.kind === "inserted_pages_generate" ? "生成随堂草稿" : "新增题目"],
     ["updated", "更新知识点"], ["retired", "停用知识点"], ["total_extracted", "抽取知识点"],
     ["skipped", "跳过"], ["failed", "未通过验题"],
     ["page_count", "合成页数"], ["duration_seconds", "视频时长（秒）"],
@@ -164,6 +164,7 @@ export function StudioTaskDetail({
           </div>
         )}
         {message && <p>{message}</p>}
+        {job.kind === "inserted_pages_generate" && <p className="hint">发起教师可在原课件的「随堂练习」推荐方案中查看最近一次补题，审核后才会加入课件。</p>}
         {job.error && <ErrorNotice message={job.error}/>}
         {counts.length > 0 && <dl className="synthesis-detail-facts border-t pt-3">
           {counts.map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{String(result[key])}</dd></div>)}

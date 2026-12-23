@@ -14,11 +14,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Progress } from "@/components/ui/progress";
+import { courseStudioApi, type CourseStudioJob } from "@/lib/course-studio-api";
+import { batchSelection, restoreSelection, reviewGroups } from "./batch-review";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/components/ui/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { errorMessage, token } from "@/lib/api";
 import { requestId as createRequestId } from "@/lib/course-packages";
+import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import { useDraft } from "@/lib/drafts";
 import {
   materialBlocksApi,
@@ -26,6 +30,7 @@ import {
   type ApplyRecommendationItem,
   type ApproveAndInsertPayload,
   type BatchAiDraftTarget,
+  type BatchAiDraftResponse,
   type InsertedPageItem,
   type InsertedPageRecommendation,
   type RecommendInsertedPagesResponse,
@@ -57,7 +62,6 @@ import {
   serializeDraftQuestions,
   shuffleCopy,
   toBankDraftItem,
-  toEditableDrafts,
   type BatchEditableGroup,
   type KpBaselineSnapshot,
   type KpDraftState,
@@ -138,7 +142,12 @@ export function RecommendInsertedPagesDialog({
 
   const [viewMode, setViewMode] = useState<"recommend" | "batch-review">("recommend");
   const [batchDifficulty, setBatchDifficulty] = useState<AiDraftDifficulty>("balanced");
-  const [batchGenerating, setBatchGenerating] = useState(false);
+  const [job, setJob] = useState<CourseStudioJob | null>(null);
+  const [adoptedJobId, setAdoptedJobId] = useState<string>();
+  const [sending, setSending] = useState(false);
+  const [pollError, setPollError] = useState("");
+  const running = job?.status === "queued" || job?.status === "running";
+  const batchGenerating = sending || running;
   const [retryingKpId, setRetryingKpId] = useState<number | null>(null);
   const [batchGroups, setBatchGroups] = useState<BatchEditableGroup[]>([]);
   const [batchDraftEdited, setBatchDraftEdited] = useState(false);
@@ -160,7 +169,9 @@ export function RecommendInsertedPagesDialog({
     ++batchGenRef.current;
     setBatchGroups([]);
     setBatchDraftEdited(false);
-    setBatchGenerating(false);
+    setSending(false);
+    setJob(null);
+    setPollError("");
     setRetryingKpId(null);
     setError("");
     setViewMode("recommend");
@@ -204,6 +215,8 @@ export function RecommendInsertedPagesDialog({
     lastSyncedSinglePageSeqRef.current = latestSyncedSinglePageSeqRef.current;
     resetBatchReviewState();
     setResult(null);
+    setAdoptedJobId(undefined);
+    setBatchDifficulty("balanced");
     setKpDrafts(new Map());
     setSelectedKpIds(new Set());
     setBaselineByKp(null);
@@ -319,7 +332,7 @@ export function RecommendInsertedPagesDialog({
     [loading, kpDrafts, selectedKpIds, questionsPerPage, baselineByKp],
   );
 
-  const dirty = mainPlanDirty || batchDraftEdited || hasAiReviewedInDrafts;
+  const dirty = batchDraftEdited || (!job && (mainPlanDirty || hasAiReviewedInDrafts));
   useDraft(open && dirty);
 
   const recommendations = useMemo(() => result?.recommendations ?? [], [result]);
@@ -554,6 +567,54 @@ export function RecommendInsertedPagesDialog({
     });
   }
 
+  const receiveReview = useCallback((review: BatchAiDraftResponse, states: Map<number, KpDraftState>) => {
+    setJob(review.job);
+    setResult((prev) => prev && prev.batch_job_id !== review.job.id ? { ...prev, batch_job_id: review.job.id } : prev);
+    setBatchGroups((prev) => reviewGroups(review, states, prev));
+    setPollError("");
+    setError(review.job.error || "");
+  }, []);
+
+  useVisibilityPoll(async (signal) => {
+    if (!job) return false;
+    const generation = batchGenRef.current;
+    try {
+      const review = await materialBlocksApi.batchReview(courseId, materialId, job.id, signal);
+      if (signal.aborted || generation !== batchGenRef.current) return false;
+      receiveReview(review, kpDraftsRef.current);
+      return review.job.status === "running" || review.job.status === "queued";
+    } catch (e) {
+      if (signal.aborted || generation !== batchGenRef.current) return false;
+      setPollError(`暂时无法获取进度，正在重连。也可在任务列表查看进度。${errorMessage(e)}`);
+      throw e;
+    }
+  }, {
+    enabled: open && running && !sending,
+    intervalMs: 1500,
+    immediate: false,
+    scopeKey: `${courseId}:${materialId}:${job?.id}`,
+  });
+
+  async function resumeBatch(id: string) {
+    if (batchGenerating || submitting || (dirty && !window.confirm("恢复上次补题会替换当前未保存的选择，是否继续？"))) return;
+    const generation = ++batchGenRef.current;
+    setSending(true);
+    try {
+      const review = await materialBlocksApi.batchReview(courseId, materialId, id);
+      if (generation !== batchGenRef.current) return;
+      const { next, selected } = restoreSelection(kpDrafts, review.plan);
+      setKpDrafts(next);
+      setSelectedKpIds(selected);
+      setBatchDifficulty(review.plan.difficulty ?? "balanced");
+      setViewMode("batch-review");
+      receiveReview(review, next);
+    } catch (e) {
+      if (generation === batchGenRef.current) setError(errorMessage(e));
+    } finally {
+      if (generation === batchGenRef.current) setSending(false);
+    }
+  }
+
   async function runBatchAi(targets = selectedEmptyTargets) {
     if (!canUseAi || batchGenerating || submitting || targets.length === 0) return;
     if (
@@ -563,15 +624,13 @@ export function RecommendInsertedPagesDialog({
     ) {
       return;
     }
-    const generation = ++batchGenRef.current;
-    setBatchGroups([]);
-    setBatchDraftEdited(false);
-    if (targets.length > BATCH_LIMIT) {
+    if (targets.length > BATCH_LIMIT || selectedStates.length > BATCH_LIMIT) {
       setError(`每次最多为 ${BATCH_LIMIT} 个知识点补题，请减少勾选数量。`);
       return;
     }
+    const generation = ++batchGenRef.current;
     setViewMode("batch-review");
-    setBatchGenerating(true);
+    setSending(true);
     setError("");
 
     const payloadItems: BatchAiDraftTarget[] = targets.map((target) => ({
@@ -581,102 +640,55 @@ export function RecommendInsertedPagesDialog({
       missing_count: target.missingCount,
     }));
 
-    const targetMap = new Map(targets.map((t) => [t.kpId, t]));
-
     try {
-      const res = await materialBlocksApi.aiDraftBatch(courseId, materialId, {
+      const review = await materialBlocksApi.aiDraftBatch(courseId, materialId, {
         items: payloadItems,
         difficulty: batchDifficulty,
+        selection: batchSelection(selectedStates),
       });
       if (generation !== batchGenRef.current) return;
-      const groups: BatchEditableGroup[] = (res.groups ?? [])
-        .map((g) => {
-          const target = targetMap.get(g.knowledge_point_id);
-          if (!target) return null;
-          const existingDraftCount = target.state.draftQuestions.length;
-          return {
-            knowledge_point_id: g.knowledge_point_id,
-            knowledge_point_title: g.knowledge_point_title || target.rec.knowledge_point_title,
-            rec: target.rec,
-            missingCount: target.missingCount,
-            existingDraftCount,
-            drafts: toEditableDrafts(g.drafts ?? [], existingDraftCount, target.missingCount),
-            skipped: g.skipped ?? 0,
-            error: g.error ?? "",
-          };
-        })
-        .filter((g): g is BatchEditableGroup => g !== null);
-      setBatchGroups(groups);
+      setBatchGroups([]);
+      setBatchDraftEdited(false);
+      receiveReview(review, kpDrafts);
     } catch (e) {
       if (generation === batchGenRef.current) setError(errorMessage(e));
     } finally {
-      if (generation === batchGenRef.current) setBatchGenerating(false);
+      if (generation === batchGenRef.current) setSending(false);
     }
   }
 
-  const retryContextRef = useRef({
-    canUseAi,
-    batchGenerating,
-    submitting,
-    retryingKpId,
-    courseId,
-    materialId,
-    batchDifficulty,
-  });
-  retryContextRef.current = {
-    canUseAi,
-    batchGenerating,
-    submitting,
-    retryingKpId,
-    courseId,
-    materialId,
-    batchDifficulty,
-  };
-
-  const retrySingleGroup = useCallback(async (group: BatchEditableGroup) => {
-    const ctx = retryContextRef.current;
-    if (!ctx.canUseAi || ctx.batchGenerating || ctx.submitting || ctx.retryingKpId !== null) return;
-    const generation = batchGenRef.current;
-    setRetryingKpId(group.knowledge_point_id);
-    setError("");
+  async function retryMissing(group?: BatchEditableGroup) {
+    if (!job || !canUseAi || batchGenerating || submitting) return;
+    const generation = ++batchGenRef.current;
+    setSending(true);
+    setRetryingKpId(group?.knowledge_point_id ?? null);
     try {
-      const res = await materialBlocksApi.aiDraftBatch(ctx.courseId, ctx.materialId, {
-        items: [
-          {
-            knowledge_point_id: group.knowledge_point_id,
-            page_nos: group.rec.pages.length > 0 ? group.rec.pages : undefined,
-            after_page_no: group.rec.after_page_no,
-            missing_count: group.missingCount,
-          },
-        ],
-        difficulty: ctx.batchDifficulty,
-      });
-      if (generation !== batchGenRef.current) return;
-      const updated = res.groups?.find((g) => g.knowledge_point_id === group.knowledge_point_id);
-      if (updated) {
-        setBatchGroups((prev) =>
-          prev.map((g) =>
-            g.knowledge_point_id === group.knowledge_point_id
-              ? {
-                  ...g,
-                  drafts: toEditableDrafts(
-                    updated.drafts ?? [],
-                    g.existingDraftCount,
-                    g.missingCount,
-                  ),
-                  skipped: updated.skipped ?? 0,
-                  error: updated.error ?? "",
-                }
-              : g,
-          ),
-        );
-      }
+      const review = await materialBlocksApi.retryBatch(courseId, materialId, job.id, group?.knowledge_point_id);
+      if (generation === batchGenRef.current) receiveReview(review, kpDrafts);
     } catch (e) {
       if (generation === batchGenRef.current) setError(errorMessage(e));
     } finally {
-      if (generation === batchGenRef.current) setRetryingKpId(null);
+      if (generation === batchGenRef.current) {
+        setSending(false);
+        setRetryingKpId(null);
+      }
     }
-  }, []);
+  }
+
+  async function cancelBatch() {
+    if (!job || !running || sending) return;
+    const generation = ++batchGenRef.current;
+    setSending(true);
+    try {
+      await courseStudioApi.cancelJob(courseId, job.id);
+      const review = await materialBlocksApi.batchReview(courseId, materialId, job.id);
+      if (generation === batchGenRef.current) receiveReview(review, kpDrafts);
+    } catch (e) {
+      if (generation === batchGenRef.current) setError(errorMessage(e));
+    } finally {
+      if (generation === batchGenRef.current) setSending(false);
+    }
+  }
 
   const updateBatchDraft = useCallback(
     (
@@ -741,6 +753,7 @@ export function RecommendInsertedPagesDialog({
       return next;
     });
 
+    setAdoptedJobId(job?.id);
     resetBatchReviewState();
   }
 
@@ -808,6 +821,7 @@ export function RecommendInsertedPagesDialog({
         materialId,
         payloadItems,
         reqId,
+        job?.id,
       );
       unconfirmedRecommendationRequestIds.delete(signature);
       toast.add({
@@ -851,6 +865,7 @@ export function RecommendInsertedPagesDialog({
           materialId,
           payloadItems,
           reqId,
+          adoptedJobId,
         );
         unconfirmedRecommendationRequestIds.delete(signature);
         toast.add({
@@ -883,8 +898,8 @@ export function RecommendInsertedPagesDialog({
   const aiTriggerDisabled = submitting || batchGenerating;
 
   function requestOpenChange(next: boolean) {
-    if (busy) return;
-    if (!next && dirty && !window.confirm(DISCARD_CLOSE_MESSAGE)) {
+    if (submitting || sending) return;
+    if (!next && dirty && !window.confirm(job ? "关闭后会保留已生成的题目，但会丢失未采纳的手动修改。确定关闭？" : DISCARD_CLOSE_MESSAGE)) {
       return;
     }
     if (!next) {
@@ -1020,6 +1035,14 @@ export function RecommendInsertedPagesDialog({
               </div>
             </div>
 
+            {result?.batch_job_id && !adoptedJobId && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/25 px-3 py-2 text-sm">
+                <span>有上次的随堂补题任务，可查看进度或继续审核。</span>
+                <Button size="xs" variant="outline" disabled={busy} onClick={() => void resumeBatch(result.batch_job_id!)}>
+                  查看上次补题
+                </Button>
+              </div>
+            )}
             <ErrorNotice message={error} />
 
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1 [scrollbar-width:thin]">
@@ -1117,7 +1140,7 @@ export function RecommendInsertedPagesDialog({
               </Button>
               <div className="flex items-center gap-1.5">
                 <Label htmlFor="batch-ai-difficulty" className="text-xs font-medium">
-                  题目难度
+                  重新生成难度
                 </Label>
                 <SelectField
                   key="batch-ai-difficulty-select"
@@ -1139,28 +1162,45 @@ export function RecommendInsertedPagesDialog({
                   ))}
                 </SelectField>
               </div>
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                className="ml-auto"
-                disabled={busy || selectedEmptyTargets.length === 0}
-                onClick={() => void runBatchAi(selectedEmptyTargets)}
-              >
-                <RefreshCw /> {batchGenerating ? "正在批量生成…" : "重新批量生成"}
-              </Button>
+              {running ? (
+                <Button className="ml-auto" size="xs" variant="outline" disabled={sending || job.cancel_requested}
+                  onClick={() => void cancelBatch()}>
+                  {job.cancel_requested ? "正在取消…" : "取消生成"}
+                </Button>
+              ) : (
+                <div className="ml-auto flex flex-wrap gap-2">
+                  {job && batchSummary.totalDrafts < totalMissingInSelected && (
+                    <Button size="xs" disabled={busy || !canUseAi} onClick={() => void retryMissing()}>
+                      只补缺题（{totalMissingInSelected - batchSummary.totalDrafts}）
+                    </Button>
+                  )}
+                  <Button size="xs" variant="outline" disabled={busy || !canUseAi || selectedEmptyTargets.length === 0}
+                    onClick={() => void runBatchAi(selectedEmptyTargets)}>
+                    <RefreshCw /> {sending ? "正在提交…" : "重新批量生成"}
+                  </Button>
+                </div>
+              )}
             </div>
 
-            <ErrorNotice message={error} />
-
-            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1 [scrollbar-width:thin]">
-              {batchGenerating ? (
-                <div className="space-y-2 py-2">
-                  <p className="text-xs text-muted-foreground">
-                    正在为已选的 {selectedEmptyTargets.length} 个知识点生成随堂补题，请稍候…
-                  </p>
-                  <DialogSkeleton rows={3} />
+            <ErrorNotice message={error || pollError} />
+            {job && (
+              <div role="status" className="space-y-2 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="secondary">{{
+                    queued: "排队中", running: "生成中", done: "已完成",
+                    failed: "生成失败", interrupted: "已中断", cancelled: "已取消",
+                  }[job.status]}</Badge>
+                  <span>{job.progress.message}</span>
                 </div>
+                {running && <>
+                  <Progress value={100 * job.progress.done / Math.max(1, job.progress.total)} aria-label="随堂补题进度" />
+                  <p className="text-xs text-muted-foreground">关闭窗口后任务会继续。重新打开推荐方案，点击「查看上次补题」即可继续审核。</p>
+                </>}
+              </div>
+            )}
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1 [scrollbar-width:thin]">
+              {batchGenerating && !batchGroups.length ? (
+                <DialogSkeleton rows={3} />
               ) : batchGroups.length === 0 ? (
                 <Empty
                   title="尚未生成批量补题"
@@ -1173,8 +1213,8 @@ export function RecommendInsertedPagesDialog({
                     group={group}
                     busy={busy}
                     retrying={retryingKpId === group.knowledge_point_id}
-                    submitting={submitting}
-                    onRetryGroup={retrySingleGroup}
+                    submitting={submitting || batchGenerating}
+                    onRetryGroup={retryMissing}
                     onUpdateDraft={updateBatchDraft}
                     onUpdateOption={updateBatchOption}
                   />
@@ -1186,10 +1226,10 @@ export function RecommendInsertedPagesDialog({
               <Button
                 type="button"
                 variant="ghost"
-                disabled={busy}
-                onClick={handleReturnToRecommendations}
+                disabled={sending || submitting}
+                onClick={() => running ? requestOpenChange(false) : handleReturnToRecommendations()}
               >
-                返回推荐方案
+                {running ? "后台继续生成" : "返回推荐方案"}
               </Button>
               <div className="flex flex-wrap items-center gap-2">
                 <Button

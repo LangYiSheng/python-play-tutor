@@ -12,6 +12,7 @@ export const KIND_LABELS: Record<string, string> = {
   exercises_generate: "AI 智能出题",
   coding_exercises_generate: "AI 编程出题",
   exam_fill_gaps: "AI 试卷补题",
+  inserted_pages_generate: "AI 随堂补题",
   video_export: "课件视频合成",
 };
 
@@ -97,6 +98,7 @@ function summaryForEndedJob(job: CourseStudioJob): string {
 }
 
 export function displayMessage(job: CourseStudioJob): string {
+  if (job.kind === "inserted_pages_generate") return job.progress.message;
   if (job.status === "done") return summaryForDoneJob(job);
   if (job.status === "failed" || job.status === "interrupted" || job.status === "cancelled") {
     return summaryForEndedJob(job);

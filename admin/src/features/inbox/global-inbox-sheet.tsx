@@ -600,6 +600,7 @@ function InboxDrawer({
             {runningJobs.map((row) => {
               if (isStudioRow(row)) {
                 const j = row.job;
+                const materialId = j.kind === "inserted_pages_generate" && !isAdminMode ? Number(j.result?.material_id) : 0;
                 const hasTotal = j.progress.total > 0;
                 const pct = hasTotal
                   ? Math.min(100, Math.round((j.progress.done / j.progress.total) * 100))
@@ -627,7 +628,12 @@ function InboxDrawer({
                       </div>
                       {hasTotal && <Progress value={pct} />}
                       {hasStudioJobActions(j) && (
-                        <div className="flex justify-end">
+                        <div className="flex justify-end gap-2">
+                          {materialId > 0 && (
+                            <Button size="xs" variant="outline" onClick={() => { onOpenChange(false); onOpenMaterial(materialId); }}>
+                              <BookOpen /> 打开课件工作台
+                            </Button>
+                          )}
                           <StudioJobActions
                             job={j}
                             courseId={j.course_instance_id || courseId || 0}
@@ -748,12 +754,14 @@ function InboxDrawer({
                     : "审校新生成题目";
 
                 const showReviewDraftBtn = !isAdminMode && isQuestionJob && createdCnt > 0;
+                const materialId = j.kind === "inserted_pages_generate" && !isAdminMode ? Number(j.result?.material_id) : 0;
                 const showVideoBtn = !isAdminMode && isVideoJob && Boolean(onOpenVideos);
                 const showOpenCourseBtn =
                   isAdminMode && j.course_instance_id > 0 && Boolean(onOpenCourse);
                 const showStudioActions = hasStudioJobActions(j);
                 const showDismissBtn = failed && !dismissed;
                 const hasStudioFooterActions =
+                  materialId > 0 ||
                   showReviewDraftBtn ||
                   showVideoBtn ||
                   showOpenCourseBtn ||
@@ -822,6 +830,11 @@ function InboxDrawer({
 
                       {hasStudioFooterActions && (
                         <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          {materialId > 0 && (
+                            <Button size="xs" variant="outline" onClick={() => { onOpenChange(false); onOpenMaterial(materialId); }}>
+                              <BookOpen /> 打开课件工作台
+                            </Button>
+                          )}
                           {showReviewDraftBtn && (
                             <Button
                               size="xs"

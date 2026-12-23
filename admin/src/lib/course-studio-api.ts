@@ -73,6 +73,7 @@ export type CourseStudioJobKind =
   | "exercises_generate"
   | "coding_exercises_generate"
   | "exam_fill_gaps"
+  | "inserted_pages_generate"
   | "video_export";
 
 export type CourseStudioJobStatus =

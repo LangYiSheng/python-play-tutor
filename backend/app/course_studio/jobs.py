@@ -61,7 +61,9 @@ def serialize_job(job: CourseStudioJob) -> dict[str, Any]:
             "total": int(prog.get("total") or 0),
             "message": str(prog.get("message") or ""),
         },
-        "result": job.result,
+        # Course-wide lists and the global inbox must never include private review drafts.
+        "result": ({k: v for k, v in job.result.items() if k != "groups"}
+                   if job.kind == "inserted_pages_generate" and job.result else job.result),
         "error": job.error or "",
         "cancel_requested": job.cancel_requested_at is not None,
         "started_at": as_utc(job.started_at).isoformat() if job.started_at else None,
@@ -94,6 +96,7 @@ def enqueue_job(
     payload: dict[str, Any] | None = None,
     total: int = 0,
     message: str = "已加入任务队列",
+    initial_result: dict[str, Any] | None = None,
 ) -> CourseStudioJob:
     """Enqueue a new CourseStudioJob or raise 409 if an active job shares the same scope_key."""
     existing = db.scalar(
@@ -115,6 +118,7 @@ def enqueue_job(
         status="queued",
         requested_by=user.id if user else None,
         payload=dict(payload or {}),
+        result=initial_result,
         progress={"done": 0, "total": max(0, int(total)), "message": message},
     )
     db.add(job)
@@ -244,6 +248,8 @@ def update_progress(
 
 
 def _partial_termination_message(job: CourseStudioJob, verb: str, fallback: str) -> str:
+    if job.kind == "inserted_pages_generate":
+        return f"任务已{verb}，已保留 {(job.result or {}).get('created', 0)} 道随堂草稿"
     if job.kind in {"exercises_generate", "coding_exercises_generate", "exam_fill_gaps"} and isinstance(job.result, dict) and "created" in job.result:
         created = int(job.result.get("created") or 0)
         skipped = int(job.result.get("skipped") or 0)
@@ -284,6 +290,10 @@ def interrupt_running(db: Session | None = None) -> int:
 def _completion_message(kind: str, output: dict[str, Any] | None) -> str:
     """Build a concise teacher-facing summary when a Course Studio job finishes."""
     data = output if isinstance(output, dict) else {}
+    if kind == "inserted_pages_generate":
+        missing = data["requested"] - data["created"]
+        suffix = f"，还缺 {missing} 道" if missing else ""
+        return f"随堂补题已生成 {data['created']} 道待审题目{suffix}"
     if kind == "exercises_generate":
         created = int(data.get("created") or 0)
         skipped = int(data.get("skipped") or 0)

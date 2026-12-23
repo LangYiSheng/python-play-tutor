@@ -1900,9 +1900,10 @@ it("supports global and per-KP question count controls, question deletion/replac
         ],
       });
     }
-    if (url.pathname.endsWith("/inserted-pages/ai-draft-batch") && method === "POST") {
+    if (url.pathname.endsWith("/inserted-pages/ai-draft-batch/jobs") && method === "POST") {
       if (body) aiBatchCalls.push(body);
       return json({
+        job: completedBatch, plan: body,
         groups: [
           {
             knowledge_point_id: 82,
@@ -2019,6 +2020,10 @@ it("supports global and per-KP question count controls, question deletion/replac
   // Verify ai-draft-batch ONLY received checked KP 82 with exact missing_count: 2 (neither full KP 81 nor unchecked KP 83!)
   await waitFor(() => expect(aiBatchCalls).toHaveLength(1));
   expect(aiBatchCalls[0]).toEqual({
+    selection: [
+      expect.objectContaining({ knowledge_point_id: 81, bank_ids: [expect.stringMatching(/^q-81-[bc]$/)] }),
+      expect.objectContaining({ knowledge_point_id: 82, bank_ids: [expect.stringMatching(/^q-82-[ab]$/)], target_count: 3 }),
+    ],
     items: [
       {
         knowledge_point_id: 82,
@@ -2050,6 +2055,7 @@ it("supports global and per-KP question count controls, question deletion/replac
   await waitFor(() => expect(approveBatchBody).not.toBeNull());
   expect(approveBatchBody).toEqual({
     request_id: expect.any(String),
+    draft_job_id: "batch-1",
     items: [
       expect.objectContaining({
         knowledge_point_id: 81,
@@ -2091,6 +2097,11 @@ function recommendation(id: number) {
   };
 }
 
+const completedBatch = {
+  id: "batch-1", kind: "inserted_pages_generate", status: "done", error: "",
+  progress: { done: 1, total: 1, message: "随堂补题已完成" },
+};
+
 function aiGroup(id: number) {
   return {
     knowledge_point_id: id, knowledge_point_title: `知识点${id}`, skipped: 0, error: "",
@@ -2101,16 +2112,60 @@ function aiGroup(id: number) {
   };
 }
 
+it("resumes an active batch after closing, polls, and preserves edits when filling only missing slots", async () => {
+  const user = userEvent.setup();
+  let plan: unknown;
+  let reads = 0;
+  let started = 0;
+  const partial = { ...aiGroup(82), drafts: [], error: "判断题校验失败" };
+  const running = { ...completedBatch, status: "running", progress: { done: 1, total: 2, message: "已处理 1/2 个知识点" } };
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    if (path.endsWith("/recommend")) return json({ batch_job_id: started ? "batch-1" : null,
+      has_knowledge_points: true, recommendations: [recommendation(81), recommendation(82)] });
+    if (path.endsWith("/ai-draft-batch/jobs")) {
+      started++;
+      plan = JSON.parse(String(init.body));
+      return json({ job: running, plan, groups: [aiGroup(81)] }, 202);
+    }
+    if (path.endsWith("/jobs/batch-1")) {
+      if (++reads === 1) return json({ job: running, plan, groups: [aiGroup(81)] });
+      return json({ job: completedBatch, plan, groups: [aiGroup(81), partial] });
+    }
+    if (path.endsWith("/jobs/batch-1/retry")) {
+      return json({ job: { ...completedBatch, id: "batch-2" }, plan, groups: [aiGroup(81), aiGroup(82)] });
+    }
+    throw new Error(path);
+  });
+  const onOpenChange = vi.fn();
+  const ui = render(recommendDialog(true, onOpenChange));
+  await user.click(await screen.findByRole("button", { name: /批量 AI 补全题目/ }));
+  expect(await screen.findByText("已处理 1/2 个知识点")).toBeVisible();
+  expect(screen.getByDisplayValue("补题81")).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "后台继续生成" }));
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+  ui.rerender(recommendDialog(false));
+  ui.rerender(recommendDialog());
+  await user.click(await screen.findByRole("button", { name: "查看上次补题" }));
+  expect(await screen.findByText("判断题校验失败", {}, { timeout: 4000 })).toBeVisible();
+  const title = screen.getByDisplayValue("补题81");
+  await user.clear(title);
+  await user.type(title, "手动改题");
+  await user.click(screen.getByRole("button", { name: "只补缺题（1）" }));
+  expect(await screen.findByDisplayValue("补题82")).toBeVisible();
+  expect(screen.getByDisplayValue("手动改题")).toBeVisible();
+  expect(started).toBe(1);
+});
+
 it("prefers bank questions unused on other selected cards and keeps reviewed questions last", async () => {
   const first = recommendation(81);
   const other = recommendation(82);
   const spare = { ...first.recommended_questions[0], id: "spare", title: "独有候选" };
   const pool = [...other.recommended_questions, spare, ...first.recommended_questions];
-  vi.stubGlobal("fetch", async (path: string) => {
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
     if (path.endsWith("/recommend")) return json({
       has_knowledge_points: true, recommendations: [{ ...first, candidate_questions: pool }, other],
     });
-    if (path.endsWith("/ai-draft-batch")) return json({ groups: [aiGroup(81)] });
+    if (path.endsWith("/ai-draft-batch/jobs")) return json({ job: completedBatch, plan: JSON.parse(String(init.body)), groups: [aiGroup(81)] });
     throw new Error(path);
   });
   const user = userEvent.setup();
@@ -2142,10 +2197,10 @@ it("discards old review groups when the next generation fails after deselecting 
       return json({ has_knowledge_points: true, recommendations: [recommendation(81), recommendation(82)] });
     }
     const body = JSON.parse(String(init.body));
-    if (path.endsWith("/ai-draft-batch")) {
+    if (path.endsWith("/ai-draft-batch/jobs")) {
       targets.push(body.items.map((item: { knowledge_point_id: number }) => item.knowledge_point_id));
       if (targets.length === 2) return json({ detail: "本轮生成失败" }, 503);
-      return json({ groups: [aiGroup(81), aiGroup(82)] });
+      return json({ job: completedBatch, plan: body, groups: [aiGroup(81), aiGroup(82)] });
     }
     if (path.endsWith("/approve-and-insert-batch")) approvals.push(body);
     return json({ items: [] });
@@ -2199,7 +2254,7 @@ it("reuses the batch request_id across unchanged retries, difficulty tweaks, and
     if (path.endsWith("/recommend")) {
       return json({ has_knowledge_points: true, recommendations: [recommendation(81)] });
     }
-    if (path.endsWith("/ai-draft-batch")) return json({ groups: [aiGroup(81)] });
+    if (path.endsWith("/ai-draft-batch/jobs")) return json({ job: completedBatch, plan: JSON.parse(String(init.body)), groups: [aiGroup(81)] });
     if (path.endsWith("/approve-and-insert-batch")) {
       attempts.push(JSON.parse(String(init.body)));
       // Attempts 1, 2, 4 fail (503); Attempts 3 and 5 succeed (200)
@@ -2295,8 +2350,8 @@ it("keeps RecommendInsertedPagesDialog open and preserves Card A adopted AI draf
         ],
       });
     }
-    if (url.pathname.endsWith("/inserted-pages/ai-draft-batch") && method === "POST") {
-      return json({ groups: [aiGroup(81)] });
+    if (url.pathname.endsWith("/inserted-pages/ai-draft-batch/jobs") && method === "POST") {
+      return json({ job: completedBatch, plan: JSON.parse(String(init?.body)), groups: [aiGroup(81)] });
     }
     if (url.pathname.endsWith("/inserted-pages/ai-draft") && method === "POST") {
       return json({

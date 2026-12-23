@@ -1,7 +1,11 @@
-"""Generate ephemeral drafts, then validate and persist the teacher's reviewed questions."""
+"""Generate review drafts, then validate and persist the teacher's reviewed questions."""
 
 import hashlib
 import json
+from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from itertools import islice
+from threading import Event
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -9,7 +13,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from app.course_content.question_contracts import QuestionInput
-from app.course_studio import adapter, exercise_store
+from app.course_studio import adapter, exercise_store, jobs
 from app.course_studio.engine import exercises
 from app.models import Chapter, MaterialChapter, Question, QuestionChapter, QuestionKnowledgePoint, QuestionSecret, User
 from app.teacher_scope import scoped_key
@@ -167,7 +171,13 @@ def _convert_drafts(
     return drafts, len(raw_questions) - len(drafts)
 
 
-def generate_batch(cat: Catalog, body: c.BatchDraftRequest) -> c.BatchDrafts:
+def generate_batch(
+    cat: Catalog,
+    body: c.BatchDraftRequest,
+    *,
+    on_group: Callable[[c.BatchDraftGroup], None] | None = None,
+    check_cancel: Callable[[], None] | None = None,
+) -> c.BatchDrafts:
     reason = adapter.authoring_unavailable_reason(cat.db)
     if reason:
         raise HTTPException(409, reason)
@@ -218,69 +228,64 @@ def generate_batch(cat: Catalog, body: c.BatchDraftRequest) -> c.BatchDrafts:
                 "error": "",
             }
         )
-    llm = adapter.build_llm_client(cat.db)
+    stopped = Event()
+
+    def check_stopped() -> None:
+        if stopped.is_set():
+            raise jobs.JobCancelled()
+
+    llm = adapter.build_llm_client(cat.db, check_cancel=check_stopped) if check_cancel else adapter.build_llm_client(cat.db)
     difficulty_label = {"easy": "foundational", "balanced": "balanced", "hard": "challenging"}[body.difficulty]
     # All authorized inputs are in memory. Release the shared course lock during inference.
     cat.db.rollback()
 
-    groups: list[c.BatchDraftGroup] = []
-    for plan in plans:
+    def generate_one(plan: dict) -> c.BatchDraftGroup:
+        check_stopped()
+        group = c.BatchDraftGroup(knowledge_point_id=plan["kp_id"], knowledge_point_title=plan["kp_title"])
         if plan["error"]:
-            groups.append(
-                c.BatchDraftGroup(
-                    knowledge_point_id=plan["kp_id"],
-                    knowledge_point_title=plan["kp_title"],
-                    error=plan["error"],
-                )
-            )
-            continue
+            group.error = plan["error"]
+            return group
         knowledge = {"sections": [{"points": [{"title": plan["kp_title"], "pages": plan["selected"]}]}]}
         try:
             result = exercises.generate_exercises_from_pages(
-                plan["pages"],
-                llm,
-                counts=dict(plan["counts"]),
-                difficulty=difficulty_label,
-                knowledge=knowledge,
-                allow_short_answer=False,
-                single_blank_only=True,
+                plan["pages"], llm, counts=dict(plan["counts"]), difficulty=difficulty_label,
+                knowledge=knowledge, allow_short_answer=False, single_blank_only=True,
             )
-            raw_questions = result.get("questions") or []
-            drafts, skipped = _convert_drafts(
-                raw_questions,
-                plan["counts"],
-                chapter_id=chapters[0],
-                point_ids=[plan["kp_id"]],
-                used_pages={p["page_no"] for p in plan["pages"]},
+            group.drafts, group.skipped = _convert_drafts(
+                result.get("questions") or [], plan["counts"], chapter_id=chapters[0],
+                point_ids=[plan["kp_id"]], used_pages={p["page_no"] for p in plan["pages"]},
             )
-            if not drafts:
+            if len(group.drafts) < sum(plan["counts"].values()):
                 details = "；".join(str(n) for n in result.get("notes", []) if n)
-                groups.append(
-                    c.BatchDraftGroup(
-                        knowledge_point_id=plan["kp_id"],
-                        knowledge_point_title=plan["kp_title"],
-                        skipped=skipped,
-                        error=details or "模型未生成符合题型与答案校验的客观题",
-                    )
-                )
-            else:
-                groups.append(
-                    c.BatchDraftGroup(
-                        knowledge_point_id=plan["kp_id"],
-                        knowledge_point_title=plan["kp_title"],
-                        drafts=drafts,
-                        skipped=skipped,
-                    )
-                )
+                group.error = details[:500] or "部分题目未通过题型或答案校验，请重试缺题。"
+        except jobs.JobCancelled:
+            raise
         except Exception as exc:
-            groups.append(
-                c.BatchDraftGroup(
-                    knowledge_point_id=plan["kp_id"],
-                    knowledge_point_title=plan["kp_title"],
-                    error=f"随堂生题失败：{exc}",
-                )
-            )
-    return c.BatchDrafts(groups=groups)
+            group.error = f"随堂生题失败：{exc}"[:500]
+        return group
+
+    # Only the coordinating thread polls the database and saves partial results.
+    groups: dict[int, c.BatchDraftGroup] = {}
+    limit = 4
+    remaining = iter(plans)
+    with ThreadPoolExecutor(max_workers=limit) as pool:
+        try:
+            if check_cancel:
+                check_cancel()
+            pending = {pool.submit(generate_one, plan) for plan in islice(remaining, limit)}
+            while pending:
+                ready, pending = wait(pending, timeout=1, return_when=FIRST_COMPLETED)
+                for future in ready:
+                    group = future.result()
+                    groups[group.knowledge_point_id] = group
+                    if on_group:
+                        on_group(group)
+                if check_cancel:
+                    check_cancel()
+                pending.update(pool.submit(generate_one, plan) for plan in islice(remaining, len(ready)))
+        finally:
+            stopped.set()
+    return c.BatchDrafts(groups=[groups[plan["kp_id"]] for plan in plans])
 
 
 def approve_batch(cat: Catalog, user: User, body: c.BatchApproveRequest) -> c.BatchApproval:
@@ -293,9 +298,15 @@ def approve_batch(cat: Catalog, user: User, body: c.BatchApproveRequest) -> c.Ba
         created_ids.extend(ids)
         saved_ids.append(saved.id)
         seen_page_ids.add(saved.id)
+    return approval_result(cat, saved_ids, created_ids)
+
+
+def approval_result(cat: Catalog, saved_ids: list[int], created_ids: list[str]) -> c.BatchApproval:
     items = cat.listing().items
     pages = {p.id: p for p in items}
-    questions = {q.id: q for pid in saved_ids for q in pages[pid].questions}
+    questions = {q.id: q for pid in saved_ids if pid in pages for q in pages[pid].questions}
+    if not set(saved_ids) <= pages.keys() or not set(created_ids) <= questions.keys():
+        raise HTTPException(409, "已审核的随堂练习发生变化，请刷新课件")
     return c.BatchApproval(
         created_questions=[questions[qid] for qid in created_ids],
         created_pages=[pages[pid] for pid in saved_ids],

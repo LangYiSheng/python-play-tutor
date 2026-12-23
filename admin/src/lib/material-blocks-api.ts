@@ -1,3 +1,4 @@
+import type { CourseStudioJob } from "@/lib/course-studio-api";
 import { api } from "@/lib/api";
 import type { QuestionUsageFields } from "@/lib/types";
 
@@ -121,6 +122,7 @@ export interface RecommendInsertedPagesResponse {
   material_id: number;
   has_knowledge_points: boolean;
   recommendations: InsertedPageRecommendation[];
+  batch_job_id?: string | null;
 }
 
 export interface ApplyRecommendationItem {
@@ -179,7 +181,16 @@ export interface BatchAiDraftTarget {
   counts?: Partial<AiDraftCounts> | null;
 }
 
+export interface BatchSelection {
+  knowledge_point_id: number;
+  target_count: number;
+  inserted_page_id?: number | null;
+  bank_ids: string[];
+  adopted: ApprovedQuestionInput[];
+}
+
 export interface BatchAiDraftPayload {
+  selection: BatchSelection[];
   items: BatchAiDraftTarget[];
   difficulty?: AiDraftDifficulty;
 }
@@ -193,6 +204,8 @@ export interface BatchAiDraftGroup {
 }
 
 export interface BatchAiDraftResponse {
+  job: CourseStudioJob;
+  plan: BatchAiDraftPayload;
   groups: BatchAiDraftGroup[];
 }
 
@@ -297,7 +310,16 @@ export const materialBlocksApi = {
     api.post<AiDraftResponse>(`${base(courseId, materialId)}/ai-draft`, body),
 
   aiDraftBatch: (courseId: number, materialId: number, body: BatchAiDraftPayload) =>
-    api.post<BatchAiDraftResponse>(`${base(courseId, materialId)}/ai-draft-batch`, body),
+    api.post<BatchAiDraftResponse>(`${base(courseId, materialId)}/ai-draft-batch/jobs`, body),
+
+  batchReview: (courseId: number, materialId: number, id: string, signal?: AbortSignal) =>
+    api.get<BatchAiDraftResponse>(`${base(courseId, materialId)}/ai-draft-batch/jobs/${encodeURIComponent(id)}`, signal),
+
+  retryBatch: (courseId: number, materialId: number, id: string, pointId?: number) =>
+    api.post<BatchAiDraftResponse>(
+      `${base(courseId, materialId)}/ai-draft-batch/jobs/${encodeURIComponent(id)}/retry${pointId ? `?knowledge_point_id=${pointId}` : ""}`,
+      {},
+    ),
 
   approveAndInsert: (
     courseId: number,
@@ -314,10 +336,11 @@ export const materialBlocksApi = {
     materialId: number,
     items: ApproveAndInsertPayload[],
     requestId?: string,
+    draftJobId?: string,
   ) =>
     api.post<ApproveAndInsertBatchResponse>(
       `${base(courseId, materialId)}/approve-and-insert-batch`,
-      { items, request_id: requestId },
+      { items, request_id: requestId, draft_job_id: draftJobId },
     ),
 
   deduplicate: (courseId: number, materialId: number) =>

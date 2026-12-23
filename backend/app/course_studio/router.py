@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.materials.delivery import stream_storage_key
 from ..auth import require_teacher
+from ..material_blocks import batch_jobs
 from ..db import get_db
 from ..models import User, uid
 from ..teacher_scope import teacher_instance_id
@@ -70,6 +71,7 @@ router = APIRouter(prefix="/teacher/courses/{course_id}/course-studio", tags=["c
 Db = Annotated[Session, Depends(get_db)]
 Teacher = Annotated[User, Depends(require_teacher)]
 
+jobs.register_handler(batch_jobs.KIND, batch_jobs.run)
 knowledge_service.register()
 exercise_service.register()
 exam_service.register()
@@ -547,7 +549,9 @@ def retry_studio_job(course_id: int, job_id: str, db: Db, user: Teacher) -> dict
     # Enqueue commits this acknowledgment along with the new job after rechecking current inputs.
     job.progress = {**progress, "retried": True}
     try:
-        if job.kind == "knowledge_extract":
+        if job.kind == batch_jobs.KIND:
+            new_job = batch_jobs.retry(db, user, job)
+        elif job.kind == "knowledge_extract":
             body = KnowledgeExtractRequest.model_validate(payload)
             new_job = knowledge_service.enqueue_extract_knowledge(db, user, course_id, chapter_id, material_ids=body.material_ids)
         elif job.kind == "exercises_generate":

@@ -139,7 +139,20 @@ class Approve(PageFields):
     approved_questions: list[ReviewedQuestion] = Field(default_factory=list, max_length=5)
 
 
+class BatchSelection(Request):
+    knowledge_point_id: PositiveInteger
+    target_count: int = Field(ge=1, le=5)
+    bank_ids: list[str] = Field(default_factory=list, max_length=5)
+    adopted: list[ReviewedQuestion] = Field(default_factory=list, max_length=5)
+    inserted_page_id: PositiveInteger | None = None
+
+
+class BatchJobRequest(BatchDraftRequest):
+    selection: list[BatchSelection] = Field(default_factory=list, max_length=100)
+
+
 class BatchApproveRequest(Request):
+    draft_job_id: str | None = Field(default=None, max_length=36)
     items: list[Approve] = Field(min_length=1, max_length=100)
     request_id: str | None = Field(default=None, min_length=8, max_length=64)
 
@@ -243,6 +256,7 @@ class Recommendations(BaseModel):
     material_id: int
     has_knowledge_points: bool
     recommendations: list[Recommendation]
+    batch_job_id: str | None = None
 
 
 class Applied(BaseModel):

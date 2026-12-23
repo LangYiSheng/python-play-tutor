@@ -155,7 +155,7 @@ def _task_queries(db: Session, user: User, course_id: int | None, query: str) ->
         studio = studio.where(CourseInstance.id == course_id)
     studio_kinds = {"knowledge_extract": "AI 知识点抽取", "exercises_generate": "AI 智能出题",
                     "coding_exercises_generate": "AI 编程出题", "exam_fill_gaps": "AI 试卷补题",
-                    "video_export": "课件视频合成"}
+                    "inserted_pages_generate": "AI 随堂补题", "video_export": "课件视频合成"}
     if query.strip():
         term = query.strip()
         narration = narration.where(Material.title.icontains(term, autoescape=True))

@@ -1208,6 +1208,181 @@ def test_reextract_knowledge_realigns_inserted_pages_and_apply_recommendations_i
     assert ex.db.get(Attempt, dup_attempt["attempt"]["id"]) is not None
 
 
+def test_batch_job_four_points_private_progress_and_retry(ex: Example, admin_account, monkeypatch):
+    from threading import Lock
+    from app.course_studio import jobs
+
+    db = ex.db
+    point = db.get(KnowledgePoint, ex.point)
+    more = [KnowledgePoint(course_instance_id=ex.course, chapter_id=179, title=f"知识点{i}", owner_id=point.owner_id,
+                           content=point.content) for i in range(1, 16)]
+    db.add_all(more)
+    db.commit()
+    ids = [ex.point, *(p.id for p in more)]
+    url = ex.teacher_path + "/ai-draft-batch/jobs"
+    payload = {"items": [{"knowledge_point_id": kid, "page_nos": [1], "missing_count": 2} for kid in ids],
+               "selection": [{"knowledge_point_id": kid, "target_count": 2} for kid in ids]}
+    original = db.scalar(select(func.count()).select_from(Question))
+    revision = db.get(CourseInstance, ex.course).revision
+    barrier = Barrier(4, timeout=5)
+    lock = Lock()
+    active = peak = 0
+    attempts = []
+    progress = []
+    update = jobs.update_progress
+
+    def record(session, job_id, **kwargs):
+        update(session, job_id, **kwargs)
+        progress.append(len(jobs.get_job(session, ex.course, job_id).result["groups"]))
+
+    def fake_generate(pages, llm, counts, knowledge, **kwargs):
+        nonlocal active, peak
+        title = knowledge["sections"][0]["points"][0]["title"]
+        with lock:
+            attempts.append((title, counts))
+            active += 1
+            peak = max(peak, active)
+        if counts["single"]:
+            barrier.wait()
+        with lock:
+            active -= 1
+        questions = []
+        for kind in ("single", "true_false"):
+            if not counts[kind] or (title == "知识点1" and kind == "true_false" and counts["single"]):
+                continue
+            questions.append({"type": kind, "title": "专属草稿", "question": f"判断下列语句的结果 {kind}",
+                              "options": {"a": "是", "b": "否", "c": "未知", "d": "异常"},
+                              "answer": "a", "explanation": "私有解析", "page": 1})
+        return {"questions": questions, "notes": ["判断题校验失败"]}
+
+    monkeypatch.setattr(jobs, "update_progress", record)
+    monkeypatch.setattr(adapter, "authoring_unavailable_reason", lambda db: None)
+    monkeypatch.setattr(adapter, "build_llm_client", lambda db, **kw: object())
+    monkeypatch.setattr(exercises, "generate_exercises_from_pages", fake_generate)
+    response = ex.client.post(url, headers=ex.staff, json=payload)
+    assert response.status_code == 202, response.text
+    job = response.json()["job"]
+    assert job["status"] == "queued" and not attempts
+    assert ex.client.post(url, headers=ex.staff, json=payload).json()["job"]["id"] == job["id"]
+    assert ex.client.post(url, headers=ex.staff, json={**payload, "difficulty": "easy"}).status_code == 409
+    detail = url + "/" + job["id"]
+    assert ex.client.get(detail, headers=ex.learner).status_code == 403
+    assert ex.client.get(detail, headers=admin_account["headers"]).status_code == 404
+    assert jobs.run_next(db)
+    data = ex.client.get(detail, headers=ex.staff).json()
+    assert data["job"]["status"] == "done", data["job"]
+    assert peak == 4 and progress == list(range(1, 17))
+    assert [g["knowledge_point_id"] for g in data["groups"]] == ids
+    assert data["job"]["result"]["created"] == 31
+    assert data["groups"][1]["error"] == "判断题校验失败"
+    studio = f"/api/teacher/courses/{ex.course}/course-studio/jobs"
+    public = ex.client.get(studio + "/" + job["id"], headers=admin_account["headers"]).json()
+    assert "groups" not in public["result"] and "私有解析" not in str(public)
+    assert ex.client.post(ex.teacher_path + "/recommend", headers=ex.staff, json={}).json()["batch_job_id"] == job["id"]
+    assert ex.client.post(detail + "/retry?knowledge_point_id=" + str(ex.point), headers=ex.staff).status_code == 409
+    retry = ex.client.post(detail + "/retry", headers=ex.staff)
+    assert retry.status_code == 202 and retry.json()["job"]["progress"]["total"] == 1
+    assert jobs.run_next(db)
+    final = ex.client.get(url + "/" + retry.json()["job"]["id"], headers=ex.staff).json()
+    assert final["job"]["result"]["created"] == 32
+    assert final["groups"][1]["drafts"][0] == data["groups"][1]["drafts"][0]
+    assert len(attempts) == 17 and attempts[-1][1]["true_false"] == 1 and attempts[-1][1]["single"] == 0
+    assert db.scalar(select(func.count()).select_from(Question)) == original
+    assert db.get(CourseInstance, ex.course).revision == revision
+    assert not db.scalar(select(Page).where(Page.material_id == ex.material))
+    # Approval closes the recovery entry only on successful commit.
+    draft = final["groups"][0]["drafts"][0]
+    approved = {k: v for k, v in draft.items() if k != "temp_id"}
+    approval = {"draft_job_id": final["job"]["id"], "request_id": "review-0001",
+                "items": [{"knowledge_point_id": ex.point, "after_page_no": 2, "approved_questions": [approved]}]}
+    response = ex.client.post(ex.teacher_path + "/approve-and-insert-batch", headers=ex.staff, json=approval)
+    assert response.status_code == 201, response.text
+    assert ex.client.post(ex.teacher_path + "/recommend", headers=ex.staff, json={}).json()["batch_job_id"] is None
+    endpoint = ex.teacher_path + "/approve-and-insert-batch"
+    assert ex.client.post(endpoint, headers=ex.staff, json=approval).json() == response.json()
+    other_tab = {**approval, "request_id": "review-0002"}
+    assert ex.client.post(endpoint, headers=ex.staff, json=other_tab).status_code == 409
+    assert db.get(CourseInstance, ex.course).revision == revision + 1
+    assert db.scalar(select(func.count()).select_from(Question)) == original + 1
+
+
+def test_batch_job_cancel_interrupt_and_retry(ex: Example, monkeypatch):
+    from app.course_studio import jobs
+    monkeypatch.setattr(adapter, "authoring_unavailable_reason", lambda db: None)
+    url = ex.teacher_path + "/ai-draft-batch/jobs"
+    studio = f"/api/teacher/courses/{ex.course}/course-studio/jobs"
+    payload = {"items": [{"knowledge_point_id": ex.point, "page_nos": [1]}]}
+    jid = ex.client.post(url, headers=ex.staff, json=payload).json()["job"]["id"]
+    assert ex.client.post(f"{studio}/{jid}/cancel", headers=ex.staff).json()["status"] == "cancelled"
+    assert not jobs.run_next(ex.db)
+    job = ex.client.post(f"{url}/{jid}/retry", headers=ex.staff).json()["job"]
+    assert jobs.interrupt_running(ex.db) == 1
+    assert ex.client.get(url + "/" + job["id"], headers=ex.staff).json()["job"]["status"] == "interrupted"
+    retry = ex.client.post(studio + "/" + job["id"] + "/retry", headers=ex.staff)
+    assert retry.status_code == 202 and retry.json()["status"] == "queued"
+
+
+def test_batch_job_running_cancel_keeps_completed_points(ex: Example, monkeypatch):
+    from app.course_studio import jobs
+
+    monkeypatch.setattr(adapter, "authoring_unavailable_reason", lambda db: None)
+    monkeypatch.setattr(adapter, "build_llm_client", lambda db, **kw: object())
+    monkeypatch.setattr(exercises, "generate_exercises_from_pages", lambda *args, **kw: {
+        "questions": [{"type": "single", "title": "已完成", "question": "请选择循环的条件",
+                       "options": {"a": "真", "b": "假", "c": "未知", "d": "不执行"}, "answer": "a", "page": 1}],
+    })
+    url = ex.teacher_path + "/ai-draft-batch/jobs"
+    update = jobs.update_progress
+
+    def cancel_after_save(db, job_id, **kwargs):
+        update(db, job_id, **kwargs)
+        jobs.request_cancel(db, ex.course, job_id)
+
+    monkeypatch.setattr(jobs, "update_progress", cancel_after_save)
+    body = {"items": [{"knowledge_point_id": ex.point, "page_nos": [1], "missing_count": 2}]}
+    jid = ex.client.post(url, headers=ex.staff, json=body).json()["job"]["id"]
+    assert jobs.run_next(ex.db)
+    result = ex.client.get(url + "/" + jid, headers=ex.staff).json()
+    assert result["job"]["status"] == "cancelled"
+    assert len(result["groups"][0]["drafts"]) == 1
+    retry = ex.client.post(f"{url}/{jid}/retry?knowledge_point_id={ex.point}", headers=ex.staff)
+    assert retry.status_code == 202 and retry.json()["groups"] == result["groups"]
+
+
+def test_postgres_parallel_batch_start_reuses_one_job(pg_engine, monkeypatch):  # noqa: F811
+    from app.material_blocks import batch_jobs, contracts
+    from app.material_blocks.router import edit_catalog
+    from app.models import Chapter
+
+    monkeypatch.setattr(adapter, "authoring_unavailable_reason", lambda db: None)
+    with Session(pg_engine, expire_on_commit=False) as db:
+        teacher = User(name="教师", role="teacher", password_hash="unused")
+        db.add(teacher)
+        db.flush()
+        course = empty_course(teacher.id)
+        db.add(course)
+        db.flush()
+        chapter = Chapter(course_instance_id=course.id, title="章节", order_index=1)
+        mat = Material(course_instance_id=course.id, kind="pdf", title="课件", content={"pages": [{"id": 1, "page_no": 1}]})
+        db.add_all([chapter, mat])
+        db.flush()
+        db.add(MaterialChapter(material_id=mat.id, chapter_id=chapter.id))
+        point = KnowledgePoint(course_instance_id=course.id, chapter_id=chapter.id, title="列表", owner_id=teacher.id)
+        db.add(point)
+        db.commit()
+    barrier = Barrier(4, timeout=10)
+    plan = contracts.BatchJobRequest(items=[contracts.BatchDraftTarget(knowledge_point_id=point.id, page_nos=[1])])
+
+    def send(_):
+        with Session(pg_engine) as db:
+            user = db.get(User, teacher.id)
+            barrier.wait()
+            return batch_jobs.enqueue(edit_catalog(course.id, mat.id, user, db), plan).id
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert len(set(pool.map(send, range(4)))) == 1
+
+
 def test_batch_ai_draft_and_approve_and_insert_batch(ex: Example, monkeypatch: pytest.MonkeyPatch) -> None:
     from app.course_studio import adapter
     from app.course_studio.engine import exercises

@@ -424,16 +424,15 @@ export const BatchAiReviewGroupRow = memo(function BatchAiReviewGroupRow({
         )}
       </div>
 
-      {group.error ? (
+      {group.error && (
         <p
           role="alert"
           className="rounded-md border border-destructive/40 bg-destructive/[0.04] px-2.5 py-2 text-xs text-destructive"
         >
           {group.error}
         </p>
-      ) : group.drafts.length === 0 ? (
-        <p className="text-muted-foreground">本知识点未返回可用草稿。</p>
-      ) : (
+      )}
+      {group.drafts.length > 0 && (
         group.drafts.map((draft, idx) => {
           const validationError = groupValidationErrors.get(draft.temp_id) ?? null;
           return (
