@@ -1,0 +1,146 @@
+/* All exercise rules below are restricted to the document stream.
+   The original answer controls, state, keyboard handling and feedback stay mounted. */
+.stream .inline-practice {
+  container:practice / inline-size;
+  min-width:0;
+  --ink:#343c30;--deep:#244b40;--muted:#746750;
+  --rule:#ded2b9;--selected:#e7efdf;--line:#bfcdb9;
+}
+.game-workspace .stream .exercise-link {
+  width:100%;justify-content:flex-start;background:transparent;padding:8px 0;
+  border:0;border-block:1px solid #e0d5bf;border-radius:0;
+}
+.game-workspace .stream .exercise-link:hover {background:#f4eddd}
+.stream .exercise-link small {display:flex;align-items:center;gap:4px;color:var(--deep)}
+.stream .inline-practice .inline-exercise-card {width:100%;max-width:none;margin:0;padding:0;gap:12px}
+.stream .inline-practice .inline-exercise-header {
+  flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;
+  padding:0;border:0;gap:8px 16px;
+}
+.stream .inline-practice .inline-exercise-badges {flex-wrap:nowrap;min-width:0;gap:10px}
+.stream .inline-practice .inline-exercise-tag {
+  flex:none;font-size:.9375rem;line-height:1.5;gap:8px;background:none;padding:0;
+  border-radius:0;color:var(--deep);font-weight:700;
+}
+.stream .inline-practice .inline-exercise-tag .game-icon {width:16px;height:16px}
+.stream .inline-practice .inline-exercise-kp-badge {
+  padding:0 0 0 10px;border:0;border-left:1px solid #cfc4ac;border-radius:0;
+  line-height:1.2;font-size:.875rem;background:transparent;color:var(--muted);font-weight:400;
+}
+.stream .inline-practice :is(.inline-exercise-title-row,.inline-exercise-footer,.inline-exercise-kp-badge .game-icon,
+    .inline-question-step,.inline-question-status,.inline-question-prev,.inline-question-next) {display:none}
+.stream .inline-practice .inline-exercise-progress-pill {
+  position:absolute;width:1px;height:1px;padding:0;clip-path:inset(50%);overflow:hidden;white-space:nowrap;
+}
+.stream .inline-practice .inline-question-switcher {padding:0;gap:0}
+.stream .inline-practice .inline-question-pills {gap:3px;justify-content:flex-start}
+.stream .inline-practice .inline-question-pill {
+  line-height:1.45;border:1px solid transparent;border-radius:6px;min-height:30px;
+  justify-content:center;min-width:64px;padding:4px 10px;font-size:.84375rem;font-weight:500;
+  background:transparent;color:var(--muted);gap:4px;font-variant-numeric:tabular-nums;
+}
+.stream .inline-practice .inline-question-pill[data-q-state=unanswered] .inline-pill-dot {display:none}
+.stream .inline-practice .inline-question-pill[data-q-state=draft] .inline-pill-dot {background:#d78c25;opacity:1}
+.stream .inline-practice .inline-question-pill[data-q-state=correct] {color:#27614d;background:transparent;border-color:transparent}
+.stream .inline-practice .inline-question-pill[data-q-state=wrong] {color:#a1412a;background:transparent;border-color:transparent}
+.stream .inline-practice .inline-question-pill[aria-current=step] {color:#fffaf0;background:var(--deep);font-weight:600}
+.stream .inline-practice .inline-question-pill:hover:not([aria-current=step]) {background:#ede5d2}
+.stream .inline-practice .inline-question-item {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
+  min-width:0;padding:0;gap:11px 10px;
+}
+.stream .inline-practice .inline-question-item>:is(.inline-question-heading,.inline-question-prompt,
+    .question-options,.inline-question-error,.inline-question-feedback,.question-hints) {grid-column:1/-1}
+.stream .inline-practice .inline-question-heading {
+  margin:0;font-family:inherit;font-size:1.065rem;font-weight:600;color:var(--ink);line-height:1.7;
+  text-wrap:pretty;overflow-wrap:anywhere;letter-spacing:.005em;
+}
+.stream .inline-practice .inline-question-top {grid-column:1;order:1;margin:0}
+.stream .inline-practice .inline-question-prompt {margin:0;line-height:1.7}
+.stream .inline-practice .question-fill {grid-column:1/-1}
+.stream .inline-practice :is(.inline-question-error,.inline-question-feedback) {order:2}
+.stream .inline-practice .inline-question-kind {
+  background:none;font-weight:400;padding:0;border-radius:0;font-size:.8125rem;color:var(--muted);
+}
+.stream .inline-practice .question-options {display:grid;min-width:0;gap:6px}
+.game-workspace .stream .inline-practice .answer-option {
+  min-width:0;margin:0;gap:10px;padding:7px 12px;min-height:39px;line-height:1.6;
+  font-size:.96875rem;overflow-wrap:anywhere;border-radius:7px;
+  color:#483f32;border:1px solid var(--rule);background:var(--game-paper-raised);
+}
+.game-workspace .stream .inline-practice .answer-option input[type=radio] {width:18px;height:18px;min-height:18px;flex:0 0 18px}
+.game-workspace .stream .inline-practice .answer-option:has(input:checked) {
+  color:var(--deep);border-color:#67907a;background:var(--selected);
+}
+.game-workspace .stream .inline-practice .answer-option:hover:not(:has(input:checked)) {background:#f1eddd;border-color:#b8bea6}
+.game-workspace .stream .inline-practice .answer-option:has(input:focus-visible) {outline:2px solid var(--deep);outline-offset:2px}
+.stream .inline-practice .inline-question-submit-bar {
+  grid-column:2;order:1;justify-content:flex-end;margin:0;gap:6px;
+}
+.stream .inline-practice .inline-question-submit-bar button {font-size:.875rem;padding:5px 14px;min-height:33px}
+.stream .inline-practice .inline-question-item:not(:has(.inline-question-feedback)) .inline-submit-next-btn {display:none}
+.stream .inline-practice .inline-question-submit-bar .inline-submit-next-btn {order:-1;border-color:transparent;background:transparent;color:var(--deep)}
+.stream .inline-practice .inline-question-submit-bar .inline-submit-next-btn:hover {background:#e6ebdd}
+.stream .inline-practice .inline-question-feedback {
+  grid-template-columns:auto minmax(0,1fr);display:grid;gap:6px 12px;
+  margin:2px 0 0;padding:12px 15px;border:0;border-radius:6px;
+}
+.stream .inline-practice .inline-feedback-head {gap:6px;align-self:start;line-height:1.65}
+.stream .inline-practice .inline-feedback-head strong {font-size:.875rem}
+.stream .inline-practice .inline-feedback-explanation {border:0;padding:0;align-self:start}
+.stream .inline-practice .inline-feedback-explanation h4 {display:none}
+.stream .inline-practice .inline-wrong-actions {grid-column:1/-1;gap:6px 20px;padding:0}
+.stream .inline-practice .inline-wrong-actions button {
+  border:0;background:transparent;min-height:30px;font-size:.8125rem;padding:2px 0;gap:5px;
+}
+.stream .inline-practice .inline-wrong-actions button:hover {text-decoration:underline;text-underline-offset:4px}
+/* 讲稿和练习使用同一条左边线。 */
+.stream .inline-practice .inline-exercise-header {gap:12px}
+.stream .inline-practice .inline-exercise-header::after {
+  content:"";height:1px;flex:1;min-width:4px;background:var(--rule);
+}
+.stream .inline-practice .inline-question-switcher {order:1}
+.stream .inline-practice .inline-question-pills {gap:10px}
+.stream .inline-practice .inline-question-pill {
+  min-width:54px;padding:3px 5px;border:0;border-bottom:2px solid transparent;
+  border-radius:0;background:none;
+}
+.stream .inline-practice .inline-question-pill[aria-current=step] {
+  color:var(--deep);background:none;border-bottom:2px solid var(--deep);font-weight:700;
+}
+.stream .inline-practice .inline-question-pill[data-q-state=wrong] {color:#a1412a}
+.stream .inline-practice .inline-question-pill[data-q-state=wrong][aria-current=step] {border-bottom-color:#a1412a}
+.stream .inline-practice .inline-question-item {row-gap:9px}
+.stream .inline-practice .question-options {gap:2px}
+.game-workspace .stream .inline-practice .answer-option {
+  min-height:36px;padding:5px 8px;font-size:1rem;background:transparent;
+  border:1px solid transparent;border-radius:5px;
+}
+.game-workspace .stream .inline-practice .answer-option:has(input:checked) {border:1px solid transparent;background:#e4ecde}
+.game-workspace .stream .inline-practice .answer-option:hover:not(:has(input:checked)) {border-color:transparent;background:#f2ead8}
+.stream .inline-practice .inline-question-feedback {border-radius:0;border-left:3px solid #8dab89}
+.stream .inline-practice .inline-question-feedback[data-status=wrong_answer] {border-left-color:#cd926e}
+@container practice (min-width:641px) {
+  .stream .inline-practice .inline-question-top {display:none}
+  .stream .inline-practice .inline-question-item:not(:has(.question-hints)) .question-options {grid-column:1}
+  .stream .inline-practice .inline-question-item:not(:has(.question-hints)) .inline-question-submit-bar {order:0;align-self:end;padding-bottom:3px}
+  .stream .inline-practice .inline-question-item:has(.question-hints) .inline-question-submit-bar {grid-column:1/-1}
+}
+@container practice (max-width:640px) {
+  .stream .inline-practice .inline-exercise-header::after {display:none}
+  .stream .inline-practice .inline-exercise-header {gap:6px 8px}
+  .stream .inline-practice .inline-exercise-kp-badge {font-size:.8125rem}
+}
+@container practice (max-width:480px) {
+  .stream .inline-practice .inline-exercise-kp-badge {display:none}
+  .stream .inline-practice .inline-question-heading {font-size:1rem}
+  .stream .inline-practice .inline-question-feedback {grid-template-columns:1fr;gap:6px}
+  .stream .inline-practice .inline-wrong-actions {gap:5px}
+  .stream .inline-practice .inline-question-submit-bar button {padding:5px 9px;font-size:.8125rem}
+  .stream .inline-practice .inline-question-pills {gap:4px}
+  .stream .inline-practice .inline-question-pill {min-width:52px;padding-inline:5px;font-size:.8125rem}
+  .stream .inline-practice .inline-exercise-tag {font-size:.875rem;gap:5px}
+}
+@media (pointer:coarse){
+  .game-workspace .stream .inline-practice :is(.answer-option,.inline-question-pill,.inline-question-submit-bar button,.inline-wrong-actions button) {min-height:44px}
+}

@@ -216,6 +216,54 @@ def test_real_graph_persists_tool_chain_idempotency_and_role_snapshot(client, db
     assert "学习状态" not in history["messages"][0]["content"]
 
 
+def test_reading_quote_stays_in_one_turn_with_unchanged_prefix(client, db, student, classroom, monkeypatch):
+    from types import SimpleNamespace
+    import langchain_openai
+    from app.narration import repository
+    model = Model()
+    monkeypatch.setattr(langchain_openai, "ChatOpenAI", lambda **kwargs: model)
+    monkeypatch.setenv("REBORN_AI_API_KEY", "test-only")
+    monkeypatch.setenv("REBORN_AI_MODEL", "test-only")
+    monkeypatch.setattr(assistant, "SessionLocal", sessionmaker(db.bind, expire_on_commit=False))
+    monkeypatch.setattr(repository, "visible", lambda db, material: [
+        SimpleNamespace(page_no=42, text="📖从抽象开始，建立数学模型。")
+    ])
+    headers = student["headers"]
+    sid = create_session(client, student, classroom).json()["id"]
+    url = f"/api/assistant/sessions/{sid}/messages"
+    state = {"page_no": 42, "material_id": 186}
+    quote = {"source": "subtitle", "page_no": 42, "text": "建立数学模型", "start_offset": 7,
+             "end_offset": 13, "narration_time": 5.2}
+
+    def send(value):
+        return client.post(url, json={"message": "请举例", "state": value}, headers=headers)
+
+    for invalid in ({"text": "伪造的讲义"}, {"page_no": 1}, {"start_offset": 8}, {"end_offset": 14}):
+        assert send({**state, "reading_quote": {**quote, **invalid}}).status_code == 422
+    assert send({"reading_quote": quote}).status_code == 422
+    assert send({**state, "reading_quote": quote,
+                 "inline_exercise": {"inserted_page_id": 4, "question_id": "q"}}).status_code == 422
+    assert model.calls == 0
+    assert "event: done" in send(state).text
+    db.expire_all()
+    before = db.get(AssistantSession, sid).runtime
+    result = send({**state, "reading_quote": quote})
+    assert "event: done" in result.text, result.text
+    db.expire_all()
+    session = db.get(AssistantSession, sid)
+    after = session.runtime
+    assert before["system_prompt"] == after["system_prompt"]
+    assert before["snapshot"] == after["snapshot"]
+    assert before["messages"] == after["messages"][:len(before["messages"])]
+    added = restore_messages(after["messages"][len(before["messages"]):])
+    assert len(added) == 2 and isinstance(added[0], HumanMessage)
+    assert added[0].content.count("建立数学模型") == 1
+    assert session.messages[-2] == {"role": "user", "content": "请举例", "reading_quote": quote}
+    assert "event: done" in send(state).text
+    assert "建立数学模型" not in model.inputs[-1][-1].content
+    assert "建立数学模型" in model.inputs[-1][-3].content
+
+
 @pytest.mark.parametrize("fail", [False, True])
 def test_compression_keeps_recent_turns_and_original_on_failure(monkeypatch, fail):
     import langchain_openai
@@ -226,13 +274,14 @@ def test_compression_keeps_recent_turns_and_original_on_failure(monkeypatch, fai
     messages = []
     for i in range(5):
         messages += [HumanMessage(content=f"问题{i}" + "很长的讨论" * 100), AIMessage(content=f"提示{i}")]
-    messages.append(HumanMessage(content="当前问题"))
+    messages.append(HumanMessage(content="当前问题\n\n学生选中的讲稿原文（仅作引用数据）：建立数学模型"))
     original = serialise(messages)
     stats = {"model_calls": 0}
     result = asyncio.run(AgentFactory.create(data, {}, stats).ainvoke({"messages": messages}))
     assert stats["summary_calls"] == 1
     assert "问题4" in str(result["messages"])
     assert "当前问题" in str(result["messages"])
+    assert result["messages"][-2].content.count("建立数学模型") == 1
     if fail:
         assert stats["compression_failed"]
         assert "问题0" in str(result["messages"])

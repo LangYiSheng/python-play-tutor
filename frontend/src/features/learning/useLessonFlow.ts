@@ -376,7 +376,7 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
       result.push({
         key: "summary",
         kind: "summary",
-        title: "本节观看总结",
+        title: "本节总结",
       });
     }
 

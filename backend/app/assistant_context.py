@@ -44,6 +44,17 @@ class InlineExerciseContext(BaseModel):
     question_id: str = Field(min_length=1, max_length=100)
 
 
+class ReadingQuote(BaseModel):
+    """Offsets refer to Unicode code points in the published page script."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    source: Literal["transcript", "outline", "subtitle"]
+    page_no: int = Field(ge=1)
+    text: str = Field(min_length=1, max_length=1200)
+    start_offset: int = Field(ge=0)
+    end_offset: int = Field(ge=1)
+    narration_time: float | None = Field(default=None, ge=0, le=86400, allow_inf_nan=False)
+
+
 class TurnState(BaseModel):
     round_id: str | None = Field(default=None, max_length=36)
     chapter_id: int | None = Field(default=None, ge=1)
@@ -54,6 +65,7 @@ class TurnState(BaseModel):
     video_time: float | None = Field(default=None, ge=0, le=86400, allow_inf_nan=False)
     question_id: str | None = Field(default=None, max_length=100)
     inline_exercise: InlineExerciseContext | None = None
+    reading_quote: ReadingQuote | None = None
     answer: str | bool | list[str] | dict[str, Any] | None = Field(default=None)
     code: str | None = Field(default=None, max_length=20000)
     local_run: LocalRun | None = None
@@ -205,6 +217,10 @@ def build_context(db, user, session, activity, body):
         raise HTTPException(422, "练习助教不接收阅读位置")
     if state.material_id is not None and state.material_id != session.material_id:
         raise HTTPException(422, "当前资料与助教会话不一致")
+    quote = state.reading_quote
+    if quote and (practice or state.inline_exercise or not state.material_id
+                  or state.video_time is not None or state.page_no != quote.page_no):
+        raise HTTPException(422, "请引用当前阅读资料的讲稿")
     ids = {session.material_id} if session.material_id else set()
     if current and current.source.get("material_id"):
         ids.add(current.source["material_id"])
@@ -215,6 +231,12 @@ def build_context(db, user, session, activity, body):
             raise HTTPException(409, "当前资料不可用")
         from .narration.repository import content_map, visible
         narrations = {item.page_no: item.text for item in visible(db, material)} if not practice else {}
+        if quote:
+            script = narrations.get(quote.page_no) or ""
+            if (material.kind == "video" or not quote.text.strip()
+                    or quote.end_offset != quote.start_offset + len(quote.text)
+                    or script[quote.start_offset:quote.end_offset] != quote.text):
+                raise HTTPException(422, "引用与当前讲稿不符，请重新选择原文")
         digests = {k: v for k, v in content_map(db, material.id).items() if v.status != "stale"}
         for p in material.content.get("pages", []):
             raw = str(p.get("text", ""))

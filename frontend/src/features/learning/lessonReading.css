@@ -1,0 +1,158 @@
+@import "./readingPractice.css";
+@import "./playbackPractice.css";
+@import "./studyReport.css";
+
+.game-workspace .lesson-modes button{min-height:28px;gap:6px;font-size:13px;line-height:1.4;padding:4px 11px;background:transparent;border:none;border-radius:5px;color:#ede0c5}
+.game-workspace .lesson-modes button:hover{background:#ffffff16}
+.game-workspace .lesson-modes button[aria-pressed=true]{background:#f5e7c8;color:#244438;font-weight:700}
+.stream{flex:1;position:relative;min-height:0;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;background:var(--game-paper);container-type:inline-size}
+.stream>article{padding:0 5cqw}
+.folio{max-width:790px;margin:0 auto;padding:25px 0 32px;display:grid;grid-template:'head' auto 'slide' auto 'prose' auto 'task' auto/minmax(0,1fr)}
+.stream article+article .folio{border-top:1px solid var(--game-line)}
+.stream :is(.page-head,.text-head,.exercise-link,.listen){display:flex;align-items:center;gap:8px}
+.page-head{grid-area:head;gap:14px;min-width:0;margin-bottom:14px}
+.page-head>span{font-size:15px;color:var(--game-forest);font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
+.page-head h3{margin:0;color:#2f372b;font-size:22px;line-height:1.46;font-weight:700;text-wrap:pretty}
+.game-workspace button.listen{margin-left:auto;color:var(--game-forest);border:1px solid #c8d1ba;min-height:29px;padding:4px 10px;font-size:13px;gap:6px;white-space:nowrap;background:#f3f4e8;border-radius:20px}
+.game-workspace button.listen:hover{background:#e1ebdc;border-color:#7d9d89}
+.game-workspace button.listen svg{width:14px;height:14px}
+.stream time{font-variant-numeric:tabular-nums;font-family:'Segoe UI',sans-serif}
+.listen time{padding-left:6px;border-left:1px solid #c2cab5;font-size:12px}
+.game-workspace .figure{position:relative;grid-area:slide;align-self:start;width:100%;outline:1px solid #dcd6c7;outline-offset:-1px;background:#fff;box-shadow:0 3px 9px #3a2d1808}
+.figure canvas{display:block;width:100%;height:auto}
+.figure span{position:absolute;bottom:10px;right:10px;display:grid;place-items:center;background:#183b30d9;color:#fff7e4;border-radius:5px;padding:8px;opacity:0;transition:.14s}
+.figure:is(:hover,:focus-visible) span{opacity:1}
+.article-text{grid-area:prose;padding-top:22px;overflow-wrap:anywhere}
+.text-head{font-weight:700;color:var(--game-forest);gap:7px;font-size:15px;line-height:1.5}
+.article-text p{color:#3d382e;font-size:18px;letter-spacing:.014em;line-height:1.88;margin:9px 0 0;text-wrap:pretty}
+
+.game-workspace .exercise-link{gap:10px;background:#f4ecd9;border:1px solid #dfcca6;color:var(--game-forest);padding:10px 14px}
+.game-workspace .exercise-link:hover{background:#f6e6bf;border-color:#d1b57e}
+.exercise-link span{color:var(--game-ink)}
+.exercise-link b{font-size:13px}
+.exercise-link small{margin-left:auto;font-size:13px;color:var(--game-muted)}
+.row-wrap{display:flex;align-items:stretch}
+.row-wrap.is-current{background:#e8eddf}
+.game-workspace .row-wrap .support-outline-slide-btn{min-width:0;flex:1}
+.game-workspace .row-wrap .support-outline-slide-btn:hover,.game-workspace .support-outline-list .support-outline-exercise-btn:hover{background:#284b430d}
+.game-workspace .row-wrap .row-expand{display:grid;place-items:center;width:32px;padding:0;color:var(--game-forest);grid-template-columns:1fr}
+.game-workspace .row-wrap .row-expand:hover{background:#e2e9d7}
+.in-script{padding:12px 16px 14px 20px;border-bottom:1px solid var(--game-line);background:var(--game-paper-raised);line-height:1.95;color:#4a4337;font-size:16px;overflow-wrap:anywhere}
+.game-workspace .in-script .sentence{cursor:pointer;display:inline;width:auto;padding:2px 0;font:inherit;line-height:inherit;color:inherit;border:0;border-radius:2px;background:transparent;text-align:left;min-height:0;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.game-workspace .in-script .sentence.now{background:#f6e0a6;color:#293e30}
+.game-workspace .in-script .sentence:hover{color:var(--game-forest);text-decoration:underline;text-underline-offset:4px;background:#e6eddc}
+.game-workspace #lesson-toolbar {margin-left:16px;margin-right:auto}
+.game-workspace .lesson-modes {display:flex;align-items:center;gap:3px;padding:2px;border:1px solid #a9987166;border-radius:8px}
+.game-workspace .lesson-workspace > .lesson-modes {
+  position:absolute;right:8px;top:3px;z-index:4;background:#233f34;
+}
+.game-workspace .lesson-workspace:has(> .lesson-modes) {position:relative}
+.game-workspace .lesson-workspace.is-compact:has(> .lesson-modes) > .workspace-view-switch {padding-right:184px}
+.game-workspace .lesson-workspace > .lesson-modes button {font-size:12px;padding:3px 7px}
+@media(max-width:610px){
+  .game-workspace .lesson-workspace.is-compact:has(> .lesson-modes) > .workspace-view-switch {padding-right:135px;gap:3px}
+  .game-workspace .lesson-workspace.is-compact > .lesson-modes {right:0}
+  .game-workspace .lesson-workspace > .lesson-modes button {padding:3px}
+  .game-workspace .lesson-workspace > .lesson-modes svg {display:none}
+  .game-workspace .lesson-workspace.is-compact:has(> .lesson-modes) > .workspace-view-switch button {padding:3px;font-size:13px}
+}
+.game-workspace .stream {min-height:0;min-width:0;border-radius:0;scrollbar-gutter:stable}
+.stream .script-body p,.lesson-workspace .in-script {white-space:pre-line}
+.game-workspace .lesson-workspace:not(.is-compact) > .lesson-modes {
+  right:auto;left:8rem;top:2px;
+}
+.lesson-workspace.is-workspace-fullscreen:has(> .lesson-modes) .reader-card-title .game-panel-header-detail {display:none}
+.game-workspace .lesson-workspace .stream .inline-question-item .question-hints {margin:0}
+.game-workspace .lesson-workspace .stream .inline-question-item .inline-question-prompt {margin:0}
+.game-workspace .lesson-workspace .stream .inline-question-item .question-fill {min-width:0}
+.game-workspace .lesson-workspace .stream .inline-question-item .question-fill input {max-width:100%}
+.stream .folio .stream-slide {grid-area:slide;display:grid;place-items:center;max-width:100%;width:100%;background:#efe9db}
+.game-workspace .stream .figure {grid-area:auto;display:block;padding:0;width:100%;height:100%;border:0;border-radius:2px}
+.game-workspace .stream .figure canvas {width:100%;box-shadow:none}
+.stream .slide-zoom {max-width:98vw;max-height:97vh;padding:0;border:0}
+.stream .slide-zoom::backdrop {background:#101d1acc}
+.game-workspace .stream .slide-zoom canvas {max-height:95vh;max-width:96vw;object-fit:contain}
+.stream .slide-zoom button {position:absolute;top:10px;right:10px}
+.stream .stream-exercise .inline-practice {width:min(100%,790px);margin:auto;padding:0 0 30px}
+.stream .stream-exercise + .stream-slide .folio {border-top:1px solid var(--game-line)}
+.stream .stream-summary {padding:0}
+.game-workspace .lesson-workspace .report-stage {display:block;overflow:auto}
+.game-workspace .report-stage .study-report {margin:0 auto}
+.game-workspace .row-wrap .row-expand {background:transparent;border:none;border-radius:0;flex:none}
+@container (max-width:560px){
+  .stream .page-head {gap:8px;flex-wrap:wrap}
+  .stream .page-head h3 {font-size:1.125rem;order:2;width:100%}
+  .stream .article-text p {font-size:1rem}
+  .stream .folio {padding-block:16px 24px}
+}
+
+/* Selection remains native so dragging, copying and adjusting the range still work. */
+.game-workspace :is(.script-body,.script-body p,.in-script,.in-script .sentence,.lpb-subtitle) {
+  user-select:text;-webkit-user-select:text;cursor:text;
+}
+.game-workspace .support-outline .in-script .sentence {cursor:text}
+.game-workspace .support-outline .in-script .sentence:hover {text-decoration:none}
+.game-workspace .lesson-player-bar:not(.is-overlay-active) .lpb-subtitle {pointer-events:auto}
+.game-workspace :is(.script-body p,.in-script .sentence,.lpb-subtitle)::selection {background:#f5d790;color:#193a30}
+.game-workspace .in-script .sentence::selection {background:#b5dbcb;color:#11392b}
+::highlight(quoted-script) {background-color:#f4e2af;color:#213f35}
+
+.game-workspace button.selection-ask {
+  position:fixed;z-index:500;display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  color:#fff9e9;background:#21493c;border:1px solid #163b30;border-radius:8px;
+  box-shadow:0 3px 12px #182b2238,0 1px 3px #182b2226;
+  font-size:14px;line-height:1.4;min-width:88px;min-height:35px;padding:6px 13px;
+  transform:translateX(-50%);user-select:none;white-space:nowrap;
+}
+.game-workspace button.selection-ask.above {transform:translate(-50%,-100%)}
+.game-workspace button.selection-ask::before {
+  content:"";position:absolute;width:10px;height:10px;background:inherit;
+  top:-5px;left:calc(50% + var(--arrow-x) - 5px);transform:rotate(45deg);border-radius:1px;
+}
+.game-workspace button.selection-ask.above::before {top:auto;bottom:-5px}
+.game-workspace button.selection-ask:hover {background:#32604e}
+.selection-ask .game-icon {color:#f2ca7e;width:16px;height:16px}
+.game-workspace .lesson-player-bar .lpb-ctrl-btn.ask-current {
+  background:#e9eedf;margin-right:5px;gap:5px;padding:3px 8px;
+}
+.game-workspace .lesson-player-bar .lpb-ctrl-btn.ask-current:hover {background:#dbe6d5}
+.game-workspace .ask-current svg {width:15px;height:15px;color:#95601a}
+@media(max-width:650px) {
+  .game-workspace .lesson-player-bar .lpb-ctrl-btn.ask-current {margin-right:0;padding-inline:5px}
+  .game-workspace .lpb-ctrl-row:has(.ask-current) .lpb-ctrl-left {flex:1 0 auto}
+}
+@media(pointer:coarse) {
+  .game-workspace button.selection-ask {min-height:44px}
+}
+
+
+.quote-chat .user-message blockquote {
+  padding-left:10px;border-left:2px solid #97ad95;font-size:.875rem;white-space:pre-wrap;
+  margin:3px 0 9px;overflow-wrap:anywhere;line-height:1.65;color:#555a45;
+}
+.quote-chat .user-message blockquote strong {display:block;font-size:.8125rem;margin-bottom:3px}
+.quote-chat .attached-quote {
+  flex:none;margin:0 0 10px;padding:8px 10px 10px 13px;
+  border-left:3px solid #a88a4c;background:#f5ecd7;border-radius:3px 7px 7px 3px;
+}
+.attached-quote header {display:flex;gap:7px;align-items:center;flex-wrap:wrap;color:var(--game-forest);font-size:.875rem}
+.attached-quote header time {color:var(--game-muted);font-size:.8125rem}
+.attached-quote blockquote {
+  margin:6px 0 0;font-size:.9125rem;line-height:1.75;max-height:min(21vh,12em);
+  overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;overscroll-behavior:contain;
+}
+.game-workspace .quote-chat :is(.revisit-quote,.remove-quote) {
+  display:inline-flex;align-items:center;gap:4px;min-height:28px;border:none;padding:3px 6px;
+  background:transparent;color:var(--game-forest);border-radius:5px;font-weight:500;font-size:.8125rem;
+}
+.game-workspace .quote-chat .revisit-quote,.game-workspace .quote-chat .attached-quote header strong+button.remove-quote {margin-left:auto}
+.game-workspace .quote-chat .remove-quote {width:28px;min-width:28px;justify-content:center;color:var(--game-muted)}
+.game-workspace .quote-chat :is(.revisit-quote,.remove-quote):hover {background:#24483814}
+.quote-chat .attached-quote button svg {width:14px;height:14px}
+.quote-chat .quote-prompts {display:flex;flex-wrap:wrap;gap:7px;margin:0 0 10px}
+.game-workspace .quote-chat .quote-prompts button {
+  color:var(--game-forest);border:1px solid #d1c6aa;background:var(--game-paper-raised);
+  font-size:.8125rem;line-height:1.5;min-height:30px;padding:4px 11px;font-weight:500;
+}
+.game-workspace .quote-chat .quote-prompts button[aria-pressed=true] {background:#e2ebdc;border-color:#8aa18b;font-weight:600}
+.game-workspace .quote-chat .quote-prompts button:hover {background:#eaf0e3}

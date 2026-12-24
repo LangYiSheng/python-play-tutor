@@ -44,7 +44,7 @@
       @fullscreen-fallback-change="emit('fullscreenFallbackChange', $event)"
     >
       <template #top-banner><slot name="top-banner" /></template>
-      <template #exercise><slot name="exercise" /></template>
+      <template #exercise="{ item }"><slot name="exercise" :item="item" /></template>
       <template #summary><slot name="summary" /></template>
     </PdfReader>
     <template v-else>
@@ -82,7 +82,7 @@
           class="lesson-exercise-stage"
         >
           <slot v-if="summaryActive" name="summary" />
-          <slot v-else name="exercise" />
+          <slot v-else name="exercise" :item="undefined" />
         </div>
         <LectureStage
           v-if="material.kind === 'presentation' && currentPage"
@@ -250,6 +250,7 @@ import LessonPlayerBar from "./LessonPlayerBar.vue";
 import VideoPlayerBar from "./VideoPlayerBar.vue";
 import type {
   FlowKey,
+  LessonFlowExerciseItem,
   LessonFlowGroup,
   LessonFlowItem,
 } from "./useLessonFlow";
@@ -259,6 +260,11 @@ import { useWorkspaceFullscreen } from "./workspaceFullscreen";
 const PdfReader = defineAsyncComponent(() => import("./PdfReader.vue"));
 const workspaceFullscreen = useWorkspaceFullscreen();
 
+defineSlots<{
+  "top-banner"(): unknown;
+  exercise(props: { item?: LessonFlowExerciseItem }): unknown;
+  summary(): unknown;
+}>();
 const props = withDefaults(
   defineProps<{
     material: Material;
@@ -339,7 +345,7 @@ const stageOverlayActive = computed(
   () => props.exerciseActive || props.summaryActive,
 );
 const headerTitle = computed(() => {
-  if (props.summaryActive) return "观看总结";
+  if (props.summaryActive) return "本节总结";
   if (props.exerciseActive) return "随堂练习";
   return props.material.kind === "video" ? "视频浏览" : "文本浏览";
 });

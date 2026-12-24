@@ -1,184 +1,62 @@
 <template>
-  <section class="lesson-summary-card" aria-label="本节观看总结">
-    <header class="lesson-summary-header">
-      <div class="lesson-summary-badges">
-        <span class="inline-exercise-tag">
-          <GameIcon name="target" />
-          <span>本节观看总结</span>
-        </span>
-        <span v-if="materialTitle" class="inline-exercise-kp-badge">
-          <GameIcon name="book" />
-          <span>{{ materialTitle }}</span>
-        </span>
-      </div>
-      <h3>{{ materialTitle ? `「${materialTitle}」学习回顾` : "本节课件学习回顾" }}</h3>
+  <section class="study-report lesson-summary-card" aria-label="本节总结">
+    <header class="report-heading">
+      <h2><GameIcon name="target"/>本节总结</h2>
+      <button v-if="readTrackingReady && firstUnvisitedPage" class="report-link unread-start lesson-summary-jump-unread" @click="emit('selectSlide',firstUnvisitedPage)">
+        <GameIcon name="book"/>补看第 {{firstUnvisitedPage}} 页<GameIcon name="arrowRight"/>
+      </button>
+      <span v-else-if="readTrackingReady && totalSlideCount" class="read-done"><GameIcon name="check"/>课件已读完</span>
     </header>
-
-    <div class="lesson-summary-overview" aria-label="学习总览">
-      <div class="lesson-summary-stat-block">
-        <span class="lesson-summary-stat-label">课件阅读情况</span>
-        <template v-if="readTrackingReady === false">
-          <strong class="lesson-summary-stat-value">
-            共 {{ totalSlideCount }} 页课件 · 阅读进度待同步
-          </strong>
-          <div class="lesson-summary-stat-foot">
-            <button
-              v-if="firstSlidePage !== null"
-              type="button"
-              class="town-secondary lesson-summary-jump-unread"
-              @click="emit('selectSlide', firstSlidePage)"
-            >
-              <GameIcon name="book" />
-              <span>从第 {{ firstSlidePage }} 页自由回顾</span>
-            </button>
-          </div>
-        </template>
-        <template v-else>
-          <strong class="lesson-summary-stat-value">
-            已看 {{ visitedSlideCount }} / {{ totalSlideCount }} 页
-          </strong>
-          <div class="lesson-summary-stat-foot">
-            <button
-              v-if="firstUnvisitedPage !== null"
-              type="button"
-              class="town-secondary lesson-summary-jump-unread"
-              @click="emit('selectSlide', firstUnvisitedPage)"
-            >
-              <GameIcon name="book" />
-              <span>补看首个未看页（第 {{ firstUnvisitedPage }} 页）</span>
-            </button>
-            <span v-else-if="totalSlideCount > 0" class="lesson-summary-stat-ok">
-              <GameIcon name="check" />
-              <span>全部课件页均已阅读</span>
-            </span>
-          </div>
-        </template>
+    <p v-if="!readTrackingReady" class="read-pending">阅读进度待同步
+      <button v-if="firstSlidePage" class="report-link lesson-summary-jump-unread" @click="emit('selectSlide',firstSlidePage)">从第 {{ firstSlidePage }} 页回顾</button>
+    </p>
+    <dl class="report-facts" aria-label="学习总览">
+      <div v-for="[label,value,total,unit] in facts" :key="label" class="report-fact">
+        <dt>{{label}}</dt><dd><b>{{value ?? "—"}}</b> / {{total}} {{unit}}</dd>
+        <progress v-if="value != null" :value="value" :max="total||1" :aria-label="label"></progress>
       </div>
-
-      <div v-if="exercises.length > 0" class="lesson-summary-stat-block">
-        <span class="lesson-summary-stat-label">随堂练习情况</span>
-        <strong class="lesson-summary-stat-value">
-          已完成 {{ completedExerciseCount }} / {{ exercises.length }} 页 · 当前答对 {{ currentCorrectCount }} / {{ totalQuestionCount }} 题
-        </strong>
-        <div class="lesson-summary-stat-foot">
-          <span class="lesson-summary-stat-sub">
-            首次作答一次答对 {{ firstAttemptCorrectCount }} / {{ totalQuestionCount }} 题
-          </span>
-        </div>
-      </div>
+    </dl>
+    <p v-if="!totalQuestionCount" class="read-pending">本节没有随堂练习。</p>
+    <div v-if="allCorrect" class="report-clear lesson-summary-mastered" role="status">
+      <h3><GameIcon name="award"/>{{!readTrackingReady || firstUnvisitedPage?'随堂练习全部答对':'本节课件已读完，随堂练习全部答对'}}</h3>
+      <p v-if="readTrackingReady && firstUnvisitedPage">还有 {{totalSlideCount-visitedSlideCount}} 页课件未读。</p>
+      <button v-if="firstSlidePage" class="report-link" @click="emit('selectSlide',firstSlidePage)"><GameIcon name="book"/>从第 {{ firstSlidePage }} 页回顾</button>
+      <button v-if="firstExercise" class="report-link" @click="emit('redoExercise',firstExercise)"><GameIcon name="practice"/>查看随堂练习解析</button>
     </div>
 
-    <section class="lesson-summary-diagnosis" aria-label="薄弱知识点诊断">
-      <header class="lesson-summary-section-head">
-        <h4>薄弱知识点与巩固建议</h4>
-      </header>
-
-      <div v-if="exercises.length === 0" class="lesson-summary-empty-exercises">
-        <p>本节暂未配置随堂练习，可按需自由回顾各知识点课件。</p>
-        <div v-if="firstSlidePage !== null" class="lesson-summary-free-actions">
-          <button
-            type="button"
-            class="town-secondary"
-            @click="emit('selectSlide', firstSlidePage)"
-          >
-            <GameIcon name="arrowLeft" />
-            <span>回到第 {{ firstSlidePage }} 页自由复习</span>
-          </button>
-        </div>
-      </div>
-
-      <div
-        v-else-if="weakDiagnostics.length === 0"
-        class="lesson-summary-mastered"
-        role="status"
-      >
-        <div class="lesson-summary-mastered-head">
-          <GameIcon name="check" class="lesson-summary-mastered-icon" />
-          <strong>本节知识点均已掌握</strong>
-        </div>
-        <p>
-          {{
-            firstAttemptCorrectCount === totalQuestionCount
-              ? "本节全部随堂练习均一次答对！你已扎实理解各个核心知识点，也可随时自由回看课件或查阅题目解析。"
-              : "本节全部随堂练习均已答对！你已扎实掌握各个核心知识点，也可随时自由回看课件或查阅题目解析。"
-          }}
-        </p>
-        <div class="lesson-summary-free-actions">
-          <button
-            v-if="firstSlidePage !== null"
-            type="button"
-            class="town-secondary"
-            @click="emit('selectSlide', firstSlidePage)"
-          >
-            <GameIcon name="book" />
-            <span>从第 {{ firstSlidePage }} 页自由复习</span>
-          </button>
-          <button
-            type="button"
-            class="town-secondary"
-            @click="emit('redoExercise', { pageId: exercises[0]!.id, questionId: null })"
-          >
-            <GameIcon name="practice" />
-            <span>查看随堂练习解析</span>
-          </button>
-        </div>
-      </div>
-
-      <ul v-else class="lesson-summary-weak-list">
-        <li
-          v-for="item in weakDiagnostics"
-          :key="item.key"
-          class="lesson-summary-weak-item"
-          :data-weak-severity="item.severity"
-        >
-          <div class="lesson-summary-weak-top">
-            <strong class="lesson-summary-weak-title">{{ item.knowledgePointTitle }}</strong>
-            <span class="lesson-summary-weak-badge" :data-severity="item.severity">
-              {{ item.badgeLabel }}
-            </span>
-          </div>
-          <p v-if="item.exerciseTitle && item.exerciseTitle !== item.knowledgePointTitle" class="lesson-summary-weak-source">
-            来源练习：{{ item.exerciseTitle }}
-          </p>
-          <ul class="lesson-summary-issue-list">
-            <li v-for="issue in item.issues" :key="issue.questionId">
-              <span class="lesson-summary-issue-tag" :data-kind="issue.kind">
-                {{ issue.tagLabel }}
-              </span>
-              <span class="lesson-summary-issue-title">{{ issue.questionTitle }}</span>
-            </li>
-          </ul>
-          <div class="lesson-summary-weak-actions">
-            <button
-              type="button"
-              class="town-secondary lesson-summary-review-ppt"
-              @click="emit('selectSlide', item.reviewPageNo)"
-            >
-              <GameIcon name="book" />
-              <span>回看对应 PPT（第 {{ item.reviewPageNo }} 页）</span>
-            </button>
-            <button
-              type="button"
-              class="primary lesson-summary-redo-exercise"
-              @click="
-                emit('redoExercise', {
-                  pageId: item.exercisePageId,
-                  questionId: item.focusQuestionId,
-                })
-              "
-            >
-              <GameIcon name="practice" />
-              <span>重做随堂练习</span>
-            </button>
+    <section v-for="section in sections" :key="section.key" class="report-section"
+      :data-kind="section.key" :aria-label="section.name">
+      <h3 v-if="section.key!=='corrected'" class="report-subhead">
+        <GameIcon :name="section.icon"/>{{section.name}}<small>{{section.count}} 题</small>
+      </h3>
+      <button v-else class="history-toggle" :aria-expanded="correctionsOpen"
+        @click="correctionsOpen=!correctionsOpen">
+        <GameIcon name="check"/>订正记录<span>{{section.count}} 题</span><GameIcon name="chevronDown"/>
+      </button>
+      <ul v-if="section.key!=='corrected'||correctionsOpen" class="report-topics">
+        <li v-for="g in section.topics" :key="g.exercisePageId" class="report-topic lesson-summary-weak-item">
+          <h4>{{g.title}}</h4>
+          <div v-for="item in g.items" :key="item.id" class="report-line" :data-item="item.id">
+            <span class="report-badge" :title="item.note">第 {{item.index+1}} 题</span>
+            <span class="report-query">{{item.title}}</span>
+            <div class="report-actions">
+              <button v-if="item.source" class="report-link source lesson-summary-review-ppt" @click="emit('selectSlide',item.source.pageNo)"
+                :title="item.source.title" :aria-label="'回看第 '+item.source.pageNo+' 页，'+item.source.title">
+                <GameIcon name="book"/>第 {{item.source.pageNo}} 页
+              </button>
+              <button class="report-link act lesson-summary-redo-exercise" @click="emit('redoExercise',{pageId:g.exercisePageId,questionId:item.id})"
+                :aria-label="section.action+'，'+g.title+'第 '+(item.index+1)+' 题'">
+                {{section.action}}<GameIcon name="chevron"/>
+              </button>
+            </div>
           </div>
         </li>
       </ul>
     </section>
   </section>
 </template>
-
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import GameIcon from "../../shared/GameIcon.vue";
 import { findSegmentForPage } from "./useLessonFlow";
 import type {
@@ -216,14 +94,9 @@ interface WeakQuestionIssue {
 }
 
 interface WeakDiagnosticEntry {
-  key: string;
   knowledgePointTitle: string;
   exercisePageId: number;
-  exerciseTitle: string;
   reviewPageNo: number;
-  focusQuestionId: string | null;
-  severity: "wrong" | "unanswered" | "corrected";
-  badgeLabel: string;
   issues: WeakQuestionIssue[];
 }
 
@@ -303,10 +176,6 @@ const weakDiagnostics = computed<WeakDiagnosticEntry[]>(() => {
 
   for (const ex of props.exercises) {
     const issues: WeakQuestionIssue[] = [];
-    let wrongCount = 0;
-    let unansweredCount = 0;
-    let correctedCount = 0;
-
     for (const q of ex.questions) {
       const qSourcePage =
         typeof q.source_page_no === "number" &&
@@ -315,7 +184,6 @@ const weakDiagnostics = computed<WeakDiagnosticEntry[]>(() => {
           ? q.source_page_no
           : null;
       if (!q.latest_attempt) {
-        unansweredCount += 1;
         issues.push({
           questionId: q.id,
           questionTitle: q.title,
@@ -324,7 +192,6 @@ const weakDiagnostics = computed<WeakDiagnosticEntry[]>(() => {
           tagLabel: "尚未作答",
         });
       } else if (!isQuestionCurrentlyCorrect(q)) {
-        wrongCount += 1;
         issues.push({
           questionId: q.id,
           questionTitle: q.title,
@@ -333,7 +200,6 @@ const weakDiagnostics = computed<WeakDiagnosticEntry[]>(() => {
           tagLabel: "待重做",
         });
       } else if (hasConfirmedWrongHistory(q)) {
-        correctedCount += 1;
         issues.push({
           questionId: q.id,
           questionTitle: q.title,
@@ -362,43 +228,53 @@ const weakDiagnostics = computed<WeakDiagnosticEntry[]>(() => {
       ex.title ||
       "随堂巩固知识点";
 
-    const prioritizedFocus =
-      issues.find((i) => i.kind === "wrong") ??
-      issues.find((i) => i.kind === "unanswered") ??
-      issues[0];
-
-    const reviewPageNo =
-      prioritizedFocus?.sourcePageNo ??
-      ex.review_page_no ??
-      fallbackSeg?.start_page ??
-      ex.after_page_no;
-
-    let severity: "wrong" | "unanswered" | "corrected";
-    let badgeLabel: string;
-    if (wrongCount > 0) {
-      severity = "wrong";
-      badgeLabel = `待重做 ${wrongCount} 题`;
-    } else if (unansweredCount > 0) {
-      severity = "unanswered";
-      badgeLabel = `尚未作答 ${unansweredCount} 题`;
-    } else {
-      severity = "corrected";
-      badgeLabel = `已订正（曾答错 ${correctedCount} 题）`;
-    }
-
     results.push({
-      key: `weak-ex-${ex.id}`,
       knowledgePointTitle: kpTitle,
       exercisePageId: ex.id,
-      exerciseTitle: ex.title,
-      reviewPageNo,
-      focusQuestionId: prioritizedFocus?.questionId ?? null,
-      severity,
-      badgeLabel,
+      reviewPageNo: ex.review_page_no ?? fallbackSeg?.start_page ?? ex.after_page_no,
       issues,
     });
   }
-
   return results;
+});
+
+const correctionsOpen = ref(false);
+const facts = computed(() => [
+  ["已读课件", props.readTrackingReady ? visitedSlideCount.value : null, totalSlideCount.value, "页"],
+  ["已完成练习", completedExerciseCount.value, props.exercises.length, "组"],
+  ["当前答对", currentCorrectCount.value, totalQuestionCount.value, "题"],
+  ["首次答对", firstAttemptCorrectCount.value, totalQuestionCount.value, "题"],
+] as const);
+const firstExercise = computed(() => {
+  const first = props.exercises.find(ex => ex.questions.length);
+  return first ? { pageId: first.id, questionId: first.questions[0]!.id } : null;
+});
+const allCorrect = computed(() => totalQuestionCount.value > 0 && currentCorrectCount.value === totalQuestionCount.value);
+
+// A single exercise may contain both a mistake and a question still to answer.
+const sections = computed(() => {
+  const lists = [
+    {key:"wrong", name:"待重做", icon:"alertCircle", action:"重做本题"},
+    {key:"unanswered", name:"未作答", icon:"circle", action:"去作答"},
+    {key:"corrected", name:"已订正", icon:"check", action:"查看解析"},
+  ] as const;
+  const exercises = new Map(props.exercises.map(ex => [ex.id, ex]));
+  const slides = new Map(props.slides.map(slide => [slide.pageNo, slide]));
+  return lists.map(section => {
+    let count = 0;
+    const topics = weakDiagnostics.value.flatMap(group => {
+      const task = exercises.get(group.exercisePageId)!;
+      const items = group.issues.filter(issue => issue.kind === section.key).map(issue => ({
+        id: issue.questionId,
+        index: task.questions.findIndex(q => q.id === issue.questionId),
+        title: issue.questionTitle,
+        note: issue.tagLabel,
+        source: slides.get(issue.sourcePageNo ?? group.reviewPageNo),
+      }));
+      count += items.length;
+      return items.length ? [{exercisePageId: task.id, title: group.knowledgePointTitle, items}] : [];
+    });
+    return {...section, topics, count};
+  }).filter(section => section.count);
 });
 </script>

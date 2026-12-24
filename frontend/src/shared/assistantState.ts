@@ -22,6 +22,14 @@ export interface InlineExerciseState {
   question_id: string;
 }
 export type InlineExerciseContext = InlineExerciseState;
+export interface ReadingQuote {
+  source: "transcript" | "outline" | "subtitle";
+  page_no: number;
+  text: string;
+  start_offset: number;
+  end_offset: number;
+  narration_time?: number;
+}
 export interface AssistantState extends AssistantFeedback {
   material_id?: number;
   page_no?: number;
@@ -30,6 +38,7 @@ export interface AssistantState extends AssistantFeedback {
   round_id?: string;
   round_item_id?: number;
   inline_exercise?: InlineExerciseState;
+  reading_quote?: ReadingQuote;
   answer?: AnswerValue;
   code?: string;
 }

@@ -33,6 +33,7 @@
     >
       <header v-if="!isCottageEditor" class="workspace-topbar">
         <div class="game-workspace-title"><GameIcon :name="icon"/><h2>{{ title }}</h2></div>
+        <div v-if="session.workspace.kind === 'material'" id="lesson-toolbar"></div>
         <div v-if="session.workspace.kind === 'practice'" id="practice-toolbar" class="practice-toolbar"></div>
         <div class="workspace-actions">
           <div v-if="session.workspace.kind === 'creation'" id="creation-toolbar" style="display:flex;gap:8px"></div>

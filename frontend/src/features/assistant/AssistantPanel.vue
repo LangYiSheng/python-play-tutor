@@ -1,5 +1,5 @@
 <template>
-  <section class="assistant-panel assistant-conversation" :aria-label="`${roleName}助教`">
+  <section class="assistant-panel assistant-conversation" :class="{ 'quote-chat': !!reader }" :aria-label="`${roleName}助教`">
     <img v-if="characterImage" class="assistant-portrait" :src="characterImage" alt="" aria-hidden="true" />
     <header class="assistant-heading">
       <div class="assistant-identity">
@@ -24,7 +24,15 @@
         :class="item.role"
       >
         <div class="message-author"><CharacterSprite v-if="item.role === 'assistant'" :sprite="sprite" />{{ item.role === "user" ? session.user?.name || "我" : roleName }}</div>
-        <p v-if="item.role === 'user'" class="user-message">{{ item.text }}</p>
+        <div v-if="item.role === 'user'" class="user-message">
+          <blockquote v-if="item.quote">
+            <button type="button" class="revisit-quote" @click="reader?.goToQuote(item.quote)">
+              <GameIcon name="book"/>第 {{ item.quote.page_no }} 页 · {{ quoteLabels[item.quote.source] }}
+            </button>
+            <div>{{ item.quote.text }}</div>
+          </blockquote>
+          {{ item.text }}
+        </div>
         <template v-else>
           <p v-if="busy && index === messages.length - 1" class="assistant-phase" role="status"><GameIcon name="spinner" />{{ phase }}</p>
           <AssistantMarkdown :text="item.text" />
@@ -60,6 +68,25 @@
       >
         <GameIcon name="close" />
       </button>
+    </div>
+    <section v-if="quote && reader" class="attached-quote" aria-label="引用内容">
+      <header>
+        <GameIcon name="journal" />
+        <strong>第 {{ quote.page_no }} 页 · {{ quoteLabels[quote.source] }}</strong>
+        <button v-if="!reader.continuous && quote.narration_time != null && reader.playable.includes(quote.page_no)"
+          class="revisit-quote" type="button" @click="reader.listen(quote.page_no, quote.narration_time)">
+          <GameIcon name="play" />重听原句
+        </button>
+        <button v-else class="revisit-quote" type="button" @click="reader.goToQuote(quote)">
+          <GameIcon name="book" />定位原文
+        </button>
+        <button type="button" class="remove-quote" title="取消引用" aria-label="取消引用" @click="removeQuote"><GameIcon name="close" /></button>
+      </header>
+      <blockquote tabindex="0">{{ quote.text }}</blockquote>
+    </section>
+    <div v-if="quote && (!question.trim() || prompts.some(p => p[1] === question))" class="quote-prompts" role="group" aria-label="提问方式">
+      <button v-for="[name,text] in prompts" :key="name" type="button" :disabled="busy" :aria-pressed="question === text"
+        @click="setComposerDraft({ draft: text, preserveExistingDraft: false })">{{ name }}</button>
     </div>
     <form class="assistant-composer" @submit.prevent="send">
       <label class="assistant-sr-only" :for="inputId"
@@ -117,6 +144,7 @@ function fetchAssistantStatusSingleflight(identityKey: string) {
 }
 </script>
 <script setup lang="ts">
+import { useLessonReader } from "../learning/lessonReader";
 import { useCharacterImage } from "../../shared/characterImage";
 import GameIcon from "../../shared/GameIcon.vue";
 import AssistantMarkdown from "./AssistantMarkdown.vue";
@@ -126,7 +154,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { ApiError, notify, withGetSignal } from "../../shared/api";
 import "./assistantUi.css";
 import { randomUUID } from "../../shared/uuid";
-import type { AssistantState } from "../../shared/assistantState";
+import type { AssistantState, ReadingQuote } from "../../shared/assistantState";
 import { useSession } from "../../shared/session";
 const props = withDefaults(
   defineProps<{
@@ -160,7 +188,19 @@ const session = useSession(),
   startingConversation = ref(false),
   copiedIndex = ref<number | null>(null),
   history = ref<HTMLElement>(),
-  messages = ref<{ role: string; text: string; references?: Citation[] }[]>([]);
+  messages = ref<{ role: string; text: string; quote?: ReadingQuote; references?: Citation[] }[]>([]);
+const reader = useLessonReader();
+const quote = computed(() => props.state?.reading_quote);
+const quoteLabels = { transcript: "讲稿", outline: "讲义", subtitle: "字幕" };
+const prompts=[
+  ['通俗解释','能用更简单的话解释一下这段内容吗？'],
+  ['举个例子','能举一个生活中的例子，帮我理解这段话吗？'],
+  ['分步讲解','这段话里有哪些关键步骤？能一步步讲给我听吗？']
+] as const;
+function removeQuote() {
+  if (suggestedDraft === question.value) question.value = "";
+  clearContext();
+}
 type Citation = { material_id: number; page_no: number; title: string };
 const targetKey = computed(
   () =>
@@ -322,7 +362,7 @@ function ensureHydrated(): Promise<void> {
     }
     try {
       const saved = await withGetSignal(activeRestore.signal, () =>
-        api.get<{ revision: number; role_changed: boolean; messages: { role: string; content: string; references?: Citation[] }[] }>(`/assistant/sessions/${savedId}`),
+        api.get<{ revision: number; role_changed: boolean; messages: { role: string; content: string; reading_quote?: ReadingQuote; references?: Citation[] }[] }>(`/assistant/sessions/${savedId}`),
       );
       if (current !== generation || activeRestore.signal.aborted || sessionId) return;
       if (
@@ -362,7 +402,7 @@ function ensureHydrated(): Promise<void> {
             }
             refs = validRefs;
           }
-          return { role: m.role, text: m.content, references: refs };
+          return { role: m.role, text: m.content, quote: m.reading_quote, references: refs };
         });
       sessionId = savedId;
       revision = nextRevision;
@@ -474,6 +514,7 @@ async function send() {
   const activeController = new AbortController();
   controller = activeController;
   const text = question.value;
+  const pendingQuote = quote.value;
   const state: AssistantState = JSON.parse(JSON.stringify(props.state ?? { page_no: props.pageNo, video_time: props.videoTime, code: props.code }));
   if (contextClearedLocally.value) {
     delete state.inline_exercise;
@@ -481,7 +522,7 @@ async function send() {
   const clientRequestId = randomUUID();
   phase.value = '正在回复…';
   question.value = "";
-  messages.value.push({ role: "user", text }, { role: "assistant", text: "" });
+  messages.value.push({ role: "user", text, quote: state.reading_quote }, { role: "assistant", text: "" });
   const reply = messages.value[messages.value.length - 1]!;
   let pendingTokenBuffer = "";
   let streamRafId: number | null = null;
@@ -567,6 +608,7 @@ async function send() {
       reply.references = data.items ?? [];
     }
     if (event === "done") {
+      if (pendingQuote && quote.value === pendingQuote) clearContext();
       flushStreamBufferSync(true);
     }
     if (event === "error") {

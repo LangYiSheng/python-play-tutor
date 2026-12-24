@@ -85,7 +85,8 @@ import {
   lectureTarget,
 } from "../../shared/lectureTimeline";
 
-const LINE_CHARS = 44;
+import { scriptCues, useLessonReader } from "./lessonReader";
+const reader = useLessonReader();
 const SPEED_STORAGE_KEY = "narration-speed";
 const VOLUME_STORAGE_KEY = "narration-volume";
 const MUTED_STORAGE_KEY = "narration-muted";
@@ -204,7 +205,27 @@ const emptyHint = computed(() =>
 );
 
 /** 讲义按句切行，播放时一行一行换，不再整段堆在画面下。 */
-const lines = computed(() => splitLines(texts.value[props.pageNo] ?? ""));
+const lines = computed(() => scriptCues(texts.value[props.pageNo] ?? "").map(cue => cue.text));
+if (reader) {
+  reader.pause = pausePlayback;
+  watch([texts, durations, playable, () => props.pageNo, lineIndex, playing, duration], () => {
+    reader.scripts = texts.value;
+    reader.durations = duration.value > 0
+      ? { ...durations.value, [props.pageNo]: duration.value }
+      : durations.value;
+    reader.playable = playable.value;
+    reader.current = props.pageNo;
+    reader.line = lineIndex.value;
+    reader.playing = playing.value;
+  }, { immediate: true });
+  watch(() => reader.seek, (request) => {
+    if (!request) return;
+    reader.seek = null;
+    if (request.page !== props.pageNo || props.pausedByBlock) return;
+    applySeekOffset(request.page, request.seconds);
+    resumeAfterExercise();
+  }, { flush: "post" });
+}
 const currentLine = computed(() => lines.value[lineIndex.value] ?? "");
 const timeline = computed(() =>
   lectureTimeline(playable.value, durations.value),
@@ -252,40 +273,6 @@ const audioState = computed<LectureAudioState>(() => ({
 }));
 
 watch(audioState, (value) => emit("state", value), { immediate: true });
-
-/** 先按整句（。！？；）切行；单句过长再按逗号切，避免把半句话单独留在屏上。 */
-function splitLines(text: string): string[] {
-  const source = text.trim();
-  if (!source) return [];
-  const rows: string[] = [];
-  let buffer = "";
-  const flush = () => {
-    if (buffer) {
-      rows.push(buffer);
-      buffer = "";
-    }
-  };
-  for (const sentence of source.split(/(?<=[。！？；!?;])/).filter(Boolean)) {
-    if (sentence.length <= LINE_CHARS) {
-      if (buffer.length + sentence.length > LINE_CHARS) flush();
-      buffer += sentence;
-      continue;
-    }
-    flush();
-    let piece = "";
-    for (const chunk of sentence.split(/(?<=[，,])/)) {
-      if (piece && piece.length + chunk.length > LINE_CHARS) {
-        rows.push(piece);
-        piece = chunk;
-      } else {
-        piece += chunk;
-      }
-    }
-    if (piece) rows.push(piece);
-  }
-  flush();
-  return rows.length ? rows : [source];
-}
 
 function query() {
   return `classroom_id=${session.classroomId}`;
@@ -394,7 +381,7 @@ async function loadAudio() {
   );
   if (pendingSeek && pendingSeek.pageNo !== props.pageNo)
     pendingSeek = undefined;
-  if (!canPlay.value) return;
+  if (!canPlay.value || reader?.continuous) return;
   const ticket = audioGeneration;
   const controller = new AbortController();
   audioController = controller;
@@ -533,6 +520,7 @@ function readDuration() {
 /** 按播放进度把字幕换到对应那一行（按字数占比估算，无逐字时间轴）。 */
 function tick() {
   position.value = audio.value?.currentTime ?? 0;
+  if (reader && !audio.value?.ended) reader.lastPosition.set(props.pageNo, position.value);
   duration.value = audio.value?.duration ?? duration.value;
   if (!lines.value.length || duration.value <= 0) return;
   const total = lines.value.reduce((sum, line) => sum + line.length, 0);
@@ -591,6 +579,7 @@ function seekGlobal(timeSeconds: number) {
 }
 
 function advance() {
+  reader?.lastPosition.delete(props.pageNo);
   const wasPlaying = playing.value || wantsPlay.value;
   playbackStartedForTicket = -1;
   playing.value = false;
@@ -694,7 +683,7 @@ watch(
         !audioError.value &&
         (playing.value || (wantsPlay.value && continuingAcrossPages));
       pausePlayback();
-      if (wasActive) emit("pausedByBlockActive");
+      if (wasActive && !reader?.continuous) emit("pausedByBlockActive");
     }
   },
   { immediate: true },
@@ -705,8 +694,12 @@ watch(
   { immediate: true },
 );
 watch(
-  () => [props.pageNo, playable.value],
-  () => void loadAudio(),
+  [() => props.pageNo, playable, () => reader?.continuous],
+  ([page, pages], [previousPage, previousPages]) => {
+    // Keeping a paused clip across mode changes preserves the position on this page.
+    if (page === previousPage && pages === previousPages && clip.value) return;
+    void loadAudio();
+  },
 );
 
 onBeforeUnmount(() => {

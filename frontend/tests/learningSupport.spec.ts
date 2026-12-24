@@ -68,7 +68,7 @@ describe("learning goals and character assistant", () => {
     expect(wrapper.get('progress').attributes("value")).toBe("1");
     expect(wrapper.get('progress').attributes("max")).toBe("2");
     const tabs = wrapper.findAll('[role="tab"]');
-    expect(tabs.map(tab => tab.text())).toEqual(["学习目标", "快速跳转", "图书管理员"]);
+    expect(tabs.map(tab => tab.text())).toEqual(["学习目标", "课件目录", "图书管理员"]);
     await tabs[0]!.trigger("keydown", { key: "ArrowRight" });
     expect(document.activeElement).toBe(tabs[1]!.element);
     expect(wrapper.get(".support-outline").attributes("hidden")).toBeUndefined();

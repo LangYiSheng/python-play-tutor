@@ -189,6 +189,21 @@ describe("categorized settings", () => {
 
     // 2. 学习与声音：练习自动翻题、讲解字幕大小、环境音乐开关与音量
     await wrapper.get("#settings-tab-learning").trigger("click");
+    const transcript = wrapper.get<HTMLInputElement>("#settings-auto-transcript");
+    const [expanded, collapsed] = wrapper.findAll('.transcript-card[role="radio"]');
+    expect(transcript.element.checked).toBe(true);
+    expect(expanded!.attributes("aria-checked")).toBe("true");
+    expect(expanded!.get("mark").text()).toContain("打一个结");
+    expect(collapsed!.findAll(".preview-page")).toHaveLength(2);
+    await transcript.setValue(false);
+    expect(collapsed!.attributes("aria-checked")).toBe("true");
+    await expanded!.trigger("click");
+    expect(transcript.element.checked).toBe(true);
+    await expanded!.trigger("keydown", { key: "ArrowRight" });
+    await nextTick();
+    expect(document.activeElement).toBe(collapsed!.element);
+    expect(preferences.autoExpandTranscript).toBe(false);
+    expect(transcript.element.checked).toBe(false);
     const autoAdvance = wrapper.get<HTMLInputElement>("#settings-auto-advance");
     expect(autoAdvance.element.checked).toBe(true);
     await autoAdvance.setValue(false);
@@ -250,12 +265,14 @@ describe("categorized settings", () => {
       subtitleSize: 1.5,
       reduceMotion: true,
       musicVolume: 0.62,
+      autoExpandTranscript: false,
       autoAdvancePractice: false,
       autoRun: false,
       townTimeOverride: "night",
       townWeatherOverride: "rain",
     });
     expect(useUiPreferences(createPinia()).autoAdvancePractice).toBe(false);
+    expect(useUiPreferences(createPinia()).autoExpandTranscript).toBe(false);
     expect(useUiPreferences(createPinia()).autoRun).toBe(false);
     expect(get).not.toHaveBeenCalled();
     expect(post).not.toHaveBeenCalled();

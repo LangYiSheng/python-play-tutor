@@ -273,6 +273,99 @@ async function mountWorkspace(props: {
 }
 
 describe("inline exercise living textbook flow", () => {
+  it("shares independent inline drafts, summary and question position with lecture mode", async () => {
+    setupDefaultFetch();
+    vi.stubGlobal("IntersectionObserver", class {
+      observe() { /* Adjacent pages are not view evidence. */ }
+      disconnect() {}
+    });
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path.startsWith("/materials/201?")) return createMaterial() as never;
+      if (path.startsWith("/materials/201/inserted-pages"))
+        return createInsertedPayload([createInsertedPage(), createInsertedPage({id:502, after_page_no:3})]) as never;
+      if (path.startsWith("/materials/201/narrations"))
+        return { pages: [{page_no:2, text:"这是变量命名讲稿。", audio:false}] } as never;
+      throw new Error(path);
+    });
+    const post = vi.spyOn(api, "post");
+    const wrapper = await mountWorkspace({materialId:201, initialPage:2});
+    const modes = wrapper.findAll(".lesson-modes button");
+    await modes[0]!.trigger("click");
+    await vi.waitFor(() => expect(wrapper.findAll(".stream .inline-exercise-card")).toHaveLength(2));
+    expect(wrapper.findAll(".stream .folio")).toHaveLength(4);
+    expect(wrapper.get(".script-body").text()).toBe("这是变量命名讲稿。");
+    expect(wrapper.find(".stream .inline-skip-next").exists()).toBe(false);
+    expect(wrapper.find(".stream .study-report").exists()).toBe(true);
+    const scroll = vi.fn();
+    const target = wrapper.get(".stream .inline-question-item");
+    (target.element as HTMLElement).scrollIntoView = scroll;
+    await wrapper.get(".stream .report-line .act").trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".stream .here").attributes("data-flow")).toBe("exercise:501");
+    expect(wrapper.get(".stream .here .inline-question-item").classes()).toContain("is-focused-target");
+    expect(scroll).not.toHaveBeenCalled();
+    await wrapper.get(".support-outline-slide-btn").trigger("click");
+    await flushPromises();
+    const tasks = wrapper.findAll(".stream .inline-practice");
+    await tasks[0]!.trigger("pointerdown");
+    await tasks[0]!.findAll("input")[0]!.setValue(true);
+    expect((tasks[1]!.findAll("input")[0]!.element as HTMLInputElement).checked).toBe(false);
+    await tasks[0]!.findAll(".inline-question-pill")[1]!.trigger("click");
+    await modes[1]!.trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".stream").exists()).toBe(false);
+    expect(wrapper.get(".lecture-quiz .inline-question-heading").text()).toContain("大小写");
+    await wrapper.findAll(".inline-question-pill")[0]!.trigger("click");
+    expect((wrapper.findAll(".inline-exercise-card input")[0]!.element as HTMLInputElement).checked).toBe(true);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("freezes selected lecture context until explicit send and keeps the quote only on that turn", async () => {
+    const sent: { state: Record<string, unknown> }[] = [];
+    vi.spyOn(api, "blob").mockResolvedValue(new Blob(["audio-bytes"]));
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/file"))
+        return new Response(null, {status:206,headers:{"Content-Range":"bytes 0-0/2048"}});
+      sent.push(JSON.parse(String(init?.body)));
+      return new Response('event: meta\ndata: {"request_id":"r","revision":1}\n\nevent: token\ndata: {"text":"提示"}\n\nevent: done\ndata: {}\n\n',
+        {headers:{"Content-Type":"text/event-stream"}});
+    }));
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path.startsWith("/materials/201?")) return createMaterial() as never;
+      if (path.startsWith("/materials/201/inserted-pages")) return createInsertedPayload([]) as never;
+      if (path.startsWith("/materials/201/narrations"))
+        return {pages:[{page_no:2,text:"📚变量名不能以数字开头。",audio:true,audio_seconds:6}]} as never;
+      if (path === "/assistant/status") return {available:true} as never;
+      throw new Error(path);
+    });
+    vi.spyOn(api,"post").mockResolvedValue({id:"sess-quote"} as never);
+    const wrapper = await mountWorkspace({materialId:201,initialPage:2});
+    const prefs = useUiPreferences();
+    expect(wrapper.get(".in-script").text()).toContain("变量名");
+    prefs.autoExpandTranscript = false;
+    await flushPromises();
+    expect(wrapper.find(".in-script").exists()).toBe(false);
+    await wrapper.get(".row-expand").trigger("click");
+    expect(wrapper.find(".in-script").exists()).toBe(true);
+    await wrapper.get(".ask-current").trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".attached-quote").text()).toContain("第 2 页");
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
+    expect(sent).toHaveLength(0);
+    await wrapper.get("form.assistant-composer").trigger("submit");
+    await flushPromises();
+    expect(sent[0]!.state).toMatchObject({material_id:201,page_no:2,reading_quote:{
+      page_no:2,source:"subtitle",text:"📚变量名不能以数字开头。",start_offset:0,end_offset:12,
+    }});
+    expect(wrapper.find(".attached-quote").exists()).toBe(false);
+    expect(wrapper.get(".user-message blockquote").text()).toContain("变量名不能以数字开头");
+    await wrapper.get(".assistant-composer textarea").setValue("再讲一遍");
+    await wrapper.get("form.assistant-composer").trigger("submit");
+    await flushPromises();
+    expect(sent[1]!.state).not.toHaveProperty("reading_quote");
+    expect(sent[1]!.state.page_no).toBe(3);
+  });
+
   it("merges slides and exercises in unified flow, keeps PDF canvas alive via v-show, isolates participation and degrades gracefully on 404", async () => {
     setupDefaultFetch();
     const exercise = createInsertedPage();
@@ -510,7 +603,7 @@ describe("inline exercise living textbook flow", () => {
     expect(playSpy).toHaveBeenCalledTimes(2);
 
     // Case D: Mid-playback manual Next into Exercise A, then bottom-bar Next -> Slide 3 auto-resumes
-    await wrapper.findAll('[role="tab"]').find((t) => t.text().includes("快速跳转"))!.trigger("click");
+    await wrapper.findAll('[role="tab"]').find((t) => t.text().includes("课件目录"))!.trigger("click");
     await wrapper.findAll(".support-outline-slide-btn")[1]!.trigger("click");
     await flushPromises();
     await startNarration(wrapper);
@@ -590,7 +683,7 @@ describe("inline exercise living textbook flow", () => {
     // Quick Jump outline jumps freely to Slide 3
     const outlineTab = wrapper
       .findAll('[role="tab"]')
-      .find((t) => t.text().includes("快速跳转"))!;
+      .find((t) => t.text().includes("课件目录"))!;
     await outlineTab.trigger("click");
     const slide3Btn = wrapper
       .findAll(".support-outline-slide-btn")
@@ -960,7 +1053,7 @@ describe("inline exercise living textbook flow", () => {
     // Open Quick Jump structured outline
     await wrapper
       .findAll('[role="tab"]')
-      .find((t) => t.text().includes("快速跳转"))!
+      .find((t) => t.text().includes("课件目录"))!
       .trigger("click");
     const outlineGroups = wrapper.findAll(".support-outline-group");
     expect(outlineGroups).toHaveLength(3);
@@ -1114,7 +1207,7 @@ describe("inline exercise living textbook flow", () => {
     // Switch directly to Required Exercise 502 via Quick Jump outline BEFORE 501's submit resolves
     await wrapper
       .findAll('[role="tab"]')
-      .find((t) => t.text().includes("快速跳转"))!
+      .find((t) => t.text().includes("课件目录"))!
       .trigger("click");
     const exerciseRows = wrapper.findAll(".support-outline-exercise-btn");
     expect(exerciseRows).toHaveLength(2);
@@ -1415,7 +1508,7 @@ describe("inline exercise living textbook flow", () => {
     // 2) Entering Exercise 601 and clicking review_page_no jumps to Slide 3 with backtrack banner
     await wrapper
       .findAll('[role="tab"]')
-      .find((t) => t.text().includes("快速跳转"))!
+      .find((t) => t.text().includes("课件目录"))!
       .trigger("click");
     await wrapper.get(".support-outline-exercise-btn").trigger("click");
     await flushPromises();
@@ -1726,7 +1819,7 @@ describe("inline exercise living textbook flow", () => {
     // Outline separates middle unassigned Page 2 into "章节过渡" and trailing Page 4 into "小结 / 结语"
     await wrapper
       .findAll('[role="tab"]')
-      .find((t) => t.text().includes("快速跳转"))!
+      .find((t) => t.text().includes("课件目录"))!
       .trigger("click");
     const groups = wrapper.findAll(".support-outline-group");
     expect(groups.map((g) => g.get(".support-outline-group-title").text())).toEqual([
@@ -1955,7 +2048,7 @@ describe("inline exercise living textbook flow", () => {
     // 1/2 answered without wrong -> state is "in_progress" ("作答中"), NOT "未作答"
     await wrapper
       .findAll('[role="tab"]')
-      .find((t) => t.text().includes("快速跳转"))!
+      .find((t) => t.text().includes("课件目录"))!
       .trigger("click");
     const badge = wrapper.get(".support-outline-state-badge");
     expect(badge.attributes("data-state")).toBe("in_progress");
@@ -2153,7 +2246,7 @@ describe("inline exercise living textbook flow", () => {
       await flushPromises();
       const outlineTab = wrapper
         .findAll('[role="tab"]')
-        .find((t) => t.text().includes("快速跳转"))!;
+        .find((t) => t.text().includes("课件目录"))!;
       expect(outlineTab.attributes("aria-selected")).toBe("true");
       const kp12Group = wrapper.get('.support-outline-group[data-kp-id="12"]');
       expect(kp12Group.attributes("data-highlighted")).toBe("true");
@@ -2360,7 +2453,7 @@ describe("inline exercise living textbook flow", () => {
     await wrapper.get(".inline-question-submit-bar button").trigger("click");
     await flushPromises();
 
-    await wrapper.findAll('[role="tab"]').find((t) => t.text().includes("快速跳转"))!.trigger("click");
+    await wrapper.findAll('[role="tab"]').find((t) => t.text().includes("课件目录"))!.trigger("click");
     await wrapper.findAll(".support-outline-slide-btn")[0]!.trigger("click");
     await flushPromises();
     const audio1Replay = wrapper.get(".lecture-audio-engine audio");
@@ -2388,7 +2481,7 @@ describe("inline exercise living textbook flow", () => {
     await flushPromises();
 
     expect(wrapper.find(".lesson-summary-card").exists()).toBe(true);
-    expect(wrapper.get("#pdf-reading-position").text()).toContain("本节观看总结");
+    expect(wrapper.get("#pdf-reading-position").text()).toContain("本节总结");
     expect(pauseSpy.mock.calls.length).toBeGreaterThan(pauseBeforeSummary);
     expect((wrapper.get(".lecture-audio-engine").element as HTMLElement).style.display).toBe("none");
   });
@@ -2525,30 +2618,32 @@ describe("inline exercise living textbook flow", () => {
 
     const wrapper = await mountWorkspace({ materialId: 201, chapterId: 30 });
 
-    // Open Quick Jump and click bottom "本节观看总结" entry!
+    // Open Quick Jump and click bottom "本节总结" entry!
     await wrapper
       .findAll('[role="tab"]')
-      .find((t) => t.text().includes("快速跳转"))!
+      .find((t) => t.text().includes("课件目录"))!
       .trigger("click");
     const summaryEntryBtn = wrapper.get(".support-outline-summary-btn");
-    expect(summaryEntryBtn.text()).toContain("本节观看总结");
+    expect(summaryEntryBtn.text()).toContain("本节总结");
     await summaryEntryBtn.trigger("click");
     await flushPromises();
 
     // Summary page active; participation does NOT report any invalid exercise/summary page_id
     const summaryCard = wrapper.get(".lesson-summary-card");
-    expect(summaryCard.text()).toContain("已看 3 / 4 页");
-    expect(summaryCard.text()).toContain("补看首个未看页（第 4 页）");
-    expect(summaryCard.text()).toContain("首次作答一次答对 0 / 3 题");
+    expect(summaryCard.get(".report-fact dd").text()).toBe("3 / 4 页");
+    expect(summaryCard.text()).toContain("补看第 4 页");
+    expect(summaryCard.findAll(".report-fact dd")[3]!.text()).toBe("0 / 3 题");
 
     const weakItems = summaryCard.findAll(".lesson-summary-weak-item");
     expect(weakItems).toHaveLength(2);
     expect(weakItems[0]!.text()).toContain("变量与赋值");
-    expect(weakItems[0]!.text()).toContain("待重做 1 题");
-    expect(weakItems[0]!.text()).toContain("曾首次答错 · 已订正");
+    expect(summaryCard.findAll(".report-section").map(s => s.attributes("data-kind"))).toEqual(["wrong", "unanswered", "corrected"]);
+    expect(summaryCard.get(".history-toggle").attributes("aria-expanded")).toBe("false");
+    await summaryCard.get(".history-toggle").trigger("click");
+    expect(summaryCard.get('[data-kind="corrected"] .report-line').text()).toContain("查看解析");
     expect(weakItems[0]!.text()).toContain("待重做大小写题");
     expect(weakItems[1]!.text()).toContain("条件分支");
-    expect(weakItems[1]!.text()).toContain("尚未作答 1 题");
+    expect(weakItems[1]!.text()).toContain("去作答");
 
     // Participation calls only ever carried valid slide page_id (1001)
     const reportedIds = postSpy.mock.calls
@@ -2636,7 +2731,7 @@ describe("inline exercise living textbook flow", () => {
     await flushPromises();
 
     expect(masteredWrapper.get(".lesson-summary-mastered").text()).toContain(
-      "本节知识点均已掌握",
+      "随堂练习全部答对",
     );
   });
 
@@ -2841,7 +2936,7 @@ describe("inline exercise living textbook flow", () => {
 
       await wrapper
         .findAll('[role="tab"]')
-        .find((t) => t.text().includes("快速跳转"))!
+        .find((t) => t.text().includes("课件目录"))!
         .trigger("click");
       expect(wrapper.findAll(".support-outline-read-state")).toHaveLength(0);
 
@@ -2903,7 +2998,7 @@ describe("inline exercise living textbook flow", () => {
       // Material 202 MUST NOT inherit Material 201's [1, 2] visited badges or send participation to chapter 30!
       await wrapper
         .findAll('[role="tab"]')
-        .find((t) => t.text().includes("快速跳转"))!
+        .find((t) => t.text().includes("课件目录"))!
         .trigger("click");
       expect(wrapper.findAll(".support-outline-read-state")).toHaveLength(0);
       expect(
@@ -3082,10 +3177,10 @@ describe("inline exercise living textbook flow", () => {
     expect(summaryCard.text()).not.toContain("曾首次答错 · 已订正");
     expect(summaryCard.findAll(".lesson-summary-weak-item")).toHaveLength(0);
     expect(summaryCard.get(".lesson-summary-mastered").text()).toContain(
-      "本节知识点均已掌握",
+      "随堂练习全部答对",
     );
     // q-twice-server (server true) + q-local-twice (local 1st-attempt true) = 2 first-attempt correct
-    expect(summaryCard.text()).toContain("首次作答一次答对 2 / 3 题");
+    expect(summaryCard.findAll(".report-fact dd")[3]!.text()).toBe("2 / 3 题");
   });
 
   it("keeps newly edited persisted draft B when a delayed correct receipt for draft A arrives", async () => {
@@ -3285,7 +3380,7 @@ describe("inline exercise living textbook flow", () => {
 
     const outlineTab = wrapper
       .findAll('[role="tab"]')
-      .find((t) => t.text().includes("快速跳转"))!;
+      .find((t) => t.text().includes("课件目录"))!;
     expect(outlineTab.attributes("aria-selected")).toBe("true");
 
     const slide3Btn = wrapper.get(

@@ -244,7 +244,7 @@
       </article>
     </div>
 
-    <footer class="inline-exercise-footer">
+    <footer v-if="!embedded" class="inline-exercise-footer">
       <template v-if="page.progress.completed">
         <button
           v-if="hasNext !== false"
@@ -282,6 +282,7 @@ import {
 } from "../../../../shared/questions";
 import GameIcon from "../../shared/GameIcon.vue";
 import type { Question } from "../../shared/types";
+import { useLessonReader } from "./lessonReader";
 import { useUiPreferences } from "../../shared/uiPreferences";
 import { randomUUID } from "../../shared/uuid";
 import ChoiceAnswer from "../practice/questions/ChoiceAnswer.vue";
@@ -312,6 +313,7 @@ const props = withDefaults(
     draftCache?: Map<string, InlineDraftRecord>;
     storageKeyPrefix?: string;
     canPersistDraft?: () => boolean;
+    embedded?: boolean;
     focusQuestionId?: string | null;
     focusQuestionSeq?: number;
     commitResult?: (
@@ -370,7 +372,19 @@ const preferences = useUiPreferences();
 const cardRoot = ref<HTMLElement>();
 const activeQuestionEl = ref<HTMLElement>();
 const pillButtons = ref<HTMLButtonElement[]>([]);
-const activeQuestionIndex = ref(0);
+const reader = useLessonReader();
+function startingQuestion() {
+  const questions = props.page.questions;
+  const saved = reader?.questionIndices.get(props.page.id);
+  if (saved !== undefined && saved < questions.length) return saved;
+  if (!props.embedded) return 0;
+  const wrong = questions.findIndex(q => q.latest_attempt && !isAttemptCorrect(q));
+  return wrong >= 0 ? wrong : Math.max(0, questions.findIndex(q => !q.latest_attempt));
+}
+const activeQuestionIndex = ref(startingQuestion());
+watch([() => props.page.id, activeQuestionIndex], ([id, index]) => {
+  reader?.questionIndices.set(id, index);
+}, { immediate: true });
 const highlightedQuestionId = ref<string | null>(null);
 const localDrafts = ref<Record<string, AnswerValue>>({});
 const localKeys = ref<Record<string, string>>({});
@@ -654,7 +668,7 @@ watch(
       navigationSeq += 1;
       clearAutoAdvanceTimer();
       if (!props.focusQuestionId) {
-        activeQuestionIndex.value = 0;
+        activeQuestionIndex.value = startingQuestion();
         highlightedQuestionId.value = null;
       }
     } else if (activeQuestionIndex.value >= nextPage.questions.length) {
@@ -688,10 +702,14 @@ watch(
     const reducedMotion =
       document.documentElement.dataset.reducedMotion === "true" ||
       Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
-    article.scrollIntoView?.({
-      block: "center",
-      behavior: reducedMotion ? "auto" : "smooth",
-    });
+    // The document stream positions the whole exercise, including its header.
+    // A second scroll here would select the preceding slide in the outline.
+    if (!props.embedded) {
+      article.scrollIntoView?.({
+        block: "center",
+        behavior: reducedMotion ? "auto" : "smooth",
+      });
+    }
     const focusTarget =
       article.querySelector<HTMLElement>("input:checked:not(:disabled)") ??
       article.querySelector<HTMLElement>(

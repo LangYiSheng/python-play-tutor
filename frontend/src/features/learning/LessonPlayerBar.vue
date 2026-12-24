@@ -98,7 +98,7 @@
           <template v-else>
             <div class="lpb-preview-thumb-fallback is-summary">
               <div class="lpb-fallback-bar">
-                <span>★ 本节观看总结与薄弱点</span>
+                <span>★ 本节总结与薄弱点</span>
               </div>
               <div class="lpb-fallback-summary-grid">
                 <span class="lpb-summary-mock-card" />
@@ -433,7 +433,7 @@
                   @click="onSelectDirectorySummary"
                 >
                   <GameIcon name="star" class="lpb-kp-sub-icon" />
-                  <span>★ 本节观看总结</span>
+                  <span>★ 本节总结</span>
                 </button>
               </div>
             </div>
@@ -441,6 +441,9 @@
         </div>
 
         <div class="lpb-ctrl-right">
+          <button v-if="reader && !stageOverlayActive && effectiveAudio.canPlay && effectiveAudio.currentLine && !effectiveAudio.audioError"
+            class="lpb-ctrl-btn ask-current" type="button" title="引用当前讲解向助教提问"
+            @click="reader.askCurrent()"><GameIcon name="sparkles" />问这句</button>
           <!-- Speed menu (hidden when no audio) -->
           <div v-if="showAudioControls" class="lpb-popover-anchor">
             <button
@@ -817,6 +820,8 @@ const trackWidth = ref(0);
 const segRects = ref<Array<{ left: number; width: number }>>([]);
 let trackResizeObserver: ResizeObserver | undefined;
 
+import { useLessonReader } from "./lessonReader";
+const reader = useLessonReader();
 const effectiveAudio = computed<LectureAudioState>(
   () => props.audioState ?? createEmptyLectureState(),
 );
@@ -1369,7 +1374,7 @@ const previewStampText = computed(() => {
 const previewTitleText = computed(() => {
   const hit = hoverHit.value;
   if (!hit) return "";
-  if (hit.kind === "summary") return "本节观看总结与薄弱点";
+  if (hit.kind === "summary") return "本节总结与薄弱点";
   if (hit.kind === "exercise") return hit.exercise.title;
   return hit.slide.title || `第 ${hit.slide.pageNo} 页`;
 });
@@ -1602,7 +1607,7 @@ const kpChapterCount = computed(() => {
 });
 
 const currentKpLabel = computed(() => {
-  if (props.summaryActive) return "本节观看总结";
+  if (props.summaryActive) return "本节总结";
   if (activeExercise.value) {
     return (
       activeExercise.value.knowledgePointTitle ||
@@ -1639,7 +1644,7 @@ const effectiveHasNext = computed(() =>
 );
 
 const pagePillAriaLabel = computed(() => {
-  if (props.summaryActive) return "本节观看总结";
+  if (props.summaryActive) return "本节总结";
   if (props.exerciseActive) return "随堂练习";
   return `第 ${props.currentSlidePage} / ${totalDisplayLabel.value} 页`;
 });
@@ -1648,7 +1653,7 @@ const srPositionText = computed(() => {
   const parts: string[] = [];
   if (props.title) parts.push(props.title);
   if (props.summaryActive) {
-    parts.push("本节观看总结");
+    parts.push("本节总结");
   } else if (activeExercise.value) {
     const exState = resolveExerciseState(activeExercise.value.progress);
     const stateNote =

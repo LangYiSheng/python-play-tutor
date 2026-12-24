@@ -114,7 +114,7 @@ const categories = [
     id: "learning",
     label: "学习与声音",
     icon: "book",
-    lead: "调整练习自动翻题、讲解字幕与小镇环境音乐。",
+    lead: "调整练习自动翻题、课件讲义、讲解字幕与小镇环境音乐。",
   },
   {
     id: "controls",

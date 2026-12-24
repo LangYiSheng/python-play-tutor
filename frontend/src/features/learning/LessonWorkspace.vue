@@ -17,12 +17,23 @@
       class="lesson-fullscreen-sidebar-expand"
       data-tutorial-target="sidebar-expand"
       aria-label="展开学习支持"
-      title="展开右侧学习支持栏（学习目标 / 快速跳转 / 助教）"
+      title="展开右侧学习支持栏（学习目标 / 课件目录 / 助教）"
       @click="sidebar.expand()"
     >
       <GameIcon name="panelOpen" />
       <span>展开学习支持</span>
     </button>
+    <Teleport v-if="usesPdfReader && material && !loading" :disabled="isWorkspaceFullscreen || compact || !toolbar" :to="toolbar || 'body'">
+      <div class="lesson-modes" role="group" aria-label="阅读模式">
+        <button type="button" :aria-pressed="reader.continuous" @click="setReadingMode(true)">
+          <GameIcon name="book" />图文阅读
+        </button>
+        <button type="button" :aria-pressed="!reader.continuous" @click="setReadingMode(false)">
+          <GameIcon name="video" />播放讲解
+        </button>
+      </div>
+    </Teleport>
+    <SelectionAction v-if="usesPdfReader && material && !loading" />
     <nav
       v-if="compact"
       class="workspace-view-switch game-segmented"
@@ -163,17 +174,18 @@
             </button>
           </div>
         </template>
-        <template #exercise>
+        <template #exercise="{ item }">
           <component
             :is="InlineExerciseCard"
-            v-if="lessonFlow.activeExercise.value"
-            data-tutorial-target="inline-exercise"
+            v-if="item || lessonFlow.activeExercise.value"
+            :data-tutorial-target="!item || item.pageId === lessonFlow.activeExerciseId.value ? 'inline-exercise' : undefined"
             :material-id="material.id"
             :classroom-id="session.classroomId"
             :chapter-id="insertedPagesChapterId ?? null"
-            :page="lessonFlow.activeExercise.value"
+            :page="item?.insertedPage ?? lessonFlow.activeExercise.value!"
+            :embedded="!!item"
             :knowledge-point-title="
-              lessonFlow.activeItem.value?.kind === 'exercise'
+              item ? item.knowledgePointTitle : lessonFlow.activeItem.value?.kind === 'exercise'
                 ? lessonFlow.activeItem.value.knowledgePointTitle
                 : null
             "
@@ -181,7 +193,7 @@
             :draft-cache="inlineDraftCache"
             :storage-key-prefix="readingKey"
             :can-persist-draft="currentOwner"
-            :focus-question-id="lessonFlow.focusQuestionId.value"
+            :focus-question-id="!item || item.pageId === lessonFlow.activeExerciseId.value ? lessonFlow.focusQuestionId.value : null"
             :focus-question-seq="lessonFlow.focusQuestionSeq.value"
             :commit-result="onExerciseSubmitted"
             @submitted="onExerciseSubmitted"
@@ -189,12 +201,12 @@
             @skip-next="onTurnNext"
             @review-slide="onReviewSlide"
             @ask-assistant="onAskAssistant"
-            @active-question-page-change="activeInlineQuestionPageNo = $event"
+            @active-question-page-change="if (!item || lessonFlow.activeExerciseId.value === item.pageId) activeInlineQuestionPageNo = $event;"
           />
         </template>
         <template #summary>
           <LessonSummaryCard
-            v-if="lessonFlow.isSummaryActive.value"
+            v-if="reader.continuous || lessonFlow.isSummaryActive.value"
             :material-title="material.title"
             :slides="lessonFlow.slideDescriptors.value"
             :visited-pages="confirmedVisitedPageSet"
@@ -252,7 +264,7 @@
       @select-exercise="selectExercisePage"
       @select-summary="selectSummaryPage"
       @select-time="seekVideo"
-      @clear-assistant-context="linkedExerciseContext = null"
+      @clear-assistant-context="linkedExerciseContext = null; reader.quote = null"
     >
       <template v-if="hasChapterGoalsPanel" #goals>
         <ChapterGoals
@@ -284,6 +296,9 @@ import {
   watch,
 } from "vue";
 import type { AnswerValue } from "../../../../shared/questions";
+import SelectionAction from "./SelectionAction.vue";
+import { provideLessonReader } from "./lessonReader";
+import "./lessonReading.css";
 import type { AssistantState } from "../../shared/assistantState";
 import { useSession } from "../../shared/session";
 import { useWorkspaceSidebar } from "../../shared/workspaceSidebar";
@@ -674,6 +689,40 @@ const outlineVisitedPages = computed<ReadonlySet<number> | undefined>(() =>
   hasServerReadEvidence.value ? confirmedVisitedPageSet.value : undefined,
 );
 
+const toolbar = document.getElementById("lesson-toolbar");
+const reader = provideLessonReader({
+  navigate: (key) => lessonFlow.goToKey(key),
+  showDocument: () => { if (compact.value) void switchView(false); },
+  async ask(quote) {
+    reader.pause();
+    linkedExerciseContext.value = null;
+    reader.quote = quote;
+    if (compact.value) await switchView(true);
+    await supportPanel.value?.openAssistant({ draft: "能用更简单的话解释一下这段内容吗？", preserveExistingDraft: true });
+  },
+});
+function setReadingMode(continuous: boolean) {
+  if (reader.continuous === continuous) return;
+  resumeNarrationExerciseId.value = null;
+  reader.continuous = continuous;
+  reader.showDocument();
+}
+watch([readingKey, usesPdfReader], ([key]) => {
+  reader.quote = null;
+  reader.locate = null;
+  reader.seek = null;
+  reader.durations = {};
+  reader.questionIndices.clear();
+  reader.lastPosition.clear();
+  reader.scripts = {};
+  reader.playable = [];
+  reader.continuous = Boolean(key && usesPdfReader.value && sessionStorage.getItem(key + ":mode") === "read");
+}, { immediate: true });
+watch(() => reader.continuous, (continuous) => {
+  if (readingKey.value && usesPdfReader.value && currentOwner())
+    sessionStorage.setItem(readingKey.value + ":mode", continuous ? "read" : "play");
+});
+
 const lessonFlow = useLessonFlow({
   material,
   usesPdfReader,
@@ -886,7 +935,7 @@ watch(
 const hasStructuredFlow = computed(
   () =>
     supportsInsertedPages.value &&
-    (knowledgeSegments.value.length > 0 || insertedPages.value.length > 0),
+    (usesPdfReader.value || knowledgeSegments.value.length > 0 || insertedPages.value.length > 0),
 );
 
 watch(
@@ -1036,10 +1085,18 @@ watch(
   () => lessonFlow.activeExercise.value?.id ?? null,
   (nextId) => {
     if (nextId === null) activeInlineQuestionPageNo.value = null;
+    else if (reader.continuous) {
+      const page = lessonFlow.activeExercise.value;
+      const question = page?.questions[reader.questionIndices.get(nextId) ?? 0];
+      activeInlineQuestionPageNo.value = question?.source_page_no ?? page?.review_page_no ?? page?.after_page_no ?? null;
+    }
   },
 );
 
 const assistantState = computed<AssistantState>(() => {
+  if (reader.quote) {
+    return { material_id: material.value?.id, page_no: reader.quote.page_no, reading_quote: reader.quote };
+  }
   if (linkedExerciseContext.value) {
     const chapterId =
       linkedExerciseContext.value.chapterId ?? insertedPagesChapterId.value;
@@ -1280,6 +1337,7 @@ async function onAskAssistant(payload: {
   knowledgePointTitle: string | null;
   answer: AnswerValue;
 }) {
+  reader.quote = null;
   const contextLabel = `已关联错题：${payload.questionTitle}（第 ${payload.targetPageNo} 页）`;
   const topicName = payload.knowledgePointTitle || payload.questionTitle;
   const draft = `我对「${topicName}」的随堂练习题有疑问，能结合第 ${payload.targetPageNo} 页课件帮我分析一下思路吗？`;
@@ -1322,14 +1380,17 @@ async function switchView(assistant: boolean) {
     ?.focus({ preventScroll: true });
 }
 function readRequiredPage(page: number) {
+  reader.jump++;
   lessonFlow.goToSlide(page);
   if (compact.value) void switchView(false);
 }
 function selectExercisePage(insertedPageId: number) {
+  reader.jump++;
   lessonFlow.goToExercise(insertedPageId);
   if (compact.value) void switchView(false);
 }
 function selectSummaryPage() {
+  reader.jump++;
   lessonFlow.goToSummary();
   if (compact.value) void switchView(false);
 }

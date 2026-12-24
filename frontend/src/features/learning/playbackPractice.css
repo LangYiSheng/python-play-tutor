@@ -1,0 +1,97 @@
+/* Only the paused exercise in lecture mode. Keep player navigation in the footer. */
+.game-workspace .lecture-quiz .inline-exercise-card {
+  container:quiz / inline-size;
+  --deep:#244b40;--quiet:#746750;--rule:#ded2b9;
+  width:min(100%,740px);gap:18px;
+}
+.game-workspace .lecture-quiz .inline-exercise-header {
+  gap:12px;padding:0;border:none;flex-direction:row;align-items:center;flex-wrap:wrap;
+}
+.game-workspace .lecture-quiz .inline-exercise-badges {gap:12px}
+.game-workspace .lecture-quiz .inline-exercise-tag {
+  padding:0;gap:8px;background:transparent;color:var(--deep);font-size:1.05rem;font-weight:700;
+}
+.game-workspace .lecture-quiz .inline-exercise-tag .game-icon {width:18px;height:18px}
+.game-workspace .lecture-quiz .inline-exercise-kp-badge {
+  border:none;border-left:1px solid #cfc4ac;border-radius:0;padding:0 0 0 12px;
+  font-size:.95rem;line-height:1.2;font-weight:400;background:none;color:var(--quiet);
+}
+.game-workspace .lecture-quiz :is(.inline-exercise-title-row,.inline-exercise-kp-badge .game-icon,
+  .inline-question-step,.inline-question-status,.inline-question-pill[data-q-state=unanswered] .inline-pill-dot) {display:none}
+.game-workspace .lecture-quiz .inline-exercise-progress-pill {
+  font-size:.8125rem;font-weight:400;background:none;padding:0;color:var(--quiet);
+}
+.game-workspace .lecture-quiz .inline-exercise-header::after {content:"";flex:1;min-width:10px;background:var(--rule);height:1px}
+.game-workspace .lecture-quiz .inline-question-switcher {order:1;padding:0;gap:10px}
+.game-workspace .lecture-quiz .inline-question-pills {gap:10px}
+.game-workspace .lecture-quiz .inline-question-pill[data-q-state] {
+  min-height:34px;border:0;border-bottom:2px solid transparent;border-radius:0;
+  padding:4px 6px;font-size:.9rem;background:none;color:var(--quiet);font-weight:500;
+}
+.game-workspace .lecture-quiz .inline-question-pill[data-q-state=correct] {color:var(--deep)}
+.game-workspace .lecture-quiz .inline-question-pill[data-q-state=draft] .inline-pill-dot {color:#ce8019;opacity:1}
+.game-workspace .lecture-quiz .inline-question-pill[aria-current=step] {color:var(--deep);font-weight:700;border-bottom-color:currentColor}
+.game-workspace .lecture-quiz .inline-question-pill[data-q-state=wrong] {color:#a1412a}
+.game-workspace .lecture-quiz :is(.inline-question-prev,.inline-question-next,.inline-skip-next,.inline-submit-next-btn) {
+  padding-inline:6px;border:0;background:none;color:var(--deep);
+}
+.game-workspace .lecture-quiz .inline-question-prev,.game-workspace .lecture-quiz .inline-question-next {
+  font-size:0;min-width:28px;padding:2px;
+}
+.game-workspace .lecture-quiz .inline-question-prev::before,.game-workspace .lecture-quiz .inline-question-next::before {
+  content:"";display:inline-block;width:8px;height:8px;border:solid currentColor;
+  border-width:0 1.5px 1.5px 0;transform:rotate(135deg);margin-left:4px;
+}
+.game-workspace .lecture-quiz .inline-question-next::before {transform:rotate(-45deg);margin-left:0;margin-right:4px}
+.game-workspace .lecture-quiz :is(.inline-question-prev,.inline-question-next,.inline-skip-next,.inline-question-pill,.inline-submit-next-btn):enabled:hover {background:#ede5d2}
+.game-workspace .lecture-quiz .inline-question-item {padding:0}
+.game-workspace .lecture-quiz .inline-question-top {margin-bottom:4px}
+.game-workspace .lecture-quiz .inline-question-kind {padding:0;background:none;color:var(--quiet);font-weight:400}
+.game-workspace .lecture-quiz .inline-question-heading {
+  font-family:inherit;font-size:1.14rem;font-weight:600;line-height:1.7;color:#343c30;
+  text-wrap:pretty;overflow-wrap:anywhere;margin:0 0 14px;
+}
+.game-workspace .lecture-quiz .question-options {display:grid;gap:5px;min-width:0}
+.game-workspace .learning-layout .lecture-quiz .answer-option {
+  gap:11px;padding:8px 12px;min-height:44px;margin:0;line-height:1.6;font-size:1rem;
+  color:#483f32;overflow-wrap:anywhere;border:1px solid #e2d9c4;background:#fffaf0;border-radius:6px;
+}
+.game-workspace .learning-layout .lecture-quiz .answer-option input[type=radio] {width:18px;height:18px;min-height:18px;flex:0 0 18px}
+.game-workspace .learning-layout .lecture-quiz .answer-option:hover {background:#f2ead8}
+.game-workspace .learning-layout .lecture-quiz .answer-option:has(input:checked) {color:var(--deep);border-color:#86a490;background:#e4ecde}
+.game-workspace .lecture-quiz .submitted-wrong .answer-option:has(input:checked) {
+  border-color:#d4a391;background:#faebe2;color:#8c3428;
+}
+.game-workspace .lecture-quiz .submitted-wrong .answer-option input:checked {background:#a1412a;border-color:#a1412a}
+.game-workspace .learning-layout .lecture-quiz .answer-option:has(input:focus-visible) {outline:2px solid var(--deep);outline-offset:2px}
+.game-workspace .lecture-quiz .inline-question-submit-bar {margin-top:16px;gap:16px}
+.game-workspace .lecture-quiz .inline-question-submit-bar .primary {min-width:100px}
+.game-workspace .lecture-quiz .inline-question-feedback {
+  display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 12px;align-items:start;
+  margin:16px 0 0;padding:12px 15px;border:0;border-left:3px solid #8dab89;border-radius:0;
+}
+.game-workspace .lecture-quiz .inline-question-feedback[data-status=wrong_answer] {border-left-color:#cd926e}
+.game-workspace .lecture-quiz .inline-feedback-head {gap:5px;line-height:1.65}
+.game-workspace .lecture-quiz .inline-feedback-head strong {font-size:.875rem}
+.game-workspace .lecture-quiz .inline-feedback-explanation {padding:0;border:none}
+.game-workspace .lecture-quiz .inline-feedback-explanation h4 {display:none}
+.game-workspace .lecture-quiz .inline-wrong-actions {grid-column:1/-1;gap:6px 22px;padding:0}
+.game-workspace .lecture-quiz .inline-wrong-actions button {background:none;border:0;padding:3px 0;min-height:30px}
+.game-workspace .lecture-quiz .inline-wrong-actions button:hover {text-decoration:underline;text-underline-offset:4px}
+.game-workspace .lecture-quiz .inline-exercise-footer {border-top-color:var(--rule);padding-top:10px}
+@container quiz (max-width:665px) {
+  .game-workspace .lecture-quiz .inline-exercise-header {gap:8px;justify-content:space-between}
+  .game-workspace .lecture-quiz .inline-exercise-header::after {display:none}
+  .game-workspace .lecture-quiz .inline-exercise-badges {width:100%;gap:8px}
+  .game-workspace .lecture-quiz .inline-question-switcher {width:100%;border-bottom:1px solid var(--rule)}
+  .game-workspace .lecture-quiz .inline-exercise-kp-badge {padding-left:8px;font-size:.85rem}
+  .game-workspace .lecture-quiz .inline-question-heading {font-size:1.04rem}
+}
+@container quiz (max-width:480px) {
+  .game-workspace .lecture-quiz .inline-question-feedback {grid-template-columns:1fr;gap:5px}
+  .game-workspace .lecture-quiz .inline-exercise-progress-pill {font-size:.75rem}
+  .game-workspace .lecture-quiz .inline-wrong-actions {gap:3px 12px}
+}
+@media (pointer:coarse) {
+  .game-workspace .lecture-quiz :is(.inline-question-switcher button,.inline-wrong-actions button,.inline-question-submit-bar button,.inline-exercise-footer button) {min-width:44px;min-height:44px}
+}

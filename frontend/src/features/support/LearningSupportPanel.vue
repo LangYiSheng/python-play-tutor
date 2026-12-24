@@ -3,7 +3,7 @@
     <GamePanelHeader class="support-heading" tabs>
     <div class="support-tabs" :style="{ '--support-tab-count': tabs.length }" role="tablist" aria-label="学习支持" @keydown="moveTab">
       <button :id="`${panelId}-goals-tab`" ref="goalsTab" role="tab" :aria-selected="tab === 'goals'" :tabindex="tab === 'goals' ? 0 : -1" :aria-controls="`${panelId}-goals`" @click="tab = 'goals'"><GameIcon name="target" /><span class="game-panel-header-tab-label">{{ goalsLabel ?? (questionOutline?.length ? "题目列表" : "学习目标") }}</span></button>
-      <button v-if="hasOutline" :id="`${panelId}-outline-tab`" ref="outlineTab" role="tab" :aria-selected="tab === 'outline'" :tabindex="tab === 'outline' ? 0 : -1" :aria-controls="`${panelId}-outline`" @click="tab = 'outline'"><GameIcon name="list" /><span class="game-panel-header-tab-label">快速跳转</span></button>
+      <button v-if="hasOutline" :id="`${panelId}-outline-tab`" ref="outlineTab" role="tab" :aria-selected="tab === 'outline'" :tabindex="tab === 'outline' ? 0 : -1" :aria-controls="`${panelId}-outline`" @click="tab = 'outline'"><GameIcon name="list" /><span class="game-panel-header-tab-label">{{ timeOutline?.length ? '快速跳转' : '课件目录' }}</span></button>
       <button v-if="questionOutline?.length" :id="`${panelId}-questions-tab`" ref="questionsTab" role="tab" :aria-selected="tab === 'questions'" :tabindex="tab === 'questions' ? 0 : -1" :aria-controls="`${panelId}-questions`" @click="tab = 'questions'"><GameIcon name="list" /><span class="game-panel-header-tab-label">快速跳转</span></button>
       <button v-if="assistantVisible" :id="`${panelId}-assistant-tab`" ref="assistantTab" role="tab" :aria-selected="tab === 'assistant'" :tabindex="tab === 'assistant' ? 0 : -1" :aria-controls="`${panelId}-assistant`" @click="tab = 'assistant'"><GameIcon name="message" /><span class="game-panel-header-tab-label" :title="roleName">{{ roleName }}</span></button>
     </div>
@@ -74,9 +74,10 @@
             </div>
           </header>
           <ol class="support-outline-list">
-            <li v-for="row in group.items" :key="row.key">
+            <li v-for="row in group.items" :key="row.key" :data-p="row.kind === 'slide' ? row.pageNo : undefined">
+              <template v-if="row.kind === 'slide'">
+              <div class="row-wrap" :class="{ 'is-current': isSlideRowCurrent(row) }">
               <button
-                v-if="row.kind === 'slide'"
                 type="button"
                 class="support-outline-slide-btn"
                 :class="{ 'is-highlighted-slide': highlightedSlidePageNo === row.pageNo }"
@@ -102,6 +103,22 @@
                   </span>
                 </span>
               </button>
+              <button v-if="reader && !reader.continuous && reader.scripts[row.pageNo]?.trim()" type="button"
+                class="row-expand" :aria-expanded="expanded === row.pageNo"
+                :aria-label="`${expanded === row.pageNo ? '收起' : '展开'}第 ${row.pageNo} 页讲义`"
+                @click="expanded = expanded === row.pageNo ? null : row.pageNo">
+                <GameIcon :name="expanded === row.pageNo ? 'chevronDown' : 'chevron'" />
+              </button>
+              </div>
+              <div v-if="reader && !reader.continuous && expanded === row.pageNo && cues.length" class="in-script"><span
+                v-for="(cue, i) in cues" :key="cue.start" class="sentence"
+                :class="{now: isSlideRowCurrent(row) && reader.line === i}"
+                :role="cue.time != null ? 'button' : undefined" :tabindex="cue.time != null ? 0 : undefined"
+                :title="cue.time != null ? '从这句开始播放' : undefined"
+                @click="playSentence(row.pageNo, cue.time)"
+                @keydown.enter.prevent="playSentence(row.pageNo, cue.time)"
+                @keydown.space.prevent="playSentence(row.pageNo, cue.time)">{{ cue.text }}</span></div>
+              </template>
               <button
                 v-else
                 type="button"
@@ -142,7 +159,7 @@
             <span class="support-outline-summary-icon" aria-hidden="true">
               <GameIcon name="target" />
             </span>
-            <span class="support-outline-title">本节观看总结</span>
+            <span class="support-outline-title">本节总结</span>
             <span class="support-outline-summary-tag">诊断与回顾</span>
           </button>
         </div>
@@ -226,6 +243,8 @@ import { lectureStamp } from "../../shared/lectureTimeline";
 import SidebarToggle from "../../shared/SidebarToggle.vue";
 import { useWorkspaceSidebar } from "../../shared/workspaceSidebar";
 import "./supportUi.css";
+import { useUiPreferences } from "../../shared/uiPreferences";
+import { scriptCues, useLessonReader } from "../learning/lessonReader";
 defineOptions({ inheritAttrs: false });
 const attrs = useAttrs();
 const slots = useSlots();
@@ -366,8 +385,39 @@ const questionGroups = computed(() => {
   }));
   return [...new Set(items.map(question => question.kind ?? 'unknown' as const))].map(kind => ({ kind, items: items.filter(question => (question.kind ?? 'unknown') === kind) }));
 });
+const reader = useLessonReader();
+const preferences = useUiPreferences();
+const expanded = ref<number | null>(null);
+const cues = computed(() => {
+  const page = expanded.value;
+  if (!reader || !page) return [];
+  return scriptCues(reader.scripts[page] || "", reader.playable.includes(page) ? reader.durations[page] : 0);
+});
+function playSentence(page: number, time?: number) {
+  if (time == null || window.getSelection()?.isCollapsed === false) return;
+  reader?.listen(page, time);
+}
+watch([() => reader?.continuous, () => props.activeFlowKey, () => preferences.autoExpandTranscript], () => {
+  if (!reader || reader.continuous || !preferences.autoExpandTranscript) {
+    expanded.value = null;
+    return;
+  }
+  expanded.value = props.activeFlowKey?.startsWith("slide:") ? Number(props.activeFlowKey.slice(6)) : null;
+}, { immediate: true });
+
 const hasOutline = computed(() => Boolean(props.structuredOutline?.length || props.outline?.length || props.timeOutline?.length));
 const panelId = computed(() => `learning-support-${props.activityId || 'material'}`);
+watch([tab, () => props.activeFlowKey, () => reader?.line, cues, sidebarCollapsed], async () => {
+  if (tab.value !== "outline" || sidebarCollapsed.value || !reader) return;
+  await nextTick();
+  const panel = document.getElementById(panelId.value + "-outline");
+  if (!panel || !panel.clientHeight || window.getSelection()?.isCollapsed === false) return;
+  const current = panel.querySelector(".sentence.now") ?? panel.querySelector("[aria-current]");
+  if (!current) return;
+  const box = panel.getBoundingClientRect(), target = current.getBoundingClientRect();
+  if (target.top < box.top || target.bottom > box.bottom)
+    panel.scrollTop += target.top - box.top - panel.clientHeight * .35;
+});
 const tabs = computed(() => [
   "goals",
   ...(hasOutline.value ? ["outline"] : []),

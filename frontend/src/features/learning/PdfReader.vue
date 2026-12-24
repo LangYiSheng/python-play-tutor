@@ -4,7 +4,7 @@
       ref="readerSurface"
       class="pdf-page-surface"
       :class="{
-        'with-narration': materialId && hasNarration && !stageOverlayActive,
+        'with-narration': !continuous && materialId && hasNarration && !stageOverlayActive,
         'has-top-banner': hasTopBanner && !stageOverlayActive,
         'is-exercise-mode': stageOverlayActive,
         'is-reading-fullscreen': !workspaceFullscreen && isFullscreenFallback && !fullscreenTarget,
@@ -14,13 +14,21 @@
     >
       <GamePanelHeader
         class="reader-card-title"
-        :title="headerTitle"
-        :icon="headerIcon"
-        :detail="headerDetail"
+        :title="continuous ? '图文阅读' : headerTitle"
+        :icon="continuous ? 'book' : headerIcon"
+        :detail="continuous ? title : headerDetail"
         heading
       />
       <slot v-if="hasTopBanner && !stageOverlayActive" name="top-banner" />
-      <div v-show="!stageOverlayActive" ref="stage" class="pdf-page-stage">
+      <DocumentStream
+        v-if="continuous && doc && !loading && !error && flowItems && activeFlowKey"
+        :document="doc" :items="flowItems" :active="activeFlowKey"
+        @ready="emit('ready', $event)"
+      >
+        <template #exercise="{ item }"><slot name="exercise" :item="item" /></template>
+        <template #summary><slot name="summary" /></template>
+      </DocumentStream>
+      <div v-show="!continuous && !stageOverlayActive" ref="stage" class="pdf-page-stage">
         <canvas
           v-show="rendered && !error"
           ref="canvas"
@@ -30,12 +38,13 @@
         ></canvas>
       </div>
       <div
-        v-if="stageOverlayActive"
+        v-if="!continuous && stageOverlayActive"
         ref="exerciseStage"
+        :class="{ 'lecture-quiz': !summaryActive, 'report-stage': summaryActive }"
         class="pdf-exercise-stage"
       >
         <slot v-if="summaryActive" name="summary" />
-        <slot v-else name="exercise" />
+        <slot v-else name="exercise" :item="undefined" />
       </div>
       <LectureStage
         v-if="materialId"
@@ -45,7 +54,7 @@
         :page-no="page"
         :total-pages="count"
         :page-ready="pageReady"
-        :paused-by-block="stageOverlayActive"
+        :paused-by-block="stageOverlayActive || continuous"
         :next-is-block="nextIsBlock"
         :auto-resume-seq="autoResumeSeq"
         :should-block-advance="shouldBlockAdvance"
@@ -82,7 +91,7 @@
         :has-next="hasFlow ? hasNextFlow : page < count"
         :visited-pages="visitedPages"
         :has-server-read-evidence="hasServerReadEvidence"
-        :audio-state="lectureState"
+        :audio-state="continuous ? undefined : lectureState"
         :request-thumbnail="thumbnails.requestThumbnail"
         :get-cached-thumbnail="thumbnails.getCached"
         :compact="compact"
@@ -114,6 +123,7 @@ import { usePdfThumbnails } from "./usePdfThumbnails";
 import type { LectureSegment } from "../../shared/lectureTimeline";
 import type {
   FlowKey,
+  LessonFlowExerciseItem,
   LessonFlowGroup,
   LessonFlowItem,
 } from "./useLessonFlow";
@@ -125,6 +135,10 @@ import { fitPdfPage } from "../../shared/pdfPageLayout";
 import { useWorkspaceFullscreen } from "./workspaceFullscreen";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import "./pdfReader.css";
+import DocumentStream from "./DocumentStream.vue";
+import { useLessonReader } from "./lessonReader";
+const reader = useLessonReader();
+const continuous = computed(() => !!reader?.continuous);
 
 const workspaceFullscreen = useWorkspaceFullscreen();
 const hasNarration = ref(false);
@@ -134,6 +148,11 @@ const readerSurface = ref<HTMLElement>();
 const isFullscreenFallback = ref(false);
 const isFullscreen = ref(false);
 
+defineSlots<{
+  "top-banner"(): unknown;
+  exercise(props: { item?: LessonFlowExerciseItem }): unknown;
+  summary(): unknown;
+}>();
 const props = withDefaults(
     defineProps<{
       url: string;
@@ -211,12 +230,12 @@ const props = withDefaults(
   renderedPageNo = ref<number | null>(null);
 
 const stageOverlayActive = computed(
-  () => props.exerciseActive || props.summaryActive,
+  () => !continuous.value && (props.exerciseActive || props.summaryActive),
 );
 
 const pageReady = computed(
   () =>
-    !stageOverlayActive.value &&
+    !continuous.value && !stageOverlayActive.value &&
     rendered.value &&
     (!rendering.value || samePageRerendering.value) &&
     !loading.value &&
@@ -224,7 +243,7 @@ const pageReady = computed(
 );
 
 const headerTitle = computed(() => {
-  if (props.summaryActive) return "观看总结";
+  if (props.summaryActive) return "本节总结";
   if (props.exerciseActive) return "随堂练习";
   return props.kind === "presentation" ? "PPT 浏览" : "PDF 浏览";
 });
@@ -377,7 +396,7 @@ async function load() {
   }
 }
 async function render(reason: "navigate" | "resize" = "navigate") {
-  if (!doc || !canvas.value || !stage.value) return;
+  if (continuous.value || !doc || !canvas.value || !stage.value) return;
   const generation = ++renderGeneration,
     document = doc,
     previous = task;
@@ -464,7 +483,8 @@ function onSelectSlide(pageNo: number, offsetSeconds?: number) {
   const target = props.hasFlow
     ? pageNo
     : Math.min(Math.max(1, count.value), Math.max(1, pageNo));
-  if (!stageOverlayActive.value && target === props.page) {
+  if (continuous.value && reader) reader.jump++;
+  if (!stageOverlayActive.value && target === props.page && !props.exerciseActive && !props.summaryActive) {
     if (offsetSeconds !== undefined) {
       lectureRef.value?.applySeekOffset(target, offsetSeconds);
     }
@@ -503,8 +523,14 @@ watch(
     }
   },
 );
-watch(stageOverlayActive, async (active) => {
-  if (active) {
+watch([stageOverlayActive, continuous], async ([active, stream], [, wasStream]) => {
+  if (stream || wasStream) {
+    rendered.value = false;
+    renderedPageNo.value = null;
+    emit("ready", null);
+    if (stream) error.value = doc ? "" : error.value;
+  }
+  if (active || stream) {
     ++renderGeneration;
     task?.cancel();
     task = undefined;

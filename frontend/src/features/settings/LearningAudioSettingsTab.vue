@@ -60,6 +60,50 @@
       </div>
     </section>
 
+    <section class="settings-block settings-block--divider" aria-labelledby="heading-auto-transcript">
+      <div class="settings-switch-row">
+        <label for="settings-auto-transcript" class="setting-copy">
+          <strong id="heading-auto-transcript">播放讲解时自动展开当页讲义</strong>
+          <span class="setting-description">选择播放到新一页时，课件目录里的讲义如何显示。</span>
+        </label>
+        <span class="game-switch">
+          <input id="settings-auto-transcript" v-model="preferences.autoExpandTranscript" type="checkbox" role="switch" />
+          <span class="game-switch-track" aria-hidden="true"></span>
+        </span>
+      </div>
+      <div class="advance-flow-grid" role="radiogroup" aria-label="当页讲义展开方式">
+        <button
+          v-for="(automatic, index) in transcriptModes"
+          :key="String(automatic)"
+          type="button"
+          class="advance-flow-card transcript-card"
+          :class="{ 'is-selected': preferences.autoExpandTranscript === automatic }"
+          role="radio"
+          :aria-checked="preferences.autoExpandTranscript === automatic"
+          :tabindex="preferences.autoExpandTranscript === automatic ? 0 : -1"
+          @keydown="onTranscriptKeydown($event, index)"
+          @click="preferences.autoExpandTranscript = automatic"
+        >
+          <span class="transcript-preview" aria-hidden="true">
+            <span class="preview-page is-playing">
+              <GameIcon name="play" /><span>00:41</span>
+              <strong>结绳计数与实物计数</strong>
+              <GameIcon :name="automatic ? 'chevronDown' : 'chevron'" />
+            </span>
+            <span v-if="automatic" class="preview-line">
+              <mark>在绳子上打一个结，</mark>就能记下一件事。
+            </span>
+            <span v-else class="preview-page">
+              <span>6</span><span>01:11</span>
+              <strong>中国算盘与珠算口诀</strong>
+              <GameIcon name="chevron" />
+            </span>
+          </span>
+          <small>{{ automatic ? "自动展开，跟随讲解高亮当前句" : "默认收起，点击箭头查看讲义" }}</small>
+        </button>
+      </div>
+    </section>
+
     <!-- 讲解字幕大小 -->
     <section class="settings-block settings-block--divider" aria-labelledby="heading-subtitle-size">
       <div class="settings-block-head">
@@ -233,6 +277,13 @@ function onSubtitleKeydown(event: KeyboardEvent, index: number) {
     },
   );
 }
+const transcriptModes = [true, false] as const;
+function onTranscriptKeydown(event: KeyboardEvent, index: number) {
+  void handleRadioGroupKeydown(event, transcriptModes, index, value => {
+    preferences.autoExpandTranscript = value;
+  });
+}
+
 function onModeKeydown(event: KeyboardEvent, index: number) {
   void handleRadioGroupKeydown(event, [true, false], index, value => {
     preferences.autoAdvancePractice = value;
@@ -407,6 +458,62 @@ function onModeKeydown(event: KeyboardEvent, index: number) {
   color: var(--game-muted);
   font-size: var(--game-caption-size);
   line-height: 1.45;
+}
+
+.transcript-card {
+  min-width: 0;
+  gap: 7px;
+  padding: 10px 12px;
+}
+
+.transcript-preview {
+  overflow: hidden;
+  border: 1px solid var(--game-line);
+  border-radius: 6px;
+  background: var(--game-paper-raised);
+  font-size: var(--game-caption-size);
+  line-height: 1.5;
+}
+
+.preview-page, .preview-line {
+  display: grid;
+  grid-template-columns: 1rem auto minmax(0, 1fr) 1rem;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  color: var(--game-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.preview-page strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--game-ink);
+  font-weight: 500;
+}
+
+.preview-page .game-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--game-forest);
+}
+
+.preview-page.is-playing {
+  background: #e8eddf;
+  border-bottom: 1px solid var(--game-line);
+}
+
+.preview-line {
+  display: block;
+  color: var(--game-ink);
+  font-weight: 400;
+}
+
+.preview-line mark {
+  background: #f6e0a6;
+  color: #293e30;
+  border-radius: 2px;
 }
 
 /* 讲台字幕实时预览 */
