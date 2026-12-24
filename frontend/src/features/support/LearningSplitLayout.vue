@@ -30,6 +30,7 @@ import { useWorkspaceSidebar } from "../../shared/workspaceSidebar";
 withDefaults(defineProps<{ hasSupport?: boolean; compact?: boolean }>(), { hasSupport: true, compact: false });
 const storageKey = "pythontopia-learning-layout";
 const layout = ref<HTMLElement>(), supportWidth = ref(28), dragging = ref(false);
+let dragOffset = 0;
 const sidebar = useWorkspaceSidebar(), sidebarCollapsed = sidebar.collapsed;
 try {
   const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");
@@ -41,15 +42,17 @@ function save() {
 }
 function startDrag(event: PointerEvent) {
   if (event.button !== 0) return;
+  const handle = event.currentTarget as HTMLElement;
+  dragOffset = handle.getBoundingClientRect().right - event.clientX;
   dragging.value = true;
-  (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+  handle.setPointerCapture?.(event.pointerId);
   event.preventDefault();
 }
 function moveDrag(event: PointerEvent) {
   if (!dragging.value || !layout.value) return;
   const rect = layout.value.getBoundingClientRect();
   if (rect.width <= 0) return;
-  const nextWidth = (rect.right - event.clientX - 5) / rect.width * 100;
+  const nextWidth = (rect.right - event.clientX - dragOffset) / rect.width * 100;
   if (nextWidth < 12) { endDrag(); sidebar.collapse(); return; }
   supportWidth.value = Math.round(Math.min(42, Math.max(22, nextWidth)));
 }
@@ -67,10 +70,10 @@ defineExpose({ rootElement: layout });
 </script>
 <style>
 .game-workspace .learning-divider { grid-column: 2; grid-row: 1; min-width: 0; position: relative; }
-.game-workspace .learning-resize-handle { position: absolute; inset: 0 auto 0 50%; transform: translateX(-50%); width: 44px; display: grid; place-items: center; cursor: col-resize; touch-action: none; z-index: 2; border-radius: 8px; }
+.game-workspace .learning-resize-handle { position: absolute; inset: 0; display: grid; place-items: center; cursor: col-resize; touch-action: none; border-radius: 8px; }
 .game-workspace .learning-resize-handle > span { width: 2px; height: 24px; border-radius: 8px; background: var(--game-gold); opacity: .7; transition: height .15s ease, opacity .15s ease; }
 .game-workspace .learning-resize-handle:is(:hover, :focus-visible) > span { height: 64px; opacity: 1; }
-.game-workspace .learning-resize-handle:focus-visible { outline: none; }
+.game-workspace .learning-resize-handle:focus-visible { outline: 2px solid var(--game-gold); outline-offset: -2px; }
 .game-workspace .learning-layout.is-resizing { user-select: none; cursor: col-resize; }
 .game-workspace .learning-layout.is-sidebar-collapsed > .learning-support { display: none !important; }
 .game-workspace .learning-layout.is-sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }

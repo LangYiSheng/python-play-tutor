@@ -9,7 +9,7 @@
   --learn-wash: #f0e7d5;
   color: var(--learn-ink);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 10px minmax(18rem, var(--support-width, 28%));
+  grid-template-columns: minmax(0, 1fr) var(--divider-width, 10px) minmax(18rem, var(--support-width, 28%));
   gap: 0;
   flex: 1;
   height: 100%;
@@ -19,6 +19,11 @@
   border: 0;
   background: transparent;
   box-shadow: none;
+}
+
+/* Reserve the entire touch target in the grid, clear of both scrollbars. */
+@media (pointer: coarse) {
+  .game-workspace .learning-layout { --divider-width: 44px; }
 }
 
 .game-workspace .learning-layout.reading-only {

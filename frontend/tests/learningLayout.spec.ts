@@ -1,4 +1,5 @@
-import { defineComponent, h, ref } from "vue";
+import { defineComponent, h, nextTick, ref } from "vue";
+import { createPinia } from "pinia";
 import { mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it } from "vitest";
 import LearningSplitLayout from "../src/features/support/LearningSplitLayout.vue";
@@ -8,6 +9,26 @@ import { createWorkspaceSidebar, provideWorkspaceSidebar } from "../src/shared/w
 afterEach(() => localStorage.clear());
 
 describe("learning layout display preferences", () => {
+  it.each([10, 44])("keeps the grab point stable across a %ipx divider and ignores drags started on content", async (width) => {
+    const wrapper = mount(LearningSplitLayout, { slots: { default: '<section class="lesson-content" />' } });
+    const handle = wrapper.get('[role="separator"]');
+    wrapper.element.getBoundingClientRect = () => new DOMRect(0, 0, 1000, 600);
+    handle.element.getBoundingClientRect = () => new DOMRect(720 - width, 0, width, 600);
+    const pointer = (type: string, clientX: number) => new MouseEvent(type, { clientX, bubbles: true });
+    wrapper.get(".lesson-content").element.dispatchEvent(pointer("pointerdown", 720 - width - 4));
+    handle.element.dispatchEvent(pointer("pointermove", 620));
+    await nextTick();
+    expect(handle.attributes("aria-valuenow")).toBe("28");
+    const grab = 720 - width + 1;
+    handle.element.dispatchEvent(pointer("pointerdown", grab));
+    handle.element.dispatchEvent(pointer("pointermove", grab - 60));
+    handle.element.dispatchEvent(pointer("pointerup", grab - 60));
+    await nextTick();
+    expect(handle.attributes("aria-valuenow")).toBe("34");
+    expect(wrapper.classes()).not.toContain("is-resizing");
+    wrapper.unmount();
+  });
+
   it("supports keyboard resizing, bounded local preferences and reset without touching reading or drafts", async () => {
     localStorage.setItem("read:1:2:material-186:pdf", "42");
     localStorage.setItem("draft:1:2:q", "preserved");
@@ -68,7 +89,7 @@ describe("workspace sidebar state", () => {
         ]);
       },
     });
-    const wrapper = mount(Harness, { attachTo: document.body });
+    const wrapper = mount(Harness, { attachTo: document.body, global: { plugins: [createPinia()] } });
     const input = wrapper.get("input").element;
     await wrapper.get("input").setValue("修改后的草稿");
     await wrapper.get('[aria-label="折叠侧边栏"]').trigger("click");
