@@ -1,7 +1,7 @@
 <template>
   <CreationDialog title="创作松果明细" @close="emit('close')">
     <div class="banner cr-row">
-      <img class="cr-coin" src="/assets/pixel/props/market/pinecone_coin.png" alt="" />
+      <img class="cr-coin" :src="coin" alt="" />
       累计创作收入 <b>{{ earned }} 松果</b>
     </div>
     <div class="filter cr-row">
@@ -70,6 +70,7 @@ import CreationDialog from "./CreationDialog.vue";
 import CreationPager from "./CreationPager.vue";
 import GameIcon from "../../shared/GameIcon.vue";
 import { useCreationPage } from "./useCreationPage";
+const coin = "/assets/pixel/props/market/pinecone_coin.png";
 const props = defineProps<{ base: string; earned: number }>();
 const emit = defineEmits<{ close: [] }>();
 const names = { adoption: "章节首次采纳", featured: "教师精选", recognition: "同学认可" };

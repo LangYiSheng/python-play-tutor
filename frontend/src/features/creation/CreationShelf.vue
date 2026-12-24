@@ -183,9 +183,9 @@
       >
     </div>
     <h3>{{ detail.data.prompt }}</h3>
-    <p v-for="(o, i) in options(detail.data)" :key="i">{{ String.fromCharCode(i + 65) }}　{{ o }}</p>
+    <p v-for="(o, i) in options(detail.data)" :key="i">{{ String.fromCharCode(i + 65) }}&#x3000;{{ o }}</p>
     <div class="cr-hint">
-      <b>答案　{{ detail.data.answer }}</b>
+      <b>答案&#x3000;{{ detail.data.answer }}</b>
       <p>{{ detail.data.explanation }}</p>
     </div>
   </CreationDialog>
