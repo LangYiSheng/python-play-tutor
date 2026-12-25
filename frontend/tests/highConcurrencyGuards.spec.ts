@@ -936,6 +936,9 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
     await a.get("textarea").setValue("请解释循环");
     await a.get("form").trigger("submit");
     await flushPromises();
+    // Sending the question scrolls once before the first streamed token arrives.
+    expect(scrollSpy).toHaveBeenCalledTimes(1);
+    scrollSpy.mockClear();
 
     for (let i = 1; i <= 15; i += 1) {
       streamController.enqueue(
