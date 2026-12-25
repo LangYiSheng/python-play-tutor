@@ -210,6 +210,7 @@ import { clearUserCottageDrafts } from "../game/world/cottageEditorBridge";
 import { isTextFocus } from "../game/pathfinding";
 import {
   chapterStarSummary,
+  completedObjectiveTask,
   greeting,
   farewell,
   taskKinds,
@@ -560,7 +561,7 @@ watch(() => session.mapPosition, (pos) => {
 });
 const chapterTasks = () => session.currentTaskChapter ? [session.currentTaskChapter] : [];
 let visit: { kind: TaskKind; before: TaskChapter[] } | undefined;
-let activeTalk: { kind: TaskKind; offer: boolean; offerTasks: boolean; offerArena: boolean; chatted: boolean } | undefined;
+let activeTalk: { kind: TaskKind; offerTasks: boolean; offerCreation: boolean } | undefined;
 let visitGeneration = 0, lineSequence = 0, marketTravelGeneration = 0;
 let pageUnmounted = false;
 watch(
@@ -585,15 +586,17 @@ watch([() => session.classroomId, () => session.user?.id, () => session.resetBus
 function say(
   kind: TaskKind,
   text: string,
-  options: { offer?: boolean; offerTasks?: boolean; offerArena?: boolean; allowChat?: boolean; chatted?: boolean } = {},
+  options: { offerTasks?: boolean; offerCreation?: boolean; allowChat?: boolean; chatted?: boolean } = {},
 ) {
   const npc = session.world?.npcs.find(n => n.key === taskRoles[kind].key);
   const choices: { id: string; label: string }[] = [];
-  if (options.offer && options.offerTasks !== false) {
+  if (options.offerTasks) {
     choices.push({ id: "open", label: kind === "objective" || kind === "programming" ? "查看章节练习" : "查看" + taskRoles[kind].label });
   }
-  if (kind === "objective") choices.push({id:"create",label:"给同学出题"});
-  if (options.offerArena) {
+  if (kind === "objective" && options.offerCreation) {
+    choices.push({ id: "create", label: "给同学出题" });
+  }
+  if (kind === "objective" && options.allowChat) {
     choices.push({ id: "arena", label: "进入无限训练场" });
   }
   if (options.allowChat) choices.push({ id: "chat", label: roleChatLabel(kind, Boolean(options.chatted)) });
@@ -608,17 +611,14 @@ function say(
 function dismissDialogue() { line.value = undefined; visit = undefined; activeTalk = undefined; }
 function advanceDialogue(choice?: string) {
   if (choice === "chat" && activeTalk) {
-    activeTalk.chatted = true;
     say(activeTalk.kind, roleSmallTalk(activeTalk.kind, currentCopyContext()), {
-      offer: activeTalk.offer,
-      offerTasks: activeTalk.offerTasks,
-      offerArena: activeTalk.offerArena,
+      ...activeTalk,
       allowChat: true,
       chatted: true,
     });
     return;
   }
-  if (choice === "create") {
+  if (choice === "create" && line.value?.choices?.some((item) => item.id === "create")) {
     dismissDialogue();
     session.open({ kind: "creation", chapter: session.currentChapterId ?? undefined, draft: "new" });
     return;
@@ -741,10 +741,21 @@ async function closeWorkspace() {
     if (generation !== visitGeneration) return;
     await session.refreshTasks();
     if (generation !== visitGeneration) return;
+    const workspace = session.workspace;
     session.open(null);
     if (visit) {
       const old = visit; visit = undefined; activeTalk = undefined;
-      say(old.kind, farewell(old.before, chapterTasks(), old.kind, session.world?.npcs, currentCopyContext()));
+      const finished = old.kind === "objective" && (workspace?.kind === "practice" || workspace?.kind === "taskList")
+        ? completedObjectiveTask(session.currentTaskChapter, {
+            before: old.before,
+            activityId: workspace.kind === "practice" ? workspace.activity_id : undefined,
+          })
+        : undefined;
+      const text = farewell(old.before, chapterTasks(), old.kind, session.world?.npcs, {
+        ...currentCopyContext(),
+        completedObjectiveTitle: finished?.title,
+      });
+      say(old.kind, text, { offerCreation: !!finished });
     }
   } catch (failure) { if (generation === visitGeneration) notify(failure instanceof Error ? failure.message : "无法保存学习进度，请重试。"); }
   finally { if (generation === visitGeneration) busy.value = false; }
@@ -1052,10 +1063,10 @@ async function interact(target: string, type: "npc" | "object") {
     if (generation !== visitGeneration) return;
     const reply = greeting(chapterTasks(), kind, currentCopyContext());
     const offerTasks = reply.open;
-    const offerArena = kind === "objective";
+    const offerCreation = kind === "objective" && !!completedObjectiveTask(session.currentTaskChapter);
     visit = offerTasks ? { kind, before: JSON.parse(JSON.stringify(chapterTasks())) } : undefined;
-    activeTalk = { kind, offer: reply.open, offerTasks, offerArena, chatted: false };
-    say(kind, reply.text, { offer: reply.open, offerTasks, offerArena, allowChat: true, chatted: false });
+    activeTalk = { kind, offerTasks, offerCreation };
+    say(kind, reply.text, { ...activeTalk, allowChat: true });
   } catch (failure) { if (generation === visitGeneration) notify(failure instanceof Error ? failure.message : "无法加载章节任务"); }
   finally { if (generation === visitGeneration) busy.value = false; }
 }

@@ -589,6 +589,21 @@ describe("useTutorialGuide store & full-chain UI integration", () => {
     wrapper.unmount();
   });
 
+  it("does not point the learning tutorial at a creation invitation or the leave option", async () => {
+    useUiPreferences().reduceMotion = true;
+    const wrapper = mount(DialogueLayer, {
+      props: { line: {
+        id: "settled", text: "这一轮答完了。", choices: [{ id: "create", label: "给同学出题" }],
+      } },
+      attachTo: document.body,
+    });
+    await nextTick();
+    expect(wrapper.findAll(".dialogue-response")).toHaveLength(2);
+    expect(wrapper.find("[data-tutorial-target]").exists()).toBe(false);
+    expect(document.querySelector('[data-tutorial-module="dialogue_choice"]')).toBeNull();
+    wrapper.unmount();
+  });
+
   it("shows library_pick on the first material card and completes when opening it", async () => {
     const session = useSession();
     const prefs = useStudentPreferences();
@@ -927,6 +942,82 @@ describe("useTutorialGuide store & full-chain UI integration", () => {
     } finally {
       overlay.unmount();
       hud.unmount();
+    }
+  });
+
+  it("offers creation on a newly settled professor visit, never on a pause or a list-only return", async () => {
+    const session = useSession();
+    session.user = { id: 7, name: "小林", student_id: "0001", role: "student" };
+    session.classroomId = 2;
+    session.world = {
+      current_chapter_id: 1, default_role: null, npcs: [], flags: [],
+      player: { map_key: "town_hub", tile_x: 10, tile_y: 10, direction: "down" },
+      chapters: [{ id: 1, title: "第一章", order_index: 1, available: true }],
+    };
+    const objective = makeChapterTask({
+      id: "a", activity_id: "a", kind: "objective", title: "计算工具", completed: true, stars: 1,
+      round_summary: {
+        round_id: "r2", round_no: 2, status: "in_progress", correct_count: 1, total_count: 2,
+        wrong_count: 0, can_weak_recovery: false, repairable_count: 0,
+      },
+    });
+    const chapter = makeTaskChapter({
+      id: 1, title: "第一章", order_index: 1, threshold_stars: 3, tasks: [objective],
+    });
+    vi.spyOn(api, "get").mockImplementation(async (path) =>
+      (path === "/chapter-tasks?classroom_id=2" ? { chapters: [chapter] } : {}) as never,
+    );
+    const canvas = defineComponent({ name: "WorldCanvas", emits: ["ready", "interact"], template: "<div />" });
+    const wrapper = shallowMount(WorldPage, {
+      global: { provide: { [routerKey as symbol]: {} }, stubs: { WorldCanvas: canvas } },
+    });
+    const talk = async () => {
+      wrapper.getComponent(canvas).vm.$emit("interact", "professor", "npc");
+      await flushPromises();
+    };
+    const dialogue = () => wrapper.getComponent(DialogueLayer);
+    const options = () => dialogue().props("line").choices?.map((choice) => choice.id);
+    const leave = async () => {
+      wrapper.getComponent(OverlayHost).vm.$emit("close");
+      await flushPromises();
+    };
+    try {
+      await flushPromises();
+      wrapper.getComponent(canvas).vm.$emit("ready", { x: 0, y: 0, zoom: 1 });
+      await nextTick();
+      wrapper.getComponent({ name: "ArrivalWelcome" }).vm.$emit("enter-direct");
+      await nextTick();
+      await talk();
+      expect(options()).toEqual(["open", "arena", "chat"]);
+      dialogue().vm.$emit("advance", "chat");
+      await nextTick();
+      expect(options()).not.toContain("create");
+      dialogue().vm.$emit("advance", "open");
+      session.open({ kind: "practice", activity_id: "a" });
+      await nextTick();
+      await leave();
+      expect(options()).toEqual([]);
+
+      dialogue().vm.$emit("close");
+      await talk();
+      dialogue().vm.$emit("advance", "open");
+      session.open({ kind: "practice", activity_id: "a" });
+      await nextTick();
+      objective.round_summary!.status = "completed";
+      await leave();
+      expect(options()).toEqual(["create"]);
+      expect(dialogue().props("line").text).toContain("这一轮答完了");
+
+      dialogue().vm.$emit("close");
+      await talk();
+      expect(options()).toContain("create");
+      dialogue().vm.$emit("advance", "open");
+      await nextTick();
+      await leave();
+      expect(options()).toEqual([]);
+    } finally {
+      wrapper.unmount();
+      endArrival();
     }
   });
 

@@ -24,21 +24,26 @@
       <p class="dialogue-text" :aria-label="formattedText">
         {{ displayed }}
       </p>
-      <div v-if="!typing" class="dialogue-actions">
+      <div v-if="!typing && line.choices?.length" class="dialogue-actions">
         <button
-          v-for="(choice, index) in typing ? [] : (line?.choices ?? [])"
+          v-for="(choice, index) in line.choices"
           :key="choice.id"
           class="dialogue-response"
-          :data-tutorial-target="index === 0 ? 'dialogue-first-choice' : undefined"
+          :data-tutorial-target="index === 0 && choice.id === 'open' ? 'dialogue-first-choice' : undefined"
           @click="advance(choice.id)"
         >
           <span class="response-number" aria-hidden="true">{{ index + 1 }}.</span>
-          <span>{{ formatText(choice.label) }}</span></button
-        >
+          <span>{{ formatText(choice.label) }}</span>
+        </button>
+        <button class="dialogue-response" aria-keyshortcuts="Escape" @click="close">
+          <span class="response-number" aria-hidden="true">{{ line.choices.length + 1 }}.</span>
+          <span>离开</span>
+          <kbd aria-hidden="true">Esc</kbd>
+        </button>
       </div>
       <footer class="dialogue-footer">
         <span>{{ footerHint }}</span>
-        <button class="text-button" @click="close">结束交谈 <kbd>Esc</kbd></button>
+        <button v-if="typing || !line.choices?.length" class="text-button" @click="close">结束交谈 <kbd>Esc</kbd></button>
       </footer>
     </section>
     <TutorialSpotlight
@@ -47,7 +52,7 @@
       placement="top"
       action-label="知道了"
       :complete-on-target-click="true"
-      :active="Boolean(!typing && (line?.choices?.length ?? 0) > 0)"
+      :active="!typing && line.choices?.[0]?.id === 'open'"
     />
     <div class="tutorial-portal" data-tutorial-portal></div>
   </div>

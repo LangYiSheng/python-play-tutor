@@ -646,12 +646,30 @@ export function greeting(
   };
 }
 
+/** 问候时看本章已结算的客观练习，告别时只认本次访问中新完成的轮次。 */
+export function completedObjectiveTask(
+  chapter: TaskChapter | undefined,
+  visit?: { before: TaskChapter[]; activityId?: string },
+) {
+  const previous = visit?.before.find((item) => item.id === chapter?.id);
+  return chapter?.tasks.find((task) => {
+    if (task.kind !== "objective" || task.draft_preview || task.locked) return false;
+    const round = task.round_summary;
+    // completed 和星级反映历史最佳成绩，不能用来判断正在重做的这一轮。
+    if (round?.status !== "completed") return false;
+    if (!visit) return true;
+    if (visit.activityId && task.activity_id !== visit.activityId) return false;
+    const old = previous?.tasks.find((item) => item.id === task.id);
+    return !!old && (old.round_summary?.status !== "completed" || old.round_summary.round_id !== round.round_id);
+  });
+}
+
 export function farewell(
   before: TaskChapter[],
   after: TaskChapter[],
   kind: TaskKind,
   npcs: RoleNames = [],
-  ctx: CopyContext = {},
+  ctx: CopyContext & { completedObjectiveTitle?: string } = {},
 ) {
   const starGains = after.flatMap((chapter) => {
     const old = before.find((c) => c.id === chapter.id);
@@ -688,6 +706,8 @@ export function farewell(
       opening = isBossTask(firstGain)
         ? `《${firstGain.title}》已经提交归档啦。`
         : `《${firstGain.title}》升至 ${formatStarsText(taskStars(firstGain), firstGain.max_stars ?? 3)}！`;
+    } else if (ctx.completedObjectiveTitle) {
+      opening = `《${ctx.completedObjectiveTitle}》这一轮答完了。`;
     } else {
       const hasRemaining = after[0].tasks.some((task) =>
         task.kind === kind &&
@@ -728,6 +748,7 @@ export function farewell(
   if (starGains.length) {
     return pickRoleFarewellTaskDone(kind, starGains[0]!.improved[0]!.title, ctx);
   }
+  if (ctx.completedObjectiveTitle) return `《${ctx.completedObjectiveTitle}》这一轮答完了。`;
   const hasRemaining = after.some((c) =>
     c.tasks.some(
       (t) =>

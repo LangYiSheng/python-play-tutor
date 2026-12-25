@@ -158,8 +158,8 @@
   animation: responses-in .24s ease-out;
 }
 
-.dialogue-actions:empty {
-  display: none;
+.dialogue-response kbd {
+  margin-left: auto;
 }
 
 .dialogue-actions button {

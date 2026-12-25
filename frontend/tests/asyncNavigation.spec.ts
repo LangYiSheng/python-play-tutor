@@ -377,6 +377,8 @@ describe("fixed NPC dialogue controls", () => {
     await wrapper.get(".dialogue-text").trigger("click");
     expect(wrapper.get(".dialogue-text").text()).toBe("This is a scripted conversation.");
     expect(wrapper.emitted("advance")).toBeUndefined();
+    expect(wrapper.find(".dialogue-actions").exists()).toBe(false);
+    expect(wrapper.get(".dialogue-footer button").text()).toContain("结束交谈");
     await wrapper.get(".dialogue-text").trigger("click");
     expect(wrapper.emitted("advance")).toHaveLength(1);
   });
@@ -389,6 +391,27 @@ describe("fixed NPC dialogue controls", () => {
     expect(document.activeElement).toBe(wrapper.get(".dialogue-response").element);
     await wrapper.get(".dialogue-response").trigger("click");
     expect(wrapper.emitted("advance")).toEqual([["yes"]]);
+  });
+  it("numbers leave last, includes it in arrow navigation and closes without taking a choice", async () => {
+    const wrapper = dialogue();
+    await wrapper.setProps({ line: {
+      id: "offer", text: "欢迎！",
+      choices: [{ id: "open", label: "查看章节练习" }, { id: "chat", label: "闲聊" }],
+    } });
+    const buttons = wrapper.findAll(".dialogue-response");
+    expect(buttons.map((button) => button.get(".response-number").text())).toEqual(["1.", "2.", "3."]);
+    expect(buttons[2]!.get("span:nth-child(2)").text()).toBe("离开");
+    expect(wrapper.find(".dialogue-footer button").exists()).toBe(false);
+    await nextTick();
+    await wrapper.trigger("keydown", { key: "ArrowDown" });
+    expect(document.activeElement).toBe(buttons[0]!.element);
+    await wrapper.trigger("keydown", { key: "ArrowUp" });
+    expect(document.activeElement).toBe(buttons[2]!.element);
+    await wrapper.trigger("keydown", { key: "ArrowDown" });
+    expect(document.activeElement).toBe(buttons[0]!.element);
+    await buttons[2]!.trigger("click");
+    expect(wrapper.emitted("close")).toHaveLength(1);
+    expect(wrapper.emitted("advance")).toBeUndefined();
   });
 });
 

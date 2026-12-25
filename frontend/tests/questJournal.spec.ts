@@ -8,6 +8,7 @@ import ChapterActivityList from "../src/features/ChapterActivityList.vue";
 import {
   chapterGoals,
   chapterStarSummary,
+  completedObjectiveTask,
   greeting,
   farewell,
   npcKeyToTaskKind,
@@ -440,6 +441,28 @@ it("retains the chapter assessment title and count", () => {
   expect(wrapper.get(".chapter-panel-count").text()).toBe("1 项");
   expect(wrapper.find(".arena-entry-banner").exists()).toBe(false);
   wrapper.unmount();
+});
+
+it("only offers creation for a completed objective round in the current chapter and activity", () => {
+  const { session } = setup();
+  const chapter = session.taskChapters[0]!;
+  const original = chapter.tasks[0]!;
+  const round = original.round_summary!;
+  const before = [chapter];
+  const current = (changes: Partial<ChapterTask>) => ({ ...chapter, tasks: [{ ...original, ...changes }] });
+  expect(completedObjectiveTask(chapter)?.id).toBe("a");
+  expect(completedObjectiveTask(chapter, { before })).toBeUndefined();
+  for (const status of ["in_progress", "abandoned"] as const) {
+    expect(completedObjectiveTask(current({ completed: true, round_summary: { ...round, status } }))).toBeUndefined();
+  }
+  expect(completedObjectiveTask(current({ completed: true, round_summary: null }))).toBeUndefined();
+  expect(completedObjectiveTask(current({ kind: "programming" }))).toBeUndefined();
+  expect(completedObjectiveTask(current({ draft_preview: true }))).toBeUndefined();
+
+  const next = current({ round_summary: { ...round, round_id: "r2", round_no: 2 } });
+  expect(completedObjectiveTask(next, { before, activityId: "a" })?.id).toBe("a");
+  expect(completedObjectiveTask(next, { before, activityId: "b" })).toBeUndefined();
+  expect(completedObjectiveTask({ ...next, id: 2 }, { before })).toBeUndefined();
 });
 
 it("gives progress-specific greetings and reports when Boss assessment unlocks", () => {
