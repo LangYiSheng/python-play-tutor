@@ -20,10 +20,10 @@ async function entry(initial = true) {
   const session = useSession();
   if (initial) session.user = { ...user };
   const router = createRouter({ history: createMemoryHistory(), routes: [
-    { path: "/", component: EntryPage }, { path: "/credits", component: { template: "<div/>" } },
+    { path: "/login", component: EntryPage }, { path: "/credits", component: { template: "<div/>" } },
     { path: "/world", component: { template: "<div/>" } },
   ] });
-  await router.push("/");
+  await router.push("/login");
   wrapper = mount(EntryPage, { global: { plugins: [router] } });
   return { session, router };
 }
@@ -31,11 +31,12 @@ async function entry(initial = true) {
 it("switches from login into password setup in the same entry card", async () => {
   const { router } = await entry(false);
   vi.spyOn(api, "post").mockResolvedValue({ access_token: "test-token", user });
+  expect(wrapper.get('a[href="/"]').text()).toBe("认识青松学镇");
   await wrapper.get('input[autocomplete="username"]').setValue("00012");
   await wrapper.get('input[type="password"]').setValue("00012");
   await wrapper.get("form").trigger("submit");
   await flushPromises();
-  expect(router.currentRoute.value.path).toBe("/");
+  expect(router.currentRoute.value.path).toBe("/login");
   expect(wrapper.get("h2").text()).toBe("设置密码");
   expect(wrapper.findAll('input[type="password"]')).toHaveLength(2);
   expect(wrapper.find('input[autocomplete="current-password"]').exists()).toBe(false);

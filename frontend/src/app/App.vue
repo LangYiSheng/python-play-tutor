@@ -10,7 +10,7 @@ import { computed, onBeforeUnmount } from "vue";
 import { useUiPreferences } from "../shared/uiPreferences";
 const route = useRoute();
 const session = useSession();
-const showTown = computed(() => route.path === "/" || arrivalActive.value || (route.path === "/world" && !session.world));
+const showTown = computed(() => route.name === "login" || arrivalActive.value || (route.path === "/world" && !session.world));
 const disconnect = useUiPreferences().connect();
 onBeforeUnmount(disconnect);
 </script>

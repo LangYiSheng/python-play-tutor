@@ -44,7 +44,7 @@ docker compose --env-file deploy/.env -p pythontopia-reborn -f deploy/compose.ym
 Invoke-RestMethod http://127.0.0.1:15174/api/health
 ```
 
-默认入口为 `http://127.0.0.1:15174/world`，直接 API 为 `http://127.0.0.1:18081/api/health`。`/api/health` 会执行数据库 `SELECT 1`，只证明 API 和数据库连通；还要通过浏览器确认登录、世界加载、授权材料和所需外部服务。不要将 Web 返回200等同于媒体、AI或判题就绪。
+官网默认地址为 `http://127.0.0.1:15174/`。学生登录、学习世界与教师工作台分别位于 `/login`、`/world` 和 `/teacher/`。API 健康检查地址为 `http://127.0.0.1:18081/api/health`。`/api/health` 会执行数据库 `SELECT 1`，只证明 API 和数据库连通；还要通过浏览器确认登录、世界加载、授权材料和所需外部服务。不要将 Web 返回200等同于媒体、AI或判题就绪。
 
 `backend/Dockerfile` 的启动顺序为：`alembic upgrade head` → Uvicorn；lifespan仍做必要管理员初始化。镜像只包含程序、迁移和世界资源，不内嵌课程JSON/YAML，也不在启动时seed。空库可以启动，课程内容通过下面的显式导入准备；重建或重启不会覆盖后台当前内容。基础Compose固定为生产模式。
 

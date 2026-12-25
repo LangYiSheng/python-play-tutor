@@ -1319,7 +1319,7 @@ describe("Astra Round 2 concurrency & state-machine regressions", () => {
     setActivePinia(pinia);
     const session = useSession();
     session.reset();
-    await router.push("/");
+    await router.push("/login");
 
     let resolveAuthA!: (u: unknown) => void;
     let rejectAuthA2!: (err: unknown) => void;
@@ -2305,7 +2305,7 @@ describe("Astra Round 3 boundary & regression suite", () => {
     setActivePinia(pinia);
     const session = useSession();
     session.reset();
-    await router.push("/");
+    await router.push("/login");
 
     let resolveOldAuth!: (u: unknown) => void;
     vi.spyOn(api, "get").mockImplementation((path: string) => {
@@ -2347,7 +2347,7 @@ describe("Astra Round 3 boundary & regression suite", () => {
     await singleNav;
     await flushPromises();
 
-    expect(router.currentRoute.value.path).toBe("/");
+    expect(router.currentRoute.value.path).toBe("/login");
     expect(session.user?.id).toBe(301);
     expect(session.user?.must_change_password).toBe(true);
   });

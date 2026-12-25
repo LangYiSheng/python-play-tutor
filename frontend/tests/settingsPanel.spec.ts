@@ -46,7 +46,7 @@ async function panel(role: UserRole = "student", options: { townPreview?: boolea
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
-      { path: "/", component: { template: "<div>登录</div>" } },
+      { path: "/login", component: { template: "<div>登录</div>" } },
       { path: "/world", component: { template: "<div>小镇</div>" } },
       { path: "/teacher", component: { template: "<div>工作台</div>" } },
     ],
@@ -362,7 +362,7 @@ describe("categorized settings", () => {
     expect(post).toHaveBeenCalledWith("/auth/logout", {});
     expect(session.user).toBeNull();
     expect(api.token()).toBeNull();
-    expect(router.currentRoute.value.path).toBe("/");
+    expect(router.currentRoute.value.path).toBe("/login");
   });
 });
 

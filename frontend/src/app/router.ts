@@ -5,8 +5,8 @@ import type { User } from "../shared/types";
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: "/change-password", redirect: "/" },
-    { path: "/", component: () => import("../features/EntryPage.vue") },
+    { path: "/change-password", redirect: "/login" },
+    { path: "/login", name: "login", component: () => import("../features/EntryPage.vue") },
     { path: "/world", component: () => import("../features/WorldPage.vue") },
     {
       path: "/teacher/:pathMatch(.*)*",
@@ -14,7 +14,7 @@ export const router = createRouter({
       beforeEnter: (to) => { window.location.assign(to.fullPath === "/teacher" ? "/teacher/" : to.fullPath); return false; },
     },
     {
-      path: "/credits",
+      path: "/credits", name: "credits",
       component: () => import("../features/CreditsPage.vue"),
     },
     { path: "/:pathMatch(.*)*", redirect: "/world" },
@@ -23,12 +23,13 @@ export const router = createRouter({
 let navGuardSeq = 0;
 router.beforeEach(async (to) => {
   const guardSeq = ++navGuardSeq;
-  if (to.path === "/credits") return undefined;
+  if (to.name === "credits") return undefined;
+  const isLogin = to.name === "login";
 
   while (guardSeq === navGuardSeq) {
     const capturedToken = api.token();
     if (!capturedToken) {
-      return to.path !== "/" ? "/" : undefined;
+      return isLogin ? undefined : "/login";
     }
 
     const session = useSession();
@@ -53,20 +54,22 @@ router.beforeEach(async (to) => {
           continue;
         }
         session.user = verified;
-        const postAssignEpoch = session.getAuthEpoch();
-        if (!verified.must_change_password && to.path === "/world") {
-          session.acceptNavigationAuth(verified, capturedToken, postAssignEpoch);
-        }
       } catch {
         if (!isStillCurrentAuth()) {
           if (guardSeq !== navGuardSeq) return false;
           continue;
         }
         session.reset();
-        return to.path === "/" ? undefined : "/";
+        return isLogin ? undefined : "/login";
       }
     }
-    return session.user?.must_change_password && to.path !== "/" ? "/" : undefined;
+    const user = session.user;
+    if (user.must_change_password) return isLogin ? undefined : "/login";
+    const resume = isLogin && user.role === "student";
+    if (resume || (to.path === "/world" && !session.world)) {
+      session.acceptNavigationAuth(user, capturedToken, session.getAuthEpoch());
+    }
+    return resume ? "/world" : undefined;
   }
   return false;
 });

@@ -50,7 +50,10 @@
         <p class="muted arrival-note">学生账号由教师提供。</p>
       </template>
       <div class="arrival-footer">
-        <RouterLink to="/credits">关于与更新</RouterLink>
+        <nav class="entry-links" aria-label="了解青松学镇">
+          <a href="/">认识青松学镇</a>
+          <RouterLink to="/credits">关于与更新</RouterLink>
+        </nav>
         <span class="arrival-version">v{{ APP_VERSION }}</span>
       </div>
     </section>
@@ -136,7 +139,15 @@ async function submit() {
 <style scoped>
 .arrival-footer {
   justify-content: space-between;
-  gap: 12px;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+}
+
+.entry-links {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
 }
 
 .arrival-version {

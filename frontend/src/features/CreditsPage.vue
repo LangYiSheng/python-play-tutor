@@ -54,7 +54,7 @@ const courseInfoLine = computed(() => {
 const backLink = computed(() =>
   session?.user || api.token()
     ? { to: "/world", label: "返回小镇" }
-    : { to: "/", label: "返回登录" },
+    : { to: "/login", label: "返回登录" },
 );
 </script>
 

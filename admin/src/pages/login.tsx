@@ -120,7 +120,7 @@ export function Login({ onLogin }: { onLogin: (user: User) => void }) {
             className="text-sm text-muted-foreground mt-6 block text-center underline-offset-4 hover:underline"
             href="/"
           >
-            返回学生入口
+            返回主页
           </a>
         </form>
       </div>

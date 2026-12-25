@@ -1,25 +1,899 @@
 <!doctype html>
 <html lang="zh-CN">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta
-      name="description"
-      content="游戏化Python教学智能体——面向高校 Python 初学者的青松学镇像素学习世界：在小镇探索、完成学习任务、阅读真实课程和练习 Python。"
-    />
-    <!-- 移动端浏览器地址栏 / 任务切换器配色，与羊皮纸主背景对齐 -->
-    <meta name="theme-color" content="#fef7e3" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>游戏化Python教学智能体 · 青松学镇</title>
-  </head>
-  <body>
-    <div id="app"></div>
-    <noscript>
-      <div style="max-width: 560px; margin: 80px auto; padding: 24px; font-family: system-ui, sans-serif; color: #4d3613; text-align: center; line-height: 1.7;">
-        <h1 style="margin: 0 0 12px;">游戏化Python教学智能体</h1>
-        <p>本应用需要启用 JavaScript 才能运行。请在浏览器设置中开启 JavaScript 后刷新本页面。</p>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#fbf6ea" />
+  <title>青松学镇 · 游戏化 Python 教学智能体</title>
+  <meta name="description" content="青松学镇：面向 Python 初学者的游戏化教学智能体。学生在小镇四座场馆里听讲、做练习、写代码、参加测验，随时向 AI 助教提问；老师传一份 PPT，AI 帮你备好知识图谱、讲解音频和各种题目。" />
+  <link rel="icon" type="image/svg+xml" href="./src/landing/assets/favicon.svg" />
+  <link rel="stylesheet" href="./src/landing/home.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-content">跳至主要内容</a>
+
+  <!-- 本地离线 Lucide SVG 图标精灵（统一 viewBox 0 0 24 24, stroke-width 1.75） -->
+  <svg class="svg-sprite-defs" aria-hidden="true" width="0" height="0" focusable="false" stroke-width="1.75">
+    <defs>
+      <symbol id="icon-arrow-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 12h14" />
+        <path d="m12 5 7 7-7 7" />
+      </symbol>
+      <symbol id="icon-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="14" y="3" width="5" height="18" rx="1" />
+        <rect x="5" y="3" width="5" height="18" rx="1" />
+      </symbol>
+      <symbol id="icon-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" />
+      </symbol>
+      <symbol id="icon-chevron-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m6 9 6 6 6-6" />
+      </symbol>
+      <symbol id="icon-book-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 5v16" />
+        <path d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z" />
+      </symbol>
+      <symbol id="icon-pencil-line" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M13 21h8" />
+        <path d="m15 5 4 4" />
+        <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" />
+      </symbol>
+      <symbol id="icon-code-xml" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m18 16 4-4-4-4" />
+        <path d="m6 8-4 4 4 4" />
+        <path d="m14.5 4-5 16" />
+      </symbol>
+      <symbol id="icon-trophy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M10 14.66V17a1 1 0 0 1-1 1 2 2 0 0 0-2 2v2" />
+        <path d="M14 14.66V17a1 1 0 0 0 1 1 2 2 0 0 1 2 2v2" />
+        <path d="M17.916 10H19.5A2.5 2.5 0 0 0 22 7.5V5a1 1 0 0 0-1-1h-3" />
+        <path d="M4 22h16" />
+        <path d="M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z" />
+        <path d="M6.084 10H4.5A2.5 2.5 0 0 1 2 7.5V5a1 1 0 0 1 1-1h3" />
+      </symbol>
+      <symbol id="icon-message-circle-question" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719" />
+        <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+        <path d="M12 17h.01" />
+      </symbol>
+      <symbol id="icon-presentation" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M2 3h20" />
+        <path d="M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3" />
+        <path d="m7 21 5-5 5 5" />
+      </symbol>
+      <symbol id="icon-waypoints" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m10.586 5.414-5.172 5.172" />
+        <path d="m18.586 13.414-5.172 5.172" />
+        <path d="M6 12h12" />
+        <circle cx="12" cy="20" r="2" />
+        <circle cx="12" cy="4" r="2" />
+        <circle cx="20" cy="12" r="2" />
+        <circle cx="4" cy="12" r="2" />
+      </symbol>
+      <symbol id="icon-audio-lines" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M2 10v3" />
+        <path d="M6 6v11" />
+        <path d="M10 3v18" />
+        <path d="M14 8v7" />
+        <path d="M18 5v13" />
+        <path d="M22 10v3" />
+      </symbol>
+      <symbol id="icon-list-checks" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M13 5h8" />
+        <path d="M13 12h8" />
+        <path d="M13 19h8" />
+        <path d="m3 17 2 2 4-4" />
+        <path d="m3 7 2 2 4-4" />
+      </symbol>
+      <symbol id="icon-house" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" />
+        <path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+      </symbol>
+      <symbol id="icon-rotate-ccw" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+        <path d="M3 3v5h5" />
+      </symbol>
+      <symbol id="icon-log-in" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m10 17 5-5-5-5" />
+        <path d="M15 12H3" />
+        <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+      </symbol>
+      <symbol id="icon-heart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5" />
+      </symbol>
+      <symbol id="icon-file-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" />
+        <path d="M14 2v5a1 1 0 0 0 1 1h5" />
+        <path d="M12 12v6" />
+        <path d="m15 15-3-3-3 3" />
+      </symbol>
+    </defs>
+  </svg>
+
+  <!-- 固定顶栏：首屏极简透明 -> 下滑展开暖纸磨砂 -> 星夜玻璃 -->
+  <header class="site-header" id="top" data-expanded="false" data-surface="day">
+    <div class="header-inner">
+      <a class="brand-link" href="#hero" aria-label="青松学镇回到顶部">
+        <span class="brand-mark" aria-hidden="true">
+          <img class="brand-mark-svg" src="./src/landing/assets/favicon.svg" alt="" width="32" height="32" />
+        </span>
+        <span class="brand-wordmark">青松学镇</span>
+      </a>
+
+      <nav class="top-nav" aria-label="页面分区导航">
+        <a class="top-nav-link" href="#town" data-nav-target="student">学生端</a>
+        <a class="top-nav-link" href="#teacher" data-nav-target="teacher">教师端</a>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" class="motion-toggle-btn" id="motion-toggle" aria-label="暂停动效" aria-pressed="false">
+          <svg class="lucide-icon icon-20 icon-when-playing" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <use href="#icon-pause" />
+          </svg>
+          <svg class="lucide-icon icon-20 icon-when-paused" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+            <use href="#icon-play" />
+          </svg>
+        </button>
+
+        <a class="header-enter-btn" href="/login">
+          <span>进入小镇</span>
+          <svg class="lucide-icon icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <use href="#icon-arrow-right" />
+          </svg>
+        </a>
       </div>
-    </noscript>
-    <script type="module" src="/src/main.ts"></script>
-  </body>
+    </div>
+  </header>
+
+  <main id="main-content" tabindex="-1">
+    <!-- =================================================================
+         1. #hero · 这是青松学镇（四模式视口引擎 + 地面组同速绑定 + 落樱）
+         ================================================================= -->
+    <section class="hero" id="hero" data-hero-mode="A" aria-label="青松学镇首屏封面">
+      <!-- 顶栏展开哨兵：覆盖 Hero 顶部至底部减去顶栏高度，配合双 IO 实现 24px 回差 -->
+      <div class="hero-header-sentinel" id="hero-header-sentinel" aria-hidden="true"></div>
+
+      <!-- 远景 1：天空 + 天幕延展片（补齐太阳上缘）+ 左右镜像瓦片 -->
+      <div class="hero-layer layer-sky" data-depth="0.06" data-scroll="0.26" aria-hidden="true">
+        <div class="sky-top-cap"></div>
+        <div class="sky-top-band">
+          <img class="sky-top-ext-img" src="./src/landing/assets/layers/cover04-sky-top-ext.png" alt="" decoding="async" />
+        </div>
+        <div class="layer-wing wing-left wing-sky-l"></div>
+        <div class="layer-frame">
+          <img src="./src/landing/assets/layers/cover04-layer-01-sky-sun.png" alt="" fetchpriority="high" decoding="async" />
+        </div>
+        <div class="layer-wing wing-right wing-sky-r"></div>
+      </div>
+
+      <!-- 远景 2：远山 + 左右镜像瓦片 -->
+      <div class="hero-layer layer-mountains" data-depth="0.16" data-scroll="0.18" aria-hidden="true">
+        <div class="layer-wing wing-left wing-mountains-l"></div>
+        <div class="layer-frame">
+          <img src="./src/landing/assets/layers/cover04-layer-02-mountains.png" alt="" fetchpriority="high" decoding="async" />
+        </div>
+        <div class="layer-wing wing-right wing-mountains-r"></div>
+      </div>
+
+      <!-- 地面组：地面层 + 建筑层 + 广场精灵 + 门前 NPC 同组同速，0 相对漂移 -->
+      <div class="hero-layer layer-ground-group" data-depth="0.34" data-scroll="0.09">
+        <!-- 地面与左右补边 -->
+        <div class="ground-sublayer" aria-hidden="true">
+          <div class="layer-wing wing-left wing-ground-l"></div>
+          <div class="layer-frame">
+            <img src="./src/landing/assets/layers/cover04-layer-03-ground-plaza.png" alt="" fetchpriority="high" decoding="async" />
+          </div>
+          <div class="layer-wing wing-right wing-ground-r"></div>
+          <!-- 底部微镜像裙边：防止鼠标上移视差时底部露出 1px 底色 -->
+          <div class="ground-bottom-skirt">
+            <div class="layer-wing wing-left wing-ground-l"></div>
+            <div class="layer-frame">
+              <img src="./src/landing/assets/layers/cover04-layer-03-ground-plaza.png" alt="" decoding="async" />
+            </div>
+            <div class="layer-wing wing-right wing-ground-r"></div>
+          </div>
+        </div>
+
+        <!-- 建筑与左右补边；精灵定位容器严格等于 16:9 原图框本身 -->
+        <div class="buildings-sublayer">
+          <div class="layer-wing wing-left wing-buildings-l" aria-hidden="true"></div>
+          <div class="layer-frame buildings-origin-frame" id="hero-origin-frame">
+            <img src="./src/landing/assets/layers/cover04-layer-04-buildings.png" alt="青松学镇广场与四座场馆" fetchpriority="high" decoding="async" />
+
+            <div class="hero-actors" id="hero-actors">
+              <!-- 场馆门口站立 NPC（与原图建筑同框锁定） -->
+              <span class="plaza-npc npc-librarian" aria-hidden="true">
+                <span class="px-sprite sprite-librarian"></span>
+              </span>
+              <span class="plaza-npc npc-mayor" aria-hidden="true">
+                <span class="px-sprite sprite-mayor"></span>
+              </span>
+              <span class="plaza-npc npc-professor" aria-hidden="true">
+                <span class="px-sprite sprite-professor"></span>
+              </span>
+
+              <!-- 许愿井 -->
+              <button type="button" class="actor actor-well" id="hero-well" aria-label="许愿井">
+                <img class="well-img" src="./src/landing/assets/layers/well-full.png" alt="" />
+                <span class="well-water-shimmer" aria-hidden="true"></span>
+                <span class="well-water-ripple" aria-hidden="true"></span>
+                <span class="well-ring" aria-hidden="true"></span>
+              </button>
+
+              <!-- 蓝色小鸟（只做动作，不出字） -->
+              <button type="button" class="actor actor-bird" id="hero-bird" aria-label="广场小鸟">
+                <span class="px-sprite sprite-bird-stand" id="hero-bird-sprite" aria-hidden="true"></span>
+              </button>
+
+              <!-- 主角 -->
+              <button type="button" class="actor actor-hero" id="hero-player" aria-label="广场主角">
+                <span class="px-sprite sprite-hero" id="hero-player-sprite" aria-hidden="true"></span>
+              </button>
+
+              <!-- 橘猫（冒出 Lucide heart 图标 + 气泡） -->
+              <button type="button" class="actor actor-cat" id="hero-cat" aria-label="广场橘猫">
+                <span class="px-sprite sprite-cat-sleep" id="hero-cat-sprite" aria-hidden="true"></span>
+                <span class="cat-heart" id="cat-heart" aria-hidden="true">
+                  <svg class="lucide-icon icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <use href="#icon-heart" />
+                  </svg>
+                </span>
+              </button>
+
+              <!-- 小白兔（只做动作，不出字；D 模式下隐藏） -->
+              <button type="button" class="actor actor-bunny" id="hero-bunny" aria-label="广场小兔">
+                <span class="px-sprite sprite-bunny" id="hero-bunny-sprite" aria-hidden="true"></span>
+              </button>
+
+              <!-- 广场彩蛋气泡（一次只开一个，2.8 秒自动收起） -->
+              <div class="plaza-bubble" id="plaza-bubble" role="status" aria-live="polite" hidden>
+                <p class="plaza-bubble-text" id="plaza-bubble-text"></p>
+              </div>
+            </div>
+          </div>
+          <div class="layer-wing wing-right wing-buildings-r" aria-hidden="true"></div>
+        </div>
+      </div>
+
+      <!-- 带鱼屏两侧薄雾：在建筑层之上、前景樱树之下，把视线温和收回中心 -->
+      <div class="hero-side-mist mist-left" aria-hidden="true"></div>
+      <div class="hero-side-mist mist-right" aria-hidden="true"></div>
+
+      <!-- 近景：左右拆分前景樱树，分别锚定视口左右底角 -->
+      <div class="hero-layer layer-fg" data-depth="0.72" data-scroll="0" aria-hidden="true">
+        <img class="fg-sakura fg-sakura-left" src="./src/landing/assets/layers/cover04-fg-sakura-L.png" alt="" decoding="async" />
+        <img class="fg-sakura fg-sakura-right" src="./src/landing/assets/layers/cover04-fg-sakura-R.png" alt="" decoding="async" />
+      </div>
+
+      <!-- 落樱粒子 Canvas：铺满整个 Hero 全宽 -->
+      <canvas class="sakura-canvas" id="sakura-canvas" aria-hidden="true"></canvas>
+
+      <!-- 标题区：位于顶栏与旗杆顶（y=36.1%）之间垂直居中，水平对准太阳中心 -->
+      <div class="hero-title-region" id="hero-title-region">
+        <div class="hero-copy" id="hero-copy">
+          <p class="hero-eyebrow">QINGSONG TOWN</p>
+          <h1 class="hero-title">
+            <span class="hero-title-chunk">游戏化 Python</span>
+            <span class="hero-title-space"> </span>
+            <span class="hero-title-chunk">教学智能体</span>
+          </h1>
+          <div class="hero-subtitle-row">
+            <span class="hero-subtitle-line" aria-hidden="true"></span>
+            <p class="hero-subtitle">青松学镇 · 边探索边学编程</p>
+            <span class="hero-subtitle-line" aria-hidden="true"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 底部居中下滑提示图标 -->
+      <a class="hero-scroll-cue" id="hero-scroll-cue" href="#town" aria-label="向下浏览青松学镇">
+        <svg class="lucide-icon icon-24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <use href="#icon-chevron-down" />
+        </svg>
+      </a>
+    </section>
+
+    <!-- =================================================================
+         2. #town · 小镇很好看（昼 / 昏 / 夜自动轮换 + 五章风景胶片条）
+         ================================================================= -->
+    <section class="section-block paper-surface" id="town">
+      <div class="site-container">
+        <header class="section-header is-centered">
+          <h2 class="section-title">一座想多待一会儿的小镇</h2>
+          <p class="section-subtitle">樱花、石板路、亮着灯的小屋。白天和夜里，各有各的好看。</p>
+        </header>
+
+        <div class="town-showcase-frame" id="town-showcase">
+          <img class="town-slide is-active" data-town-slide="0" src="./src/landing/assets/layers/town-plaza-day.png" alt="白天的青松学镇广场" loading="lazy" />
+          <img class="town-slide" data-town-slide="1" src="./src/landing/assets/layers/town-plaza-dusk.png" alt="黄昏的青松学镇广场" loading="lazy" />
+          <img class="town-slide" data-town-slide="2" src="./src/landing/assets/layers/town-plaza-night.png" alt="夜晚亮灯的青松学镇广场" loading="lazy" />
+        </div>
+
+        <div class="filmstrip-block">
+          <h3 class="filmstrip-heading">每学一章，换一处风景</h3>
+          <div class="filmstrip-track" role="list">
+            <button type="button" class="filmstrip-card" role="listitem" aria-pressed="false" aria-label="春樱书院，切换昼夜风景">
+              <span class="filmstrip-thumb">
+                <img class="theme-img-day" src="./src/landing/assets/themes/theme-01-sakura-day.png" alt="春樱书院白天风景" loading="lazy" />
+                <img class="theme-img-night" src="./src/landing/assets/themes/theme-01-sakura-night.png" alt="" loading="lazy" />
+              </span>
+              <span class="filmstrip-name">春樱书院</span>
+            </button>
+
+            <button type="button" class="filmstrip-card" role="listitem" aria-pressed="false" aria-label="飞瀑山麓，切换昼夜风景">
+              <span class="filmstrip-thumb">
+                <img class="theme-img-day" src="./src/landing/assets/themes/theme-02-waterfall-day.png" alt="飞瀑山麓白天风景" loading="lazy" />
+                <img class="theme-img-night" src="./src/landing/assets/themes/theme-02-waterfall-night.png" alt="" loading="lazy" />
+              </span>
+              <span class="filmstrip-name">飞瀑山麓</span>
+            </button>
+
+            <button type="button" class="filmstrip-card" role="listitem" aria-pressed="false" aria-label="水乡栈道，切换昼夜风景">
+              <span class="filmstrip-thumb">
+                <img class="theme-img-day" src="./src/landing/assets/themes/theme-03-watertown-day.png" alt="水乡栈道白天风景" loading="lazy" />
+                <img class="theme-img-night" src="./src/landing/assets/themes/theme-03-watertown-night.png" alt="" loading="lazy" />
+              </span>
+              <span class="filmstrip-name">水乡栈道</span>
+            </button>
+
+            <button type="button" class="filmstrip-card" role="listitem" aria-pressed="false" aria-label="田园晴野，切换昼夜风景">
+              <span class="filmstrip-thumb">
+                <img class="theme-img-day" src="./src/landing/assets/themes/theme-04-pastoral-day.png" alt="田园晴野白天风景" loading="lazy" />
+                <img class="theme-img-night" src="./src/landing/assets/themes/theme-04-pastoral-night.png" alt="" loading="lazy" />
+              </span>
+              <span class="filmstrip-name">田园晴野</span>
+            </button>
+
+            <button type="button" class="filmstrip-card" role="listitem" aria-pressed="false" aria-label="星夜晶林，切换昼夜风景">
+              <span class="filmstrip-thumb">
+                <img class="theme-img-day" src="./src/landing/assets/themes/theme-05-starlight-day.png" alt="星夜晶林白天风景" loading="lazy" />
+                <img class="theme-img-night" src="./src/landing/assets/themes/theme-05-starlight-night.png" alt="" loading="lazy" />
+              </span>
+              <span class="filmstrip-name">星夜晶林</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================
+         3. #friends · 四位伙伴带你学完一章（2×2 场馆卡片）
+         ================================================================= -->
+    <section class="section-block paper-surface" id="friends">
+      <div class="site-container">
+        <header class="section-header">
+          <h2 class="section-title">四位伙伴，带你学完一章</h2>
+          <p class="section-subtitle">听讲、练习、写代码、测验，一站一站往前走。</p>
+        </header>
+
+        <div class="friends-grid">
+          <!-- 卡片 1：小镇图书馆 · 图书管理员 -->
+          <button type="button" class="friend-card" data-friend-card data-line="今天讲循环。没听懂就翻回去，再听一遍。" aria-expanded="false">
+            <span class="friend-scene tone-library">
+              <img class="scene-glow" src="./src/landing/assets/fx/glow_soft.png" alt="" aria-hidden="true" />
+              <img class="scene-building building-library" src="./src/landing/assets/layers/building-library.png" alt="" aria-hidden="true" />
+              <span class="scene-npc" aria-hidden="true">
+                <span class="px-sprite sprite-librarian" data-card-sprite></span>
+              </span>
+              <span class="friend-bubble" aria-live="polite" hidden></span>
+            </span>
+
+            <span class="friend-body">
+              <span class="friend-venue">
+                <svg class="lucide-icon icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <use href="#icon-book-open" />
+                </svg>
+                <span>小镇图书馆</span>
+              </span>
+              <span class="friend-action">听讲 PPT</span>
+              <span class="friend-desc">翻开课件，她一页一页讲给你听，带声音。</span>
+              <span class="friend-footer">
+                <span class="friend-person">
+                  <img class="friend-avatar" src="./src/landing/assets/portraits/avatars/librarian_doc_avatar.webp" alt="" width="56" height="56" loading="lazy" />
+                  <span class="friend-role">图书管理员</span>
+                </span>
+                <span class="helper-badge">
+                  <svg class="lucide-icon icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <use href="#icon-message-circle-question" />
+                  </svg>
+                  <span>能问 AI 助教</span>
+                </span>
+              </span>
+            </span>
+          </button>
+
+          <!-- 卡片 2：练习屋 · 教授 -->
+          <button type="button" class="friend-card" data-friend-card data-line="先做三道，错了也没关系。" aria-expanded="false">
+            <span class="friend-scene tone-practice">
+              <img class="scene-glow" src="./src/landing/assets/fx/glow_soft.png" alt="" aria-hidden="true" />
+              <img class="scene-building building-practice" src="./src/landing/assets/layers/building-practice.png" alt="" aria-hidden="true" />
+              <span class="scene-npc" aria-hidden="true">
+                <span class="px-sprite sprite-professor" data-card-sprite></span>
+              </span>
+              <span class="friend-bubble" aria-live="polite" hidden></span>
+            </span>
+
+            <span class="friend-body">
+              <span class="friend-venue">
+                <svg class="lucide-icon icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <use href="#icon-pencil-line" />
+                </svg>
+                <span>练习屋</span>
+              </span>
+              <span class="friend-action">做练习</span>
+              <span class="friend-desc">刚学完就练几道，做错了会告诉你为什么。</span>
+              <span class="friend-footer">
+                <span class="friend-person">
+                  <img class="friend-avatar" src="./src/landing/assets/portraits/avatars/professor_avatar.webp" alt="" width="56" height="56" loading="lazy" />
+                  <span class="friend-role">教授</span>
+                </span>
+                <span class="helper-badge">
+                  <svg class="lucide-icon icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <use href="#icon-message-circle-question" />
+                  </svg>
+                  <span>能问 AI 助教</span>
+                </span>
+              </span>
+            </span>
+          </button>
+
+          <!-- 卡片 3：编程实验室 · 编程教练 -->
+          <button type="button" class="friend-card" data-friend-card data-line="别光看，自己敲一遍。" aria-expanded="false">
+            <span class="friend-scene tone-lab">
+              <img class="scene-glow" src="./src/landing/assets/fx/glow_soft.png" alt="" aria-hidden="true" />
+              <img class="scene-building building-lab" src="./src/landing/assets/layers/building-lab.png" alt="" aria-hidden="true" />
+              <span class="scene-npc" aria-hidden="true">
+                <span class="px-sprite sprite-coach" data-card-sprite></span>
+              </span>
+              <span class="friend-bubble" aria-live="polite" hidden></span>
+            </span>
+
+            <span class="friend-body">
+              <span class="friend-venue">
+                <svg class="lucide-icon icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <use href="#icon-code-xml" />
+                </svg>
+                <span>编程实验室</span>
+              </span>
+              <span class="friend-action">写代码</span>
+              <span class="friend-desc">在浏览器里直接写 Python，点运行就知道对不对。</span>
+              <span class="friend-footer">
+                <span class="friend-person">
+                  <img class="friend-avatar" src="./src/landing/assets/portraits/avatars/arena_guard_avatar.webp" alt="" width="56" height="56" loading="lazy" />
+                  <span class="friend-role">编程教练</span>
+                </span>
+                <span class="helper-badge">
+                  <svg class="lucide-icon icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <use href="#icon-message-circle-question" />
+                  </svg>
+                  <span>能问 AI 助教</span>
+                </span>
+              </span>
+            </span>
+          </button>
+
+          <!-- 卡片 4：镇长考场 · 镇长（严格不放 AI 助教标签！） -->
+          <button type="button" class="friend-card" data-friend-card data-line="准备好了就来，我等你。" aria-expanded="false">
+            <span class="friend-scene tone-exam">
+              <img class="scene-glow" src="./src/landing/assets/fx/glow_soft.png" alt="" aria-hidden="true" />
+              <img class="scene-building building-exam" src="./src/landing/assets/layers/building-exam.png" alt="" aria-hidden="true" />
+              <span class="scene-npc" aria-hidden="true">
+                <span class="px-sprite sprite-mayor" data-card-sprite></span>
+              </span>
+              <span class="friend-bubble" aria-live="polite" hidden></span>
+            </span>
+
+            <span class="friend-body">
+              <span class="friend-venue">
+                <svg class="lucide-icon icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <use href="#icon-trophy" />
+                </svg>
+                <span>镇长考场</span>
+              </span>
+              <span class="friend-action">闯关测验</span>
+              <span class="friend-desc">学完一章，来考场做一次测验，看看掌握了多少。</span>
+              <span class="friend-footer">
+                <span class="friend-person">
+                  <img class="friend-avatar" src="./src/landing/assets/portraits/avatars/mayor_py_avatar.webp" alt="" width="56" height="56" loading="lazy" />
+                  <span class="friend-role">镇长</span>
+                </span>
+              </span>
+            </span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================
+         4. #ai-helper · 卡住了随时问 AI 助教（暖色代码小窗 + 助教对话）
+         ================================================================= -->
+    <section class="section-block paper-surface" id="ai-helper">
+      <div class="site-container">
+        <div class="ai-helper-grid">
+          <div class="ai-copy-col">
+            <h2 class="section-title">卡住了？随时问 AI 助教</h2>
+            <p class="section-subtitle">听课、做练习、写代码时，哪里不懂就问一句。助教会就着你眼前这一页、这道题来讲。</p>
+          </div>
+
+          <div class="ai-demo-col">
+            <div class="ai-demo-window" id="ai-demo-window">
+              <!-- 左：暖色 Python 代码小窗 -->
+              <div class="code-mini-pane">
+                <div class="code-pane-bar">
+                  <span class="code-file-name">loop.py</span>
+                </div>
+                <pre class="code-block"><code><span class="kw">for</span> i <span class="kw">in</span> <span class="fn">range</span>(<span class="num">5</span>):
+    <span class="fn">print</span>(i)</code></pre>
+                <div class="code-output-box">
+                  <span class="code-output-label">运行输出</span>
+                  <pre class="code-output-lines">0
+1
+2
+3
+4</pre>
+                </div>
+              </div>
+
+              <!-- 右：真实角色对话（无假输入框，无发送按钮） -->
+              <div class="chat-mini-pane" aria-live="polite">
+                <div class="chat-msg msg-student" id="ai-msg-student">
+                  <span class="chat-avatar chat-avatar-student" aria-hidden="true">
+                    <span class="student-head-sprite"></span>
+                  </span>
+                  <div class="chat-bubble-wrap">
+                    <span class="chat-author">学生</span>
+                    <div class="chat-bubble bubble-student">为什么只打印到 4？</div>
+                  </div>
+                </div>
+
+                <div class="chat-msg msg-coach" id="ai-msg-typing" hidden>
+                  <img class="chat-avatar" src="./src/landing/assets/portraits/avatars/arena_guard_avatar.webp" alt="" width="40" height="40" loading="lazy" />
+                  <div class="chat-bubble-wrap">
+                    <span class="chat-author">编程教练</span>
+                    <div class="chat-bubble bubble-coach typing-dots-bubble" aria-label="编程教练正在输入">
+                      <span class="typing-dot"></span>
+                      <span class="typing-dot"></span>
+                      <span class="typing-dot"></span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="chat-msg msg-coach" id="ai-msg-coach" hidden>
+                  <img class="chat-avatar" src="./src/landing/assets/portraits/avatars/arena_guard_avatar.webp" alt="" width="40" height="40" loading="lazy" />
+                  <div class="chat-bubble-wrap">
+                    <span class="chat-author">编程教练</span>
+                    <div class="chat-bubble bubble-coach" id="ai-coach-text" data-full-answer="range(5) 从 0 开始数，一共 5 个数：0、1、2、3、4。想打印 1 到 5，可以改成 range(1, 6)，再运行一次看看。"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 对话下方：三位助教头像并排 -->
+            <div class="ai-helpers-roster">
+              <div class="roster-avatars" aria-hidden="true">
+                <img src="./src/landing/assets/portraits/avatars/librarian_doc_avatar.webp" alt="" width="40" height="40" loading="lazy" />
+                <img src="./src/landing/assets/portraits/avatars/professor_avatar.webp" alt="" width="40" height="40" loading="lazy" />
+                <img src="./src/landing/assets/portraits/avatars/arena_guard_avatar.webp" alt="" width="40" height="40" loading="lazy" />
+              </div>
+              <p class="roster-caption">图书管理员、教授、编程教练，都能当你的助教。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================
+         5. #starry · 知识点连成星图，引出老师（Sticky 200vh，金线下垂接晨白）
+         ================================================================= -->
+    <section class="starry-section" id="starry" aria-label="知识图谱星夜转场">
+      <div class="starry-sticky" id="starry-sticky">
+        <canvas class="starfield-canvas" id="starfield-canvas" aria-hidden="true"></canvas>
+
+        <!-- 夜色小镇剪影：居中，左右用 mask-image 渐隐到夜色 -->
+        <div class="starry-horizon" id="starry-horizon" aria-hidden="true">
+          <img src="./src/landing/assets/layers/town-plaza-night.png" alt="" loading="lazy" />
+        </div>
+
+        <div class="starry-center-wrap">
+          <!-- 三句随滚动依次切换（减弱动效时三句一起展示） -->
+          <div class="starry-lines" id="starry-lines">
+            <p class="starry-line is-current" data-starry-line="0">学过的每个知识点，都会点亮一颗星</p>
+            <p class="starry-line" data-starry-line="1">连起来，就是这门课的知识图谱</p>
+            <p class="starry-line" data-starry-line="2">而这张图，老师只传了一份 PPT</p>
+          </div>
+
+          <!-- 极简大节点星图：中心 Python 基础，第一圈 变量 / 判断 / 循环 / 列表 / 函数 -->
+          <div class="constellation-stage" id="constellation-stage">
+            <svg class="constellation-svg" id="constellation-svg" viewBox="0 0 760 440" stroke-width="1.75" role="img" aria-label="Python 基础与变量、判断、循环、列表、函数组成的知识星图">
+              <defs>
+                <radialGradient id="starNodeHalo" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stop-color="#FFEBB8" stop-opacity="0.65" />
+                  <stop offset="55%" stop-color="#D9A84E" stop-opacity="0.2" />
+                  <stop offset="100%" stop-color="#D9A84E" stop-opacity="0" />
+                </radialGradient>
+              </defs>
+              <g id="constellation-edges" fill="none" stroke="#D9A84E" stroke-width="1.75" stroke-linecap="round"></g>
+              <g id="constellation-nodes"></g>
+            </svg>
+          </div>
+        </div>
+
+        <!-- 底部晨白渐变与向下画进 S6 的金线 -->
+        <div class="starry-dawn-wash" id="starry-dawn-wash" aria-hidden="true"></div>
+        <div class="starry-gold-drop" aria-hidden="true">
+          <span class="starry-gold-drop-fill" id="starry-gold-drop-fill"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================
+         6. #teacher · 传一份 PPT，三样东西自动备好（晨白五列动态流）
+         ================================================================= -->
+    <section class="teacher-section" id="teacher">
+      <div class="teacher-gold-entry" aria-hidden="true"></div>
+
+      <div class="site-container">
+        <header class="section-header is-centered">
+          <h2 class="section-title">老师只要传一份 PPT</h2>
+          <p class="section-subtitle">AI 会帮你备好知识图谱、讲解音频和各种题目，学生直接在小镇里用。</p>
+        </header>
+
+        <div class="teacher-pipeline" id="teacher-pipeline">
+          <!-- 列 1：你传的 · PPT 叠卡（严禁使用虚线框） -->
+          <div class="pipe-col pipe-col-input">
+            <span class="pipe-stage-label">你传的</span>
+            <div class="ppt-stack-Wrap">
+              <div class="ppt-slide-ghost ghost-back" aria-hidden="true"></div>
+              <div class="ppt-slide-ghost ghost-mid" aria-hidden="true"></div>
+              <article class="teacher-card ppt-main-card">
+                <div class="ppt-card-top">
+                  <span class="ppt-badge">
+                    <svg class="lucide-icon icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <use href="#icon-presentation" />
+                    </svg>
+                    <span>PPT</span>
+                  </span>
+                  <span class="ppt-upload-pulse" aria-hidden="true">
+                    <svg class="lucide-icon icon-20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <use href="#icon-file-up" />
+                    </svg>
+                  </span>
+                </div>
+                <h3 class="ppt-card-title">第 3 章 · 循环语句</h3>
+                <div class="ppt-outline-bars" aria-hidden="true">
+                  <span class="bar-w85"></span>
+                  <span class="bar-w65"></span>
+                  <span class="bar-w75"></span>
+                  <span class="bar-w50"></span>
+                </div>
+              </article>
+            </div>
+          </div>
+
+          <!-- 列 2：分叉金线（1 分 3） -->
+          <div class="pipe-col pipe-col-connector" aria-hidden="true">
+            <svg class="pipe-svg pipe-svg-desktop" viewBox="0 0 120 420" preserveAspectRatio="none" stroke-width="1.75">
+              <path class="gold-flow-path fork-path" d="M 0 210 C 56 210, 56 68, 120 68" fill="none" stroke="#D9A84E" stroke-width="1.75" stroke-linecap="round" />
+              <path class="gold-flow-path fork-path" d="M 0 210 L 120 210" fill="none" stroke="#D9A84E" stroke-width="1.75" stroke-linecap="round" />
+              <path class="gold-flow-path fork-path" d="M 0 210 C 56 210, 56 352, 120 352" fill="none" stroke="#D9A84E" stroke-width="1.75" stroke-linecap="round" />
+            </svg>
+            <svg class="pipe-svg pipe-svg-mobile" viewBox="0 0 40 56" stroke-width="1.75">
+              <path class="gold-flow-path fork-path" d="M 20 0 L 20 56" fill="none" stroke="#D9A84E" stroke-width="1.75" stroke-linecap="round" />
+            </svg>
+          </div>
+
+          <!-- 列 3：AI 帮你备好的 · 三张产出卡 -->
+          <div class="pipe-col pipe-col-outputs">
+            <span class="pipe-stage-label">AI 帮你备好的</span>
+            <div class="outputs-stack">
+              <!-- 产出 1：知识图谱 -->
+              <article class="teacher-card output-card" data-output-idx="0">
+                <div class="output-card-head">
+                  <span class="output-icon-box">
+                    <svg class="lucide-icon icon-20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <use href="#icon-waypoints" />
+                    </svg>
+                  </span>
+                  <h3>知识图谱</h3>
+                </div>
+                <p class="output-desc">课件里的知识点，自动连成一张图。哪节讲什么、前后怎么连，一眼看清。</p>
+                <div class="mini-kg-box" aria-hidden="true">
+                  <svg class="mini-kg-svg" viewBox="0 0 240 68" stroke-width="1.75">
+                    <line class="mini-kg-edge" x1="28" y1="34" x2="82" y2="16" stroke="#D9A84E" stroke-width="1.75" stroke-linecap="round" />
+                    <line class="mini-kg-edge" x1="28" y1="34" x2="82" y2="52" stroke="#D9A84E" stroke-width="1.75" stroke-linecap="round" />
+                    <line class="mini-kg-edge" x1="82" y1="16" x2="148" y2="16" stroke="#D9A84E" stroke-width="1.75" stroke-linecap="round" />
+                    <line class="mini-kg-edge" x1="82" y1="16" x2="148" y2="38" stroke="#D9A84E" stroke-width="1.75" stroke-linecap="round" />
+                    <line class="mini-kg-edge" x1="82" y1="52" x2="148" y2="54" stroke="#D9A84E" stroke-width="1.75" stroke-linecap="round" />
+                    <line class="mini-kg-edge" x1="148" y1="38" x2="212" y2="34" stroke="#D9A84E" stroke-width="1.75" stroke-linecap="round" />
+                    <circle class="mini-kg-node" cx="28" cy="34" r="5.5" fill="#2F6B4F" />
+                    <circle class="mini-kg-node" cx="82" cy="16" r="4.5" fill="#2F6B4F" />
+                    <circle class="mini-kg-node" cx="82" cy="52" r="4.5" fill="#2F6B4F" />
+                    <circle class="mini-kg-node" cx="148" cy="16" r="4" fill="#2F6B4F" />
+                    <circle class="mini-kg-node" cx="148" cy="38" r="4" fill="#2F6B4F" />
+                    <circle class="mini-kg-node" cx="148" cy="54" r="4" fill="#2F6B4F" />
+                    <circle class="mini-kg-node" cx="212" cy="34" r="4.5" fill="#2F6B4F" />
+                  </svg>
+                </div>
+              </article>
+
+              <!-- 产出 2：讲解音频（波形律动 + 页签，严禁放假播放按钮） -->
+              <article class="teacher-card output-card" data-output-idx="1">
+                <div class="output-card-head">
+                  <span class="output-icon-box">
+                    <svg class="lucide-icon icon-20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <use href="#icon-audio-lines" />
+                    </svg>
+                  </span>
+                  <h3>讲解音频</h3>
+                </div>
+                <p class="output-desc">每一页都配好讲解。学生翻到哪页，就听哪页。</p>
+                <div class="audio-visual-box" aria-hidden="true">
+                  <div class="wave-bars">
+                    <span class="w-bar" style="--h: 0.45; --d: 0s"></span>
+                    <span class="w-bar" style="--h: 0.85; --d: 0.12s"></span>
+                    <span class="w-bar" style="--h: 0.62; --d: 0.24s"></span>
+                    <span class="w-bar" style="--h: 1; --d: 0.08s"></span>
+                    <span class="w-bar" style="--h: 0.55; --d: 0.2s"></span>
+                    <span class="w-bar" style="--h: 0.9; --d: 0.32s"></span>
+                    <span class="w-bar" style="--h: 0.48; --d: 0.16s"></span>
+                    <span class="w-bar" style="--h: 0.78; --d: 0.28s"></span>
+                    <span class="w-bar" style="--h: 0.66; --d: 0.06s"></span>
+                    <span class="w-bar" style="--h: 0.92; --d: 0.22s"></span>
+                    <span class="w-bar" style="--h: 0.52; --d: 0.14s"></span>
+                    <span class="w-bar" style="--h: 0.74; --d: 0.3s"></span>
+                  </div>
+                  <div class="slide-page-pills">
+                    <span class="page-pill is-on">第 1 页</span>
+                    <span class="page-pill">第 2 页</span>
+                    <span class="page-pill">第 3 页</span>
+                    <span class="page-pill">第 4 页</span>
+                  </div>
+                </div>
+              </article>
+
+              <!-- 产出 3：各种题目 -->
+              <article class="teacher-card output-card" data-output-idx="2">
+                <div class="output-card-head">
+                  <span class="output-icon-box">
+                    <svg class="lucide-icon icon-20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <use href="#icon-list-checks" />
+                    </svg>
+                  </span>
+                  <h3>各种题目</h3>
+                </div>
+                <p class="output-desc">选择题、填空题、编程题，练习和测验都够用。</p>
+                <div class="quiz-sample-wrap">
+                  <div class="quiz-type-tags">
+                    <span class="q-tag">选择题</span>
+                    <span class="q-tag">填空题</span>
+                    <span class="q-tag">编程题</span>
+                  </div>
+                  <div class="quiz-mini-card">
+                    <p class="quiz-stem"><code>range(3)</code> 会产生几个数？</p>
+                    <div class="quiz-opts">
+                      <span class="quiz-opt">A. 2</span>
+                      <span class="quiz-opt is-answer">B. 3</span>
+                      <span class="quiz-opt">C. 4</span>
+                    </div>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </div>
+
+          <!-- 列 4：汇合金线（3 合 1） -->
+          <div class="pipe-col pipe-col-connector" aria-hidden="true">
+            <svg class="pipe-svg pipe-svg-desktop" viewBox="0 0 120 420" preserveAspectRatio="none" stroke-width="1.75">
+              <path class="gold-flow-path merge-path" d="M 0 68 C 64 68, 64 210, 120 210" fill="none" stroke="#D9A84E" stroke-width="1.75" stroke-linecap="round" />
+              <path class="gold-flow-path merge-path" d="M 0 210 L 120 210" fill="none" stroke="#D9A84E" stroke-width="1.75" stroke-linecap="round" />
+              <path class="gold-flow-path merge-path" d="M 0 352 C 64 352, 64 210, 120 210" fill="none" stroke="#D9A84E" stroke-width="1.75" stroke-linecap="round" />
+            </svg>
+            <svg class="pipe-svg pipe-svg-mobile" viewBox="0 0 40 56" stroke-width="1.75">
+              <path class="gold-flow-path merge-path" d="M 20 0 L 20 56" fill="none" stroke="#D9A84E" stroke-width="1.75" stroke-linecap="round" />
+            </svg>
+          </div>
+
+          <!-- 列 5：学生直接用 · 小镇卡 + 四座场馆图钉依次冒出 -->
+          <div class="pipe-col pipe-col-town">
+            <span class="pipe-stage-label">学生直接用</span>
+            <article class="teacher-card town-dest-card" id="town-dest-card">
+              <div class="output-card-head">
+                <span class="output-icon-box">
+                  <svg class="lucide-icon icon-20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <use href="#icon-house" />
+                  </svg>
+                </span>
+                <h3>青松学镇</h3>
+              </div>
+              <div class="town-dest-map">
+                <img src="./src/landing/assets/layers/town-plaza-day.png" alt="青松学镇四座学习场馆缩略图" loading="lazy" />
+                <span class="venue-pin pin-library" data-pin-idx="0" aria-hidden="true">
+                  <svg class="lucide-icon icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <use href="#icon-book-open" />
+                  </svg>
+                </span>
+                <span class="venue-pin pin-exam" data-pin-idx="3" aria-hidden="true">
+                  <svg class="lucide-icon icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <use href="#icon-trophy" />
+                  </svg>
+                </span>
+                <span class="venue-pin pin-lab" data-pin-idx="2" aria-hidden="true">
+                  <svg class="lucide-icon icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <use href="#icon-code-xml" />
+                  </svg>
+                </span>
+                <span class="venue-pin pin-practice" data-pin-idx="1" aria-hidden="true">
+                  <svg class="lucide-icon icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <use href="#icon-pencil-line" />
+                  </svg>
+                </span>
+              </div>
+              <p class="output-desc">这些内容会出现在小镇的四座场馆里，学生打开就能学。</p>
+            </article>
+          </div>
+        </div>
+
+        <div class="teacher-footer-bar">
+          <div class="teacher-summary-group">
+            <p class="teacher-summary-line">不用一页页写讲稿，也不用一道道出题。</p>
+            <a class="teacher-text-link" href="/teacher/">
+              <span>去教师后台看看</span>
+              <svg class="lucide-icon icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <use href="#icon-arrow-right" />
+              </svg>
+            </a>
+          </div>
+
+          <button type="button" class="replay-ghost-btn" id="teacher-replay-btn" hidden>
+            <svg class="lucide-icon icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <use href="#icon-rotate-ccw" />
+            </svg>
+            <span>再看一遍</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================
+         7. #join · 来吧（cover04-full-notext 叠黄昏色 + 两个入口 + 极简页脚）
+         ================================================================= -->
+    <section class="join-section" id="join">
+      <div class="join-bg" aria-hidden="true">
+        <img src="./src/landing/assets/layers/cover04-full-notext.png" alt="" loading="lazy" />
+        <div class="join-dusk-overlay"></div>
+      </div>
+
+      <div class="site-container join-inner">
+        <div class="join-card">
+          <h2 class="join-title">青松学镇，等你来</h2>
+          <p class="join-subtitle">学生来这里学 Python，老师来这里备课。</p>
+          <div class="join-actions">
+            <a class="btn-join-primary" href="/login">
+              <span>进入小镇</span>
+              <svg class="lucide-icon icon-20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <use href="#icon-arrow-right" />
+              </svg>
+            </a>
+            <a class="btn-join-secondary" href="/teacher/">
+              <svg class="lucide-icon icon-20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <use href="#icon-log-in" />
+              </svg>
+              <span>教师登录</span>
+            </a>
+          </div>
+        </div>
+
+        <footer class="site-footer">
+          <div class="footer-brand">
+            <img class="brand-mark-svg" src="./src/landing/assets/favicon.svg" alt="" width="24" height="24" />
+            <span>游戏化 Python 教学智能体</span>
+          </div>
+          <p class="footer-copy">© 2026 青松学镇</p>
+        </footer>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="./src/landing/home.js"></script>
+</body>
 </html>

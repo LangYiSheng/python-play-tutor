@@ -94,7 +94,7 @@ async function logout() {
   } finally {
     if (session.user?.id === owner && session.getAuthEpoch() === epoch) {
       session.reset();
-      await router.push("/");
+      await router.replace("/login");
     }
     loggingOut.value = false;
   }

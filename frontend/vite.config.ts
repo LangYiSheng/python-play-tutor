@@ -1,8 +1,22 @@
 import { fileURLToPath, URL } from "node:url";
 import vue from "@vitejs/plugin-vue";
-import { defineConfig } from "vite";
+import { defineConfig, type Connect } from "vite";
+
+// Match the student app's history routes without changing the address bar.
+const studentEntry: Connect.NextHandleFunction = (req, _res, next) => {
+  req.url = req.url?.replace(/^\/(login|world|credits|change-password)\/?(?=\?|$)/, "/student.html");
+  next();
+};
+
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [
+    vue(),
+    {
+      name: "student-entry",
+      configureServer(server) { server.middlewares.use(studentEntry); },
+      configurePreviewServer(server) { server.middlewares.use(studentEntry); },
+    },
+  ],
   server: {
     port: 5178,
     strictPort: true,
@@ -19,6 +33,10 @@ export default defineConfig({
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   build: {
     rollupOptions: {
+      input: {
+        home: fileURLToPath(new URL("./index.html", import.meta.url)),
+        student: fileURLToPath(new URL("./student.html", import.meta.url)),
+      },
       output: {
         manualChunks: {
           phaser: ["phaser"],

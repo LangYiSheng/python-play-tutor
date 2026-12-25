@@ -816,7 +816,7 @@ async function logout() {
     clearActiveSceneSync();
     sessionStorage.removeItem("reborn-arrival");
     session.reset();
-    await router.push("/");
+    await router.replace("/login");
   }
 }
 async function guide(key: NavigationRequest) {
