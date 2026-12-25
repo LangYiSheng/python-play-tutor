@@ -239,7 +239,7 @@
       v-if="material"
       id="lesson-assistant-region"
       ref="supportPanel"
-      :key="material.id"
+      :key="material.id + ':' + (insertedPagesChapterId ?? '')"
       tabindex="-1"
       :hidden="compact && !showAssistant"
       :inert="compact && !showAssistant"
@@ -249,7 +249,6 @@
       :page-no="effectiveSupportPageNo"
       :video-time="currentContext.video_time"
       :assistant-state="assistantState"
-      :assistant-context-label="linkedExerciseContext?.label"
       :role-name="roleName"
       :portrait-url="rolePortrait"
       :sprite="session.world?.default_role?.sprite"
@@ -264,7 +263,6 @@
       @select-exercise="selectExercisePage"
       @select-summary="selectSummaryPage"
       @select-time="seekVideo"
-      @clear-assistant-context="linkedExerciseContext = null; reader.quote = null"
     >
       <template v-if="hasChapterGoalsPanel" #goals>
         <ChapterGoals
@@ -299,6 +297,7 @@ import type { AnswerValue } from "../../../../shared/questions";
 import SelectionAction from "./SelectionAction.vue";
 import { provideLessonReader } from "./lessonReader";
 import "./lessonReading.css";
+import { formatAttempt, readingMention, type Mention } from "../assistant/conversation";
 import type { AssistantState } from "../../shared/assistantState";
 import { useSession } from "../../shared/session";
 import { useWorkspaceSidebar } from "../../shared/workspaceSidebar";
@@ -531,13 +530,6 @@ let pendingSavedInsertedPageRaw: string | null = null;
 const pdfTotalPages = ref(0);
 const renderedPage = ref<number | null>(null);
 const inlineDraftCache = new Map<string, InlineDraftRecord>();
-const linkedExerciseContext = ref<{
-  chapterId: number | undefined;
-  insertedPageId: number;
-  questionId: string;
-  pageNo: number;
-  label: string;
-} | null>(null);
 
 function materialSupportsInsertedPages(
   item: { kind?: string; status?: string } | null | undefined,
@@ -592,7 +584,6 @@ const {
     pendingSavedInsertedPageRaw = null;
     pdfTotalPages.value = 0;
     inlineDraftCache.clear();
-    linkedExerciseContext.value = null;
     resumeNarrationExerciseId.value = null;
   },
 });
@@ -695,10 +686,8 @@ const reader = provideLessonReader({
   showDocument: () => { if (compact.value) void switchView(false); },
   async ask(quote) {
     reader.pause();
-    linkedExerciseContext.value = null;
-    reader.quote = quote;
     if (compact.value) await switchView(true);
-    await supportPanel.value?.openAssistant({ draft: "能用更简单的话解释一下这段内容吗？", preserveExistingDraft: true });
+    await supportPanel.value?.openAssistant({ sources: [readingMention(quote)] });
   },
 });
 function setReadingMode(continuous: boolean) {
@@ -708,7 +697,7 @@ function setReadingMode(continuous: boolean) {
   reader.showDocument();
 }
 watch([readingKey, usesPdfReader], ([key]) => {
-  reader.quote = null;
+  reader.draftQuotes = [];
   reader.locate = null;
   reader.seek = null;
   reader.durations = {};
@@ -829,7 +818,6 @@ watch(
 
 watch(insertedPagesChapterId, (nextChapterId, prevChapterId) => {
   if (nextChapterId === prevChapterId) return;
-  linkedExerciseContext.value = null;
   resumeNarrationExerciseId.value = null;
   if (materialSupportsInsertedPages(material.value)) {
     insertedPagesHydrated.value = false;
@@ -936,19 +924,6 @@ const hasStructuredFlow = computed(
   () =>
     supportsInsertedPages.value &&
     (usesPdfReader.value || knowledgeSegments.value.length > 0 || insertedPages.value.length > 0),
-);
-
-watch(
-  () => lessonFlow.activeItem.value,
-  (item) => {
-    if (!item || !linkedExerciseContext.value) return;
-    if (
-      item.kind !== "exercise" ||
-      item.pageId !== linkedExerciseContext.value.insertedPageId
-    ) {
-      linkedExerciseContext.value = null;
-    }
-  },
 );
 
 const documentOutline = computed(() =>
@@ -1069,7 +1044,6 @@ const currentContext = computed(() => ({
 }));
 
 const effectiveSupportPageNo = computed(() => {
-  if (linkedExerciseContext.value) return linkedExerciseContext.value.pageNo;
   if (lessonFlow.activeExercise.value) {
     return (
       activeInlineQuestionPageNo.value ??
@@ -1094,28 +1068,6 @@ watch(
 );
 
 const assistantState = computed<AssistantState>(() => {
-  if (reader.quote) {
-    return { material_id: material.value?.id, page_no: reader.quote.page_no, reading_quote: reader.quote };
-  }
-  if (linkedExerciseContext.value) {
-    const chapterId =
-      linkedExerciseContext.value.chapterId ?? insertedPagesChapterId.value;
-    return {
-      material_id: material.value?.id,
-      page_no: linkedExerciseContext.value.pageNo,
-      ...(typeof chapterId === "number" &&
-      Number.isInteger(chapterId) &&
-      chapterId > 0
-        ? {
-            inline_exercise: {
-              chapter_id: chapterId,
-              inserted_page_id: linkedExerciseContext.value.insertedPageId,
-              question_id: linkedExerciseContext.value.questionId,
-            },
-          }
-        : {}),
-    };
-  }
   if (lessonFlow.activeExercise.value) {
     return {
       material_id: material.value?.id,
@@ -1334,28 +1286,30 @@ async function onAskAssistant(payload: {
   questionId: string;
   questionTitle: string;
   targetPageNo: number;
-  knowledgePointTitle: string | null;
+  number: number;
   answer: AnswerValue;
+  correct?: boolean;
+  attemptId?: string;
 }) {
-  reader.quote = null;
-  const contextLabel = `已关联错题：${payload.questionTitle}（第 ${payload.targetPageNo} 页）`;
-  const topicName = payload.knowledgePointTitle || payload.questionTitle;
-  const draft = `我对「${topicName}」的随堂练习题有疑问，能结合第 ${payload.targetPageNo} 页课件帮我分析一下思路吗？`;
-  linkedExerciseContext.value = {
-    chapterId: insertedPagesChapterId.value,
-    insertedPageId: payload.pageId,
-    questionId: payload.questionId,
-    pageNo: payload.targetPageNo,
-    label: contextLabel,
-  };
-  if (compact.value) {
-    await switchView(true);
+  const chapter_id = insertedPagesChapterId.value;
+  const material_id = material.value?.id;
+  if (!chapter_id || !material_id) {
+    notify("找不到随堂练习所属章节，请重新打开资料。");
+    return;
   }
-  await supportPanel.value?.openAssistant({
-    draft,
-    contextLabel,
-    preserveExistingDraft: true,
+  const question_id = payload.questionId, page_no = payload.targetPageNo;
+  const inline = { chapter_id, inserted_page_id: payload.pageId, question_id };
+  const sources: Mention[] = [
+    { type: "question", question_id, inline, page_no, label: "随堂练习·第 " + payload.number + " 题", detail: payload.questionTitle },
+    { type: "page", material_id, page_no, label: "第 " + page_no + " 页", detail: "随堂练习关联课件" },
+  ];
+  const detail = formatAttempt(payload.answer);
+  if (detail && payload.attemptId) sources.push({
+    type: "answer", question_id, inline, page_no, attempt_id: payload.attemptId,
+    label: "我的作答", detail, outcome: payload.correct ? "correct" : "wrong",
   });
+  if (compact.value) await switchView(true);
+  await supportPanel.value?.openAssistant({ sources });
 }
 
 function updateCompact() {

@@ -20,6 +20,7 @@
     </nav>
   </Teleport>
   <LearningSplitLayout class="practice-workspace" :has-support="Boolean(activity)" :compact="compact">
+    <SelectionAction v-if="activity?.assistant_allowed && !isAssessment && !showRoundSummary" practice @excerpt="askExcerpt" />
     <nav v-if="activity && compact" class="workspace-view-switch game-segmented" :aria-label="activity.assistant_allowed && !isAssessment ? '练习与助教视图' : '题目与目录视图'">
       <button :aria-pressed="!showAssistant" aria-controls="practice-content-region" @click="switchView(false)">题目与代码</button>
       <button :aria-pressed="showAssistant" aria-controls="practice-assistant-region" @click="switchView(true)">目标与目录</button>
@@ -398,7 +399,7 @@
             :pending-mode="drafts[entry.draftKey]?.pending?.mode"
             :result="entryResult(entry)"
             :assistant-allowed="activity.assistant_allowed && !isAssessment"
-            @ask-assistant="askAbout(entry, $event)"
+            @ask-assistant="askAbout(entry, {review: $event})"
             :assistant-feedback="assistantFeedback[entry.draftKey]"
             :is-assessment="isAssessment"
             :show-trial-star-hint="isProgrammingPractice"
@@ -523,7 +524,7 @@
               :pending-mode="drafts[inlineConsolidationEntry.draftKey]?.pending?.mode"
               :result="entryResult(inlineConsolidationEntry)"
               :assistant-allowed="activity.assistant_allowed && !isAssessment"
-              @ask-assistant="askAbout(inlineConsolidationEntry!, $event)"
+              @ask-assistant="askAbout(inlineConsolidationEntry!, {review: $event})"
               :assistant-feedback="assistantFeedback[inlineConsolidationEntry.draftKey]"
               :source-material-id="inlineConsolidationEntry.roundItem?.source_material_id ?? null"
               :source-page-no="inlineConsolidationEntry.roundItem?.source_page_no ?? null"
@@ -722,6 +723,8 @@ import {
   validateFillSubmission,
 } from "../../../../shared/codingQuestions";
 import { randomUUID } from "../../shared/uuid";
+import type { DraftRequest, Mention } from "../assistant/conversation";
+import SelectionAction from "../learning/SelectionAction.vue";
 import type { AssistantFeedback, AssistantState } from "../../shared/assistantState";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { api, ApiError, isAbortError, notify, withGetSignal } from "../../shared/api";
@@ -1565,6 +1568,7 @@ const questionOutline = computed<QuestionOutlineItem[]>(() => {
     }
     return {
       id: entry.key,
+      questionId: entry.question.id,
       index: entry.isInlineConsolidation ? null : entry.index + 1,
       jumpLabel: entry.isInlineConsolidation
         ? entry.parentPrimaryNumber != null
@@ -1869,11 +1873,16 @@ function updateCompact() {
   compact.value = compactMedia.matches;
 }
 
-async function askAbout(entry: DisplayEntry, draft: string) {
+function askExcerpt(item: Mention) {
+  const entry = [currentEntry.value, inlineConsolidationEntry.value].find(x => x?.question.id === item.question_id);
+  if (entry) void askAbout(entry, { sources: [item] });
+}
+
+async function askAbout(entry: DisplayEntry, request: DraftRequest) {
   if (!activity.value?.assistant_allowed || isAssessment.value) return;
   focusedAssistantDraftKey.value = entry.draftKey;
   if (compact.value) await switchView(true);
-  await supportPanel.value?.openAssistant({ draft, preserveExistingDraft: true });
+  await supportPanel.value?.openAssistant(request);
 }
 
 async function switchView(support: boolean) {

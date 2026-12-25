@@ -69,7 +69,7 @@ export function provideLessonReader(actions: {
     playing: false,
     pause: () => {},
     seek: null as { page: number; seconds: number } | null,
-    quote: null as ReadingQuote | null,
+    draftQuotes: [] as ReadingQuote[],
     locate: null as ReadingQuote | null,
     jump: 0,
     questionIndices: new Map<number, number>(),

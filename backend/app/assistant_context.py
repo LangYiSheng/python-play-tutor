@@ -85,7 +85,24 @@ class TurnState(BaseModel):
         return self
 
 
+class Mention(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    type: Literal["page", "topic", "question", "answer", "quote", "reply", "excerpt", "code", "error"]
+    # Omit absent receipt IDs to keep pre-existing request fingerprints replayable.
+    submission_id: str | None = Field(default=None, min_length=1, max_length=100, exclude_if=lambda v: v is None)
+    attempt_id: str | None = Field(default=None, min_length=1, max_length=100, exclude_if=lambda v: v is None)
+    material_id: int | None = Field(default=None, ge=1)
+    page_no: int | None = Field(default=None, ge=1)
+    topic_id: int | None = Field(default=None, ge=1)
+    question_id: str | None = Field(default=None, max_length=100)
+    answer_id: str | None = Field(default=None, max_length=36)
+    quote: ReadingQuote | None = None
+    text: str | None = Field(default=None, min_length=1, max_length=1200)
+
+
 class MessageInput(BaseModel):
+    parts: list[str | Mention] | None = Field(default=None, min_length=1, max_length=25)
+    retry_of: str | None = Field(default=None, min_length=1, max_length=36)
     model_config = ConfigDict(extra="forbid")
     message: str = Field(min_length=1, max_length=2000)
     state: TurnState = Field(default_factory=TurnState)
@@ -225,12 +242,15 @@ def build_context(db, user, session, activity, body):
     if current and current.source.get("material_id"):
         ids.add(current.source["material_id"])
     pages = []
+    scripts = {}
     for material_id in sorted(ids):
         material = authorize_material(db, user, session.classroom_id, material_id)
         if material.status != "ready":
             raise HTTPException(409, "当前资料不可用")
         from .narration.repository import content_map, visible
         narrations = {item.page_no: item.text for item in visible(db, material)} if not practice else {}
+        if material.kind != "video":
+            scripts = narrations
         if quote:
             script = narrations.get(quote.page_no) or ""
             if (material.kind == "video" or not quote.text.strip()
@@ -305,8 +325,19 @@ def build_context(db, user, session, activity, body):
         latest = db.scalar(select(Attempt).where(Attempt.classroom_id == session.classroom_id, Attempt.user_id == user.id,
                            Attempt.chapter_id == chapter_id, Attempt.material_id == material.id, Attempt.inserted_page_id == inserted_page.id, Attempt.question_id == q.id)
                            .order_by(Attempt.attempt_no.desc()).limit(1))
-        inline_question = {"question": cat.public_question(q).model_dump(), "inserted_page_id": inserted_page.id,
-                           "latest_attempt": {"attempt_no": latest.attempt_no, "is_correct": latest.is_correct} if latest else None}
+        ids = inserted_page.config.get("question_ids", [])
+        visible_ids = cat.questions(ids)
+        share_answer = any(isinstance(part, Mention) and part.type == "answer" and part.question_id == q.id
+                           for part in body.parts or [])
+        inline_question = {
+            "question": cat.public_question(q).model_dump(),
+            "inserted_page_id": inserted_page.id,
+            "number": [qid for qid in ids if qid in visible_ids].index(q.id) + 1,
+            "latest_attempt": {
+                "attempt_no": latest.attempt_no, "is_correct": latest.is_correct,
+                **({"id": latest.id, "answer": latest.answer} if share_answer else {}),
+            } if latest else None,
+        }
     if state.video_time is not None and (material is None or material.kind != "video"):
         raise HTTPException(422, "当前资料不是视频")
     progress = progress_payload(db, user, session.classroom_id, activity) if activity else {"page_no": state.page_no}
@@ -359,6 +390,7 @@ def build_context(db, user, session, activity, body):
         "progress": progress, "state": state.model_dump(), "submission": submission, "local_run": local,
         "video_time": state.video_time, "student_code": state.code,
     })
+    context["scripts"] = scripts
     context["inline_exercise"] = inline_question
     context["snapshot"] = snapshot(context)
     return context

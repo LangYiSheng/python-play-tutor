@@ -103,8 +103,9 @@ describe("learning goals and character assistant", () => {
     const tabs = wrapper.findAll('[role="tab"]');
     await tabs[1]!.trigger("click");
     const input = wrapper.get('textarea');
-    expect(input.attributes("placeholder")).toBe("向助教提问");
-    expect(wrapper.get('.assistant-portrait').attributes("alt")).toBe("");
+    expect(input.attributes("placeholder")).toBe("向图书管理员提问");
+    expect(input.attributes("aria-label")).toBe("向助教提问");
+    expect(wrapper.get('.welcome img').attributes("alt")).toBe("");
     await input.setValue("这一页有什么含义？");
     await tabs[0]!.trigger("click");
     await tabs[0]!.trigger("keydown", { key: "ArrowRight" });

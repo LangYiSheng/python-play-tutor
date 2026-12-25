@@ -321,7 +321,7 @@ describe("inline exercise living textbook flow", () => {
   });
 
   it("freezes selected lecture context until explicit send and keeps the quote only on that turn", async () => {
-    const sent: { state: Record<string, unknown> }[] = [];
+    const sent: { state: Record<string, unknown>; parts?: unknown[] }[] = [];
     vi.spyOn(api, "blob").mockResolvedValue(new Blob(["audio-bytes"]));
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input).includes("/file"))
@@ -349,16 +349,22 @@ describe("inline exercise living textbook flow", () => {
     expect(wrapper.find(".in-script").exists()).toBe(true);
     await wrapper.get(".ask-current").trigger("click");
     await flushPromises();
-    expect(wrapper.get(".attached-quote").text()).toContain("第 2 页");
+    expect(wrapper.get(".assistant-composer .ref-block.quote").text()).toContain("变量名不能以数字开头");
+    expect(wrapper.findAll(".ask-tag").map(b => b.text())).toEqual(["通俗解释", "举个例子", "分步讲解"]);
+    await wrapper.get(".assistant-composer .ref-block.quote span").trigger("click");
+    expect(wrapper.get(".mention-preview").text()).toContain("第 2 页");
+    expect(wrapper.get(".mention-preview").text()).toContain("重听原句");
+    await wrapper.get('[aria-label="关闭引用详情"]').trigger("click");
     await wrapper.get('[aria-label="下一页"]').trigger("click");
     expect(sent).toHaveLength(0);
     await wrapper.get("form.assistant-composer").trigger("submit");
     await flushPromises();
-    expect(sent[0]!.state).toMatchObject({material_id:201,page_no:2,reading_quote:{
+    expect(sent[0]!.state).toEqual({material_id:201,page_no:2});
+    expect(sent[0]!.parts).toContainEqual({type:"quote",page_no:2,quote:expect.objectContaining({
       page_no:2,source:"subtitle",text:"📚变量名不能以数字开头。",start_offset:0,end_offset:12,
-    }});
-    expect(wrapper.find(".attached-quote").exists()).toBe(false);
-    expect(wrapper.get(".user-message blockquote").text()).toContain("变量名不能以数字开头");
+    })});
+    expect(wrapper.find(".assistant-composer .ref-block").exists()).toBe(false);
+    expect(wrapper.get(".user-message .ref-block.quote").text()).toContain("变量名不能以数字开头");
     await wrapper.get(".assistant-composer textarea").setValue("再讲一遍");
     await wrapper.get("form.assistant-composer").trigger("submit");
     await flushPromises();
@@ -848,7 +854,7 @@ describe("inline exercise living textbook flow", () => {
 
   it("opens assistant with prefilled draft and inline_exercise context on wrong answer with zero auto-send, sends context on manual submit, and cleans up on slide switch", async () => {
     const encoder = new TextEncoder();
-    const sentMessages: { message: string; state: Record<string, unknown> }[] = [];
+    const sentMessages: { message: string; state: Record<string, unknown>; parts?: unknown[] }[] = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes("/file")) {
@@ -865,7 +871,7 @@ describe("inline exercise living textbook flow", () => {
             start(controller) {
               controller.enqueue(
                 encoder.encode(
-                  'event: meta\ndata: {"request_id":"req-1","revision":1}\n\nevent: token\ndata: {"text":"请观察第 2 页的变量首字符说明。"}\n\n',
+                  'event: meta\ndata: {"request_id":"req-1","revision":1}\n\nevent: token\ndata: {"text":"请观察第 2 页的变量首字符说明。"}\n\nevent: done\ndata: {}\n\n',
                 ),
               );
               controller.close();
@@ -938,20 +944,20 @@ describe("inline exercise living textbook flow", () => {
     await wrapper.get(".inline-action-ask").trigger("click");
     await flushPromises();
 
-    // Switched to assistant tab, context chip visible, draft prefilled & focused
+    // The question, page and answer form one editable sentence.
     const assistantTab = wrapper
       .findAll('[role="tab"]')
       .find((t) => t.text().includes("图书管理员"))!;
     expect(assistantTab.attributes("aria-selected")).toBe("true");
-    expect(wrapper.get(".assistant-context-chip").text()).toContain(
-      "已关联错题：合法变量名判断（第 2 页）",
-    );
-    const textarea = wrapper.get(".assistant-composer textarea");
-    expect((textarea.element as HTMLTextAreaElement).value).toContain(
-      "随堂练习题有疑问",
-    );
-    expect((textarea.element as HTMLTextAreaElement).value).toContain("第 2 页");
-    expect(document.activeElement).toBe(textarea.element);
+    const rich = wrapper.get(".assistant-composer [contenteditable]");
+    expect(rich.findAll(".ref-block").map(b => b.text())).toEqual(["随堂练习·第 1 题", "第 2 页", "我的作答"]);
+    expect(wrapper.get(".ask-tag").text()).toBe("分析错因");
+    expect(document.activeElement).toBe(rich.element);
+    await wrapper.get(".clear-draft").trigger("click");
+    expect(wrapper.find(".ask-row").exists()).toBe(false);
+    await wrapper.get(".undo-clear").trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".assistant-composer .ref-block.answer").attributes("title")).toContain("2fast");
 
     // STRICT RED LINE: ZERO automatic AI session or message requests before manual submit!
     expect(
@@ -967,6 +973,8 @@ describe("inline exercise living textbook flow", () => {
     await flushPromises();
 
     expect(sentMessages).toHaveLength(1);
+    expect(sentMessages[0]!.parts).toContainEqual({ type:"answer", question_id:"q-ask-1", page_no:2, attempt_id:"att-wrong" });
+    expect(sentMessages[0]!.parts).toContainEqual({ type:"page", material_id:201, page_no:2 });
     expect(sentMessages[0]!.state).toEqual({
       material_id: 201,
       page_no: 2,
@@ -983,9 +991,8 @@ describe("inline exercise living textbook flow", () => {
     // Switch back to a normal PPT slide -> inline_exercise context is automatically cleared!
     await wrapper.get('[aria-label="上一页"]').trigger("click");
     await flushPromises();
-    expect(wrapper.find(".assistant-context-chip").exists()).toBe(false);
-
-    await textarea.setValue("这一页还有什么注意点？");
+    expect(wrapper.find(".assistant-composer .ref-block").exists()).toBe(false);
+    await wrapper.get(".assistant-composer textarea").setValue("这一页还有什么注意点？");
     await wrapper.get("form.assistant-composer").trigger("submit");
     await flushPromises();
 
@@ -1529,7 +1536,7 @@ describe("inline exercise living textbook flow", () => {
     await wrapper.get("form.assistant-composer").trigger("submit");
     await flushPromises();
 
-    await wrapper.get(".assistant-references summary").trigger("click");
+    expect(wrapper.get(".assistant-references .citation").isVisible()).toBe(true);
     await wrapper.get(".citation").trigger("click");
     await flushPromises();
 
@@ -1928,22 +1935,17 @@ describe("inline exercise living textbook flow", () => {
     await wrapper.get(".inline-action-ask").trigger("click");
     await flushPromises();
 
-    // Student's custom draft MUST be preserved, context chip attached, and textarea focused!
-    expect((textarea.element as HTMLTextAreaElement).value).toBe(
-      "我自己写了一半的问题：为什么 9val 不合法？",
-    );
-    expect(wrapper.get(".assistant-context-chip").text()).toContain(
-      "已关联错题：标识符首字符（第 2 页）",
-    );
-    expect(document.activeElement).toBe(textarea.element);
+    const rich = wrapper.get(".assistant-composer [contenteditable]");
+    expect(rich.text().startsWith("我自己写了一半的问题：为什么 9val 不合法？")).toBe(true);
+    expect(rich.get(".ref-block.question").attributes("title")).toContain("标识符首字符");
+    expect(wrapper.find(".ask-row").exists()).toBe(false);
+    expect(document.activeElement).toBe(rich.element);
 
     // Submitting sends preserved custom draft + linked inline_exercise context
     await wrapper.get("form.assistant-composer").trigger("submit");
     await flushPromises();
     expect(sentPayloads).toHaveLength(1);
-    expect(sentPayloads[0]!.message).toBe(
-      "我自己写了一半的问题：为什么 9val 不合法？",
-    );
+    expect(sentPayloads[0]!.message).toContain("我自己写了一半的问题：为什么 9val 不合法？");
     expect(sentPayloads[0]!.state.inline_exercise).toEqual({
       chapter_id: 30,
       inserted_page_id: 501,
@@ -2989,7 +2991,7 @@ describe("inline exercise living textbook flow", () => {
       await wrapper.get("form.assistant-composer").trigger("submit");
       await flushPromises();
 
-      await wrapper.get(".assistant-references summary").trigger("click");
+      expect(wrapper.get(".assistant-references .citation").isVisible()).toBe(true);
       await wrapper.get(".citation").trigger("click");
       await flushPromises();
 

@@ -186,6 +186,10 @@
           >
             下一题 →
           </button>
+          <button v-if="!activeQuestion.latest_attempt" type="button" class="town-secondary inline-action-ask"
+            @click="emitAskAssistant(activeQuestion)">
+            <GameIcon name="message" />问 AI 助教
+          </button>
         </div>
 
         <p
@@ -222,8 +226,8 @@
             <p>{{ activeQuestion.latest_attempt.feedback.explanation }}</p>
           </div>
 
-          <div v-if="!isAttemptCorrect(activeQuestion)" class="inline-wrong-actions">
-            <button
+          <div class="inline-wrong-actions">
+            <button v-if="!isAttemptCorrect(activeQuestion)"
               type="button"
               class="town-secondary inline-action-review"
               @click="emitReviewSlide(activeQuestion)"
@@ -237,7 +241,7 @@
               @click="emitAskAssistant(activeQuestion)"
             >
               <GameIcon name="message" />
-              <span>有疑问？向助教提问</span>
+              <span>问 AI 助教</span>
             </button>
           </div>
         </div>
@@ -360,8 +364,10 @@ const emit = defineEmits<{
       questionId: string;
       questionTitle: string;
       targetPageNo: number;
-      knowledgePointTitle: string | null;
+      number: number;
       answer: AnswerValue;
+      correct?: boolean;
+      attemptId?: string;
     },
   ];
   activeQuestionPageChange: [pageNo: number];
@@ -959,17 +965,15 @@ function emitReviewSlide(question: StudentInlineQuestion) {
 }
 
 function emitAskAssistant(question: StudentInlineQuestion) {
-  const currentAnswer = draftAnswer(question);
-  const wireAnswer = canSubmit(question)
-    ? questionType(question.kind).serialize(currentAnswer)
-    : null;
   emit("askAssistant", {
     pageId: props.page.id,
     questionId: question.id,
     questionTitle: question.title,
     targetPageNo: resolveQuestionReviewPage(question),
-    knowledgePointTitle: resolvedKpTitle.value,
-    answer: wireAnswer,
+    number: safeQuestionIndex.value + 1,
+    answer: question.latest_attempt?.answer ?? null,
+    attemptId: question.latest_attempt?.id,
+    correct: question.latest_attempt ? isAttemptCorrect(question) : undefined,
   });
 }
 </script>

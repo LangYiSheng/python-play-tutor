@@ -1911,7 +1911,7 @@ describe("LessonWorkspace unified player bar integration", () => {
     await wrapper.get(".assistant-composer textarea").setValue("查看补充资料");
     await wrapper.get("form.assistant-composer").trigger("submit");
     await flushPromises();
-    await wrapper.get(".assistant-references summary").trigger("click");
+    expect(wrapper.get(".assistant-references .citation").isVisible()).toBe(true);
     await wrapper.get(".citation").trigger("click");
     await vi.waitFor(async () => {
       await flushPromises();

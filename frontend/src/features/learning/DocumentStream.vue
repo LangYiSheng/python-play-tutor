@@ -31,6 +31,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import type { ReadingQuote } from "../../shared/assistantState";
 import { onBeforeUnmount, onMounted, ref, watch, nextTick } from "vue";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { FlowKey, LessonFlowItem, LessonFlowExerciseItem } from "./useLessonFlow";
@@ -101,10 +102,9 @@ function onScroll() {
   });
 }
 
-function highlight(root: HTMLElement) {
-  globalThis.CSS?.highlights?.delete("quoted-script");
-  const quote = reader.locate ?? reader.quote;
-  if (!quote || props.active !== `slide:${quote.page_no}`) return;
+function findRange(quote: ReadingQuote) {
+  const root = stream.value?.querySelector<HTMLElement>(`[data-flow="slide:${quote.page_no}"]`);
+  if (!root) return;
   const body = root.querySelector(".script-body");
   if (!body) return;
   const chars = Array.from(body.textContent || "");
@@ -124,8 +124,17 @@ function highlight(root: HTMLElement) {
     offset = next;
   }
   if (range.toString() !== quote.text) return;
-  if (globalThis.CSS?.highlights && typeof globalThis.Highlight === "function") CSS.highlights.set("quoted-script", new globalThis.Highlight(range));
   return range;
+}
+function highlight() {
+  const target = reader.locate && findRange(reader.locate);
+  const ranges = reader.draftQuotes.map(findRange).filter((r): r is Range => !!r);
+  if (target) ranges.push(target);
+  if (globalThis.CSS?.highlights && typeof globalThis.Highlight === "function") {
+    if (ranges.length) CSS.highlights.set("quoted-script", new globalThis.Highlight(...ranges));
+    else CSS.highlights.delete("quoted-script");
+  }
+  return target;
 }
 async function position() {
   await nextTick();
@@ -133,7 +142,7 @@ async function position() {
   const target = root?.querySelector<HTMLElement>(`[data-flow="${props.active}"]`);
   if (!target || !root) return;
   cancelAnimationFrame(frame);
-  const range = highlight(target);
+  const range = highlight();
   const top = reader.locate && range
     ? range.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop - root.clientHeight * .4
     : target.offsetTop - (props.active.startsWith("exercise:") ? 48 : 0);
@@ -149,13 +158,11 @@ watch(() => props.active, (key) => {
   internal = undefined;
   publishReady();
   if (!fromScroll) void position();
+  else highlight();
 });
-watch(() => reader.quote, (quote) => {
+watch(() => reader.draftQuotes, () => {
   reader.locate = null;
-  globalThis.CSS?.highlights?.delete("quoted-script");
-  if (!quote) return;
-  const target = stream.value?.querySelector<HTMLElement>(`[data-flow="slide:${quote.page_no}"]`);
-  if (target) highlight(target);
+  highlight();
 }, { flush: "post" });
 watch(() => reader.jump, () => {
   if (props.active.startsWith("exercise:")) opened.value.add(Number(props.active.split(":")[1]));

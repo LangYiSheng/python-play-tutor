@@ -4,6 +4,7 @@
     :has-support="Boolean(arenaSession && assistantOpen)"
     :compact="compact"
   >
+    <SelectionAction v-if="arenaSession && currentQuestion" practice @excerpt="askAbout({ sources: [$event] })" />
     <nav
       v-if="compact && arenaSession && assistantOpen"
       class="workspace-view-switch game-segmented"
@@ -421,7 +422,7 @@
                   :show-submit="currentItem.status === 'unanswered'"
                   :result="itemResult(currentItem)"
                   assistant-allowed
-                  @ask-assistant="askAbout"
+                  @ask-assistant="askAbout({review: $event})"
                   :source-material-id="currentItem.source_material_id"
                   :source-page-no="currentItem.source_page_no"
                   @update:answer="updateDraft(currentItem.id, $event)"
@@ -572,6 +573,7 @@
           :portrait-url="professorNpc?.portrait"
           :sprite="professorNpc?.sprite"
           :state="arenaAssistantState"
+          :question-number="currentIndex + 1"
           @cite="openMaterialPage"
         />
       </section>
@@ -590,6 +592,8 @@ import {
 } from "../../../../shared/questions";
 import { practiceResponse } from "../../../../shared/questionDefinition";
 import { api, ApiError, isAbortError, withGetSignal } from "../../shared/api";
+import type { DraftRequest } from "../assistant/conversation";
+import SelectionAction from "../learning/SelectionAction.vue";
 import type { AssistantState } from "../../shared/assistantState";
 import GameIcon from "../../shared/GameIcon.vue";
 import GamePanelHeader from "../../shared/GamePanelHeader.vue";
@@ -686,11 +690,11 @@ async function switchView(assistant: boolean) {
 }
 
 const assistantPanel = ref<InstanceType<typeof AssistantPanel>>();
-async function askAbout(draft: string) {
+async function askAbout(request: DraftRequest) {
   if (!arenaSession.value || !currentItem.value) return;
   sidebar.collapsed.value = false;
   await switchView(true);
-  await assistantPanel.value?.setComposerDraft({ draft, preserveExistingDraft: true });
+  await assistantPanel.value?.setComposerDraft(request);
 }
 
 async function toggleAssistant() {

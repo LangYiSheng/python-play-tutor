@@ -213,9 +213,9 @@
         :video-time="videoTime"
         :code="code"
         :state="assistantState"
-        :context-label="assistantContextLabel"
+        :question-outline="questionOutline"
+        @question="$emit('selectQuestion', $event)"
         @cite="(materialId, page) => $emit('cite', materialId, page)"
-        @clear-context="$emit('clearAssistantContext')"
       />
       <div v-else class="support-unlinked">
         <img v-if="characterImage" class="assistant-portrait" :src="characterImage" alt="" aria-hidden="true" />
@@ -229,6 +229,7 @@ import { questionKindLabel, questionStateLabel, type QuestionOutlineItem } from 
 import QuestionOutlineList from "./QuestionOutlineList.vue";
 import { useCharacterImage } from "../../shared/characterImage";
 import type { Npc } from "../../shared/types";
+import type { DraftRequest } from "../assistant/conversation";
 import type { AssistantState } from "../../shared/assistantState";
 import type {
   ExerciseOutlineState,
@@ -297,7 +298,6 @@ const props = withDefaults(
     videoTime?: number;
     code?: string;
     assistantState?: AssistantState;
-    assistantContextLabel?: string;
   }>(),
   { showAssistant: true },
 );
@@ -308,7 +308,6 @@ defineEmits<{
   selectSummary: [];
   selectTime: [seconds: number];
   selectQuestion: [questionId: string];
-  clearAssistantContext: [];
 }>();
 const { collapsed: sidebarCollapsed } = useWorkspaceSidebar();
 const tab = ref<"goals" | "outline" | "questions" | "assistant">("goals"),
@@ -549,25 +548,13 @@ defineExpose({
       outlineTab.value?.focus({ preventScroll: true });
     }
   },
-  openAssistant: async (options?: {
-    draft?: string;
-    contextLabel?: string;
-    preserveExistingDraft?: boolean;
-  }) => {
+  openAssistant: async (options?: DraftRequest) => {
     if (!assistantVisible.value) return;
     sidebarCollapsed.value = false;
     assistantActivated.value = true;
     tab.value = "assistant";
     await nextTick();
-    const panel = assistantPanel.value as
-      | {
-          setComposerDraft?: (opts?: {
-            draft?: string;
-            contextLabel?: string;
-            preserveExistingDraft?: boolean;
-          }) => Promise<void>;
-        }
-      | undefined;
+    const panel = assistantPanel.value;
     if (options && panel && typeof panel.setComposerDraft === "function") {
       await panel.setComposerDraft(options);
     } else {

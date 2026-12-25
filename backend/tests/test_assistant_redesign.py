@@ -3,6 +3,7 @@ import asyncio
 import json
 
 import pytest
+from fastapi import HTTPException
 from pydantic import Field
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -11,7 +12,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from app import assistant
-from app.assistant_context import MessageInput, build_tools, state_text, system_prompt, LocalTextRetrieval
+from app.assistant_context import Mention, MessageInput, build_tools, state_text, system_prompt, LocalTextRetrieval
+from app.assistant_refs import resolve
 from app.assistant_runtime import AgentFactory, complete_history, serialise, restore_messages
 from app.assistant_settings import DEFAULTS, configuration, ModelInput
 from app.integration_models import AssistantCall, AssistantSession, AssistantModelSettings
@@ -93,7 +95,8 @@ def test_current_question_only_and_client_run_is_not_evidence(client, db, studen
     activity.content = {**activity.content, "practice_kind": "programming"}
     set_activity_questions(db, activity.id, [q.id])
     db.add(Submission(user_id=student["id"], classroom_id=classroom["id"], activity_id="ch1-practice", question_id=q.id,
-                      idempotency_key="helper-current", status="wrong_answer", code="print('old')", feedback={"passed_count": 0}))
+                      idempotency_key="helper-current", status="wrong_answer", code="print('old')",
+                      feedback={"passed_count": 0, "detail": "输出与样例不同", "explanation": "请检查循环次数。", "unrelated": "private"}))
     db.commit()
     sid = create_session(client, student, classroom, "ch1-practice").json()["id"]
     user = db.get(User, student["id"])
@@ -106,6 +109,20 @@ def test_current_question_only_and_client_run_is_not_evidence(client, db, studen
     assert data["local_run"]["cases"][0]["expected"] == "小林"
     assert len(list(db.scalars(select(Submission)))) == 1
     assert "hidden_cases" not in json.dumps(data)
+    code = Mention(type="code", question_id=q.id)
+    feedback = Mention(type="error", question_id=q.id, submission_id=data["submission"]["id"])
+    _, parts, refs = resolve(db, user, session, data, [code, "为什么", feedback], None)
+    assert parts[0]["detail"] == "print('new')" and parts[2]["detail"] == "输出与样例不同（对应修改前的代码）"
+    assert json.loads(refs)[0]["作答标识"] == data["snapshot"]["作答标识"]
+    assert "private" not in refs and "print(" not in refs
+    quote = Mention(type="excerpt", question_id=q.id, submission_id=data["submission"]["id"], text="检查循环次数")
+    _, _, refs = resolve(db, user, session, data, [quote], None)
+    assert json.loads(refs)[0] == {"序号": 1, "类型": "解析摘录", "题号": 1, "原文": quote.text}
+    for invalid in (feedback.model_copy(update={"submission_id": "stale"}), code.model_copy(update={"question_id": "other"}),
+                    quote.model_copy(update={"text": "private"}), quote.model_copy(update={"submission_id": "foreign"})):
+        with pytest.raises(HTTPException) as err:
+            resolve(db, user, session, data, [invalid], None)
+        assert err.value.status_code == 422
     with pytest.raises(Exception, match="当前活动"):
         assistant.build_context(db, user, session, activity, MessageInput(message="问", state={"question_id": "foreign"}))
     body.state.local_run.question_id = "foreign"

@@ -92,7 +92,7 @@
       <StructuredCases v-else-if="multi" :structure="multi" :answer="answer" :feedback="result.feedback" />
       <ComparisonResult v-else-if="question.kind === 'code_compare'" :answer="answer" />
       <p v-if="resultDetail">{{ resultDetail }}</p>
-      <section v-if="resultCorrectAnswer || resultExplanation" class="submission-explanation" aria-label="答案解析">
+      <section v-if="resultCorrectAnswer || resultExplanation" class="submission-explanation" :data-submission-id="canAsk ? result.id : undefined" aria-label="答案解析">
         <p v-if="resultCorrectAnswer" class="submission-correct-answer"><strong>{{ multi && ['code_order', 'code_input'].includes(question.kind) ? '一种参考解' : '正确答案' }}：</strong><code v-if="question.kind === 'code_order'" class="solution-code">{{ resultCorrectAnswer }}</code><template v-else>{{ resultCorrectAnswer }}</template></p>
         <template v-if="resultExplanation">
           <h4>答案解析</h4>
@@ -132,6 +132,7 @@ import { questionViews } from "./questions/registry";
 import { questionType, questionTypeLabel, type AnswerValue } from "../../../../shared/questions";
 import GameIcon from "../../shared/GameIcon.vue";
 import type { RunPythonSample } from "./browserSubmission";
+import type { PracticeReview } from "../assistant/conversation";
 import type { AssistantFeedback } from "../../shared/assistantState";
 import type { Question, Submission, SubmissionStatus } from "../../shared/types";
 import { pendingSubmissionStates, submissionStatusName } from "./practicePresentation";
@@ -173,7 +174,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   openSingle: [];
-  askAssistant: [draft: string];
+  askAssistant: [review: PracticeReview];
   runningChange: [running: boolean];
   "update:answer": [value: AnswerValue];
   "update:code": [value: string];
@@ -190,11 +191,19 @@ const canAsk = computed(() => props.assistantAllowed && !props.isAssessment && p
   && ["accepted", "wrong_answer", "compile_error", "runtime_error", "time_limit", "memory_limit"].includes(props.result.status));
 
 function ask() {
-  if (!canAsk.value) return;
-  const title = `「${props.question.title}」`;
-  emit("askAssistant", props.result?.status === "accepted"
-    ? `我做对了${title}。能结合我的作答，讲讲其中的关键步骤和原因吗？`
-    : `我没做对${title}。能结合我的作答，指出我在哪里想错了，再举个例子吗？`);
+  if (!canAsk.value || !props.result) return;
+  const { status, feedback } = props.result;
+  emit("askAssistant", {
+    id: props.question.id,
+    title: props.question.title,
+    programming: props.question.kind === "python",
+    correct: status === "accepted",
+    submissionId: props.result.id,
+    wrongOutput: status === "wrong_answer",
+    feedback: feedback.detail || submissionStatusName[status],
+    page: resolvedSourcePageNo.value ?? undefined,
+    materialId: resolvedSourceMaterialId.value ?? undefined,
+  });
 }
 
 const multi = computed(() => isStructuredV2(props.question.structure) ? props.question.structure : null);

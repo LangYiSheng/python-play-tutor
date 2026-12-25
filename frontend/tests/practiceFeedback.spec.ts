@@ -228,7 +228,9 @@ it.each(["accepted", "wrong_answer"] as const)("offers an editable question only
   expect(wrapper.text()).not.toContain("再问问 AI 助教");
   await wrapper.setProps({assistantAllowed:true});
   await wrapper.get(".submission-review-btn").trigger("click");
-  expect(wrapper.emitted("askAssistant")?.[0]?.[0]).toContain(status === "accepted" ? "我做对了「切片」" : "我没做对「切片」");
+  expect(wrapper.emitted("askAssistant")?.[0]?.[0]).toMatchObject({
+    id: "q1", title: "切片", correct: status === "accepted", programming: false, submissionId: "s",
+  });
   await wrapper.setProps({isAssessment:true});
   expect(wrapper.text()).not.toContain("再问问 AI 助教");
   wrapper.unmount();

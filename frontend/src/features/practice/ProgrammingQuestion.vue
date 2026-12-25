@@ -75,7 +75,7 @@
               <ul><li v-for="hint in failureHints" :key="hint">{{ hint }}</li></ul>
               <p>以上是排查方向，不代表已确定的错误原因。</p>
             </section>
-            <section v-if="resultSource === 'submission' && resultExplanation" class="submission-explanation" aria-label="答案解析">
+            <section v-if="resultSource === 'submission' && resultExplanation" class="submission-explanation" :data-submission-id="result?.id" aria-label="答案解析">
               <h4>答案解析</h4>
               <p>{{ resultExplanation }}</p>
             </section>

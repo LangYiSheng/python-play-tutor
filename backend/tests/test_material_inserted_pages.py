@@ -13,7 +13,7 @@ from sqlalchemy import delete, func, inspect, select
 from sqlalchemy.orm import Session
 from sqlalchemy.engine import Engine
 
-from app import account_deletion, assistant_context, dev_tools
+from app import account_deletion, assistant_context, assistant_refs, dev_tools
 from app.classrooms.lifecycle import history_rows
 from app.course_studio import adapter, knowledge_service
 from app.course_studio.engine import exercises
@@ -611,7 +611,7 @@ def test_stats_exclude_preview_and_allow_archived(ex: Example, teacher: dict[str
 
 def test_inline_assistant_validates_material_question_and_actor(ex: Example, student: dict[str, Any]) -> None:
     page = ex.create("inline-f")["id"]
-    ex.submit(page, "inline-f", "my-private-attempt", "inline-ask")
+    attempt = ex.submit(page, "inline-f", "my-private-attempt", "inline-ask")["attempt"]
     actor = ex.db.get(User, student["id"])
     session = AssistantSession(classroom_id=ex.classroom, user_id=actor.id, material_id=ex.material)
 
@@ -625,6 +625,24 @@ def test_inline_assistant_validates_material_question_and_actor(ex: Example, stu
     assert "第 1 次作答，错误" == result["snapshot"]["随堂作答状态"]
     assert "绝不直接透露答案" in assistant_context.system_prompt(result)
     assert all(s not in json.dumps(result) for s in ("PRIVATE-", "my-private-attempt", '"hidden_cases"', '"correct_answer"'))
+    body = assistant_context.MessageInput.model_validate({
+        "message": "我错在哪？", "state": {"page_no": 2, "inline_exercise": ref},
+        "parts": [{"type": "question", "question_id": "inline-f"}, "和", {"type": "answer", "question_id": "inline-f", "attempt_id": attempt["id"]}],
+    })
+    shared = assistant_context.build_context(ex.db, actor, session, None, body)
+    _, parts, refs = assistant_refs.resolve(ex.db, actor, session, shared, body.parts, None)
+    assert parts[0]["label"] == "随堂练习·第 1 题"
+    assert parts[2]["detail"] == "my-private-attempt"
+    assert json.loads(refs)[1]["选中内容"] == "my-private-attempt"
+    assert "PRIVATE-" not in refs and "my-private-attempt" not in json.dumps(shared["snapshot"])
+    with pytest.raises(HTTPException):
+        assistant_refs.resolve(ex.db, actor, session, result, body.parts, None)
+    ex.submit(page, "inline-f", "new attempt", "inline-ask-again")
+    changed = assistant_context.build_context(ex.db, actor, session, None, body)
+    with pytest.raises(HTTPException, match="重新引用"):
+        assistant_refs.resolve(ex.db, actor, session, changed, body.parts, None)
+    # The original checkpoint still resolves to the original answer after a resubmission.
+    assert assistant_refs.resolve(ex.db, actor, session, shared, body.parts, None)[2] == refs
     for extras in ({"answer": "x"}, {"code": "print(1)"}, {"question_id": "inline-f"}):
         with pytest.raises(HTTPException) as err:
             context(inline_exercise=ref, **extras)

@@ -298,12 +298,14 @@ describe("OverlayHost topbar completion prompt and chapter/material precision", 
       if (path.includes("/narrations")) {
         return { pages: [] } as never;
       }
+      if (path.startsWith("/assistant/sessions?")) return { items: [], more: false } as never;
       if (path === "/assistant/status") {
         return { available: true, reason: "" } as never;
       }
       throw new Error(`Unexpected api.get: ${path}`);
     });
     vi.spyOn(api, "post").mockImplementation(async (path: string) => {
+      if (path === "/assistant/mentions") return { pages: [], questions: [], topics: [], quotes: [] } as never;
       if (path === "/assistant/sessions") return { id: "sess-cite" } as never;
       return {
         id: "reading:20:201",
@@ -333,11 +335,21 @@ describe("OverlayHost topbar completion prompt and chapter/material precision", 
       .findAll('[role="tab"]')
       .find((t) => t.text().includes("图书管理员"))!
       .trigger("click");
+    await flushPromises();
+    for (const [button, popup] of [[".title-btn", ".conversation-pop"], [".add-ref", ".picker"]] as const) {
+      await wrapper.get(".chat-lab " + button).trigger("click");
+      await flushPromises();
+      const input = wrapper.get(popup + " input");
+      await input.trigger("keydown", { key: "Escape" });
+      await flushPromises();
+      expect(wrapper.find(popup).exists()).toBe(false);
+      expect(wrapper.find(".lesson-workspace").exists()).toBe(true);
+    }
     await wrapper.get(".assistant-composer textarea").setValue("有参考资料吗？");
     await wrapper.get("form.assistant-composer").trigger("submit");
     await flushPromises();
 
-    await wrapper.get(".assistant-references summary").trigger("click");
+    expect(wrapper.get(".assistant-references .citation").isVisible()).toBe(true);
     await wrapper.get(".citation").trigger("click");
     await vi.waitFor(async () => {
       await flushPromises();
