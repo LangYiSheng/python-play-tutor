@@ -7,6 +7,11 @@ export function hasChapterPrefix(title: string | null | undefined): boolean {
   return CHAPTER_PREFIX_RE.test(title ?? "");
 }
 
+/** 用在左侧已单独展示章节编号的目录。 */
+export function chapterName(title: string): string {
+  return title.replace(CHAPTER_PREFIX_RE, "").replace(/^\s*[:：·-]?\s*/u, "") || title;
+}
+
 /**
  * 规范化章节展示标签：若章名已含「第 X 章」前缀，直接返回章名避免叠字；
  * 否则按指定分隔符前置「第 {chapterNumber} 章」。

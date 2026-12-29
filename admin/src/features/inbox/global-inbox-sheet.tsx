@@ -366,7 +366,7 @@ function InboxDrawer({
   }, [debouncedQSearch.committed, courseId, qPageSize]);
 
   const review = inbox.reviewSummary;
-  const reviewing = !flow && open && !isAdminMode && courseId && tab === "review" && (review || inbox.jobsError);
+  const reviewing = (!flow || flow.production) && open && !isAdminMode && courseId && tab === "review" && (review || inbox.jobsError);
   const matResource = useResource<MaterialReviewPage>(
     reviewing ? `/teacher/courses/${courseId}/content-review/materials?page=${matPageNum}&size=20` : null,
     review?.narration_count ?? 0,
@@ -541,7 +541,8 @@ function InboxDrawer({
   const qStart = qTotal === 0 ? 0 : (qPageNum - 1) * qPageSize + 1;
   const qEnd = Math.min(qTotal, qPageNum * qPageSize);
 
-  const activeRunningCount = flow && !isAdminMode ? flow.queue.running.length : inbox.activeJobsCount;
+  const activeRunningCount = flow && !isAdminMode
+    ? flow.queue.running.length + (flow.production ? inbox.activeJobsCount : 0) : inbox.activeJobsCount;
   const undismissedFailedCount = inbox.failedJobsCount;
 
   const pageNumbers = useMemo(() => {
@@ -1085,7 +1086,8 @@ function InboxDrawer({
                   <CheckCircle2 className="size-4" aria-hidden />
                   待审核
                   <Badge variant="secondary" className="h-4.5 px-1.5 text-[11px] tabular-nums">
-                    {flow ? flow.queue.count + (creation?.count ?? 0) : reviewCountsLoaded ? reviewBadgeCount : "…"}
+                    {flow && !flow.production ? flow.queue.count + (creation?.count ?? 0)
+                      : reviewCountsLoaded ? reviewBadgeCount + (flow?.queue.count ?? 0) : "…"}
                   </Badge>
                 </TabsTrigger>
                 <TabsTrigger value="jobs" className="gap-1.5">
@@ -1163,7 +1165,8 @@ function InboxDrawer({
                   <Separator />
                 </>
               )}
-              {flow ? <flow.InboxPane tab="review" close={() => onOpenChange(false)} /> : <>
+              {flow && <flow.InboxPane tab="review" close={() => onOpenChange(false)} />}
+              {(!flow || flow.production) && <>
               {/* Section 1: Pending narration decks */}
               <section className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">

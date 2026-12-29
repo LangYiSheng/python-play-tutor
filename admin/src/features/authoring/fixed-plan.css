@@ -1,0 +1,225 @@
+.fp-plan {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--background);
+}
+.fp-scroll {
+  overflow: auto;
+  padding: 18px 22px 30px;
+  min-height: 0;
+  flex: 1;
+}
+.fp-tools,
+.fp-preview-bar,
+.fp-line,
+.fp-actions,
+.fp-filters,
+.fp-switch,
+.fp-title,
+.fp-missing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fp-tools {
+  flex-wrap: wrap;
+  padding: 10px 22px;
+  border-bottom: 1px solid var(--border);
+  min-height: 49px;
+}
+.fp-plan .fp-tools h3 {
+  font-size: 14px;
+}
+.fp-actions {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.fp-plan .fp-matrix :is(th, td):nth-last-child(2) {
+  width: auto;
+}
+.fp-plan .fp-matrix :is(th, td):last-child {
+  width: 55px;
+}
+.fp-plan .fp-matrix table {
+  min-width: 670px;
+}
+.fp-plan .fp-matrix[data-code="true"] table {
+  min-width: 460px;
+}
+.fp-plan .fp-matrix[data-code="true"] th:first-child {
+  width: 29%;
+}
+.fp-plan .fp-matrix[data-code="true"] .dp-value input {
+  width: 28%;
+  max-width: 60px;
+}
+.fp-plan .fp-matrix[data-code="true"] .dp-value button {
+  flex: 0 1 36px;
+}
+.fp-plan .fp-matrix .dp-value,
+.fp-plan .fp-matrix .dp-empty {
+  height: 39px;
+}
+.fp-plan .fp-matrix {
+  margin: 0 0 12px;
+}
+.fp-preview-bar {
+  border-bottom: 1px solid var(--border);
+  min-height: 46px;
+}
+.fp-switch {
+  gap: 20px;
+}
+.fp-switch button {
+  position: relative;
+  padding: 12px 0;
+  font-weight: 550;
+  font-size: 14px;
+  color: var(--muted-foreground);
+}
+.fp-switch button:is([aria-pressed="true"], :hover, :focus-visible) {
+  color: var(--foreground);
+}
+.fp-switch button:focus-visible,
+.fp-title:focus-visible {
+  outline: 0;
+  background: var(--muted);
+}
+.fp-switch button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  height: 2px;
+  bottom: -1px;
+  background: currentColor;
+  border-radius: 1px;
+  inset-inline: 0;
+}
+.fp-line {
+  padding: 6px 0;
+  min-height: 52px;
+}
+.fp-title {
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+  min-height: 34px;
+  border-radius: 6px;
+}
+.fp-title svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--muted-foreground);
+}
+.fp-title .dp-pill {
+  color: var(--foreground);
+  min-width: 68px;
+  white-space: nowrap;
+}
+.fp-title small,
+.fp-stem {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fp-stem {
+  flex: 1;
+  font-size: 14px;
+  font-weight: 500;
+}
+.fp-title small {
+  max-width: 25%;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  margin: 0 5px;
+}
+.fp-line .fp-actions {
+  gap: 2px;
+  flex-shrink: 0;
+}
+.fp-line .fp-actions button {
+  font-size: 12px;
+}
+.fp-title:hover .fp-stem {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.fp-row,
+.fp-pending {
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+}
+.fp-row:last-child,
+.fp-pending:last-child {
+  border-bottom: 0;
+}
+.fp-pending {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(120px, 22%) minmax(0, 1fr);
+  gap: 15px;
+  padding: 13px 5px;
+  font-size: 13px;
+}
+.fp-pending b {
+  font-weight: 500;
+}
+.fp-missing {
+  gap: 5px;
+}
+.fp-missing button {
+  font-size: 12px;
+  color: var(--primary);
+}
+.fp-preview {
+  padding: 10px 24px 22px;
+}
+.fp-filters {
+  padding: 2px 0 16px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+}
+.fp-empty {
+  padding: 56px 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+@container (max-width:760px) {
+  .fp-scroll {
+    padding: 14px 12px 24px;
+  }
+  .fp-tools {
+    padding-inline: 12px;
+  }
+  .fp-title small {
+    display: none;
+  }
+  .fp-preview {
+    padding-inline: 8px;
+  }
+  .fp-plan .fp-matrix table {
+    min-width: 610px;
+  }
+  .fp-plan .fp-matrix .dp-pill {
+    gap: 3px;
+    font-size: 11px;
+  }
+}
+@container (max-width:550px) {
+  .fp-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fp-line .fp-actions {
+    justify-content: flex-end;
+  }
+  .fp-pending {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+  }
+}

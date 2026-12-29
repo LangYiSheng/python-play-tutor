@@ -39,7 +39,7 @@ import {
   submitFixedSlots,
   submitPracticeJobs,
 } from "./assessment-fill";
-import { AuthoringFrame, useAuthoringFlow, useInitialAssembly, type AssemblyState } from "./authoring-flow";
+import { AuthoringContext, AuthoringFrame, useAuthoringFlow, useInitialAssembly, type AssemblyState } from "./authoring-flow";
 import { useAssessmentPaper, type PaperSettings } from "./use-assessment-paper";
 import { FixedPlan } from "./fixed-plan";
 import { newQuestionPlan, restorePositions, type FixedPosition } from "./fixed-composition";
@@ -326,6 +326,7 @@ function ActivityWizardBody({
   }
   useInitialAssembly(flow?.initial, saved => {
     restorePlan(saved, saved.mode);
+    setManual(saved.manual);
     setSelectedQuestionIds(saved.selected);
     setAllocation(saved.allocation);
     setMinutes(saved.minutes);
@@ -1495,7 +1496,7 @@ function ActivityWizardBody({
     if (flow) {
       const rows = replace ? paperGaps(inventoryRows, []) : quotaRows;
       const fixed = planAssessmentFill(rows, fixedPreset, fillRatios);
-      if (fixed.codingTotal > 12) {
+      if (!flow.production && fixed.codingTotal > 12) {
         setError("一次最多生成 12 道编程题，请减少题量或从题库选题。");
         return;
       }
@@ -1681,9 +1682,9 @@ function ActivityWizardBody({
     setError("");
     try {
       // A saved activity stores question IDs only. Keep unfilled exam slots in the teacher's workspace.
-      const savePrivately = isAssessment
+      const savePrivately = !flow?.production && (isAssessment
         ? work.tracking || editing?.published || (totalGap > 0 && assessmentPointIds)
-        : isObjective && editing?.published;
+        : isObjective && editing?.published);
       if (!targetPublished && savePrivately) {
         await work.save();
         toast.add({ title: isObjective ? "修改已暂存，已发布的练习保持不变" : "已保存组卷草稿，可在此继续编辑", type: "success" });
@@ -1691,7 +1692,7 @@ function ActivityWizardBody({
         return;
       }
       // The activity owns the draft. Its private editor state retains pending slots and job progress.
-      const keepPaper = !targetPublished && isObjective && (work.tracking || mode === "fixed");
+      const keepPaper = !flow?.production && !targetPublished && isObjective && (work.tracking || mode === "fixed");
       const paperRevision = keepPaper ? await work.save() : undefined;
       if (targetPublished && isObjective && editing?.published === false && work.tracking) {
         // Flush the last review or removal before the server checks for pending slots.
@@ -1746,7 +1747,7 @@ function ActivityWizardBody({
         });
       } else {
         await api.post(scoped("/teacher/activities", courseId), {
-          id: newId("activity"),
+          id: flow?.newActivityId ?? newId("activity"),
           ...(keepPaper ? { practice_paper_revision: paperRevision } : {}),
           chapter_id: chapterId,
           kind,
@@ -1928,7 +1929,9 @@ function ActivityWizardBody({
         state: snapshot(), busy: planBusy || loading,
         ready: !choosingPlan && !loadError && !!inventory && (totalTargetCount > 0 || selectedQuestionIds.length > 0),
         publishable: publishGate.status !== "blocked", reason: publishGate.reason,
-        gaps: fillCount,
+        gaps: fixedPlan ? fixedPlan.filter(position => !position.questionId).length : fillCount,
+        save: handleSave, error: loadError || error, published: editing?.published,
+        questions: isGoals ? eligibleScoped : selectedQuestionIds.flatMap(id => candidateById.get(id) ?? []),
         prepare: replace => isGoals ? void submitGoalFill() : void handleSubmitFixedAiFill(replace),
       } : null}>
       {!work.loadError && work.error && (
@@ -2442,10 +2445,13 @@ function ActivityWizardBody({
 
 export function ActivityWizardModal(props: ActivityWizardModalProps) {
   const { open, onOpenChange } = props;
-  const flow = useAuthoringFlow();
+  const host = useAuthoringFlow();
+  // Legacy links may still target an older, unfinished assessment paper.
+  const flow = host?.production && !host.instanceKey ? null : host;
   const [busy, setBusy] = useState(false);
 
   return (
+    <AuthoringContext.Provider value={flow}>
     <Dialog
       open={open}
       onOpenChange={(next) => {
@@ -2470,5 +2476,6 @@ export function ActivityWizardModal(props: ActivityWizardModalProps) {
         )}
       </DialogContent>
     </Dialog>
+    </AuthoringContext.Provider>
   );
 }

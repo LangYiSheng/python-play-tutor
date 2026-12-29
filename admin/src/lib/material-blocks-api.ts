@@ -125,13 +125,17 @@ export interface RecommendInsertedPagesResponse {
   batch_job_id?: string | null;
 }
 
-export interface ApplyRecommendationItem {
-  inserted_page_id?: number | null;
+export interface InsertedPageSnapshot {
   after_page_no: number;
   title: string;
   knowledge_point_id: number | null;
   review_page_no: number | null;
   question_ids: string[];
+}
+
+export interface ApplyRecommendationItem extends InsertedPageSnapshot {
+  inserted_page_id?: number | null;
+  expected_page?: InsertedPageSnapshot | "empty";
 }
 
 export interface ApplyRecommendationsResponse {
@@ -248,6 +252,9 @@ export const materialBlocksApi = {
   list: (courseId: number, materialId: number, signal?: AbortSignal) =>
     api.get<InsertedPagesListResponse>(base(courseId, materialId), signal),
 
+  tryQuestion: (courseId: number, materialId: number, id: string, answer: ObjectiveQuestionAnswer) =>
+    api.post<{ correct: boolean }>(`${base(courseId, materialId)}/try-question`, { question_id: id, answer }),
+
   create: (courseId: number, materialId: number, body: InsertedPageCreatePayload) =>
     api.post<InsertedPageItem>(base(courseId, materialId), body),
 
@@ -290,10 +297,12 @@ export const materialBlocksApi = {
     courseId: number,
     materialId: number,
     body?: { questions_per_page?: number; randomize?: boolean },
+    signal?: AbortSignal,
   ) =>
     api.post<RecommendInsertedPagesResponse>(
       `${base(courseId, materialId)}/recommend`,
       body ?? {},
+      signal,
     ),
 
   applyRecommendations: (

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "cn";
 import { useAuthoringFlow } from "@/features/assessments/authoring-flow";
+import { snapshotOf } from "@/features/authoring/lesson/selection";
 import {
   ArrowLeft,
   BookOpen,
@@ -34,6 +35,7 @@ import {
   materialBlocksApi,
   objectiveKindLabel,
   type InsertedPageItem,
+  type InsertedPageSnapshot,
   type InsertedPageQuestion,
   type InsertedPageRecommendation,
 } from "@/lib/material-blocks-api";
@@ -47,6 +49,7 @@ interface FocusInsertedDraft {
   knowledgePointId: number | null;
   reviewPageNo: number | null;
   questions: InsertedPageQuestion[];
+  expectedPage?: InsertedPageSnapshot;
 }
 
 function isFocusInsertedDraftDirty(
@@ -75,6 +78,7 @@ function toDraft(item: InsertedPageItem): FocusInsertedDraft {
     knowledgePointId: item.knowledge_point_id,
     reviewPageNo: item.review_page_no,
     questions: [...(item.questions ?? [])],
+    expectedPage: snapshotOf(item),
   };
 }
 
@@ -169,11 +173,11 @@ export function FocusInsertedPanel({
   useEffect(() => {
     if (!recommendRequest) return;
     if (hasAvailablePages) {
-      if (launchLesson) launchLesson(currentPageNo);
+      if (launchLesson) launchLesson(currentPageNo, undefined, materialId);
       else setRecommendOpen(true);
     }
     onConsumeRecommendRequest(recommendRequest.seq);
-  }, [recommendRequest, hasAvailablePages, onConsumeRecommendRequest, currentPageNo, launchLesson]);
+  }, [recommendRequest, hasAvailablePages, onConsumeRecommendRequest, currentPageNo, launchLesson, materialId]);
 
   // Strictly sync draft ONLY from explicit selectedId changes (never auto-select on slide flip!).
   useEffect(() => {
@@ -399,7 +403,8 @@ export function FocusInsertedPanel({
         knowledgePointId: draft.knowledgePointId,
         reviewPageNo: draft.reviewPageNo,
         existingQuestionIds: draft.questions.map((q) => q.id),
-      });
+        expectedPage: draft.expectedPage,
+      }, materialId);
       return;
     }
     keepRecommendOpenRef.current = false;
@@ -484,7 +489,7 @@ export function FocusInsertedPanel({
               size="xs"
               variant="outline"
               disabled={Boolean(busy) || !hasAvailablePages}
-              onClick={() => launchLesson ? launchLesson(currentPageNo) : setRecommendOpen(true)}
+              onClick={() => launchLesson ? launchLesson(currentPageNo, undefined, materialId) : setRecommendOpen(true)}
             >
               <Wand2 /> 按知识点推荐随堂
             </Button>
@@ -768,7 +773,7 @@ export function FocusInsertedPanel({
                           )}
                         </div>
                       </div>
-                      {flow && <flow.TryLesson id={q.id} />}
+                      {flow && <flow.TryLesson id={q.id} courseId={courseId} materialId={materialId} />}
                       <Button
                         type="button"
                         size="icon-xs"

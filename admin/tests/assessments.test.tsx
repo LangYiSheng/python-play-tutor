@@ -2350,7 +2350,7 @@ it("normalizes legacy programming_practice goals drafts to fixed mode in readAss
   expect(normalized?.goalsMap[81]?.by_kind).toEqual({ single_choice: 1 });
 });
 
-it("renders the 应用位置 column right after 题目 in the question bank with deduplicated badges, tooltips, and fallbacks", async () => {
+it("renders question sources and usage with deduplicated badges, tooltips, and fallbacks", async () => {
   vi.stubGlobal("fetch", async (path: string) => {
     const url = new URL(path, location.origin);
     if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
@@ -2407,10 +2407,10 @@ it("renders the 应用位置 column right after 题目 in the question bank with
 
   expect(await screen.findByText("多处复用题")).toBeVisible();
   const headers = screen.getAllByRole("columnheader").map((th) => th.textContent?.trim() ?? "");
-  expect(headers).toHaveLength(6);
-  expect(headers.slice(1)).toEqual(["题目与知识点", "题型 / 难度", "用途与占用", "状态", "操作"]);
+  expect(headers).toEqual(["", "题目与知识点", "来源", "题型 / 难度", "用途与占用", "状态", "操作"]);
 
   const multiRow = screen.getByText("多处复用题").closest("tr")!;
+  expect(within(multiRow).getByText("课程导入")).toBeVisible();
   expect(within(multiRow).getByTitle("已用于测验：第一章测验、期中测验")).toHaveTextContent("测验×2");
   expect(within(multiRow).getByLabelText("已用于测验：第一章测验、期中测验")).toHaveAttribute("tabindex", "0");
   expect(within(multiRow).getByTitle("已用于练习：变量练习")).toHaveTextContent("练习");
@@ -3023,7 +3023,9 @@ it("filters Questions page by usage_state (unused/used), forwards usage_state in
 
   // Select current page + cross-page select all -> forwards usage_state=unused and batches only assessment-only rows
   await user.click(screen.getByRole("checkbox", { name: "选择本页内容" }));
-  await user.click(await screen.findByRole("button", { name: /选中全部筛选结果 \(3 道\)/ }));
+  const selectAll = await screen.findByRole("button", { name: "选中全部可管理题目" });
+  expect(selectAll.parentElement).toHaveTextContent("共 3 道筛选结果");
+  await user.click(selectAll);
   await waitFor(() =>
     expect(listQueries.some((p) => p.get("size") === "100" && p.get("usage_state") === "unused")).toBe(true),
   );

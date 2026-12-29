@@ -406,7 +406,7 @@ export function ChapterKpsView({
                             type="button"
                             size="xs"
                             variant="outline"
-                            onClick={() => flow ? flow.launch("kp", pt.id) : setAiPoint(pt)}
+                            onClick={() => flow ? flow.launch("kp", pt.id, { chapterId: chapter.id }) : setAiPoint(pt)}
                           >
                             <Sparkles /> AI 出题
                           </Button>

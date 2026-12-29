@@ -1,12 +1,56 @@
 import { createContext, useContext, useLayoutEffect, useRef, type ComponentType, type ReactNode } from "react";
-import type { Activity } from "@/lib/types";
+import type { Activity, QuestionCandidate } from "@/lib/types";
+import type { AuthoringSlotInput } from "@/lib/authoring-api";
 import type { ActivityAssemblyMode, ActivityPlan } from "@/lib/course-studio-api";
+import type { InsertedPageSnapshot } from "@/lib/material-blocks-api";
 import type { PaperSettings } from "./use-assessment-paper";
 import type { FixedPosition } from "./fixed-composition";
 import type { PlanMinutes } from "./activity-plan";
 import type { ProgrammingTierKey } from "./wizard-v2-shared-ui";
 
 export type ActivityKind = "objective" | "programming" | "assessment";
+export interface LessonDraft {
+  insertedPageId: number | null;
+  afterPageNo: number;
+  title: string;
+  knowledgePointId: number | null;
+  reviewPageNo: number | null;
+  existingQuestionIds: string[];
+  expectedPage?: InsertedPageSnapshot;
+}
+
+export interface PlanSelection {
+  title: string;
+  source: "all_new" | "bank_first";
+  slots: AuthoringSlotInput[];
+  initial?: unknown;
+}
+
+interface SharedPlanProps {
+  courseId: number;
+  chapterId?: number;
+  initial?: unknown;
+  onNext: (plan: PlanSelection) => void;
+  onClose: () => void;
+  busy?: boolean;
+}
+export interface BankPlanProps extends SharedPlanProps {
+  pointId?: number;
+  kind?: string;
+}
+export interface LessonPlanProps extends SharedPlanProps {
+  pageNo: number;
+  draft?: LessonDraft;
+  materialId: number;
+}
+
+export interface BankProps {
+  courseId: number;
+  routeSearch?: string;
+  onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
+  onOpenChapterActivity?: (chapterId: number, activityId?: string | null) => void;
+}
+
 export type AssemblyState = PaperSettings & {
   mode: ActivityAssemblyMode;
   selected: string[];
@@ -31,39 +75,38 @@ export interface AuthoringPlan {
   reason: string;
   gaps: number;
   prepare: (replace?: boolean) => void;
+  save?: (publish: boolean) => Promise<void>;
+  error?: string;
+  published?: boolean;
+  questions?: QuestionCandidate[];
 }
 export interface AuthoringFlow {
+  production?: boolean;
+  newActivityId?: string;
   initial?: AssemblyState;
   initialMode?: ActivityAssemblyMode;
-  open: (kind: ActivityKind, activity?: Activity | null) => void;
+  open: (kind: ActivityKind, activity?: Activity | null, chapterId?: number) => void;
   prepare: (request: object, state: AssemblyState) => void;
   switchMode: (state: AssemblyState) => void;
-  Bank: ComponentType<{ courseId: number; routeSearch?: string }>;
+  Bank: ComponentType<BankProps>;
   DrawQuestion: ComponentType<{ id: string; showAnswers: boolean }>;
   Frame: ComponentType<{ plan: AuthoringPlan; children: ReactNode }>;
   Tools: ComponentType;
-  TryLesson: ComponentType<{ id: string }>;
+  TryLesson: ComponentType<{ id: string; courseId?: number; materialId?: number }>;
   lessonResult?: { seq: number; pageId: number | null; ids: string[] };
-  launchLesson: (pageNo: number, draft?: {
-    insertedPageId: number | null;
-    afterPageNo: number;
-    title: string;
-    knowledgePointId: number | null;
-    reviewPageNo: number | null;
-    existingQuestionIds: string[];
-  }) => void;
+  launchLesson: (pageNo: number, draft?: LessonDraft, materialId?: number) => void;
   InboxPane: ComponentType<{ tab: "review" | "jobs"; close: () => void }>;
   queue: { count: number; running: unknown[]; total: number; decks: { id: number }[] };
   requestedDeck: number | null;
   requestDeck: (id: number | null) => void;
   instanceKey: string;
   heading?: Pick<AssemblyState, "title" | "required" | "studentMaxPercent">;
-  launch: (source: "bank" | "kp", point?: number) => void;
+  launch: (source: "bank" | "kp", point?: number, options?: { chapterId?: number; kind?: string }) => void;
   revision: number;
 }
 
-// The normal teacher application has no provider. The branch preview supplies
-// the local question service and coordinates tasks across authoring windows.
+// Preview and authenticated sessions provide separate implementations. A missing
+// provider leaves the original editor available for standalone or legacy callers.
 export const AuthoringContext = createContext<AuthoringFlow | null>(null);
 export function useAuthoringFlow() {
   return useContext(AuthoringContext);

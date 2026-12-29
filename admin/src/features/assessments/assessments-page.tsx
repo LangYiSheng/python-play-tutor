@@ -1,7 +1,10 @@
 import { useAuthoringFlow } from "./authoring-flow";
+import { types } from "@/features/authoring/bank/distribution";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Database,
+  ArrowRightLeft,
+  ChevronDown,
   Download,
   FileSpreadsheet,
   ListTodo,
@@ -13,6 +16,7 @@ import {
 import { Empty, ErrorNotice, PageHeader } from "@/components/common";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
@@ -42,6 +46,8 @@ interface RouteParams {
   chapter?: number;
   question?: string;
   category?: ActivityAssemblyCategory;
+  matrix: boolean;
+  filter: string;
 }
 
 const ASSEMBLY_CATEGORIES: readonly ActivityAssemblyCategory[] = [
@@ -64,6 +70,7 @@ function readParams(search: string = location.search): RouteParams {
         ? rawStatus
         : "all";
   const rawChapter = Number(params.get("chapter"));
+  const rawKind = params.get("kind") ?? "";
   const rawQuestion = params.get("question")?.trim() ?? "";
   const rawCategory = params.get("category");
   const category = ASSEMBLY_CATEGORIES.includes(rawCategory as ActivityAssemblyCategory)
@@ -71,6 +78,9 @@ function readParams(search: string = location.search): RouteParams {
     : undefined;
   return {
     tab,
+    matrix: params.get("view") === "matrix",
+    filter: types.find((k, i) => k === rawKind || String(i) === rawKind)
+      ?? (rawKind === "python" || rawKind === "objective" ? rawKind : "all"),
     point: Number.isSafeInteger(rawPoint) && rawPoint > 0 ? String(rawPoint) : undefined,
     status,
     chapter: Number.isSafeInteger(rawChapter) && rawChapter > 0 ? rawChapter : undefined,
@@ -88,17 +98,19 @@ interface AssessmentsPageProps {
 
 export function AssessmentsPage(props: AssessmentsPageProps) {
   const flow = useAuthoringFlow();
-  if (flow) return <flow.Bank courseId={props.courseId} routeSearch={props.routeSearch} />;
+  if (flow) return <flow.Bank {...props} />;
   return <AssessmentWorkspace {...props} />;
 }
 
-function AssessmentWorkspace({
+export function AssessmentWorkspace({
   courseId,
   routeSearch,
   onOpenCoursewarePage,
   onOpenChapterActivity,
 }: AssessmentsPageProps) {
+  const flow = useAuthoringFlow();
   const [route, setRoute] = useState<RouteParams>(() => readParams(routeSearch ?? location.search));
+  const modern = flow?.production && route.tab === "bank";
   const lastRouteSearchRef = useRef<string | undefined>(routeSearch);
   const [aiOpen, setAiOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -116,6 +128,14 @@ function AssessmentWorkspace({
   const reloadBankRef = useRef<(() => void) | null>(null);
   const questionsActionsRef = useRef<QuestionsActionsHandle | null>(null);
   const canLeave = useCanLeave();
+  const revision = flow?.revision;
+  const lastRevision = useRef(revision);
+  useEffect(() => {
+    if (lastRevision.current === revision) return;
+    lastRevision.current = revision;
+    reloadBankRef.current?.();
+    setSummaryTick((value) => value + 1);
+  }, [revision]);
 
   const captureJobQuestionIds = useCallback((job: CourseStudioJob) => {
     const rawIds = job.result?.question_ids;
@@ -262,6 +282,8 @@ function AssessmentWorkspace({
     updateSearch((params) => {
       params.set("tab", next);
       if (next !== "bank") {
+        params.delete("view");
+        params.delete("kind");
         params.delete("point");
         params.delete("pointName");
         params.delete("status");
@@ -381,8 +403,8 @@ function AssessmentWorkspace({
   return (
     <div className="space-y-4">
       <PageHeader
-        title="题库与试卷"
-        description="统一管理课程六类题型资产，以及用于纸质考试与学习通导出的跨章离线试卷。"
+        title={modern ? "智能题库" : "题库与试卷"}
+        description={modern ? undefined : "统一管理课程题目，以及用于纸质考试与学习通导出的跨章离线试卷。"}
       >
         {(outstanding.length > 0 || studioJobs.error) && (
           <Button variant="outline" size="sm" aria-haspopup="dialog" onClick={() => setJobsVisible(true)}>
@@ -395,7 +417,35 @@ function AssessmentWorkspace({
           </Button>
         )}
 
-        {route.tab === "bank" && (
+        {modern && (
+          <>
+            <Button variant="ghost" size="sm" onClick={() => switchTab("exams")}>
+              <FileSpreadsheet /> 离线组卷{examCount ? `（${examCount}）` : ""}
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
+                <ArrowRightLeft /> 导入与导出 <ChevronDown />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="qb-menu">
+                <DropdownMenuItem onClick={() => questionsActionsRef.current?.openImportCoding()}>
+                  <Upload /> 导入编程题
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setExportOpen(true)}>
+                  <Download /> 学习通导出与预检
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button variant="outline" size="sm" onClick={() => questionsActionsRef.current?.openNewQuestion()}>
+              <Plus /> 新建题目
+            </Button>
+            <Button size="sm" onClick={() => flow.launch("bank", route.point ? Number(route.point) : undefined,
+              { chapterId: route.chapter, kind: route.filter })}>
+              <Sparkles /> AI 智能出题
+            </Button>
+          </>
+        )}
+
+        {!modern && route.tab === "bank" && (
           <>
             <Button type="button" variant="outline" size="sm" onClick={() => setExportOpen(true)}>
               <Download aria-hidden="true" />
@@ -453,7 +503,7 @@ function AssessmentWorkspace({
       </Dialog>
 
       <Tabs value={route.tab} onValueChange={switchTab} className="space-y-4">
-        <TabsList variant="line">
+        {!modern && <TabsList variant="line">
           <TabsTrigger value="bank">
             <Database aria-hidden="true" />
             <span>智能题库</span>
@@ -477,12 +527,27 @@ function AssessmentWorkspace({
               </Badge>
             )}
           </TabsTrigger>
-        </TabsList>
+        </TabsList>}
 
         <TabsContent value="bank">
           <Questions
             key={courseId}
             courseId={courseId}
+            catalog={modern ? {
+              chapter: route.chapter, point: route.point ? Number(route.point) : undefined,
+              matrix: route.matrix, kind: route.filter, revision: summaryTick,
+              select: ({ chapter, point, matrix, kind }) => updateSearch((params) => {
+                if (chapter) params.set("chapter", String(chapter));
+                else params.delete("chapter");
+                if (point) params.set("point", String(point));
+                else params.delete("point");
+                params.delete("pointName");
+                if (matrix) params.set("view", "matrix");
+                else params.delete("view");
+                if (kind !== "all") params.set("kind", kind);
+                else params.delete("kind");
+              }),
+            } : undefined}
             chapterId={route.chapter ? String(route.chapter) : "all"}
             onChapterChange={changeChapter}
             initialQuestionId={route.question}

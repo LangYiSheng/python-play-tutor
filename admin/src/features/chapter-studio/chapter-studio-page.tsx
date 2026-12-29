@@ -1521,7 +1521,8 @@ function DeckRowItem({
   onDeleteMaterial: (material: Material) => void;
 }) {
   const { task, material } = entry;
-  const reviewByDeck = !!useAuthoringFlow();
+  const flow = useAuthoringFlow();
+  const reviewByDeck = !!flow && !flow.production;
   const drag = useSortable({ id: task.material_id, disabled: busy || !sortable });
   const isRequired = task.task_role === "required";
   const isPpt = task.kind.trim().toLowerCase() === "presentation";
@@ -2305,10 +2306,6 @@ function ChapterStudioInner({
     initialKind: "objective" | "programming" | "assessment";
   }>({ open: false, editing: null, initialKind: "objective" });
   const flow = useAuthoringFlow();
-  const openWizard = useCallback((request: typeof wizardState) => {
-    if (flow) flow.open(request.initialKind, request.editing);
-    else setWizardState(request);
-  }, [flow]);
   const [previewActivity, setPreviewActivity] = useState<Activity | null>(null);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [previewData, setPreviewData] = useState<MaterialPreview | null>(null);
@@ -2666,6 +2663,10 @@ function ChapterStudioInner({
     () => chapters.find((c) => c.id === selectedChapterId) ?? chapters[0] ?? null,
     [chapters, selectedChapterId],
   );
+  const openWizard = useCallback((request: typeof wizardState) => {
+    if (flow) flow.open(request.initialKind, request.editing, request.editing?.chapter_id ?? activeChapter?.id);
+    else setWizardState(request);
+  }, [flow, activeChapter?.id]);
   const activeChapterNumber = activeChapter
     ? (activeChapter.order_index ?? chapters.indexOf(activeChapter) + 1)
     : 1;
@@ -3331,7 +3332,7 @@ function ChapterStudioInner({
   );
 
   // Per-chapter prep summaries for D1 nav rail + D2 active chapter card
-  const reviewByDeck = !!flow;
+  const reviewByDeck = !!flow && !flow.production;
   const prepByChapterId = useMemo(() => {
     const map = new Map<number, ChapterPrepSummary>();
     if (!snapshot || !course.data || !effectiveMaterialsPayload) return map;
@@ -3648,7 +3649,7 @@ function ChapterStudioInner({
   }
 
   function openPendingScript(materialId: number) {
-    if (!onOpenInbox || !flow?.queue.decks.some((d) => d.id === materialId)) return false;
+    if (!onOpenInbox || flow?.production || !flow?.queue.decks.some((d) => d.id === materialId)) return false;
     flow.requestDeck(materialId);
     onOpenInbox("review");
     return true;

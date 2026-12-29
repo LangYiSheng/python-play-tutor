@@ -1,4 +1,5 @@
 import { useAuthoringFlow } from "@/features/assessments/authoring-flow";
+import { AuthoringProvider, useAuthoringQueue } from "@/features/authoring/provider";
 import { TablePreferences } from "@/components/management-table";
 import { RouteErrorBoundary, lazyRoute } from "@/components/route-error-boundary";
 import brandIconUrl from "@/assets/favicon.svg";
@@ -730,6 +731,8 @@ function Workbench() {
       : null;
   const creation = useCreationNotices(activeCourseIdForBadge, user?.id, inboxOpen);
   const flow = useAuthoringFlow();
+  const authoringCourseId = flow ? null : activeCourseIdForBadge;
+  const authoring = useAuthoringQueue(authoringCourseId, user?.id, inboxOpen, inboxRevision);
   const inboxFeed = useCourseInboxBadge(
     activeCourseIdForBadge, inboxRevision, inboxOpen && inboxTab === "jobs", user?.id,
   );
@@ -737,7 +740,13 @@ function Workbench() {
     ...inboxFeed, materialCount: 0, materialPagesCount: 0, questionCount: 0,
     reviewCount: flow.queue.count, activeJobsCount: flow.queue.running.length,
     totalBadge: flow.queue.total,
-  } : inboxFeed;
+  } : {
+    ...inboxFeed,
+    reviewCount: inboxFeed.reviewCount + authoring.count,
+    activeJobsCount: inboxFeed.activeJobsCount + authoring.running.length,
+    failedJobsCount: inboxFeed.failedJobsCount + authoring.failed,
+    totalBadge: inboxFeed.totalBadge + authoring.total,
+  };
   const adminBadge = useAdminInboxBadge(
     Boolean(user && !user.must_change_password && user.role === "admin" && globalPage),
     inboxRevision,
@@ -1356,7 +1365,7 @@ function Workbench() {
     setTownDialogOpen(true);
   }
 
-  const documentTitle = flow && page === "assessments" ? `智能题库 · ${course?.name ?? "教学工作台"}` : resolveDocumentTitle({
+  const documentTitle = page === "assessments" ? `智能题库 · ${course?.name ?? "教学工作台"}` : resolveDocumentTitle({
     loading,
     user,
     page,
@@ -1917,6 +1926,7 @@ function Workbench() {
   const TopCourseIcon = topCourseNavItem.icon;
 
   return (
+    <AuthoringProvider key={user.id + ":" + authoringCourseId} courseId={authoringCourseId} viewerId={user.id} queue={authoring}>
     <div className="app-shell">
       {/* Unified full-width sticky Topbar across Hub, Course & Admin (Demo A1–A3) */}
       <header className="topbar">
@@ -2226,7 +2236,7 @@ function Workbench() {
                     <div key={group}>
                       <p className="nav-label">{group}</p>
                       {coursePrimaryNav
-                        .map(item => flow && item.key === "assessments" ? { ...item, title: "智能题库" } : item)
+                        .map(item => item.key === "assessments" ? { ...item, title: "智能题库" } : item)
                         .filter((item) => item.group === group)
                         .map((item) => {
                           const Icon = item.icon;
@@ -2366,7 +2376,7 @@ function Workbench() {
         mode={globalPage ? "admin" : "course"}
         courseId={activeCourseIdForBadge}
         initialTab={inboxTab}
-        feed={globalPage ? adminBadge : inboxBadge}
+        feed={globalPage ? adminBadge : flow ? inboxBadge : inboxFeed}
         onTabChange={setInboxTab}
         creation={creation}
         onOpenCreation={(id, queue) => {
@@ -2624,5 +2634,6 @@ function Workbench() {
         </DialogContent>
       </Dialog>
     </div>
+    </AuthoringProvider>
   );
 }
