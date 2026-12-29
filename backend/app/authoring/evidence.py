@@ -21,7 +21,10 @@ from ..course_studio import adapter
 from ..course_studio.knowledge_service import resolved_point_sources
 from ..models import Chapter, KnowledgePoint, Material, MaterialChapter, User
 
-from .intent import correct_choice_count, preserve_answer, requested_examples, requested_program
+from .intent import (
+    correct_choice_count, only_explanation, preserve_answer, preserve_program, requested_examples,
+    requested_program, revision_difficulty, wants_target_input,
+)
 from .models import AuthoringItem
 
 Location = tuple[int, int]
@@ -331,6 +334,8 @@ class Sources:
                 slot["example_terms"] = examples
             if requested_program(plan):
                 slot["require_snippet"] = True
+            if plan["kind"] == "code_input" and wants_target_input(plan.get("revision_note", ""), plan.get("note", "")):
+                slot["target_input"] = True
             if plan["kind"] == "multiple_choice":
                 slot["correct_count"] = correct_choice_count(
                     plan.get("revision_note", ""), plan.get("note", ""), settings["requirements"],
@@ -344,10 +349,39 @@ class Sources:
             )
             if item.operation == "revise":
                 original = item.result["question"]
-                slot["keep_answer"] = preserve_answer(plan.get("revision_note", ""))
+                note = plan.get("revision_note", "")
+                previous = original.get("source", {}).get("difficulty", "")
+                slot["difficulty"] = revision_difficulty(note, previous, settings["difficulty"])
+                current = revision_difficulty("", previous, settings["difficulty"])
+                if slot["difficulty"] != current:
+                    slot["change_level"] = "down" if current == "hard" or slot["difficulty"] == "easy" else "up"
+                slot["keep_answer"] = preserve_answer(note)
+                if only_explanation(note):
+                    slot["locked_question"] = original
+                    slot["edit_scope"] = "explanation"
+                elif (original["kind"] == "fill" and slot["keep_answer"]
+                      and (examples or re.search(r"场景|情境|背景", note))):
+                    # The original gap, program and expected value stay together.
+                    slot["locked_question"] = original
+                    slot["edit_scope"] = "scene"
+                elif original["kind"] in {"code_order", "code_compare", "code_input", "python"} and preserve_program(note):
+                    # Never serialize this record into a model message. It is used only
+                    # when assembling and rechecking the new draft on the server.
+                    slot["locked_question"] = original
+                    slot["edit_scope"] = (
+                        "scene" if examples or any(k in note for k in ("场景", "情境", "比喻", "背景"))
+                        else "explanation" if "解析" in note and "题干" not in note else "wording"
+                    )
                 # If the first rewrite lost an object used in the choices, a
                 # requested new setting can frame the intact problem instead.
                 slot["frame_original"] = bool(slot["keep_answer"] and item.result.get("retry_reason") and examples)
+                # Replace only an introduction added by this workflow. Never
+                # guess whether a teacher's own opening sentence is removable.
+                intro = item.result.get("scene_intro")
+                if (slot.get("edit_scope") == "scene" and intro
+                        and original["prompt"].startswith(intro + "\n\n")):
+                    original = {**original, "prompt": original["prompt"][len(intro) + 2:]}
+                    slot["locked_question"] = original
                 slot["question"] = {key: original.get(key) for key in ("title", "prompt", "options", "samples", "starter_code", "structure")}
             slots.append(slot)
         return slots, pages, {v: k for k, v in numbers.items()}, "\n".join(filter(None, rules))

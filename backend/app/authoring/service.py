@@ -18,6 +18,7 @@ from .evidence import Sources, digest, public_pages
 from .models import AuthoringAction, AuthoringCall, AuthoringItem, AuthoringJob, AuthoringTemplate
 
 ACTIVE = ("queued", "running")
+_MODEL_ACTIONS = {"generate", "retry", "regenerate", "revise", "ai_review"}
 _ANGLES = {
     "single_choice": ("追踪执行结果", "区分易混规则", "判断边界条件", "选择正确的实现", "诊断常见错误"),
     "multiple_choice": ("辨析多种执行结果", "比较等价写法", "识别错误推断", "检查适用条件"),
@@ -104,6 +105,8 @@ def detail(db: Session, job: AuthoringJob, items: list[AuthoringItem] | None = N
             "topic": it.evidence["topic"],
             "evidence_pages": public_pages(it.evidence),
             "status": it.status,
+            "reviewing": it.operation == "ai_review" and it.status in ACTIVE,
+            "revising": it.operation == "revise" and it.status in ACTIVE,
             "version": it.version,
             "question_id": it.question_id,
             "checked": it.checked,
@@ -243,11 +246,15 @@ def _queue(it: AuthoringItem, action: Action, sources: Sources, settings: dict) 
         "retry": {"failed", "cancelled"},
         "regenerate": {"review", "failed", "cancelled"},
         "revise": {"review"},
+        "ai_review": {"review"},
     }
     if it.status not in allowed[name]:
         raise HTTPException(409, "该题不在可生成范围，请刷新任务")
     if it.result.get("suggestion"):
         raise HTTPException(409, "请先采纳或放弃修改建议")
+    if name == "ai_review":
+        review.require_reviewable(it.result)
+        sources.validate(it)
     if it.result.get("question"):
         it.result = {**it.result, "original": {"plan": it.plan, "evidence": it.evidence, "checked": it.checked, "skipped": it.skipped}}
     plan = {k: v for k, v in it.plan.items() if k not in {"revision_note", "revision_refs"}}
@@ -256,9 +263,10 @@ def _queue(it: AuthoringItem, action: Action, sources: Sources, settings: dict) 
     if name == "regenerate":
         angles = _ANGLES[it.plan["kind"]]
         plan["angle"] = angles[(angles.index(plan["angle"]) + 1) % len(angles)] if plan["angle"] in angles else angles[0]
-    it.plan = plan
-    it.evidence = sources.freeze(plan, settings)
-    it.operation = "revise" if name == "revise" else "generate"
+    if name != "ai_review":
+        it.plan = plan
+        it.evidence = sources.freeze(plan, settings)
+    it.operation = name if name in {"revise", "ai_review"} else "generate"
     it.status = "queued"
     it.result = {k: v for k, v in it.result.items() if k not in {"suggestion", "error", "retry_reason"}}
     it.attempts = 0
@@ -335,9 +343,9 @@ def act(db: Session, user: User, course_id: int, job_id: str, body: Action) -> d
         picked.append(it)
     action = body.action
     _save_context(job, body.context)
-    if action in {"generate", "retry", "regenerate", "revise"}:
+    if action in _MODEL_ACTIONS:
         _assert_configured(db)
-    if body.plan or action in {"generate", "retry", "regenerate", "revise", "approve"}:
+    if body.plan or action in _MODEL_ACTIONS or action == "approve":
         sources = Sources(db, user, course_id)
         if body.plan:
             _apply_plan(job, items, body.plan, sources)
@@ -357,7 +365,7 @@ def act(db: Session, user: User, course_id: int, job_id: str, body: Action) -> d
             it.status = "review" if it.result.get("question") else "cancelled"
             restore(it)
             it.lease = it.expires = None
-        elif action in {"generate", "retry", "regenerate", "revise"}:
+        elif action in _MODEL_ACTIONS:
             _queue(it, body, sources, job.settings)
         elif it.status != "review":
             raise HTTPException(409, "请重新选择尚未入库的待审题")

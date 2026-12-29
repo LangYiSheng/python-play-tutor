@@ -6,7 +6,9 @@ answers and previous failures are never parsed as instructions.
 
 from __future__ import annotations
 
+import io
 import re
+import tokenize
 
 # Treat a concrete named example as requested, not every noun in a paragraph.
 # Avoid trying to infer implicit pedagogical goals or "A or B" alternatives.
@@ -18,7 +20,7 @@ _REQUIRED = re.compile(r"(?:必须|务必|一定要)(?:在题干中?)?(?:包含|
 _SKIP = re.compile(r"不(?:要|能|用|必|允许|应该|可|需)|避免|禁止|别用|取消|去掉|例如|比如|或者|也行|也可|任选|也可以不用|或|[?？]")
 _GENERIC = re.compile(
     r"(?:这个|上面|以上|下面|类似|日常|生活|生活化|实际|真实|具体|不同|简单|生动|常见|容易理解|贴切|"
-    r"一个|一种|全新|新的?|其他|其它|典型|有趣|相关|合适|直观|恰当|包含|举个|这样|另一个|工作|学习|身边|中的?)+"
+    r"贴近|学生生活|校园生活|一个|一种|全新|新的?|其他|其它|典型|有趣|相关|合适|直观|恰当|包含|举个|这样|另一个|工作|学习|身边|中的?)+"
 )
 
 
@@ -96,3 +98,73 @@ def preserve_answer(note: str) -> bool:
         ):
             return True
     return False
+
+
+def only_explanation(note: str) -> bool:
+    """A narrow opt-in. Do not infer this from '换个场景，补充解析'."""
+    return bool(re.search(
+        r"(?:^|[，,。；;\s])(?:请)?(?:只|仅)(?:修改?|调整|改写|补充|优化|润色|完善|更新|重写)(?:本题的?|这道题的?)?(?:答案)?解析",
+        note,
+    )) and not re.search(r"(?:改为|改成|换成|更换|改写题干|修改选项|换个|提高难度|降低难度|[?？])", note)
+
+
+def revision_difficulty(note: str, previous: str, fallback: str) -> str:
+    """Keep the accepted item's level, even if its batch had a mixed difficulty."""
+    levels = ("easy", "medium", "hard")
+    current = {"易": "easy", "中": "medium", "难": "hard"}.get(previous, fallback)
+    changes = set()
+    for clause in re.split(r"[。！!\n；;，,]", note):
+        if re.fullmatch(r"\s*(?:请|帮我|请帮我)?(?:把这道题|将本题|适当|稍微)?\s*(?:提高|增加|提升)(?:本题的?)?难度\s*", clause):
+            changes.add(1)
+        elif re.fullmatch(r"\s*(?:请|帮我|请帮我)?(?:把这道题|将本题|适当|稍微)?\s*(?:降低|减小)(?:本题的?)?难度\s*", clause):
+            changes.add(-1)
+    if len(changes) != 1:
+        return current
+    index = levels.index(current) if current in levels else 1
+    return levels[min(2, max(0, index + changes.pop()))]
+
+
+def preserve_program(note: str) -> bool:
+    """Keep runnable materials server-side when the edit is explicitly about the wording."""
+    if preserve_answer(note):
+        return True
+    for clause in re.split(r"[。！!\n；;，,]", note):
+        if re.search(r"(?:无需|不必|不用|不要|不需|可以不|别|不再|不应|是否)\s*(?:要|再)?(?:保留|保持|沿用)|[?？]", clause):
+            continue
+        if re.search(
+            r"(?:只|仅)(?:修改?|调整|改写|补充|优化|润色)(?:题干|情境|语境|场景|表述|解析|措辞)"
+            r"|(?:保留|保持|沿用|不要改(?:动|变)?|不改(?:动|变)?)(?:这道题|本题|原题|原来|原有|原)?(?:中的|的)?"
+            r"(?:初始|原始|两段|所有|全部)?(?:计算规则|规则|代码|程序|输入|输出|样例|算法|测试用例)"
+            r"|(?:规则|代码|程序|样例|算法|测试用例)(?:保持)?不(?:变|动|改)", clause,
+        ):
+            return True
+    return False
+
+
+def same_steps(original: str, revised: str) -> bool:
+    """Compare Python tokens locally. Ignore comments and renumbered constants, never run code."""
+    def steps(source: str) -> list[str]:
+        return [
+            "0" if token.type == tokenize.NUMBER else token.string
+            for token in tokenize.generate_tokens(io.StringIO(source.strip()).readline)
+            if token.type not in {tokenize.COMMENT, tokenize.NL}
+        ]
+
+    try:
+        return steps(original) == steps(revised)
+    except (SyntaxError, tokenize.TokenError):
+        return original.strip() == revised.strip()
+
+
+def wants_target_input(note: str, original: str = "") -> bool:
+    """Only pin the input goal when the teacher actually specified the desired output."""
+    def requested(text: str) -> bool:
+        return any(
+            not _SKIP.search(part) and bool(re.search(r"(?:目标|给定|指定|预期|特定)(?:的)?(?:输出|结果)", part))
+            for part in re.split(r"[。！!\n；;，,]", text)
+        )
+
+    if requested(note):
+        return True
+    # A follow-up about wording or difficulty does not cancel the original goal.
+    return requested(original) and not re.search(r"反例|找错|触发异常|取消|不再|不要.*(?:目标|输出)", note)

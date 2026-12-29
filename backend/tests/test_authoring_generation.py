@@ -1,11 +1,13 @@
+import asyncio
 import json
 
 import httpx
 import pytest
 
 from app import case_verification
-from app.authoring.generation import generate_batch
-from app.authoring.generation_coding import _private_inputs
+from app.authoring.generation import _has_filler, _invalid_content, _public_question, _unchanged_task, generate_batch
+from app.authoring.generation_coding import _deduplicate_starter, _private_inputs, debug_input_problem
+from app.authoring.intent import only_explanation, revision_difficulty, same_steps, wants_target_input
 from app.course_studio.engine import exercises
 from app.course_studio.engine.llm import LLMClient, LLMFailed, _complete_questions
 
@@ -49,13 +51,103 @@ def ballot(*keys):
     ]}
 
 
+def test_level_change_is_more_than_a_hint_scene_or_reshuffle():
+    debug = {"kind": "python", "source": {"coding_type": "debug"}, "prompt": "改正程序", "starter_code": "print(1)"}
+    assert _unchanged_task(_public_question(debug), {**debug, "prompt": "改正程序，只需改一处"})
+    assert not _unchanged_task(_public_question(debug), {**debug, "starter_code": "print(1 + 1)"})
+    blank = {**debug, "source": {"coding_type": "fill_code"}}
+    assert not _unchanged_task(_public_question(blank), {**blank, "prompt": "填写代码来实现新的计算条件"})
+    trace = {"kind": "boolean", "source": {}, "prompt": "结果为 5。\nx = 5\nprint(x)"}
+    assert _unchanged_task(_public_question(trace), {**trace, "prompt": "校园记账。" + trace["prompt"]})
+    assert not _unchanged_task(_public_question(trace), {**trace, "prompt": "结果为 5。\nx = 5\nx += 1\nprint(x)"})
+    blocks = [{"code": "x = 5"}, {"code": "print(x)"}]
+    order = {"kind": "code_order", "source": {}, "structure": {"blocks": blocks}}
+    assert _unchanged_task(_public_question(order), {**order, "structure": {"blocks": blocks[::-1]}})
+
+
+def test_follow_up_difficulty_changes_keep_the_input_goal_and_reject_renumbering():
+    original = "构造让程序达到指定输出的输入。"
+    assert wants_target_input("", original)
+    assert wants_target_input("提高难度，增加边界条件的考查。", original)
+    assert not wants_target_input("改为触发异常。", original)
+    assert not wants_target_input("换成构造反例。", original)
+    assert same_steps("if i%3==0:\n    count+=1", "# 统计偶数\nif i % 2 == 0:\n    count += 1")
+    assert not same_steps("for i in range(8):\n    s+=i", "for i in range(8, 0, -1):\n    s+=i")
+    assert not same_steps("print('2')", "print('3')")
+    assert same_steps("print(", "print(")
+    llm = FakeLLM({"questions": [raw(question="输出是什么？\nx = 2\nprint(x + 1)")]})
+    result = generate([slot(change_level="down", difficulty="easy",
+                            question={"prompt": "看以下程序的输出。\nx = 8\nprint(x + 1)"})], llm)
+    assert "未体现难度" in result["s1"]["error"]
+    assert "本次降低难度" in llm.calls[0][0][1]["content"]
+
+
+def test_generated_order_must_not_contain_dummy_steps():
+    for text in ("    result = result + 0", "s *= 1", "a = a", "x -= 0", "pass"):
+        assert _has_filler([{"code": "for i in nums:"}, {"code": text}])
+    for text in ("result = total", "s *= 10", "i += 1", "result = x + 0", "n = n + 0.3"):
+        assert not _has_filler([{"code": text}])
+
+
+def test_counterexample_errors_distinguish_the_problem_without_echoing_private_values():
+    for error, hint in (
+        ("两个程序不能完全相同", "程序 A 和 B 完全相同"),
+        ("请提供正确程序和一个参考反例输入", "示例输入"),
+        ("区分用例 private 的结果相同", "输出相同"),
+        ("反例中的每个数都必须是指定范围内的整数", "超出"),
+    ):
+        text = _invalid_content("code_compare", error + " private")
+        assert hint in text and "private" not in text
+
+
+def test_quick_difficulty_actions_are_relative_to_the_accepted_version():
+    assert revision_difficulty("降低难度，减少推理步骤。", "中", "balanced") == "easy"
+    assert revision_difficulty("请提高难度，增加边界条件。", "易", "hard") == "medium"
+    assert revision_difficulty("提高难度。", "难", "medium") == "hard"
+    assert revision_difficulty("降低难度。", "易", "medium") == "easy"
+    assert revision_difficulty("不要降低难度。", "难", "easy") == "hard"
+    assert revision_difficulty("只补充解析。", "中", "balanced") == "medium"
+    assert revision_difficulty("降低难度，提高难度。", "中", "balanced") == "medium"
+
+
+def test_explanation_only_cannot_modify_original_or_copy_its_key():
+    assert only_explanation("只补充解析中的关键推理步骤和常见易错点，保留原答案。")
+    assert not only_explanation("不只补充解析，还要换个说法。")
+    assert not only_explanation("换成图书馆场景，补充解析。")
+    original = generate([slot()], FakeLLM({"questions": [raw()]}))["s1"]["question"]
+    original["source"]["explanation"] = "private"
+    response = raw(answer="b", question="这段内容不应覆盖题目", explanation="先将两个整数相加，再用 print 输出 3。")
+    model = FakeLLM({"questions": [response]})
+    out = generate([slot(question=original, locked_question=original, edit_scope="explanation", keep_answer=True)], model)["s1"]
+    assert out["verification"] == "computed"
+    for field in ("title", "prompt", "options", "answer"):
+        assert out["question"][field] == original[field]
+    assert out["question"]["source"]["explanation"] == response["explanation"]
+    assert "private" not in json.dumps(model.calls)
+    assert "answer" not in json.loads(model.calls[0][0][1]["content"])["tasks"][0]["original"]
+
+
+def test_keep_fill_program_and_answer_in_scene_change():
+    fill = raw(type="fill_blank", options={}, answer="125",
+               question="以下程序的输出是 ____ 。\n\nn = 1\ns = 0\nwhile n < 10:\n    s = s + n\n    n = n + 2\nelse:\n    s = s + 100\nprint(s)",
+               explanation="先后累加五个奇数再加上一百。")
+    original = generate([slot("fill")], FakeLLM({"questions": [fill]}))["s1"]["question"]
+    reply = {"slot_id": "s1", "page_number": 1, "text": "社区服务中心正在组织排队取号活动。", "explanation": "循环累加奇数得到 25，正常结束后再加 100。"}
+    model = FakeLLM({"questions": [reply]})
+    out = generate([slot("fill", question=original, locked_question=original, edit_scope="scene", keep_answer=True)], model)["s1"]
+    assert out["verification"] == "computed"
+    assert out["question"]["prompt"] == reply["text"] + "\n\n" + original["prompt"]
+    assert out["scene_intro"] == reply["text"]
+    assert out["question"]["answer"] == original["answer"] == ["125"]
+
+
 def test_mixed_batch_binds_ids_pages_and_public_fields():
     model = FakeLLM({"questions": [
         raw(slot_id="s4", type="fill_blank", question="下列代码输出结果是 ____ 。\nprint(0)", answer=0, options={}),
         raw(slot_id="s2", type="true_false", question="循环会一直执行。", answer=False, options={}, page_number=2),
         raw(slot_id="s3", type="multiple", question="下列哪些是偶数？", answer=["b", "d"]),
         raw(answer="c", difficulty="难", knowledge_points=["伪造知识点"], status="ready", chapter_ids=[666]),
-    ]}, ballot("bd"))
+    ]}, {"checks": [{"id": 1, "fact": "有正常终止的循环", "judgment": False}, {**ballot("bd")["checks"][0], "id": 2}]})
     original = {"prompt": "原题", "answer": "private", "options": ["可见", {"answer": "private"}],
                 "hidden_cases": ["private"], "structure": {"goal": {"reference": "private"}},
                 "samples": [{"input": "1", "output": "2", "debug": "private"}], "source": {"explanation": "private"}}
@@ -65,7 +157,8 @@ def test_mixed_batch_binds_ids_pages_and_public_fields():
     ], model)
     assert len(model.calls) == 2
     assert json.loads(model.calls[1][0][1]["content"]) == [
-        {"id": 1, "prompt": "下列哪些是偶数？", "options": ["1", "2", "3", "4"]},
+        {"id": 1, "prompt": "循环会一直执行。", "kind": "boolean"},
+        {"id": 2, "prompt": "下列哪些是偶数？", "options": ["1", "2", "3", "4"]},
     ]
     messages, settings = model.calls[0]
     assert settings["task"] == "basic" and settings["allow_partial"]
@@ -78,6 +171,8 @@ def test_mixed_batch_binds_ids_pages_and_public_fields():
     assert q["source"]["difficulty"] == "中" and q["source"]["page_number"] == 1
     assert result["s1"]["verification"] == "computed"
     assert result["s2"]["verification"] == "manual" and result["s2"]["warnings"] == []
+    assert result["s2"]["ai_review"] == result["s3"]["ai_review"] == {"status": "matched"}
+    assert "ai_review" not in result["s1"]
     assert result["s2"]["question"]["knowledge_point_ids"] == [42]
 
 
@@ -286,13 +381,13 @@ def test_single_and_multiple_share_blind_check_without_assuming_one_correct_sele
 
 
 def test_incomplete_choice_check_cannot_imply_acceptance_or_touch_other_types():
-    from app.authoring.choice_review import review_choices
+    from app.authoring.blind_review import review_answers
     from app.authoring.limits import BudgetExceeded, LostLease
     from app.course_studio.engine.llm import InvalidModelJSON
 
     verified = {"verification": "computed", "question": {"kind": "multiple_choice"}}
-    other = {"verification": "manual", "question": {"kind": "boolean"}}
-    review_choices({"a": verified, "b": other}, FakeLLM())
+    other = {"verification": "sandbox", "question": {"kind": "python"}}
+    review_answers({"a": verified, "b": other}, FakeLLM())
     multiple = {"verification": "manual", "question": {
         "kind": "multiple_choice", "options": ["1", "2", "3", "4"], "answer": ["2", "4"], "prompt": "哪些是偶数？",
     }}
@@ -300,7 +395,7 @@ def test_incomplete_choice_check_cannot_imply_acceptance_or_touch_other_types():
     for checks in ([], [one, one], [one | {"id": True}], [one | {"choices": one["choices"][:3]}],
                    [one | {"choices": [{"fact": "不确定", "selected": None}] * 4}]):
         results = {"a": verified, "b": multiple}
-        review_choices(results, FakeLLM({"checks": checks}))
+        review_answers(results, FakeLLM({"checks": checks}))
         assert results["a"] == verified and results["b"]["retryable"] and "question" not in results["b"]
 
     class Limited:
@@ -311,14 +406,14 @@ def test_incomplete_choice_check_cannot_imply_acceptance_or_touch_other_types():
             raise self.err
 
     results = {"a": verified, "b": multiple}
-    review_choices(results, Limited(BudgetExceeded("达到限额")))
+    review_answers(results, Limited(BudgetExceeded("达到限额")))
     assert results == {"a": verified, "b": {"error": "达到限额", "retryable": False}}
     results = {"a": verified, "b": multiple, "c": other}
-    review_choices(results, Limited(InvalidModelJSON("raw model response")))
+    review_answers(results, Limited(InvalidModelJSON("raw model response")))
     assert results["a"] is verified and results["c"] is other
     assert results["b"]["retryable"] and "raw model response" not in results["b"]["error"]
     with pytest.raises(LostLease):
-        review_choices({"b": multiple}, Limited(LostLease()))
+        review_answers({"b": multiple}, Limited(LostLease()))
 
 
 def test_stable_prefix_and_exclusion_of_malformed_siblings():
@@ -428,11 +523,48 @@ def test_structured_reuses_isolated_verifier(monkeypatch, kind):
         return [{"actual": 7 if kind == "code_input" else int(label.endswith("B"))}]
 
     monkeypatch.setattr(case_verification, "_run", judge)
-    model = FakeLLM({"questions": [q]}, {"questions": [{**q, "page_number": 99}]})
+    checks = [{"checks": [{"id": 1, "fact": "检验边界输入", "program": q["answer"]["program"]}]}] if kind == "code_compare" else []
+    model = FakeLLM({"questions": [q]}, *checks, {"questions": [{**q, "page_number": 99}]})
     result = generate([slot(kind)], model)["s1"]
     assert result["verification"] == "sandbox" and result["question"]["kind"] == kind
     assert len(calls) == (2 if kind == "code_compare" else 1)
+    if kind == "code_compare":
+        assert result["ai_review"] == {"status": "matched"}
+        submitted = json.loads(model.calls[1][0][1]["content"])[0]
+        assert submitted["programs"] == q["structure"]["programs"]
+        assert not set(submitted).intersection({"answer", "tests", "explanation", "witness", "verification"})
     assert not generate([slot(kind)], model)["s1"]["retryable"]
+    original = result["question"]
+    original["answer"]["verification"] = "private"
+    edit = {"page_number": 1, "text": "图书馆整理图书记录。", "explanation": "按照题目要求分步检查边界。"}
+    model = FakeLLM({"questions": [edit]}, *checks)
+    revised = generate([slot(kind, question=original, locked_question=original, edit_scope="scene")], model)["s1"]
+    assert revised["question"]["prompt"].startswith(edit["text"])
+    assert revised["question"]["structure"] == original["structure"]
+    assert len(calls) == (4 if kind == "code_compare" else 2)
+    assert "private" not in json.dumps(model.calls, ensure_ascii=False)
+    task = json.loads(model.calls[0][0][1]["content"])["tasks"][0]["original"]
+    assert task["structure"]["input"] == original["structure"]["input"]
+    assert "answer" not in task and "verification" not in task["structure"]
+    if kind == "code_input":
+        model = FakeLLM({"questions": [{**edit, "explanation": "例如输入 100，结果大于 7。"}]})
+        blocked = generate([slot(kind, question=original, locked_question=original, edit_scope="explanation")], model)["s1"]
+        assert "只允许 10 至 50 的整数" in blocked["error"]
+    if kind == "code_compare":
+        other = "A" if q["answer"]["program"] == "B" else "B"
+        wrong = FakeLLM({"questions": [q]}, {"checks": [{"id": 1, "fact": "复查边界", "program": other}]})
+        assert "与标答不同" in generate([slot(kind)], wrong)["s1"]["error"]
+
+
+def test_debug_distinguishes_protocol_change_from_a_deliberate_logic_bug():
+    reference = "a = list(map(int, input().split()))\nprint(sum(a))"
+    assert "读取输入" in debug_input_problem("n = int(input())\na = [int(input()) for i in range(n)]", reference)
+    assert debug_input_problem("a = input().split()\nprint(sum(a))", reference) is None
+    assert debug_input_problem("n=int(input())\nfor i in range(n-1): print(i)", "n=int(input())\nfor i in range(n): print(i)") is None
+    starter = "n = int(input())\nprint(n + 1)"
+    assert _deduplicate_starter(f"输出两倍。\n{starter}", starter) == "输出两倍。"
+    assert _deduplicate_starter(f"输出两倍。\n代码如下：\n```python\n{starter}\n```", starter) == "输出两倍。"
+    assert _deduplicate_starter("请修改。\nn = int(input())\nprint(n)", starter).endswith("print(n)")
 
 
 def coding_raw(**changes):
@@ -485,6 +617,16 @@ def test_coding_public_projection_and_distinct_hidden_inputs(coding_type):
     assert {x for code, x in judge.calls if "# blind" in code} == inputs
     assert len(model.calls) == 2
     assert "private" not in json.dumps(model.calls, ensure_ascii=False)
+    edit = {"page_number": 1, "text": "图书馆整理借书记录。", "explanation": "将借书数量乘以二即可得到结果。"}
+    model = FakeLLM({"questions": [edit]}, {"code": q["reference_solution"].replace("private", "blind")})
+    repeat = JudgeDouble()
+    result = generate([slot("python", coding_type=coding_type, question=payload, locked_question=payload, edit_scope="scene")], model, repeat)["s1"]
+    assert result["ai_review"]["status"] == "matched"
+    assert result["question"]["prompt"] == edit["text"] + "\n\n" + payload["prompt"]
+    for field in ("samples", "answer", "hidden_cases", "starter_code"):
+        assert result["question"][field] == payload[field]
+    assert "private" not in json.dumps(model.calls, ensure_ascii=False)
+    assert {x for code, x in repeat.calls if "# blind" in code} == inputs
 
 
 def test_failed_judge_does_not_pass_or_publish_logs(monkeypatch):
@@ -610,12 +752,12 @@ def test_request_observer_accounts_for_partial_completion(monkeypatch):
     usage = {"total_tokens": 17, "prompt_tokens": 13, "completion_tokens": 4,
              "prompt_tokens_details": {"cached_tokens": 8}, "secret": "private"}
 
-    def send(self, url, *, headers, json):
+    async def send(self, url, *, headers, json):
         assert json["max_tokens"] == 600
         return httpx.Response(200, json={"choices": [{"finish_reason": "length", "message": {"content": content}}],
                                          "usage": usage})
 
-    monkeypatch.setattr(httpx.Client, "post", send)
+    monkeypatch.setattr(httpx.AsyncClient, "post", send)
     results = generate([slot(), slot(uid="s2")], client(spy))
     assert "question" in results["s1"] and results["s2"]["retryable"]
     assert len(spy.events) == 2 and spy.events[0][:3] == ("before", "course", 600)
@@ -643,16 +785,36 @@ def test_partial_response_only_recovers_unambiguous_top_level_array(content):
 def test_request_observer_settles_once_without_invisible_retries(monkeypatch, status):
     spy = Observer()
 
-    def send(self, *args, **kwargs):
+    async def send(self, *args, **kwargs):
         if status is None:
             raise httpx.ReadTimeout("private")
         return httpx.Response(status, headers={"Retry-After": "2.5"}, json={"usage": {"prompt_tokens": 3}})
 
-    monkeypatch.setattr(httpx.Client, "post", send)
+    monkeypatch.setattr(httpx.AsyncClient, "post", send)
     with pytest.raises(LLMFailed) as caught:
         client(spy).chat_json([])
     assert "private" not in str(caught.value) and len(spy.events) == 2
     assert spy.events[1] == ("after", status, {"prompt_tokens": 3} if status else {}, 2.5 if status else None)
+
+
+def test_metered_request_times_out_even_when_connection_is_kept_alive(monkeypatch):
+    spy = Observer()
+    model = client(spy)
+    model.timeout = 0.05
+    closed = []
+
+    async def trickle(self, *args, **kwargs):
+        try:
+            while True:
+                await asyncio.sleep(0.005)
+        finally:
+            closed.append(True)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", trickle)
+    with pytest.raises(LLMFailed, match="等待响应超时"):
+        model.chat_json([])
+    assert closed == [True]
+    assert len(spy.events) == 2 and spy.events[-1] == ("after", None, {}, None)
 
 
 @pytest.mark.parametrize("stage", ["before", "after"])
@@ -663,12 +825,12 @@ def test_observer_can_interrupt(monkeypatch, stage):
     def interrupt(*args):
         raise RuntimeError("cancelled")
 
-    def send(self, *args, **kwargs):
+    async def send(self, *args, **kwargs):
         posts.append(1)
         return httpx.Response(200, json={})
 
     monkeypatch.setattr(spy, stage, interrupt)
-    monkeypatch.setattr(httpx.Client, "post", send)
+    monkeypatch.setattr(httpx.AsyncClient, "post", send)
     with pytest.raises(RuntimeError, match="cancelled"):
         generate([slot()], client(spy))
     assert posts == ([] if stage == "before" else [1])

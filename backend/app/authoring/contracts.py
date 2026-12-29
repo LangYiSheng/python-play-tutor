@@ -155,6 +155,7 @@ class Action(Strict):
         "unskip",
         "keep",
         "revise",
+        "ai_review",
         "accept",
         "discard",
         "edit",
@@ -177,8 +178,8 @@ class Action(Strict):
             raise ValueError("请指定题目")
         if len({s.id for s in self.slots}) != len(self.slots):
             raise ValueError("同一题目不能重复操作")
-        if self.action in {"revise", "edit", "accept", "discard"} and len(self.slots) != 1:
-            raise ValueError("请逐题修改")
+        if self.action in {"revise", "edit", "accept", "discard", "ai_review"} and len(self.slots) != 1:
+            raise ValueError("请逐题操作")
         if self.action == "revise" and not self.note.strip() and not self.refs:
             raise ValueError("请填写改题要求")
         if self.action == "edit" and (not self.edit or not self.edit.model_dump(exclude_none=True)):

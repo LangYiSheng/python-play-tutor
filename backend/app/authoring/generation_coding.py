@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import os
 import re
 from secrets import SystemRandom
@@ -32,11 +33,14 @@ input_domain、samples、starter_code、reference_solution、hints（字符串�
 {"type":"list","min":0,"max":99,"max_length":10} 表示一行 1 至 max_length 个空格分隔的整数；
 {"type":"word","max_length":20} 表示一行 1 至 max_length 个小写英文字母。
 整数范围必须在 [-10000,10000] 内，max 至少比 min 大 9，max_length 在 4 至 50 间。范围两端均可取，
-不可另设输入限制，所有合法输入均应有唯一输出。所有输入都应参与运算，不可忽略输入或设计恒定输出。
+不可另设输入限制。所有合法输入都必须打印非空结果，不能让某个分支没有输出。所有输入都应参与运算，禁止恒定输出。
+考查单分支 if 时先给结果变量赋默认值，再按条件更新它，最后统一 print，避免引入未学的 else。
 可变行数必须使用 counted，不能使用 lines。样例行数和范围应符合上述约束。算法应能在整个范围快速完成。仅用所教语法。
 提供恰好三个互异公开样例 samples，每项为 {"input":"...","expected_output":"..."}，注意换行和边界，
-不要将样例写入题干。禁止提供隐藏用例。独立编写全新的参考程序，input() 不带提示，print 只输出所求结果，
+样例、初始程序和提示分别展示，prompt 只写题意和输入输出，不在其中重贴程序或样例，也不添加 Markdown 标题。
+禁止提供隐藏用例。独立编写全新的参考程序，input() 不带提示，print 只输出所求结果，
 不读写文件、不导入模块、不用 eval、exec 或随机数。不要向题面、提示或解析中写入答案程序。
+程序改错时只改一个计算、条件或类型转换，保留读取方式、输入行数和输出格式。不能把一行整数改成逐行输入。
 """ + coding._type_specific_rules(coding_type)
 
 
@@ -73,7 +77,7 @@ class _BoundedRunner:
 def _integer(domain: dict[str, Any], name: str, low: int, high: int) -> int:
     value = domain.get(name)
     if type(value) is not int or not low <= value <= high:
-        raise ValueError("输入约束不支持生成有效用例")
+        raise CodingCheckFailed("输入约束不支持生成有效用例")
     return value
 
 
@@ -123,7 +127,7 @@ def _constraints(prompt: str, mode: str, lo: int, hi: int, length: int) -> str:
 def _private_inputs(domain: dict[str, Any], samples: list[str], *, prompt: str = "") -> tuple[str, list[str]]:
     """Bounded domains only. Never trust or forward model-supplied private examples."""
     if not isinstance(domain, dict) or len(samples) != 3 or len(set(samples)) != 3:
-        raise ValueError("需有输入约束与三个互异的公开样例")
+        raise CodingCheckFailed("需有输入约束与三个互异的公开样例")
     rng = SystemRandom()
     mode = domain.get("type")
     if mode == "lines" and domain.get("count") == 2:
@@ -142,7 +146,7 @@ def _private_inputs(domain: dict[str, Any], samples: list[str], *, prompt: str =
         length = 1
     if mode == "word":
         if not all(re.fullmatch(r"[a-z]+", s) and len(s) <= length for s in samples):
-            raise ValueError("样例与字符串约束不符")
+            raise CodingCheckFailed("样例与字符串约束不符")
         description = f"字符串长度为 1 至 {length}，仅含小写英文字母。"
         values = ["a", "z" * length, "abba", "abca"]
         for _ in range(10):
@@ -159,13 +163,13 @@ def _private_inputs(domain: dict[str, Any], samples: list[str], *, prompt: str =
             if mode == "counted":
                 size = parts.pop(0)
                 if size != str(len(parts)):
-                    raise ValueError("首行长度与实际输入个数不一致")
+                    raise CodingCheckFailed("首行长度与实际输入个数不一致")
             if not (1 <= len(parts) <= length if varied else len(parts) == count):
-                raise ValueError("样例与输入长度约束不符")
+                raise CodingCheckFailed("样例与输入长度约束不符")
             if not all(re.fullmatch(r"(?:0|-?[1-9][0-9]{0,4})", s) and lo <= int(s) <= hi for s in parts):
-                raise ValueError("样例与整数约束不符")
+                raise CodingCheckFailed("样例与整数约束不符")
             if mode == "interval" and int(parts[0]) > int(parts[1]):
-                raise ValueError("样例的起点不能大于终点")
+                raise CodingCheckFailed("样例的起点不能大于终点")
 
         def encode(numbers: list[int]) -> str:
             if mode == "interval":
@@ -185,10 +189,10 @@ def _private_inputs(domain: dict[str, Any], samples: list[str], *, prompt: str =
                 n = rng.randint(2, length) if varied else count
                 values.append(encode([rng.randint(lo, hi) for _ in range(n)]))
     else:
-        raise ValueError("不支持的输入约束")
+        raise CodingCheckFailed("不支持的输入约束")
     chosen = [x for x in dict.fromkeys(values) if x not in samples][:5]
     if len(chosen) != 5:
-        raise ValueError("无法构造足够多的互异用例")
+        raise CodingCheckFailed("无法构造足够多的互异用例")
     return description, chosen
 
 
@@ -212,22 +216,91 @@ def _remove_repeated_samples(prompt: str, samples: list[dict[str, str]]) -> str:
     return prompt[:header.start()].rstrip()
 
 
+def _deduplicate_starter(prompt: str, starter: str) -> str:
+    """A starter is already displayed in its own editor. Preserve unrelated examples."""
+    if not starter.strip():
+        return prompt
+    prompt = re.sub(
+        r"```(?:python|py)?[ \t]*\n(.*?)```",
+        lambda m: "" if m[1].strip() == starter.strip() else m[0], prompt, flags=re.S | re.I,
+    )
+    # A similar snippet could be a distinct example. Remove only exact copies.
+    if "\n" in starter.strip():
+        prompt = re.sub(r"(?m)^" + re.escape(starter.strip()) + r"[ \t]*$", "", prompt)
+    prompt = re.sub(r"(?m)^(?:初始|原始|待改错的?)?(?:程序|代码)如下[：:][ \t]*\n(?=\n|$)", "", prompt)
+    return re.sub(r"\n{3,}", "\n\n", prompt).strip()
+
+
+def debug_input_problem(starter: str, solution: str) -> str | None:
+    """Detect a switched input protocol without rejecting deliberate conversion or loop bugs."""
+    def reads(code: str) -> tuple[int, bool] | None:
+        if not code or len(code) > 20000:
+            return None
+        try:
+            nodes = list(ast.walk(ast.parse(code)))
+        except (ValueError, SyntaxError, RecursionError, OverflowError):
+            return None
+        calls = [n for n in nodes if isinstance(n, ast.Call)]
+        count = sum(isinstance(n.func, ast.Name) and n.func.id == "input" for n in calls)
+        split = any(isinstance(n.func, ast.Attribute) and n.func.attr == "split" for n in calls)
+        return count, split
+
+    before, after = reads(starter), reads(solution)
+    if before and after and before[0] != after[0] and before[1] != after[1]:
+        return "待改错程序和参考程序读取输入的方式不同，一段按行拆分，另一段分多次读取。请统一输入格式后再设置逻辑错误"
+    return None
+
+
+def _coding_problem(errors: list[str]) -> str:
+    # Runner diagnostics can include private data. Never interpolate them in a teacher message.
+    for detail in errors:
+        for token, reason in (
+            ("模板骨架", "填空区以外的代码与参考程序不一致，请重新生成填空框架"),
+            ("填空题", "程序填空的可填写区域标记不完整，请重新生成填空框架"),
+            ("改错题", "初始程序缺少能在公开样例中复现的错误，请换一个明确的逻辑错误"),
+            ("未作修改", "初始程序无需修改就能通过全部用例，请重新生成"),
+            ("禁止", "生成的程序使用了不支持的操作，请改用标准输入输出"),
+            ("语法", "生成的程序含有语法错误，请重新生成"),
+            ("运行失败", "参考程序未能在所有用例上正常结束，请检查输入格式和边界条件"),
+            ("题干", "编程题缺少完整的题意或输入输出说明，请补充要求后重试"),
+            ("解析", "编程题解析缺失或含有自相矛盾的内容，请重新生成"),
+        ):
+            if token in detail:
+                return reason
+    return "程序或样例不完整，无法验证输入输出，请重新生成"
+
+
+def recheck_coding_question(
+    original: dict[str, Any], prompt: str, *, explanation: str, source: dict[str, Any],
+    llm: LLMClient, runner: coding.CodingRunner,
+) -> tuple[dict[str, Any], list[str]]:
+    """Reuse the teacher's program and every case locally, never in the rewrite request."""
+    item = coding.normalize_coding_candidate(
+        {**original, "prompt": prompt, "explanation": explanation, "reference_solution": original["answer"]["reference_solution"]},
+        coding_type=source["coding_type"], difficulty=source["difficulty"], usage=source.get("usage", "both"),
+    )
+    expected = [s["expected_output"] for s in item["hidden_cases"]]
+    result = _check_program(item, source, llm, runner)
+    if any(not coding.same_output(s["expected_output"], e) for s, e in zip(item["hidden_cases"], expected, strict=True)):
+        raise CodingCheckFailed("原程序复测结果有变化，已保留原题，请检查程序输出是否稳定")
+    return result
+
+
 def make_coding_question(
     raw: dict[str, Any], *, source: dict[str, Any], llm: LLMClient, runner: coding.CodingRunner,
 ) -> tuple[dict[str, Any], list[str]]:
     if not all(isinstance(raw.get(f), str) for f in ("title", "prompt", "reference_solution", "starter_code")):
-        raise ValueError("编程题字段缺失")
+        raise CodingCheckFailed("编程题字段缺失")
     if raw.get("hints") is not None and not (
         isinstance(raw["hints"], list) and all(isinstance(h, str) for h in raw["hints"])
     ):
-        raise ValueError("提示格式错误")
+        raise CodingCheckFailed("提示格式错误")
     public = raw.get("samples")
     if not isinstance(public, list) or any(
         not isinstance(row, dict) or not isinstance(row.get("input"), str)
         or not isinstance(row.get("expected_output", row.get("output")), str) for row in public
     ):
-        raise ValueError("公开样例格式有误")
-    checked = _BoundedRunner(runner)
+        raise CodingCheckFailed("公开样例格式有误")
     item = coding.normalize_coding_candidate(
         {**raw, "hidden_cases": []}, coding_type=source["coding_type"],
         difficulty=source["difficulty"], usage=source.get("usage", "both"),
@@ -243,27 +316,45 @@ def make_coding_question(
         item["prompt"] = item["prompt"][:pos] + description + item["prompt"][pos:]
     elif description:
         item["prompt"] += "\n\n" + description
+    item["hidden_cases"] = [{"input": value, "expected_output": ""} for value in hidden]
+    return _check_program(item, source, llm, runner)
+
+
+def _check_program(
+    item: dict[str, Any], source: dict[str, Any], llm: LLMClient, runner: coding.CodingRunner,
+) -> tuple[dict[str, Any], list[str]]:
+    checked = _BoundedRunner(runner)
+    item["prompt"] = _deduplicate_starter(item["prompt"], item["starter_code"])
     ref = item["reference_solution"].strip()
+    if item["coding_type"] == "debug" and (cause := debug_input_problem(item["starter_code"], ref)):
+        raise CodingCheckFailed(cause)
     if ref and any(ref in s for s in (item["prompt"], item["title"], item["starter_code"], item["explanation"], *item["hints"])):
         raise CodingCheckFailed("参考程序不应出现在公开题面或解析中")
-    item["hidden_cases"] = [{"input": value, "expected_output": ""} for value in hidden]
     expected = [s["expected_output"] for s in item["samples"]]
-    valid, _, warnings = coding.sync_and_verify_coding_item(item, runner=checked, check_cancel=llm.check_cancel)
-    if not valid or not item["explanation"]:
-        raise CodingCheckFailed("未通过程序格式或隔离执行检查")
+    valid, errors, warnings = coding.sync_and_verify_coding_item(item, runner=checked, check_cancel=llm.check_cancel)
+    if not valid:
+        raise CodingCheckFailed(_coding_problem(errors))
+    if not item["explanation"]:
+        raise CodingCheckFailed("未生成解题思路，请补充解析后重试")
     if any(not coding.same_output(s["expected_output"], e) for s, e in zip(item["samples"], expected, strict=True)):
         raise CodingCheckFailed("公开样例与隔离验算不一致")
     outputs = [s["expected_output"] for s in item["samples"] + item["hidden_cases"]]
-    if any(not out.strip() or len(out) > 10000 for out in outputs):
-        raise ValueError("输出为空或超限")
+    if any(not out.strip() for out in outputs):
+        raise CodingCheckFailed("部分合法输入下程序没有输出，请让所有分支都打印结果")
+    if any(len(out) > 10000 for out in outputs):
+        raise CodingCheckFailed("部分用例输出过长，请缩小输入范围或精简输出内容")
     if len({out.strip() for out in outputs}) < 2:
         raise CodingCheckFailed("所有用例输出完全相同，无法排除常量答案")
     # Restrict even the local call to the small public projection the blind solver needs.
     projection = {k: item[k] for k in ("title", "prompt", "samples", "coding_type", "starter_code")}
     blind = coding._blind_solve(llm, projection, max_tokens=2048)
-    agreed, _ = coding.verify_blind_solution(item, blind, runner=checked, check_cancel=llm.check_cancel)
+    agreed, issues = coding.verify_blind_solution(item, blind, runner=checked, check_cancel=llm.check_cancel)
     if not agreed:
-        raise CodingCheckFailed("独立求解未通过全部测试")
+        if any("框架" in issue for issue in issues):
+            raise CodingCheckFailed("AI 复审时改动了填空区外的代码，无法确认只填写空位能否完成本题")
+        if any("空代码" in issue for issue in issues):
+            raise CodingCheckFailed("AI 复审未能提交可运行的程序，请重试")
+        raise CodingCheckFailed("AI 独立编写的程序未通过全部用例，请检查题干的输入输出格式和边界条件")
     payload = {
         "title": item["title"], "kind": "python", "prompt": item["prompt"], "source_type": "ai_generated",
         "samples": [{"input": s["input"], "output": s["expected_output"]} for s in item["samples"]],
@@ -271,4 +362,9 @@ def make_coding_question(
         "answer": {"reference_solution": item["reference_solution"]}, "hidden_cases": item["hidden_cases"],
         "source": {**source, "explanation": item["explanation"]},
     }
-    return payload, ["部分用例的运行时间较长，请检查算法与数据范围。"] if warnings else []
+    notices = []
+    if any("接近时限" in w for w in warnings):
+        notices.append("部分用例的运行时间较长，请检查算法与数据范围。")
+    if any("解析偏短" in w for w in warnings):
+        notices.append("解析偏短，建议说明关键计算步骤。")
+    return payload, notices

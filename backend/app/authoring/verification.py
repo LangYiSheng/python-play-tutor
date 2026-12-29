@@ -12,9 +12,11 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from ..code_compare import validate_comparison_input
 from ..course_studio.engine import exercises
 from ..course_studio.exercise_store import REBORN_TO_STUDIO
 from ..question_types import CORE_OBJECTIVE_KINDS, answer_value, boolean_key
+from .literal_checks import literal_choices
 
 _INT = r"-?(?:0|[1-9]\d{0,7})"
 _RANGE = rf"range\(\s*{_INT}(?:\s*,\s*{_INT}){{0,2}}\s*\)"
@@ -88,6 +90,12 @@ def _range_statement(statement: str) -> bool | None:
     if not subject or (sequence := _call(subject[1])) is None:
         return None
     description = subject[2]
+    listing = re.fullmatch(
+        rf"(?:会)?(?:依次)?(?:生成|产生)({_INT}(?:[、,，]{_INT}){{0,39}})(?:[，,]?共)?([一二三四五六七八九十])个(?:数|整数|元素)",
+        description,
+    )
+    if listing:
+        return _same_sequence(sequence, listing[1]) and len(sequence) == "一二三四五六七八九十".index(listing[2]) + 1
     membership = re.fullmatch(rf"(?:生成|产生)的(?:整数)?序列(不?包含)(?:终点)?({_INT})", description)
     if membership:
         value = int(membership[2])
@@ -159,7 +167,7 @@ def _range_choices(stem: str, options: list[str], marked: set[str]) -> set[str] 
                 continue
             replacements.setdefault((range(*old), range(*new)), []).append(option)
         if any(len(group) > 1 and marked.intersection(group) for group in replacements.values()):
-            raise ValueError("至少两个选项产生相同的 range 序列，单选题答案不唯一")
+            raise VerificationProblem("至少两个选项产生相同的 range 序列，单选题答案不唯一")
     return None
 
 
@@ -244,6 +252,9 @@ class _Facts:
     iterations: int | None
     loop_var: str | None
     values: list[int]
+    printed_name: str | None = None
+    print_calls: int | None = None
+    reversed_list: str | None = None
 
 
 @dataclass
@@ -357,10 +368,32 @@ def _facts(code: str, lead: str = "") -> _Facts | _RuntimeFault | None:
     except Exception:
         # The bounded arithmetic subset intentionally refuses unsupported names, shapes and operations.
         return None
+    final = tree.body[-1] if tree.body else None
+    call = final.value if isinstance(final, ast.Expr) and isinstance(final.value, ast.Call) else None
+    printed_name = None
+    prints = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "print"]
+    printed_once = len(prints) == 1 and call is prints[0]
+    if (call and printed_once and not call.keywords
+            and len(call.args) == 1 and isinstance(call.args[0], ast.Name)
+            and variable_query is None):
+        printed_name = call.args[0].id
+    # Count executed print calls, never lines of text. A skipped print can occur
+    # inside a conditional. Synthetic queries and multiple print sites are ambiguous.
+    print_calls = len(recorder.output) if len(prints) == 1 and not (
+        variable_query or expr or appended_print or prints[0].keywords
+    ) else None
+    reversed_list = None
+    if printed_name and len(tree.body) == 3:
+        name = re.escape(printed_name)
+        literal = re.fullmatch(
+            rf"{name}\s*=\s*({_TARGET})\s*\n{name}\.reverse\(\)\s*\nprint\({name}\)", code.strip()
+        )
+        if literal and not exercises._same_collection_output(literal[1], "".join(recorder.output).strip()):
+            reversed_list = printed_name
     return _Facts(
         "".join(recorder.output).replace("\r\n", "\n").strip(),
         {k: v for k, v in env.items() if type(v) is int},
-        recorder.iterations if first is not None else None, variable, values,
+        recorder.iterations if first is not None else None, variable, values, printed_name, print_calls, reversed_list,
     )
 
 
@@ -381,7 +414,7 @@ def _program(stem: str) -> tuple[str, _Facts | _RuntimeFault] | None:
             question, _, body = code.lstrip("\n").partition("\n")
             if re.search(r"^(?:请)?(?:执行|运行|阅读|分析|以下|下面|这段|上述)", question) and _OUTPUT.search(question):
                 lead, code = question, body
-        if not (_OUTPUT.search(lead) or _VALUE.search(lead) or re.search("哪些|说法|陈述|次数", lead)):
+        if not (_OUTPUT.search(lead) or _VALUE.search(lead) or re.search(r"哪些|说法|陈述|次数|循环体.*次|print\s*语句.*次", lead)):
             # Courseware questions often have a short heading followed by a program and a trailing question.
             code, lead = stem.rsplit("\n", 1)
             first, _, rest = code.partition("\n")
@@ -483,12 +516,38 @@ def _fault_verdict(fault: _RuntimeFault, lead: str, kind: str, options: list[str
 
 def _claim(option: str, facts: _Facts) -> bool | None:
     """A statement is decidable only if the complete wording matches a supported claim."""
+    if (value := _range_statement(option)) is not None:
+        return value
+    change = re.fullmatch(
+        r"(?:程序)?(?:执行|运行|结束)后[，,]?\s*(?:列表|变量)?\s*([A-Za-z_]\w*?)\s*的值(?:变为|为|是)\s*(\[.{0,244}\])[。.]?",
+        option.strip(),
+    )
+    if (change and change[1] == facts.printed_name and exercises._collection_literal(change[2])
+            and exercises._collection_literal(facts.output)):
+        return exercises._same_collection_output(facts.output, change[2])
+    if facts.reversed_list:
+        name = re.escape(facts.reversed_list)
+        if re.fullmatch(rf"{name}\.reverse\(\)\s*(?:直接|原地)?修改(?:了)?原列表\s*{name}\s*中元素的排列顺序[。.]?", option.strip()):
+            return True
+    sequence = re.fullmatch(
+        rf"(?:程序)?(?:会)?(?:依次)?输出(?:的整数序列)?(?:是|为)?\s*({_INT}(?:\s+{_INT}){{1,39}})[。.]?", option.strip(),
+    )
+    if sequence and re.fullmatch(rf"{_INT}(?:\s+{_INT}){{0,39}}", facts.output):
+        return sequence[1].split() == facts.output.split()
+    if re.search(r"\d\s+\d", option):
+        return None
     text = re.sub(r"[\s`]", "", option.strip().rstrip("。."))
-    m = re.fullmatch(r"(?:循环|程序)?(?:结束后?|结束时|运行后)?(?:变量)?([A-Za-z_][A-Za-z_0-9]*)的(?:最终)?值(?:为|是|等于)(-?\d+)", text)
+    m = re.fullmatch(
+        r"(?:循环体?(?:一共|总共|共)?执行了?(\d{1,5})次[,，])?print\(([A-Za-z_]\w*)\)"
+        rf"(?:的)?输出(?:的?结果)?(?:是|为|等于)({_INT})", text,
+    )
+    if m and facts.printed_name == m[2] and (not m[1] or facts.iterations is not None):
+        return (not m[1] or facts.iterations == int(m[1])) and facts.output == m[3]
+    m = re.fullmatch(r"(?:循环|程序)?(?:结束后?|结束时|运行后)?[,，]?(?:变量)?([A-Za-z_][A-Za-z_0-9]*)的(?:最终)?值(?:为|是|等于)(-?\d+)", text)
     if m and m[1] in facts.integers:
         return str(facts.integers[m[1]]) == m[2]
     m = re.fullmatch(
-        r"(?:程序|循环)?(?:最后|最终|结束后|运行后)?(?:会)?输出(?:结果|的内容)?(?:是|为)?\s*(.{1,240})",
+        r"(?:程序|循环)?(?:最后|最终|结束后|运行后)?(?:会)?输出(?:的?结果|的内容|的整数)?(?:是|为)?\s*(.{1,240})",
         option.strip().removesuffix("。"),
     )
     if m and facts.output:
@@ -505,7 +564,7 @@ def _claim(option: str, facts: _Facts) -> bool | None:
         return str(facts.iterations) == m[1]
     if not facts.values or facts.iterations != len(facts.values):
         return None
-    m = re.fullmatch(r"(?:变量)?([A-Za-z_]\w*?)依次取(?:值|到)?(?:为|是)?(-?\d+(?:[、,，]-?\d+)*)", text)
+    m = re.fullmatch(r"(?:循环中)?(?:变量)?([A-Za-z_]\w*?)依次取(?:值|到)?(?:为|是)?(-?\d+(?:[、,，]-?\d+)*)", text)
     if m and m[1] == facts.loop_var:
         return [str(x) for x in facts.values] == re.split("[、,，]", m[2])
     m = re.fullmatch(r"(?:变量)?([A-Za-z_]\w*?)最后一次取到的值(?:为|是)(-?\d+)", text)
@@ -516,13 +575,63 @@ def _claim(option: str, facts: _Facts) -> bool | None:
 
 def _statement_choices(options: list[str], marked: set[str], facts: _Facts) -> str:
     complete = True
-    for option in options:
+    for index, option in enumerate(options):
         verdict = _claim(option, facts)
         if verdict is None:
             complete = False
         elif verdict != (option in marked):
-            raise ValueError("有选项与程序中的变量值、执行次数或输出不符")
+            raise VerificationProblem(f"{chr(65 + index)} 项的标答与程序中的变量值、执行次数或输出不符")
     return "computed" if complete else "manual"
+
+
+def _loop_conjunction(lead: str, facts: _Facts, marked: set[str]) -> str | None:
+    """An output alone is not evidence for a separate assertion about iterations."""
+    if re.search(r"\d\s+\d", lead):
+        return None
+    parts = re.fullmatch(
+        rf"(?:(?:运行|执行)(?:下面|以下|下列|这段)(?:的)?(?:程序|代码)(?:后)?[，,])?"
+        rf"循环体?(一次也?(?:不会|没有|未)执行|(?:一共|共)?执行了?(\d{{1,5}})次)"
+        rf"(?:[，,](?:且)?|并且|且)(?:程序)?(?:最终|最后)?(?:会)?输出(?:的结果)?(?:是|为)?({_INT})[。.]?",
+        re.sub(r"[ \t\N{IDEOGRAPHIC SPACE}]", "", lead),
+    )
+    if parts is None:
+        return None
+    if facts.iterations is None or not re.fullmatch(_INT, facts.output):
+        return "manual"
+    times = int(parts[2] or 0)
+    if (facts.iterations == times and facts.output == parts[3]) != ("正确" in marked):
+        raise VerificationProblem(f"循环体实际执行 {facts.iterations} 次，程序输出 {facts.output}，与判断题标答不一致")
+    return "computed"
+
+
+def _count_verdict(lead: str, facts: _Facts, kind: str, options: list[str], marked: set[str]) -> str | None:
+    """Count one named action. A compound sentence needs all its claims checked separately."""
+    if kind == "multiple_choice":
+        return None
+    match = re.fullmatch(
+        r"(?:(?:执行|运行)?(?:以下|下面|这段|下列)(?:的)?(?:代码|程序)(?:执行|运行)?(?:后|时)?[，,]?\s*)?"
+        r"(print\s*语句|循环体)\s*(?:会)?(?:一共|总共|共)?(执行|输出)(?:了)?\s*(\d{1,5}|多少|几|_{3,})\s*次[。？?]?",
+        lead.strip(),
+    )
+    if not match or (match[1] == "循环体" and match[2] == "输出"):
+        return None
+    is_print = match[1] != "循环体"
+    count = facts.print_calls if is_print else facts.iterations
+    if count is None:
+        return "manual"
+    target = match[3]
+    if kind == "boolean" and target.isdecimal():
+        correct = (count == int(target)) == ("正确" in marked)
+    elif kind == "single_choice" and target in ("几", "多少") and all(re.fullmatch(r"\d{1,5}\s*次?", o.strip()) for o in options):
+        correct = {o for o in options if int(o.strip().removesuffix("次")) == count} == marked
+    elif kind == "fill" and target.startswith("_") and all(re.fullmatch(r"\d{1,5}", a) for a in marked):
+        correct = str(count) in marked
+    else:
+        return "manual"
+    if not correct:
+        label = "print 语句" if is_print else "循环体"
+        raise VerificationProblem(f"{label}实际执行 {count} 次，与标答不一致")
+    return "computed"
 
 
 def _key(question: dict[str, Any], options: list[str]) -> set[str]:
@@ -530,45 +639,86 @@ def _key(question: dict[str, Any], options: list[str]) -> set[str]:
     if question["kind"] == "boolean":
         value = boolean_key(key)
         if type(value) is not bool:
-            raise ValueError("判断题缺少明确答案")
+            raise VerificationProblem("判断题缺少明确答案")
         return {"正确" if value else "错误"}
     if question["kind"] == "fill":
         if isinstance(key, list) and len(key) == 1:
             key = key[0]
         if isinstance(key, (dict, list)) or key is None or not str(key).strip():
-            raise ValueError("填空题应只含一个明确答案")
+            raise VerificationProblem("填空题应只含一个明确答案")
         if not exercises.is_single_blank_fill(question["prompt"], str(key)):
-            raise ValueError("填空题应包含一个空位和一个明确答案")
+            raise VerificationProblem("填空题应包含一个空位和一个明确答案")
         if re.search(r"(?m)^\s*(?:if|while|elif)\s*_{2,}\s*:", question["prompt"]):
-            raise ValueError("整条条件表达式可能有多种等价写法，请改为填写唯一结果")
+            raise VerificationProblem("整条条件表达式可能有多种等价写法，请改为填写唯一结果")
         return {str(key).strip()}
     keys = [key] if question["kind"] == "single_choice" else key
     if len(options) != 4 or len({re.sub(r"\s+", " ", s.strip()) for s in options}) != 4:
-        raise ValueError("选择题需要四个不同的选项")
+        raise VerificationProblem("选择题需要四个不同的选项")
     if all(v.strip().upper() in {"A", "B", "C", "D"} for v in options) and (
         re.search(r"(?:^|\n)\s*[A-D][.．、:：)]", question["prompt"], re.I) or "片段" in question["prompt"]
     ):
-        raise ValueError("请将各选项的完整内容从题干移入选项，不能只填序号")
+        raise VerificationProblem("请将各选项的完整内容从题干移入选项，不能只填序号")
     if not isinstance(keys, list) or not keys or any(k not in options for k in keys):
-        raise ValueError("选择题答案与选项不符")
+        raise VerificationProblem("选择题答案与选项不符")
     if question["kind"] == "multiple_choice" and not 2 <= len(set(keys)) == len(keys) < len(options):
-        raise ValueError("多选题应有至少两个正确选项和一个干扰项")
+        raise VerificationProblem("多选题应有至少两个正确选项和一个干扰项")
     return set(keys)
+
+
+def example_issue(question: dict[str, Any]) -> str | None:
+    """Check explicit numeric input examples, never arrays of outputs or arbitrary prose."""
+    if question.get("kind") not in {"code_input", "code_compare", "code_order"}:
+        return None
+    structure = question.get("structure") or {}
+    spec = structure.get("input") or {}
+    if (isinstance(spec, dict) and spec.get("type") in {"integer_list", "string"}
+            and isinstance(spec.get("min_length"), int) and spec["min_length"] > 0
+            and re.search(r"(?:^|[，。；：\s])(?:当|如果|若)?(?:输入(?:的)?(?:列表|字符串)?为)?空(?:列表|字符串)(?:时|或|则|返回)",
+                          question.get("prompt", ""))):
+        return f"题目要求处理空输入，但最少需要 {spec['min_length']} 个元素。请统一题干和长度范围。"
+    param = structure.get("parameter")
+    explanation = (question.get("source") or {}).get("explanation")
+    if not isinstance(param, str) or not param or not isinstance(explanation, str) or not isinstance(spec, dict):
+        return None
+    kind = spec.get("type")
+    if kind not in {"integer", "integer_list", "integer_pair"}:
+        return None
+    number = r"-?\d{1,10}"
+    value = number if kind == "integer" else rf"\[\s*(?:{number}(?:\s*[,，]\s*{number}){{0,39}})?\s*\]"
+    prefix = rf"(?:(?<![a-zA-Z0-9_.]){re.escape(param)}\s*(?:=|为|取)|(?:示例输入|输入示例|参考输入|例如输入|反例输入)(?:为|是|[：:])?)"
+    pattern = rf"{prefix}\s*[\x60]?\s*({value})[\x60]?(?![a-zA-Z0-9_.+*/%-])"
+    for match in re.finditer(pattern, explanation):
+        # A bad example may be there to illustrate the constraint itself.
+        nearby = re.split(r"[。！？\n；;]", explanation[:match.start()])[-1] + re.split(
+            r"[。！？\n；;]", explanation[match.end():], maxsplit=1,
+        )[0]
+        if re.search(r"不合法|不符合|超出|越界|错误示例|非法|不能取|不能用|不允许|超限|不要用", nearby):
+            continue
+        sample = [int(n) for n in re.findall(number, match[1])]
+        try:
+            validate_comparison_input(spec, sample[0] if kind == "integer" else sample)
+        except ValueError:
+            lo, hi = spec.get("min", -10000), spec.get("max", 10000)
+            if any(n < lo or n > hi for n in sample):
+                return f"解析中的示例输入超出范围，题目只允许 {lo} 至 {hi} 的整数。请修改解析中的示例。"
+            length = "两个整数" if kind == "integer_pair" else f"{spec.get('min_length', 0)} 至 {spec.get('max_length', 20)} 个元素"
+            return f"解析中的示例输入长度不符，题目要求 {length}。请修改解析中的示例。"
+    return None
 
 
 def verify_objective_question(question: dict[str, Any]) -> str:
     """Check a QuestionInput dump. Explicit contradictions raise; otherwise return computed/manual."""
     kind = question["kind"]
     if kind not in CORE_OBJECTIVE_KINDS:
-        raise ValueError("该题型需单独隔离验题")
+        raise VerificationProblem("该题型需单独隔离验题")
     stem = question["prompt"].strip()
     options = question.get("options") or []
     if not isinstance(options, list) or not all(isinstance(o, str) and o.strip() for o in options):
-        raise ValueError("选项应为非空文本")
+        raise VerificationProblem("选项应为非空文本")
     marked = _key(question, options)
     explanation = (question.get("source") or {}).get("explanation", "")
     if not isinstance(explanation, str):
-        raise ValueError("解析应为文本")
+        raise VerificationProblem("解析应为文本")
     if kind == "single_choice":
         _check_numeric_conclusion(stem, explanation, options, marked)
     supported_size = len(stem) <= 4000 and all(len(x) <= 2048 for x in options)
@@ -582,7 +732,7 @@ def verify_objective_question(question: dict[str, Any]) -> str:
     elif kind in ("single_choice", "multiple_choice"):
         answer = [k for k, option in zip("abcd", options, strict=True) if option in marked]
     if exercises.check_explanation_clean(explanation, canon_type=REBORN_TO_STUDIO[kind], answer=answer):
-        raise ValueError("解析不完整或与标注答案矛盾")
+        raise VerificationProblem("解析不完整或与标注答案矛盾")
     if not supported_size:
         return "manual"
     if fault_verdict:
@@ -591,15 +741,17 @@ def verify_objective_question(question: dict[str, Any]) -> str:
     fact = _simple_loop_fact(stem, kind)
     if fact is not None:
         if marked != fact:
-            raise ValueError("循环边界或次数与答案不一致")
+            raise VerificationProblem("循环边界或次数与答案不一致")
         return "computed"
     if choices:
-        possible = _range_choices(stem, options, marked)
+        possible = literal_choices(stem, options) if kind == "single_choice" else None
+        if possible is None:
+            possible = _range_choices(stem, options, marked)
         if possible is None:
             possible = _termination_choices(stem, options)
         if possible is not None:
             if possible != marked:
-                raise ValueError("逐项验算得到的成立选项与答案不符，或单选题存在多解")
+                raise VerificationProblem("逐项验算得到的成立选项与答案不符，或单选题存在多解")
             return "computed"
         letters = dict(zip("abcd", options, strict=True))
         evaluated = exercises._evaluated_options(stem, REBORN_TO_STUDIO[kind], letters)
@@ -607,15 +759,24 @@ def verify_objective_question(question: dict[str, Any]) -> str:
             _, strict, numeric = evaluated
             correct = {k for k, v in letters.items() if v in marked}
             if correct not in (strict, numeric):
-                raise ValueError("表达式验算与标注答案不一致")
+                raise VerificationProblem("表达式验算与标注答案不一致")
             if strict != numeric:
                 # Equality and exact result type differ. A teacher must clarify which semantics were intended.
                 return "manual"
             return "computed"
     if not isinstance(facts, _Facts):
         return "manual"
+    if count_verdict := _count_verdict(lead, facts, kind, options, marked):
+        return count_verdict
     if choices and re.search("哪些|说法|陈述|各项", lead):
+        if re.search("错误|不正确|不成立|不符合|不可能|除外|有误|不对|为假", lead):
+            return "manual"
         return _statement_choices(options, marked, facts)
+    if kind == "boolean":
+        if compound := _loop_conjunction(lead, facts, marked):
+            return compound
+        if re.search(r"(?<!依)次|从未|不会执行|没有执行|未执行", lead):
+            return "manual"
     if _OTHER.search(lead):
         return "manual"
     if not facts.output or not (_OUTPUT.search(lead) or _VALUE.search(lead)):
@@ -649,5 +810,5 @@ def verify_objective_question(question: dict[str, Any]) -> str:
         if not expected:
             raise VerificationProblem("没有选项与程序的实际输出相符")
     if expected != marked:
-        raise ValueError("实际输出与标注答案不一致或有多个成立选项")
+        raise VerificationProblem("实际输出与标注答案不一致或有多个成立选项")
     return "computed"

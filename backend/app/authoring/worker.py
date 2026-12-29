@@ -18,6 +18,7 @@ from ..db import SessionLocal
 from ..models import now
 from ..question_types import STRUCTURED_KINDS
 from . import generation, review, service
+from .blind_review import review_answers
 from .dispatch import LEASE_SECONDS, claim, fail
 from .evidence import Location, Sources
 from .limits import BudgetExceeded, Defer, Factory, Limits, LostLease, Observer, Work, aware, owner
@@ -45,14 +46,22 @@ def _load(factory: Factory, work: Work) -> tuple[list[dict], list[dict], dict[in
         batch = _leased(service.items_for(db, job.id), work)
         if len(batch) != len(work.keys):
             raise LostLease()
-        slots, pages, locations, requirements = Sources(db, user, work.course_id).prepare(batch)
-        avoid = review.avoid_stems(db, job, user, batch)
+        sources = Sources(db, user, work.course_id)
         configuration = adapter.authoring_settings(db)
+        if len(batch) == 1 and batch[0].operation == "ai_review":
+            item = batch[0]
+            sources.validate(item)
+            review.require_reviewable(item.result)
+            q = item.result["question"]
+            fields = ("kind", "prompt", "options", "answer", "structure")
+            return [{"id": item.key, "blind_check": {k: q.get(k) for k in fields}}], [], {}, "", [], configuration
+        slots, pages, locations, requirements = sources.prepare(batch)
+        avoid = review.avoid_stems(db, job, user, batch)
         return slots, pages, locations, requirements, avoid, configuration
 
 
 def _retry(item: Item, reason: str, retryable: bool) -> None:
-    if retryable and item.attempts < MAX_ATTEMPTS and item.plan["kind"] not in STRUCTURED_KINDS:
+    if retryable and item.attempts < MAX_ATTEMPTS and item.operation != "ai_review" and item.plan["kind"] not in STRUCTURED_KINDS:
         item.status = "queued"
         item.result = {**item.result, "retry_reason": reason}
         item.due = now() + timedelta(seconds=2**item.attempts + random.uniform(0, 1))
@@ -111,9 +120,26 @@ def _settle(
                 continue
             try:
                 sources.validate(item)
-                result = review.candidate(job, item, out, locations or {}, inventory)
             except HTTPException:
                 fail(item, "引用资料或知识点已更新，请重新确认")
+                continue
+            if item.operation == "ai_review":
+                audit = out.get("ai_review")
+                if not audit:
+                    fail(item, "AI 复审未返回结果，请稍后重试。")
+                    continue
+                service.restore(item)
+                item.result = {**item.result, "ai_review": audit}
+                if audit["status"] == "attention":
+                    item.checked = False
+                item.status = "review"
+                item.version += 1
+                item.expires = item.lease = None
+                continue
+            try:
+                result = review.candidate(job, item, out, locations or {}, inventory)
+            except HTTPException as exc:
+                fail(item, "验题记录暂时无法保存，请检查服务存储后重试。" if exc.status_code == 503 else "题目未通过入库前检查，请重新生成。")
                 continue
             except review.UnmetRequirement as exc:
                 _retry(item, str(exc), True)
@@ -139,7 +165,12 @@ def execute(work: Work, factory: Factory = SessionLocal, limits: Limits | None =
     try:
         slots, pages, locations, requirements, avoid, config = _load(factory, work)
         llm = LLMClient(config, check_cancel=observer.check, on_request=observer)
-        result = generation.generate_batch(slots, pages=pages, requirements=requirements, avoid=avoid, llm=llm)
+        if len(slots) == 1 and "blind_check" in slots[0]:
+            q = slots[0]["blind_check"]
+            result = {slots[0]["id"]: {"question": q, "verification": "sandbox" if q["kind"] == "code_compare" else "manual"}}
+            review_answers(result, llm, existing=True)
+        else:
+            result = generation.generate_batch(slots, pages=pages, requirements=requirements, avoid=avoid, llm=llm)
     except LostLease:
         # A partial cancellation before dispatch must not strand the siblings.
         if not observer.sent:

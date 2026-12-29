@@ -24,11 +24,15 @@ LEASE_SECONDS = 180
 
 
 def fail(item: Item, reason: str) -> None:
+    operation = item.operation
     service.restore(item)
     item.status = "review" if item.result.get("question") else "failed"
     first = item.result.get("retry_reason")
     if first and first != reason:
         reason = f"首次未通过：{first} 重试未通过：{reason}"
+    if item.status == "review":
+        label = {"ai_review": "AI 复审", "revise": "AI 改题"}.get(operation, "换题")
+        reason = f"{label}未完成，已保留原题。{reason}"
     item.result = {**{k: v for k, v in item.result.items() if k != "retry_reason"}, "error": reason}
     item.version += 1
     item.expires = item.lease = None

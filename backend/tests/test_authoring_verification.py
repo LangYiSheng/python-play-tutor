@@ -1,12 +1,130 @@
 """Regression shapes from the courseware trials. No model calls or execution of submitted code."""
 import pytest
 
-from app.authoring.verification import verify_objective_question as check
+from app.authoring.verification import example_issue, verify_objective_question as check
 from app.course_studio.engine import exercises
 
 
 def single(stem, options, index):
     return {"kind": "single_choice", "prompt": stem, "options": options, "answer": options[index]}
+
+
+def test_examples_in_explanations_obey_the_public_input_contract():
+    inputs = {"type": "integer_list", "min": 0, "max": 9, "min_length": 1, "max_length": 6}
+    data = {"parameter": "nums", "input": inputs}
+    assert "空输入" in example_issue({"kind": "code_order", "structure": data, "prompt": "请统计，空列表时结果为 0。"})
+    assert example_issue({"kind": "code_order", "structure": data, "prompt": "先创建空列表，再收集偶数。"}) is None
+
+    def check_note(text):
+        return example_issue({"kind": "code_input", "source": {"explanation": text}, "structure": data})
+
+    assert "0 至 9" in check_note("例如 nums=[4,5,0,100]：先加 4、再加 5。")
+    assert "0 至 9" in check_note("参考输入为 [4，5，0，-9]。")
+    assert "长度" in check_note("例如 nums = []。")
+    assert "长度" in check_note("反例输入：[1,1,1,1,1,1,1]。")
+    for text in ("例如 nums = [9, 0]。", "程序输出 [100]。", "序列长度为 1。", "nums=[1,0,100] 不合法。",
+                 "xnums=[100]。", "把第一个元素 nums[0] 改成 100", "例如 nums=[1,0,2]，剩余部分为 [100]。"):
+        assert check_note(text) is None
+
+
+@pytest.mark.parametrize(("code", "options"), [
+    ("s = 0\nfor i in range(4, 1, -1):\n    s = s + i\nprint(s)",
+     ["程序最后输出的结果是 10", "程序最后输出的结果是 9", "循环中 i 依次取 4、3、2、1", "循环中 i 依次取 4、3、2"]),
+    ("for i in range(2, 10, 3):\n    print(i, end=' ')\nprint()\nprint(i)",
+     ["程序会输出 2 5 8 10", "range(2, 10, 3) 依次产生 2、5、8 三个整数",
+      "range(2, 10, 3) 依次产生 2、5、8、11 四个整数", "循环结束后，变量 i 的值是 8"]),
+    ("for i in range(1, 10, 3):\n    print(i, end=' ')",
+     ["循环体一共执行了 4 次", "程序输出的整数序列是 1 4 7", "程序输出的整数序列是 1 4 7 10", "循环体一共执行了 3 次"]),
+    ("s = 0\nfor i in range(2, 11, 3):\n    s = s + i\nprint(s)",
+     ["程序最后输出的整数是 20", "程序最后输出的整数是 15", "循环共执行 4 次", "循环共执行 3 次"]),
+])
+def test_multi_claims_from_real_loop_questions(code, options):
+    question = {"kind": "multiple_choice", "prompt": f"阅读下面的程序，判断下列哪些说法成立？\n\n{code}",
+                "options": options, "answer": [options[1], options[3]]}
+    assert check(question) == "computed"
+    with pytest.raises(ValueError):
+        check({**question, "answer": [options[0], options[3]]})
+
+
+def test_count_and_result_in_judgment_need_both_facts():
+    code = "\nx = 5\nfor i in range(5, 5):\n    x = x + 1\nprint(x)"
+    lead = "运行下面的程序，循环体一次也不会执行，最后输出 5。"
+    q = {"kind": "boolean", "prompt": lead + code, "answer": True}
+    assert check(q) == "computed"
+    for claim in (lead.replace("输出 5", "输出 6"), lead.replace("一次也不会执行", "执行了 2 次")):
+        with pytest.raises(ValueError, match="实际执行 0 次"):
+            check({**q, "prompt": claim + code})
+        assert check({**q, "prompt": claim + code, "answer": False}) == "computed"
+    assert check({**q, "prompt": "执行程序，循环体至少执行两次且输出 5。" + code}) == "manual"
+    assert check({**q, "prompt": lead.replace("输出 5", "输出 3 5") + code}) == "manual"
+
+
+def test_negative_question_is_not_validated_as_affirmative():
+    q = {"kind": "multiple_choice", "prompt": "下面哪些说法是错误的？\n\nfor i in range(3):\n    print(i)",
+         "options": ["循环共执行 4 次", "循环共执行 3 次", "循环共执行 2 次", "循环中 i 依次取 0、1、2"],
+         "answer": ["循环共执行 4 次", "循环共执行 2 次"]}
+    assert check(q) == "manual"
+
+
+def test_count_executions_not_lines_or_distinct_items():
+    code = "\nnums = [3, 1, 4, 1]\nfor x in nums:\n    print(x)"
+    stem = "下面程序执行后，print 语句会输出 5 次。"
+    q = {"kind": "boolean", "prompt": stem + code, "answer": False}
+    assert check(q) == "computed"
+    with pytest.raises(ValueError, match="实际执行 4 次"):
+        check({**q, "answer": True})
+    skip = code.replace("print(x)", "if x == 1:\n        print('a\\nb')")
+    assert check(single("以下程序，print 语句执行几次？" + skip, ["1", "2", "3", "4"], 1)) == "computed"
+    with pytest.raises(ValueError, match="实际执行 2 次"):
+        check(single("以下程序执行后，print 语句执行多少次？" + skip, ["1", "2", "3", "4"], 3))
+    assert check({"kind": "fill", "prompt": "执行以下程序，循环体一共执行 ____ 次。" + skip, "answer": ["4"]}) == "computed"
+    assert check({**q, "prompt": stem + code + "\nprint(3)"}) == "manual"
+    assert check({**q, "prompt": "如果追加一个元素，" + stem + code}) == "manual"
+
+
+def test_only_traced_printed_list_claims_are_verified():
+    code = "\nnums = [1, 2, 3, 4]\nnums.reverse()\nprint(nums)"
+    choices = ["nums.reverse() 直接修改原列表 nums 中元素的排列顺序",
+               "程序运行后，nums 的值变为 [4, 3, 2, 1]", "程序运行后，nums 的值变为 [1, 3, 2, 4]", "程序运行后，nums 的值变为 [1,2,3,4]"]
+    q = {"kind": "multiple_choice", "prompt": "阅读下面程序，判断下列哪些说法成立？" + code,
+         "options": choices, "answer": choices[:2]}
+    assert check(q) == "computed"
+    with pytest.raises(ValueError, match="B 项"):
+        check({**q, "answer": [choices[0], choices[2]]})
+    assert check({**q, "prompt": q["prompt"] + "\nnums.clear()"}) == "manual"
+    assert check({**q, "options": choices[:3] + ["程序运行后，nums 的值变为 [1] * 4"]}) == "manual"
+
+
+def test_literal_file_mode_without_disk_io_and_frequency_vectors():
+    stem = ('借阅记录文件 notes.txt 已存在，内容为“abc”。管理员依次执行以下代码后，文件内容是什么？\n'
+            '```python\nf = open("notes.txt", "a")\nf.write("de")\nf.close()\n```')
+    opts = ["abcde", "de", "abc", "deabc"]
+    assert check(single(stem, opts, 0)) == "computed"
+    assert check(single(stem.replace('"a"', '"w"'), opts, 1)) == "computed"
+    assert check(single(stem.replace("f.close()", "f.seek(1)\nf.close()"), opts, 0)) == "manual"
+    assert check(single(stem.replace("notes.txt", "other.txt", 1), opts, 1)) == "manual"
+    with pytest.raises(ValueError, match="验算"):
+        check(single(stem, opts, 1))
+    problem = ("使用词袋模型转换成数字特征向量。将标签的分词结果分别统计成向量，词典顺序为['猫','狗','鱼','鸟']。\n"
+               "标签1：'猫 狗 猫 鸟'\n标签2：'狗 鱼 鱼 猫'\n下列哪一组向量分别对应标签1和标签2？")
+    options = [f"[2,1,0,1] 和 [1,1,{x},0]" for x in range(4)]
+    assert check(single(problem, options, 2)) == "computed"
+    assert check(single(problem.replace("词袋模型", "二值词袋模型"), options, 0)) == "manual"
+    assert check(single(problem.replace("猫 狗", "猫 羊"), options, 0)) == "manual"
+    with pytest.raises(ValueError, match="验算"):
+        check(single(problem, options, 0))
+
+
+def test_compound_range_claim_requires_both_conjuncts_and_a_real_final_print():
+    stem = "阅读下面的 Python 程序，下列哪些说法成立？\n```python\ns = 0\nfor i in range(1, 10, 3):\n    s = s + i\nprint(s)\n```"
+    options = ["range(1, 10, 3) 会产生 1、4、7、10 四个整数。", "range(1, 10, 3) 依次产生 1、4、7 三个整数。",
+               "循环共执行 3 次，print(s) 输出的结果是 12。", "循环结束后 s 的值是 9。"]
+    q = dict(kind="multiple_choice", options=options, answer=options[1:3], prompt=stem)
+    assert check(q) == "computed"
+    for opt in (options[2].replace("3", "4"), options[2].replace("12", "9")):
+        with pytest.raises(ValueError, match="C 项"):
+            check({**q, "options": [*options[:2], opt, options[3]], "answer": [options[1], opt]})
+    assert check({**q, "prompt": stem.replace("print(s)", "print(s+1)")}) == "manual"
 
 
 def test_excludes_stop_and_accepts_reverse_ranges():

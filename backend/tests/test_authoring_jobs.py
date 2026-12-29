@@ -129,6 +129,49 @@ def candidate(slot, name):
     return dict(question=q, verification="manual", warnings=["请核对"])
 
 
+def test_explicit_second_answer_is_scoped_and_disagreement_blocks_bulk_approval(kit, monkeypatch):
+    job = kit.run(kit.request("/jobs", kit.plan(2), 202)["id"])
+    original, sibling = job["slots"]
+    assert not original["ai_review"]
+    calls = []
+
+    def disagree(llm, messages, **kwargs):
+        calls.append(messages)
+        return {"checks": [{"id": 1, "choices": [{"fact": "根据条件得出", "selected": i == 0} for i in range(4)]}]}, {}
+
+    monkeypatch.setattr(worker.LLMClient, "chat_json", disagree)
+    kit.act(job, "ai_review", ["1", "2"], 422)
+    queued = kit.act(job, "ai_review", ["1"])
+    assert queued["slots"][0]["reviewing"] and not calls
+    result = kit.run(job["id"])
+    assert len(calls) == 1 and "answer" not in calls[0][1]["content"]
+    slot = result["slots"][0]
+    assert slot["question"] == original["question"] and result["slots"][1] == sibling
+    assert slot["ai_review"]["status"] == "attention" and "A、B" in slot["ai_review"]["reason"]
+    kit.act(result, "approve", ["1", "2"], 409)
+    checked = kit.act(result, "check", ["1"])
+    assert kit.act(checked, "approve", ["1"])["approved"] == 1
+    kit.act(result, "ai_review", ["1"], 409)
+    assert len(calls) == 1
+
+
+def test_ai_review_failure_restores_existing_draft_and_edit_invalidates_audit(kit, monkeypatch):
+    job = kit.run(kit.request("/jobs", kit.plan(1), 202)["id"])
+    original = job["slots"][0]
+    monkeypatch.setattr(worker.LLMClient, "chat_json", lambda *a, **kw: ({"checks": []}, {}))
+    kit.act(job, "ai_review", ["1"])
+    failure = kit.run(job["id"])
+    slot = failure["slots"][0]
+    assert not slot["ai_review"] and "完整判断" in slot["error"] and slot["question"] == original["question"]
+    choices = [{"fact": "根据条件得出", "selected": i == 1} for i in range(4)]
+    monkeypatch.setattr(worker.LLMClient, "chat_json", lambda *a, **kw: ({"checks": [{"id": 1, "choices": choices}]}, {}))
+    kit.act(failure, "ai_review", ["1"])
+    ok = kit.run(job["id"])
+    assert ok["slots"][0]["ai_review"]["status"] == "matched"
+    changed = kit.act(ok, "edit", ["1"], edit={"prompt": "这些选项里，哪个是最小的正偶数？"})
+    assert not changed["slots"][0]["ai_review"]
+
+
 def test_trial_continue_approve_with_receipts(kit, db):
     req = kit.request
     data = kit.plan(3, generate_ids=["1"])
@@ -521,6 +564,12 @@ def test_open_v2_draft_shows_recomputed_badge_and_does_not_overwrite_history(kit
     assert row["verification"] == "computed" and not row["blocked_reason"]
     db.refresh(item)
     assert item.result["verification"] == "manual" and item.result["validator"] == 2
+    # The bulk approval rule still requires the teacher to resolve a past disagreement.
+    dispute = {"status": "attention", "reason": "旧版复审与标答不一致"}
+    item.result = {**item.result, "ai_review": dispute}
+    db.commit()
+    row = kit.request("/jobs/" + job["id"])["slots"][0]
+    assert row["verification"] == "computed" and row["ai_review"] == dispute
     assert len(kit.seen) == 1
 
 
@@ -603,7 +652,8 @@ def test_named_analogy_must_appear_in_stem_and_only_missed_slot_retries(kit, db,
     assert requested_examples({"note": "请用校园签到的场景出题"}) == ["校园签到"]
     assert requested_examples({"revision_note": "依据[引用1]，用图书馆的场景来改写题目，保留正确答案，解析补一句易错点。"}) == ["图书馆"]
     assert requested_examples({"note": "可以用图书馆的场景，或者用机房的场景"}) == []
-    for style in ("用不同的场景", "用一个简单的例子", "使用生活化的场景", "用一个日常生活场景", "用代码展示这个案例"):
+    for style in ("用不同的场景", "用一个简单的例子", "使用生活化的场景", "用一个日常生活场景", "用代码展示这个案例",
+                  "换成贴近学生生活的场景，保留原答案。"):
         assert requested_examples({"note": style}) == []
     assert requested_examples({"note": "在解析里用课桌打比喻"}) == []
     assert requested_examples({"note": "题干必须包含“图书馆”"}) == ["图书馆"]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
@@ -199,6 +200,17 @@ class LLMClient:
         self.check_cancel = check_cancel
         self.on_request = on_request
 
+    async def _metered_post(self, body: dict[str, Any], headers: dict[str, str]) -> httpx.Response:
+        # A provider may keep a connection alive with whitespace for minutes.
+        # Bound the complete request, including time between all those reads,
+        # and close the socket before returning the worker's model permit.
+        try:
+            async with asyncio.timeout(self.timeout):
+                async with httpx.AsyncClient(base_url=self.base_url, timeout=self.timeout) as client:
+                    return await client.post("/chat/completions", headers=headers, json=body)
+        except TimeoutError as exc:
+            raise httpx.ReadTimeout("模型响应超时") from exc
+
     def _post(self, body: dict[str, Any]) -> httpx.Response:
         observer = self.on_request
         if observer is not None:
@@ -206,12 +218,14 @@ class LLMClient:
         started = time.monotonic()
         response = None
         try:
-            with httpx.Client(base_url=self.base_url, timeout=self.timeout) as client:
-                response = client.post(
-                    "/chat/completions",
-                    headers={"Authorization": f"Bearer {self.api_key}"},
-                    json=body,
-                )
+            headers = {"Authorization": f"Bearer {self.api_key}"}
+            if observer is not None:
+                # Metered jobs run in worker threads. The synchronous observer
+                # and its database session stay entirely outside the event loop.
+                response = asyncio.run(self._metered_post(body, headers))
+            else:
+                with httpx.Client(base_url=self.base_url, timeout=self.timeout) as client:
+                    response = client.post("/chat/completions", headers=headers, json=body)
             return response
         finally:
             if observer is not None:

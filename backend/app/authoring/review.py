@@ -20,11 +20,12 @@ from ..question_types import CORE_OBJECTIVE_KINDS, STRUCTURED_KINDS
 from ..teacher_scope import scoped_key
 from .contracts import Edit
 from .evidence import digest
-from .intent import preserve_answer, requested_examples
+from .generation_coding import debug_input_problem
+from .intent import preserve_answer, requested_examples, same_steps
 from .models import AuthoringItem, AuthoringJob
-from .verification import verify_objective_question
+from .verification import example_issue, verify_objective_question
 
-_VALIDATOR = 5
+_VALIDATOR = 10
 
 
 class UnmetRequirement(ValueError):
@@ -160,6 +161,10 @@ def candidate(job: AuthoringJob, item: AuthoringItem, out: dict, locations: dict
         payload["answer"] = mark_verified(q["kind"], q["structure"], q["answer"], job.course_instance_id)
     QuestionInput.model_validate({**payload, "status": "ready"}, strict=True)
     previous = item.result.get("question")
+    if (previous and item.operation == "revise" and q["kind"] == "python"
+            and source.get("difficulty") != previous["source"].get("difficulty")
+            and same_steps(previous["answer"]["reference_solution"], payload["answer"]["reference_solution"])):
+        raise UnmetRequirement("程序仍按原有步骤求解，未体现难度调整。请明确需要减少或增加的计算条件")
     if previous and item.operation == "revise" and q["kind"] in CORE_OBJECTIVE_KINDS and preserve_answer(item.plan.get("revision_note", "")):
         before, after = previous["answer"], payload["answer"]
         if isinstance(before, list) and isinstance(after, list):
@@ -174,7 +179,14 @@ def candidate(job: AuthoringJob, item: AuthoringItem, out: dict, locations: dict
     hit = inventory.match(payload, item.id)
     if hit and hit["exact"]:
         raise Duplicate("题目已存在，请换一种考法")
-    return {"question": payload, "validator": _VALIDATOR, "verification": verify, "duplicate": hit, "warnings": out.get("warnings", [])}
+    intro = out.get("scene_intro")
+    if item.operation == "revise" and previous and previous["prompt"] == payload["prompt"]:
+        intro = item.result.get("scene_intro")
+    return {
+        "question": payload, "validator": _VALIDATOR, "verification": verify, "duplicate": hit,
+        "scene_intro": intro,
+        "warnings": out.get("warnings", []), "ai_review": out.get("ai_review"),
+    }
 
 
 def edit_candidate(item: AuthoringItem, change: Edit, inventory: Inventory) -> dict:
@@ -214,6 +226,11 @@ def edit_candidate(item: AuthoringItem, change: Edit, inventory: Inventory) -> d
 def _verdict(data: dict) -> tuple[str | None, str | None]:
     """Evaluate drafts from an earlier verifier without changing their saved state."""
     q = data.get("question")
+    if q and data.get("validator") != _VALIDATOR and (issue := example_issue(q)):
+        return None, issue
+    if q and q.get("kind") == "python" and q.get("source", {}).get("coding_type") == "debug" and data.get("validator") != _VALIDATOR:
+        if cause := debug_input_problem(q.get("starter_code", ""), (q.get("answer") or {}).get("reference_solution", "")):
+            return None, cause
     if not q or q.get("kind") not in CORE_OBJECTIVE_KINDS or data.get("validator") == _VALIDATOR:
         return data.get("verification"), None
     try:
@@ -228,10 +245,20 @@ def require_valid(data: dict) -> None:
         raise HTTPException(409, f"{reason}。请修改或换一道题后再通过。")
 
 
+def require_reviewable(data: dict) -> None:
+    verdict, reason = _verdict(data)
+    kind = (data.get("question") or {}).get("kind")
+    if not reason and ((verdict == "manual" and kind in CORE_OBJECTIVE_KINDS) or (verdict == "sandbox" and kind == "code_compare")):
+        return
+    raise HTTPException(409, "可以对尚未验算的基础题或代码辨析题发起 AI 复审")
+
+
 def approve(db: Session, course: CourseInstance, user: User, item: AuthoringItem, inventory: Inventory) -> None:
     data = item.result
     if item.skipped or data.get("suggestion") or data.get("duplicate"):
         raise HTTPException(409, "请先处理跳过、相似题或待确认的修改建议")
+    if (data.get("ai_review") or {}).get("status") == "attention" and not item.checked:
+        raise HTTPException(409, "AI 复审有疑问，请先单独核对并通过本题，或修改后重新审核。")
     require_valid(data)
     q = data["question"]
     match = inventory.match(q, item.id)
@@ -249,6 +276,25 @@ def approve(db: Session, course: CourseInstance, user: User, item: AuthoringItem
     item.checked = True
 
 
+def _public_checks(result: dict, recheck: bool) -> dict:
+    verification, reason = _verdict(result) if recheck else (result.get("verification"), None)
+    # A manual verdict in older versions does not prove there was a second answer.
+    # Even a newly computable draft must surface an unresolved previous
+    # disagreement while it is still excluded from bulk approval.
+    audit = result.get("ai_review") if not reason else None
+    if verification == "computed" and audit and audit.get("status") != "attention":
+        audit = None
+    obsolete = {"请核对本题的答案和解析", "请人工核对"}
+    if audit and audit.get("status") == "matched":
+        obsolete.add("已验证两段程序的输出不同，请核对正确程序是否符合题意")
+    return {
+        "verification": verification,
+        "blocked_reason": reason,
+        "warnings": [w for w in result.get("warnings", []) if w.rstrip("。.！!") not in obsolete],
+        "ai_review": audit,
+    }
+
+
 def public_result(result: dict[str, Any], *, recheck: bool = False) -> dict:
     def render(q: dict | None) -> dict | None:
         if not q:
@@ -259,13 +305,12 @@ def public_result(result: dict[str, Any], *, recheck: bool = False) -> dict:
         return payload
 
     hit = result.get("duplicate")
-    verification, reason = _verdict(result) if recheck else (result.get("verification"), None)
+    suggestion = result.get("suggestion")
     return {
         "question": render(result.get("question")),
-        "suggestion": render((result.get("suggestion") or {}).get("question")),
-        "verification": verification,
+        "suggestion": render((suggestion or {}).get("question")),
+        "suggestion_checks": _public_checks(suggestion, recheck) if suggestion else None,
+        **_public_checks(result, recheck),
         "error": result.get("error", ""),
-        "blocked_reason": reason,
-        "warnings": [w for w in result.get("warnings", []) if w not in {"请核对本题的答案和解析", "请人工核对"}],
         "duplicate": {k: v for k, v in hit.items() if k != "signature"} if hit else None,
     }
