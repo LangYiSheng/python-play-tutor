@@ -20,11 +20,11 @@ from ..question_types import CORE_OBJECTIVE_KINDS, STRUCTURED_KINDS
 from ..teacher_scope import scoped_key
 from .contracts import Edit
 from .evidence import digest
-from .intent import requested_examples
+from .intent import preserve_answer, requested_examples
 from .models import AuthoringItem, AuthoringJob
 from .verification import verify_objective_question
 
-_VALIDATOR = 2
+_VALIDATOR = 5
 
 
 class UnmetRequirement(ValueError):
@@ -160,6 +160,12 @@ def candidate(job: AuthoringJob, item: AuthoringItem, out: dict, locations: dict
         payload["answer"] = mark_verified(q["kind"], q["structure"], q["answer"], job.course_instance_id)
     QuestionInput.model_validate({**payload, "status": "ready"}, strict=True)
     previous = item.result.get("question")
+    if previous and item.operation == "revise" and q["kind"] in CORE_OBJECTIVE_KINDS and preserve_answer(item.plan.get("revision_note", "")):
+        before, after = previous["answer"], payload["answer"]
+        if isinstance(before, list) and isinstance(after, list):
+            before, after = sorted(before), sorted(after)
+        if before != after:
+            raise UnmetRequirement("修改改变了原答案，请保留原有条件、数值和各选项，只调整情境、措辞和解析")
     if previous and _identity(previous, _fp(previous)) == _identity(payload, _fp(payload)):
         if item.operation != "revise" or (
             previous.get("source", {}).get("explanation") == source.get("explanation") and previous.get("answer") == payload.get("answer")
@@ -205,20 +211,20 @@ def edit_candidate(item: AuthoringItem, change: Edit, inventory: Inventory) -> d
     }
 
 
-def blocked_reason(data: dict) -> str | None:
+def _verdict(data: dict) -> tuple[str | None, str | None]:
     """Evaluate drafts from an earlier verifier without changing their saved state."""
     q = data.get("question")
     if not q or q.get("kind") not in CORE_OBJECTIVE_KINDS or data.get("validator") == _VALIDATOR:
-        return None
+        return data.get("verification"), None
     try:
-        verify_objective_question(q)
+        return verify_objective_question(q), None
     except ValueError as exc:
-        return str(exc)
-    return None
+        return None, str(exc)
 
 
 def require_valid(data: dict) -> None:
-    if reason := blocked_reason(data):
+    _, reason = _verdict(data)
+    if reason:
         raise HTTPException(409, f"{reason}。请修改或换一道题后再通过。")
 
 
@@ -253,12 +259,13 @@ def public_result(result: dict[str, Any], *, recheck: bool = False) -> dict:
         return payload
 
     hit = result.get("duplicate")
+    verification, reason = _verdict(result) if recheck else (result.get("verification"), None)
     return {
         "question": render(result.get("question")),
         "suggestion": render((result.get("suggestion") or {}).get("question")),
-        "verification": result.get("verification"),
+        "verification": verification,
         "error": result.get("error", ""),
-        "blocked_reason": blocked_reason(result) if recheck else None,
+        "blocked_reason": reason,
         "warnings": [w for w in result.get("warnings", []) if w not in {"请核对本题的答案和解析", "请人工核对"}],
         "duplicate": {k: v for k, v in hit.items() if k != "signature"} if hit else None,
     }

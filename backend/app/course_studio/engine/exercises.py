@@ -136,12 +136,20 @@ _FORBIDDEN_EVAL_CALLS = frozenset(
     }
 )
 _ERROR_QUESTION_RE = re.compile(r"报错|异常|错误类型|语法错误|无法运行|出错|抛出|Error|Exception")
-_OUTPUT_QUESTION_RE = re.compile(r"输出结果|运行结果|打印结果|显示结果|输出(?:为|是)|的值(?:为|是|等于)|计算结果(?:为|是|等于)")
+_EXPR_RESULT_RE = re.compile(r"表达式[ \t]*([^。\n？?]{0,180}?)[ \t]*的(?:计算结果|运算结果|结果|值|返回值|输出)")
+_PRINT_MENTION_RE = re.compile(r"(?<![a-zA-Z0-9_])print[ \t]*[(（]")
+_PRINT_QUERY_RE = re.compile(
+    r"(?:(?:请)?(?:执行|运行)(?:(?:以下|下列|下方|下面|上述|以上|如下|这段)(?:的)?(?:Python\s*)?"
+    r"(?:代码|程序|语句))?(?:之)?后[，,：:]?\s*)?"
+    r"(?:请问\s*)?(?:(?:表达式|语句)\s*)?(?P<tick>`?)(?P<call>print[ \t]*\([^\n]{1,500}\))(?P=tick)"
+    r"\s*(?:的)?输出(?:的?(?:结果|内容))?\s*(?:是|为|等于)?\s*(?:什么|多少|哪一项|[（(]\s*[）)]|_{3,})?\s*[。？?：:]?"
+)
+_OUTPUT_QUESTION_RE = re.compile(
+    r"输出的?结果|运行结果|执行结果|打印结果|显示结果|输出(?:为|是)|的值(?:为|是|等于)|计算结果(?:为|是|等于)"
+    rf"|{_EXPR_RESULT_RE.pattern}"
+)
 _TRUE_FALSE_CLAIM_RE = re.compile(
     r"(?:输出结果|运行结果|打印结果|显示结果|的值|的结果)\s*(?<!不)(?:是|为|等于)\s*([^\s，,。？?\n]+(?:\s+[^\s，,。？?\n]+){0,3}?)\s*[。？?]?$"
-)
-_EXPR_STATEMENT_RE = re.compile(
-    r"表达式\s*`?([A-Za-z0-9_+\-*/%()\[\]{}'\".,:<>=!~&|^\s]{2,80}?)`?\s*的(?:计算结果|结果|值|返回值|输出)"
 )
 _INLINE_ASSIGN_RE = re.compile(
     r"(?:已知|设|若|当)?(?:整数|浮点数|字符串|列表|变量|元组|字典|集合)?\s*([A-Za-z_][A-Za-z0-9_]*\s*=\s*(?:'[^']*'|\"[^\"]*\"|\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|-?\d+(?:\.\d+)?|True|False|None))"
@@ -543,6 +551,14 @@ def _is_safe_pure_python(code: str) -> tuple[bool, bool]:
     nodes = list(ast.walk(tree))
     if len(nodes) > _MAX_AST_NODES:
         return False, False
+    # Iterators are consumed in place. A bare iterator has no deterministic
+    # displayed value and must not be mistaken for the list of its elements.
+    consumed = {n.iter for n in nodes if isinstance(n, (ast.For, ast.comprehension))}
+    consumers = {"list", "tuple", "dict", "sorted", "sum", "all", "any"}
+    consumed.update(
+        n.args[0] for n in nodes if isinstance(n, ast.Call) and len(n.args) == 1
+        and isinstance(n.func, ast.Name) and n.func.id in consumers
+    )
     for node in nodes:
         if not isinstance(node, _SAFE_AST_NODES):
             return False, False
@@ -550,12 +566,16 @@ def _is_safe_pure_python(code: str) -> tuple[bool, bool]:
             return False, False
         if isinstance(node, ast.Attribute) and (node.attr.startswith("_") or node.attr not in _ALL_SAFE_METHODS):
             return False, False
-        if isinstance(node, ast.FunctionDef) and (node.decorator_list or node.name.startswith("_")):
+        if isinstance(node, ast.FunctionDef) and (
+            node.decorator_list or node.name.startswith("_") or node.name in consumers or node.name == "print"
+        ):
             return False, False
         if isinstance(node, ast.Call):
             fn = node.func
             if isinstance(fn, ast.Name):
                 if fn.id in _FORBIDDEN_EVAL_CALLS or fn.id.startswith("__"):
+                    return False, False
+                if fn.id in {"enumerate", "reversed", "zip"} and node not in consumed:
                     return False, False
                 if fn.id == "print":
                     has_print = True
@@ -567,6 +587,37 @@ def _is_safe_pure_python(code: str) -> tuple[bool, bool]:
     return True, has_print
 
 
+def _with_requested_print(lead: str, code: str) -> str | None:
+    """Bind a print named in the question to a setup block, or match its single final print."""
+    if not _PRINT_MENTION_RE.search(lead):
+        return code
+    query = _PRINT_QUERY_RE.fullmatch(lead.strip())
+    if not query or len(_PRINT_MENTION_RE.findall(lead)) != 1 or not _is_safe_pure_python(code)[0]:
+        return None
+    # Parse the two parts separately. No other statement or expression may
+    # enter through the question text. The caller still checks the entire
+    # assembled snippet against the bounded interpreter's allowlist and budget.
+    try:
+        target = ast.parse(query["call"], mode="eval").body
+        body = ast.parse(code)
+    except (ValueError, SyntaxError, RecursionError):
+        return None
+    if (not isinstance(target, ast.Call) or not isinstance(target.func, ast.Name) or target.func.id != "print"
+            or not 1 <= len(target.args) <= 8 or target.keywords or not body.body):
+        return None
+    calls = [n for n in ast.walk(body) if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Name) and n.func.id == "print"]
+    if not calls:
+        if not all(isinstance(stmt, ast.Assign) for stmt in body.body):
+            return None
+        return code + "\n" + query["call"]
+    last = body.body[-1]
+    if (len(calls) == 1 and isinstance(last, ast.Expr) and last.value is calls[0]
+            and ast.dump(calls[0]) == ast.dump(target)):
+        return code  # Do not repeat a mutating expression such as print(xs.pop()).
+    return None
+
+
 def _extract_verifiable_python(stem: str) -> str | None:
     """Extract a self-contained pure Python snippet or expression evaluation script from a stem."""
     if not stem or len(stem) > 5000 or _ERROR_QUESTION_RE.search(stem) or "random" in stem.lower():
@@ -574,10 +625,18 @@ def _extract_verifiable_python(stem: str) -> str | None:
     if not _OUTPUT_QUESTION_RE.search(stem):
         return None
 
+    # A named variable or expression can differ from the value printed by a
+    # program. Defer those to the authoring verifier, which can inspect both.
+    if "\n" in stem and re.search(r"(?:[A-Za-z_]\w*`?\s*的(?:最终)?值|表达式\s*[^的\s])", stem):
+        return None
+
     # 1. Explicit fenced python block
     fenced = re.search(r"```(?:python|py)?\s*\n(.*?)```", stem, re.S | re.I)
     if fenced:
-        candidate = fenced.group(1).strip()
+        lead = stem[:fenced.start()] + stem[fenced.end():]
+        candidate = _with_requested_print(lead, fenced.group(1).strip("\r\n"))
+        if not candidate:
+            return None
         safe, has_print = _is_safe_pure_python(candidate)
         if safe and has_print and stem.count("```") == 2:
             return candidate
@@ -587,23 +646,31 @@ def _extract_verifiable_python(stem: str) -> str | None:
     lines = [line.rstrip() for line in stem.splitlines()]
     if len(lines) >= 2:
         if _OUTPUT_QUESTION_RE.search(lines[0]):
-            lines = lines[1:]
+            lead = lines.pop(0)
         elif _OUTPUT_QUESTION_RE.search(lines[-1]):
-            lines = lines[:-1]
-        script = "\n".join(lines).strip("\n")
+            lead = lines.pop()
+        else:
+            return None
+        script = _with_requested_print(lead, "\n".join(lines).strip("\n"))
+        if not script:
+            return None
         safe, has_print = _is_safe_pure_python(script)
         if safe and has_print:
             return script
         return None
 
     # 3. Single-line expression evaluation like "已知整数 x = 2025，表达式 x // 100 % 10 的值为 0。"
-    expr_m = _EXPR_STATEMENT_RE.search(stem)
+    expr_m = _EXPR_RESULT_RE.search(stem)
     if expr_m:
-        expr = expr_m.group(1).strip()
-        if expr and not re.search(r"[\u4e00-\u9fff]", expr):
+        expr = expr_m.group(1).strip(" `")
+        if expr:
+            try:
+                ast.parse(expr, mode="eval")
+            except (SyntaxError, ValueError, RecursionError):
+                return None
             prefix = stem[: expr_m.start()]
             assigns = [m.group(1).strip() for m in _INLINE_ASSIGN_RE.finditer(prefix)]
-            script = "\n".join([*assigns, f"print({expr})"])
+            script = "\n".join([*assigns, f"print(({expr}))"])
             safe, has_print = _is_safe_pure_python(script)
             if safe and has_print:
                 return script
@@ -703,9 +770,13 @@ class _SafeAstEvaluator:
                 raise _EvalAbort("sorted_kw")
             if len(args) != 1:
                 raise _EvalAbort("sorted_args")
-            return self._check_val(sorted(args[0], reverse=bool(kwargs.get("reverse", False))))
+            return self._check_val(sorted(args[0], reverse=kwargs.get("reverse", False)))
         if kwargs:
             raise _EvalAbort("builtin_kw")
+        if name in {"list", "tuple", "str", "zip", "enumerate"} and any(
+            isinstance(arg, (set, frozenset)) and len(arg) > 1 for arg in args
+        ):
+            raise _EvalAbort("unordered_sequence")
         builtin_map: dict[str, Any] = {
             "abs": abs,
             "all": all,
@@ -715,7 +786,7 @@ class _SafeAstEvaluator:
             "chr": chr,
             "dict": dict,
             "divmod": divmod,
-            "enumerate": lambda it, start=0: list(enumerate(it, start)),
+            "enumerate": enumerate,
             "float": float,
             "frozenset": frozenset,
             "hex": hex,
@@ -726,13 +797,13 @@ class _SafeAstEvaluator:
             "min": min,
             "oct": oct,
             "ord": ord,
-            "reversed": lambda it: list(reversed(it)),
+            "reversed": reversed,
             "round": round,
             "set": set,
             "str": str,
             "sum": sum,
             "tuple": tuple,
-            "zip": lambda *its: list(zip(*its, strict=False)),
+            "zip": zip,
         }
         fn = builtin_map.get(name)
         if fn is None:
@@ -745,7 +816,9 @@ class _SafeAstEvaluator:
                 raise _EvalAbort("str_kw")
             if method in {"zfill", "center", "ljust", "rjust"} and args and args[0] > _MAX_EVAL_CONTAINER:
                 raise _EvalAbort("str_width")
-            if method == "join" and args:
+            if method == "join" and len(args) == 1:
+                if isinstance(args[0], (set, frozenset)) and len(args[0]) > 1:
+                    raise _EvalAbort("unordered_sequence")
                 items = list(args[0])
                 if len(items) > _MAX_EVAL_CONTAINER:
                     raise _EvalAbort("join_limit")
@@ -755,7 +828,7 @@ class _SafeAstEvaluator:
             if method == "sort":
                 if set(kwargs) - {"reverse"} or args:
                     raise _EvalAbort("sort_kw")
-                receiver.sort(reverse=bool(kwargs.get("reverse", False)))
+                receiver.sort(reverse=kwargs.get("reverse", False))
                 return None
             if kwargs:
                 raise _EvalAbort("list_kw")
@@ -1008,23 +1081,25 @@ class _SafeAstEvaluator:
                 }
             )
         if isinstance(node, ast.Call):
+            fn = node.func
+            # Look up the receiver before arguments can mutate a sequence, e.g.
+            # rows.pop(0).append(rows.pop(0)).
+            receiver = self.eval_expr(fn.value, env) if isinstance(fn, ast.Attribute) else None
+            if isinstance(fn, ast.Name) and (
+                fn.id in env or (fn.id not in self.functions and fn.id not in _SAFE_BUILTIN_NAMES)
+            ):
+                raise _EvalAbort("unresolved_callable")
             args = [self.eval_expr(a, env) for a in node.args]
             kwargs: dict[str, Any] = {}
             for kw in node.keywords:
                 if kw.arg is None or kw.arg in kwargs:
                     raise _EvalAbort("kw_unpack")
                 kwargs[kw.arg] = self.eval_expr(kw.value, env)
-            fn = node.func
             if isinstance(fn, ast.Name):
-                if fn.id in env:
-                    raise _EvalAbort("shadowed_name")
                 if fn.id in self.functions:
                     return self._call_user_fn(self.functions[fn.id], args, kwargs, env)
-                if fn.id in _SAFE_BUILTIN_NAMES:
-                    return self._call_builtin(fn.id, args, kwargs)
-                raise _EvalAbort(f"unknown_fn:{fn.id}")
+                return self._call_builtin(fn.id, args, kwargs)
             if isinstance(fn, ast.Attribute):
-                receiver = self.eval_expr(fn.value, env)
                 return self._call_method(receiver, fn.attr, args, kwargs)
             raise _EvalAbort("dynamic_call")
         raise _EvalAbort(f"unsupported_expr:{type(node).__name__}")
@@ -1297,25 +1372,47 @@ def _verify_python_option_expressions(
 
 def _normalize_output_token(text: str) -> str:
     s = (text or "").strip()
-    if len(s) >= 2 and s[0] == s[-1] and s[0] in {"'", '"', "`"}:
+    if len(s) >= 2 and s[0] + s[-1] in {"''", '""', "``", "“”", "‘’"}:
         s = s[1:-1]
     return s.strip()
 
 
+_COLLECTION_PUNCTUATION = str.maketrans("，［］【】（）", ",[][]()")
+_COLLECTION_TOKEN = re.compile(
+    r"""'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|“[^“”\n]*”|‘[^‘’\n]*’|['"“”‘’#，［］【】（）]"""
+)
+
+
+def _collection_token(match: re.Match[str]) -> str:
+    token = match[0]
+    if len(token) > 1:
+        # Commas, brackets and spaces inside string values are significant.
+        return repr(token[1:-1]) if token[0] in "“‘" else token
+    if token in "'\"“”‘’#":
+        raise ValueError("incomplete literal or comment")
+    return token.translate(_COLLECTION_PUNCTUATION)
+
+
+def _collection_literal(value: str) -> str | None:
+    """Canonical list/tuple shape for answer text. Never evaluate option expressions."""
+    if not value or value[0] not in "[(［【（" or len(value) > _MAX_EVAL_CONTAINER:
+        return None
+    try:
+        tree = ast.parse(_COLLECTION_TOKEN.sub(_collection_token, value), mode="eval").body
+        if not isinstance(tree, (ast.List, ast.Tuple)):
+            return None
+        literal_nodes = (ast.List, ast.Tuple, ast.Load, ast.UnaryOp, ast.USub, ast.Constant)
+        if any(not isinstance(node, literal_nodes) for node in ast.walk(tree)):
+            return None
+        return ast.dump(tree)
+    except (ValueError, SyntaxError, RecursionError):
+        return None
+
+
 def _same_collection_output(a: str, b: str) -> bool:
     """Accept alternate spacing/quotes in list and tuple answers without evaluating option text."""
-    if not a or a[0] not in "[(" or not b.startswith(a[0]) or max(len(a), len(b)) > _MAX_EVAL_CONTAINER:
-        return False
-    try:
-        left, right = (ast.parse(value, mode="eval").body for value in (a, b))
-        if not isinstance(left, (ast.List, ast.Tuple)):
-            return False
-        literal_nodes = (ast.List, ast.Tuple, ast.Load, ast.UnaryOp, ast.USub, ast.Constant)
-        if any(not isinstance(node, literal_nodes) for node in ast.walk(left)):
-            return False
-        return ast.dump(left) == ast.dump(right)
-    except (ValueError, SyntaxError, RecursionError):
-        return False
+    actual = _collection_literal(a)
+    return actual is not None and actual == _collection_literal(b)
 
 
 def _outputs_equivalent(actual: str, candidate: str) -> bool:

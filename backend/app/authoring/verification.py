@@ -7,6 +7,7 @@ for the supported shapes. Multi-case tasks use the remote judge separately.
 from __future__ import annotations
 
 import ast
+import builtins
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -25,7 +26,8 @@ _UPDATE = (
     r"(?:[ \t]+print\(\s*(?P=x)\s*\)\s*\n)?[ \t]+_{3,}"
 )
 _OUTPUT = re.compile(
-    r"输出|打印(?:出|了)?(?:的)?(?:结果|内容|数字|数值|整数|列表|值|是什么|什么|哪个数|多少)|运行结果|显示结果|表达式.{1,80}的(?:值|结果|计算结果)"
+    r"输出|打印(?:出|了)?(?:的)?(?:结果|内容|数字|数值|整数|列表|值|是什么|什么|哪个数|多少)|运行结果|执行结果|显示结果"
+    rf"|{exercises._EXPR_RESULT_RE.pattern}"
 )
 _VALUE = re.compile(r"(?:变量\s*)?`?([a-zA-Z_]\w*?)`?\s*的(?:最终)?值(?:是|为|等于)")
 _PROGRAM = re.compile(r"输出|打印|运行|执行|程序|代码|循环|表达式")
@@ -50,7 +52,7 @@ _FAILED_PROGRAM = re.compile(
     r"|(?:无法|不能)(?:正常|继续)(?:执行|运行|输出|打印)|(?:程序|代码)(?:将)?无法(?:执行|运行|输出|打印)"
     r"|(?:不会|无法|不能)(?:执行到|运行到)print|(?:程序|代码)(?:不会|没有)(?:产生)?任何输出"
 )
-_RUNTIME_ERRORS = (ValueError, TypeError, KeyError, IndexError, ZeroDivisionError)
+_RUNTIME_ERRORS = (ValueError, TypeError, KeyError, IndexError, ZeroDivisionError, NameError)
 
 
 class VerificationProblem(ValueError):
@@ -247,24 +249,82 @@ class _Facts:
 @dataclass
 class _RuntimeFault:
     name: str
-    line: int
+    line: int | None
 
 
-def _facts(code: str) -> _Facts | _RuntimeFault | None:
+def _expression_target(tree: ast.Module, expr: str, has_print: bool) -> bool:
+    """For expression questions, use a single unambiguous result, never arbitrary stdout."""
+    last = tree.body[-1]
+    target = None
+    if expr:
+        safe, prints = exercises._is_safe_pure_python(expr)
+        if not safe or prints:
+            return False
+        try:
+            target = ast.parse(expr, mode="eval").body
+        except (SyntaxError, ValueError, RecursionError):
+            return False
+    if has_print:
+        calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+                 and isinstance(node.func, ast.Name) and node.func.id == "print"]
+        if (len(calls) != 1 or not isinstance(last, ast.Expr) or last.value is not calls[0]
+                or len(calls[0].args) != 1 or calls[0].keywords):
+            return False
+        return target is None or ast.dump(target) == ast.dump(calls[0].args[0])
+    # A standalone expression at the end is a value in this question shape
+    # only. Do not infer output for a program that asks what it *prints*.
+    if isinstance(last, ast.Expr):
+        # In particular, never replay a mutating expression such as xs.pop().
+        if target is not None and ast.dump(target) != ast.dump(last.value):
+            return False
+        target = last.value
+        tree.body.pop()
+    elif target is None:
+        return False
+    # This is only visited by the bounded interpreter. No generated source
+    # or AST is ever compiled into an executable program.
+    printed = ast.Call(func=ast.Name(id="print", ctx=ast.Load()), args=[target], keywords=[])
+    tree.body.append(ast.copy_location(ast.Expr(value=printed), last))
+    return True
+
+
+def _facts(code: str, lead: str = "") -> _Facts | _RuntimeFault | None:
     """Use the studio's bounded interpreter rather than exec, including for snippets without print."""
-    safe, _ = exercises._is_safe_pure_python(code)
+    appended_print = False
+    if exercises._PRINT_MENTION_RE.search(lead):
+        requested = exercises._with_requested_print(lead, code)
+        if not requested:
+            return None
+        # The complete call is already part of the snippet. It is not a
+        # variable-value query or a second expression to evaluate.
+        appended_print = requested != code
+        code, lead = requested, ""
+    safe, has_print = exercises._is_safe_pure_python(code)
     if not safe:
         return None
     tree = ast.parse(code)
+    expr = exercises._EXPR_RESULT_RE.search(lead)
+    if expr and not _expression_target(tree, expr[1].strip(" `"), has_print):
+        return None
+    variable_query = None if expr else _VALUE.search(lead)
     loops = [n for n in ast.walk(tree) if isinstance(n, (ast.For, ast.While))]
     loop = loops[0] if len(loops) == 1 and loops[0] in tree.body else None
     first = loop.body[0] if loop is not None else None
     variable = loop.target.id if isinstance(loop, ast.For) and isinstance(loop.target, ast.Name) else None
     values: list[int] = []
+    assigned = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
 
     class Recorder(exercises._SafeAstEvaluator):
         iterations = 0
         line = 0
+
+        def eval_expr(self, node: ast.AST, env: dict[str, Any]) -> Any:
+            # A skipped branch can leave a name unbound. A name only supplied
+            # in the prose or by an unknown environment is not proof of failure.
+            if (isinstance(node, ast.Name) and node.id in assigned and node.id not in env
+                    and node.id not in lead and not hasattr(builtins, node.id)):
+                raise NameError
+            return super().eval_expr(node, env)
 
         def exec_stmt(self, stmt: ast.AST, env: dict[str, Any]) -> None:
             if stmt is first:
@@ -282,10 +342,18 @@ def _facts(code: str) -> _Facts | _RuntimeFault | None:
     env: dict[str, Any] = {}
     try:
         recorder.exec_body(tree.body, env)
+        if variable_query:
+            # Asking for a named value does not imply it was printed.
+            name = variable_query[1]
+            if name not in env:
+                return None
+            recorder.output.clear()
+            recorder._safe_print(recorder.eval_expr(ast.Name(id=name, ctx=ast.Load()), env))
     except _RUNTIME_ERRORS as exc:
         # Never conflate a known failure of a supported operation with an unknown
         # instruction, an exhausted evaluator budget, or another internal error.
-        return _RuntimeFault(type(exc).__name__, recorder.line)
+        in_query = appended_print and recorder.line == tree.body[-1].lineno
+        return _RuntimeFault(type(exc).__name__, None if in_query else recorder.line)
     except Exception:
         # The bounded arithmetic subset intentionally refuses unsupported names, shapes and operations.
         return None
@@ -299,6 +367,7 @@ def _facts(code: str) -> _Facts | _RuntimeFault | None:
 def _program(stem: str) -> tuple[str, _Facts | _RuntimeFault] | None:
     if not _PROGRAM.search(stem):
         return None
+    stem = stem.replace("\r\n", "\n").replace("\r", "\n")
     fenced = _FENCE.findall(stem)
     if len(fenced) == 1:
         lead, code = _FENCE.sub("", stem).strip(), fenced[0].strip("\n")
@@ -316,7 +385,10 @@ def _program(stem: str) -> tuple[str, _Facts | _RuntimeFault] | None:
             # Courseware questions often have a short heading followed by a program and a trailing question.
             code, lead = stem.rsplit("\n", 1)
             first, _, rest = code.partition("\n")
-            if re.fullmatch(r"(?:请)?(?:阅读|观察|运行|执行|分析)?(?:下面|以下|如下)(?:的)?(?:程序段?|代码)[：:]?", first.strip()):
+            if re.fullmatch(
+                r"(?:[\u4e00-\u9fff]{2,55}[，,。](?:并|再)?)?"
+                r"(?:请)?(?:阅读|观察|运行|执行|分析)?(?:下面|以下|如下)(?:的)?(?:程序段?|代码)[：:]?", first.strip(),
+            ) and not re.search("如果|假设|假如|若|替换|修改|改成|改为", first):
                 code = rest
         code = code.strip("\n")
     elif "表达式" in stem:
@@ -327,7 +399,7 @@ def _program(stem: str) -> tuple[str, _Facts | _RuntimeFault] | None:
     if (not code or "___" in code or exercises._ERROR_QUESTION_RE.search(lead)
             or re.search("不正确|错误的是|不成立|不能|没有|除外|希望|想要", lead)):
         return None
-    info = _facts(code)
+    info = _facts(code, lead)
     return (lead, info) if info is not None else None
 
 
@@ -343,6 +415,23 @@ def _error_option(text: str) -> str | None:
     if re.fullmatch(r"(?:程序|代码)?(?:执行|运行)?(?:时|后|会|将)*(?:抛出|出现|发生)?(?:报错|出错|错误|异常)", compact):
         return "*"
     return None
+
+
+def _check_numeric_conclusion(stem: str, explanation: str, options: list[str], marked: set[str]) -> None:
+    """A mismatch between two explicit final answers is useful even for word problems."""
+    if re.search(r"错误|不正确|不成立|不符合|不可能|除外", stem):
+        return
+    numbers = {s.strip() for s in options}
+    if not all(re.fullmatch(r"[-+]?\d+(?:\.\d+)?", s) for s in numbers):
+        return
+    for sentence in re.split(r"[。！？\n；;]", explanation):
+        match = re.fullmatch(
+            r"\s*(?:因此|所以|故|综上)?(?:本题的?)?(?:正确(?:答案|结果)|最终答案|最后的答案)"
+            r"\s*(?:是|为|应为|等于|[：:])\s*([-+]?\d+(?:\.\d+)?)\s*"
+            r"(?:[，,]\s*对应(?:选项)?\s*[abcdABCD])?\s*", sentence,
+        )
+        if match and match[1] in numbers and match[1] not in {s.strip() for s in marked}:
+            raise VerificationProblem("解析给出的数值与标注的正确选项不一致，请核对结果与选项位置")
 
 
 def _check_draft(stem: str, explanation: str, marked: set[str], kind: str) -> None:
@@ -367,6 +456,14 @@ def _check_draft(stem: str, explanation: str, marked: set[str], kind: str) -> No
 
 
 def _fault_verdict(fault: _RuntimeFault, lead: str, kind: str, options: list[str], marked: set[str]) -> str:
+    location = "问句中的 print 表达式" if fault.line is None else f"程序第 {fault.line} 行"
+    if kind == "multiple_choice" and re.search(r"哪些|说法|陈述|各项", lead):
+        if re.search(r"之前|此前|以前|中断|出错|未定义|未赋值", lead) or any(
+            exercises._ERROR_QUESTION_RE.search(o) or re.search(r"未定义|未赋值|中断|类型错误", o)
+            for o in marked
+        ):
+            return "manual"
+        raise VerificationProblem(f"{location}会触发 {fault.name}，请修正程序或明确考查异常")
     if not (_OUTPUT.search(lead) or _VALUE.search(lead)) or re.search(r"哪些|说法|陈述|各项|之前|此前|以前", lead):
         return "manual"
     matches = {o for o in options if _error_option(o) in (fault.name, "*")}
@@ -381,7 +478,7 @@ def _fault_verdict(fault: _RuntimeFault, lead: str, kind: str, options: list[str
         return "manual"
     if len(matches) > 1:
         raise VerificationProblem("多个选项都描述了程序抛出的异常，答案不唯一")
-    raise VerificationProblem(f"程序第 {fault.line} 行会触发 {fault.name}，无法得到标注的输出")
+    raise VerificationProblem(f"{location}会触发 {fault.name}，无法得到标注的输出")
 
 
 def _claim(option: str, facts: _Facts) -> bool | None:
@@ -391,11 +488,16 @@ def _claim(option: str, facts: _Facts) -> bool | None:
     if m and m[1] in facts.integers:
         return str(facts.integers[m[1]]) == m[2]
     m = re.fullmatch(
-        r"(?:程序|循环)?(?:最后|最终|结束后|运行后)?(?:会)?输出(?:结果|的内容)?(?:是|为)?\s*([!-~]{1,80})",
-        option.strip().rstrip("。"),
+        r"(?:程序|循环)?(?:最后|最终|结束后|运行后)?(?:会)?输出(?:结果|的内容)?(?:是|为)?\s*(.{1,240})",
+        option.strip().removesuffix("。"),
     )
     if m and facts.output:
-        return _matches_output(facts.output, m[1])
+        # Exact lines with spaces are common for print(x, y) and collections.
+        # A longer unrecognised description can still be true (e.g. 输出两个整数).
+        if facts.output == m[1].strip():
+            return True
+        if re.fullmatch(r"[!-~]{1,80}", m[1]):
+            return _matches_output(facts.output, m[1])
     if facts.iterations is None:
         return None
     m = re.fullmatch(r"循环体?(?:一共|总共|共)?执行了?(\d+)次", text)
@@ -467,6 +569,8 @@ def verify_objective_question(question: dict[str, Any]) -> str:
     explanation = (question.get("source") or {}).get("explanation", "")
     if not isinstance(explanation, str):
         raise ValueError("解析应为文本")
+    if kind == "single_choice":
+        _check_numeric_conclusion(stem, explanation, options, marked)
     supported_size = len(stem) <= 4000 and all(len(x) <= 2048 for x in options)
     program = _program(stem) if supported_size else None
     lead, facts = program if program else ("", None)
@@ -514,19 +618,18 @@ def verify_objective_question(question: dict[str, Any]) -> str:
         return _statement_choices(options, marked, facts)
     if _OTHER.search(lead):
         return "manual"
-    value = _VALUE.search(lead)
-    if value and value[1] in facts.integers:
-        actual = str(facts.integers[value[1]])
-    elif _OUTPUT.search(lead) and facts.output:
-        actual = facts.output
-    else:
+    if not facts.output or not (_OUTPUT.search(lead) or _VALUE.search(lead)):
         return "manual"
+    actual = facts.output
     if kind == "boolean":
         claim = re.search(
-            r"(?:输出(?:的?结果)?|运行结果|打印结果|的值|的结果)\s*(?:是|为|等于)?\s*"
-            r"([^。？?，,；;]{1,240}?)\s*[。？?]?$", lead,
+            r"(?:输出(?:的?结果)?|运行结果|执行结果|打印结果|的值|的结果|的计算结果|的运算结果)\s*(?:是|为|等于)?\s*"
+            r"(.{1,240}?)\s*[。？?]?$", lead,
         )
-        if not claim or re.search(r"[\u4e00-\u9fff]", claim[1]):
+        if not claim:
+            return "manual"
+        text = exercises._normalize_output_token(claim[1])
+        if re.search(r"[\u4e00-\u9fff。？?，,；;]", text) and exercises._collection_literal(text) is None:
             return "manual"
         expected = {"正确" if _matches_output(actual, claim[1]) else "错误"}
     elif kind == "fill":
@@ -539,6 +642,7 @@ def verify_objective_question(question: dict[str, Any]) -> str:
         expected = {o for o in options if _matches_output(actual, o)}
         if not expected and any(
             exercises._PROSE_OPTION_RE.search(o) and not _error_option(o)
+            and exercises._collection_literal(exercises._normalize_output_token(o)) is None
             and not re.search(r"(?:不(?:会)?|没有|无)(?:任何)?输出|不打印", o) for o in options
         ):
             return "manual"

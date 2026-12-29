@@ -504,6 +504,26 @@ def test_bank_without_points_authorises_only_its_chapter(kit, db):
     assert kit.act(job, "approve", ["1"])["approved"] == 1
 
 
+def test_open_v2_draft_shows_recomputed_badge_and_does_not_overwrite_history(kit, db):
+    draft = kit.request("/jobs", kit.plan(), 202)
+    job = kit.run(draft["id"])
+    item = db.scalar(select(AuthoringItem).where(AuthoringItem.job_id == job["id"]))
+    prompt = "执行以下代码后，表达式的结果是什么？\n\nphone1 = ['华为', '小米']\nphone2 = ['苹果']\nresult = phone1 + phone2\nprint(result)"
+    options = ["['华为', '小米', '苹果']", "[['华为', '小米'], '苹果']", "['苹果']", "['华为', '小米']"]
+    item.result = {
+        "question": {**item.result["question"], "prompt": prompt, "options": options, "answer": options[0]},
+        "validator": 2,
+        "verification": "manual",
+    }
+    db.commit()
+    current = kit.request("/jobs/" + job["id"])
+    row = current["slots"][0]
+    assert row["verification"] == "computed" and not row["blocked_reason"]
+    db.refresh(item)
+    assert item.result["verification"] == "manual" and item.result["validator"] == 2
+    assert len(kit.seen) == 1
+
+
 def test_open_legacy_draft_rechecks_fault_without_changing_original(kit, db):
     from app.authoring.evidence import Sources
 
@@ -526,6 +546,7 @@ def test_open_legacy_draft_rechecks_fault_without_changing_original(kit, db):
     row = current["slots"][0]
     assert len(row["evidence_pages"]) == 5
     assert "ValueError" in row["blocked_reason"] and "4" in row["blocked_reason"]
+    assert not row["verification"]
     assert not row["warnings"] and row["question"]["prompt"] == initial
     for action in ("check", "approve"):
         problem = kit.act(current, action, ["1"], 409)
@@ -542,6 +563,36 @@ def test_open_legacy_draft_rechecks_fault_without_changing_original(kit, db):
     assert len(kit.seen) == 1
 
 
+def test_revise_preserving_answer_retries_only_the_changed_question(kit, db, monkeypatch):
+    from app.authoring.intent import preserve_answer
+
+    for note in ("保留本题的正确答案", "不要改变原答案", "请保持正确答案不变", "换个场景，答案不变",
+                 "保留题目中的代码、选项和正确答案，解析补充一个易错点"):
+        assert preserve_answer(note)
+    for note in ("保留考点", "不要保留答案", "不需要保持原答案", "保留答案格式", "可否保留答案？", "更改正确答案"):
+        assert not preserve_answer(note)
+
+    job = kit.request("/jobs", kit.plan(2), 202)
+    initial = kit.run(job["id"])
+    kit.act(initial, "revise", ["1"], note="保留本题的正确答案，改写题干。")
+
+    def changed(slots, **kw):
+        assert len(slots) == 1 and slots[0]["keep_answer"] and "answer" not in slots[0]["question"]
+        response = kit.fake(slots, **kw)
+        response["1"]["question"]["answer"] = "3"
+        return response
+
+    monkeypatch.setattr(generation, "generate_batch", changed)
+    intermediate = kit.run(job["id"])
+    assert intermediate["slots"][0]["status"] == "queued"
+    assert intermediate["slots"][1] == initial["slots"][1]
+    _ready(db)
+    monkeypatch.setattr(generation, "generate_batch", kit.fake)
+    final = kit.run(job["id"])
+    assert "改变了原答案" in kit.seen[-1][0][0]["note"]
+    assert final["slots"][0]["suggestion"]["answer"] == final["slots"][0]["question"]["answer"] == "2"
+
+
 def test_named_analogy_must_appear_in_stem_and_only_missed_slot_retries(kit, db, monkeypatch):
     from app.authoring.intent import requested_examples
 
@@ -550,6 +601,8 @@ def test_named_analogy_must_appear_in_stem_and_only_missed_slot_retries(kit, db,
     assert requested_examples({"note": "以取号机为例"}) == ["取号机"]
     assert requested_examples({"note": "用一个垃圾桶来做比喻"}) == ["垃圾桶"]
     assert requested_examples({"note": "请用校园签到的场景出题"}) == ["校园签到"]
+    assert requested_examples({"revision_note": "依据[引用1]，用图书馆的场景来改写题目，保留正确答案，解析补一句易错点。"}) == ["图书馆"]
+    assert requested_examples({"note": "可以用图书馆的场景，或者用机房的场景"}) == []
     for style in ("用不同的场景", "用一个简单的例子", "使用生活化的场景", "用一个日常生活场景", "用代码展示这个案例"):
         assert requested_examples({"note": style}) == []
     assert requested_examples({"note": "在解析里用课桌打比喻"}) == []

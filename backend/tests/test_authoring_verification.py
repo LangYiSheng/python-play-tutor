@@ -70,6 +70,64 @@ def test_simple_boolean_and_fill_and_explicitly_manual():
         check(single("在Python中，下列表达式的值等于2的是（ ）。", ["2", "3", "1", "round(2.5)"], 0))
 
 
+def test_unmarked_exact_line_with_spaces_is_rejected_even_with_other_undecidable_claims():
+    options = ["程序输出 abab (1, 2, 1, 2) [3, 3]", "s + s 是 abab", "t + t 是四元组", "程序输出三个对象。"]
+    stem = "执行以下程序后，下列哪些说法成立？\ns = 'ab'\nt = (1, 2)\na = [3]\nprint(s + s, t + t, a + a)"
+    question = {"kind": "multiple_choice", "prompt": stem, "options": options, "answer": options[1:3]}
+    with pytest.raises(ValueError, match="输出不符"):
+        check(question)
+    assert check({**question, "answer": options[:3]}) == "manual"
+    assert check({**question, "options": ["程序输出至少三个对象", *options[1:]]}) == "manual"
+
+
+def test_explicit_final_number_disagrees_with_choice_even_if_letter_is_consistent():
+    q = single("已扣四次，最后一共有多少个结？", ["9", "12", "13", "16"], 2)
+    detail = "共 12 个结。若把一头野猪记成四个结会得到 13。正确结果是12，对应选项c。"
+    with pytest.raises(ValueError, match="解析给出的数值"):
+        check({**q, "source": {"explanation": detail}})
+    for text in ("如果每次多扣一个，正确结果是 12。", "正确答案为 13。", "选项 12 忽略了一次操作。"):
+        assert check({**q, "source": {"explanation": text}}) == "manual"
+    assert check({**q, "prompt": "下列哪项不可能？", "source": {"explanation": detail}}) == "manual"
+
+
+@pytest.mark.parametrize(("call", "setup", "expected"), [
+    ("print(result)", "xs = ['甲']\nys = ['乙']\nresult = xs + ys", "['甲', '乙']"),
+    ("print(len(fruits), fruits.count('苹果'))", "fruits = ['苹果','香蕉','苹果','橙子']", "4 2"),
+])
+def test_natural_print_wording_and_multiple_arguments(call, setup, expected):
+    body = f"{setup}\n{call}"
+    stem = f"执行以下代码后，{call} 输出的结果是什么？\n\n{body}"
+    opts = [expected, "1", "2", "3"]
+    assert check(single(stem, opts, 0)) == "computed"
+    assert exercises._extract_verifiable_python(stem) == body
+    with pytest.raises(ValueError, match="实际输出"):
+        check(single(stem, opts, 1))
+    revised = f"手机店店员整理了两份库存清单，并执行以下代码：\n\n{body}\n\n执行后，{call} 输出的结果是什么？"
+    assert check(single(revised, opts, 0)) == "computed"
+    assert check(single(revised.replace("手机店店员", "假设手机店店员"), opts, 0)) == "manual"
+    assert check(single(stem.replace(call, "print(0)", 1), opts, 0)) == "manual"
+
+
+@pytest.mark.parametrize(("code", "failure"), [
+    ("x = 3\ny = 5\nif x > y:\n    z = x + y\nprint(x, y, z)", "第 5 行.*NameError"),
+    ("s = 'ab'\nt = 'cd'\nu = s + t\nv = s + s\nw = s + 1", "第 5 行.*TypeError"),
+])
+def test_multiple_choice_cannot_silently_assume_completion_after_an_exception(code, failure):
+    options = ["前两行是赋值语句", "变量保持初值", "循环执行一次", "末行会报错"]
+    stem = "执行以下程序后，下列哪些说法成立？\n" + code
+    q = {"kind": "multiple_choice", "prompt": stem, "options": options, "answer": options[:2]}
+    with pytest.raises(ValueError, match=failure):
+        check(q)
+    assert check({**q, "answer": [options[0], options[3]]}) == "manual"
+    assert check({**q, "prompt": "以下程序异常之前，哪些说法成立？\n" + code}) == "manual"
+
+
+def test_unknown_external_names_and_builtins_are_not_reported_as_unbound():
+    for code in ("print(external)", "if False:\n    len = 1\nprint(len)", "if False:\n    x = 2\nprint(x)"):
+        stem = "已知 x = 3，下面程序输出什么？\n" + code
+        assert check(single(stem, ["0", "1", "2", "3"], 3)) == "manual"
+
+
 def test_boolean_uses_actual_sequence_and_all_explanation_verdicts():
     stem = '判断：执行下面的程序后，输出结果是 1 3 5 7 9。\n\nfor i in range(1, 10, 2):\n    print(i, end=" ")'
     q = {"kind": "boolean", "prompt": stem, "answer": True}
@@ -205,6 +263,157 @@ def test_list_mutation_and_printed_numbers_use_bounded_arithmetic():
     with pytest.raises(ValueError, match="实际输出"):
         check(single(stem, ["0", "16", "17", "18"], 0))
     assert check(single("这段程序打印的数字是什么？\nprint(int(input()))", ["1", "2", "3", "4"], 0)) == "manual"
+
+
+_PHONES = "phone1 = ['华为', '小米']\nphone2 = ['苹果']\nresult = phone1 + phone2\nprint(result)"
+_PHONE_OPTIONS = [
+    "['华为', '小米', '苹果']", "[['华为', '小米'], '苹果']",
+    "['华为', '小米', '苹果', '华为', '小米']", "['华为', '小米']",
+]
+_PHONE_LEAD = "执行以下代码后，表达式的结果是什么？"
+
+
+@pytest.mark.parametrize("prompt", [
+    _PHONE_LEAD + "\n\n" + _PHONES,
+    _PHONE_LEAD + "\r\n\r\n" + _PHONES.replace("\n", "\r\n"),
+    "执行以下代码后，表达式 `result` 的值是？\n\n```python\n" + _PHONES + "\n```",
+    _PHONES + "\n\n执行以上代码后，表达式的计算结果是什么？",
+    "以下代码的执行结果是（ ）。\n\n" + _PHONES,
+    "执行以下代码后，表达式的运算结果是？\n" + _PHONES.replace("print(result)", "result"),
+    "表达式 `['华为', '小米'] + ['苹果']` 的结果是什么？",
+])
+def test_phone_concatenation_is_computed_for_generation_and_manual_edits(prompt):
+    assert check(single(prompt, _PHONE_OPTIONS, 0)) == "computed"
+    with pytest.raises(ValueError, match="实际输出"):
+        check(single(prompt, _PHONE_OPTIONS, 1))
+    with pytest.raises(ValueError, match="没有选项"):
+        check(single(prompt, ["['第一个手机品牌']", *_PHONE_OPTIONS[1:]], 0))
+
+
+def test_collection_text_comparison_preserves_string_contents_and_detects_multiple_keys():
+    prompt = _PHONE_LEAD + "\n\n" + _PHONES
+    display = "`［“华为”，‘小米’，\"苹果\"］`"
+    choices = [display, *_PHONE_OPTIONS[1:]]
+    assert check(single(prompt, choices, 0)) == "computed"
+    assert exercises.verify_python_objective_question(prompt, "single", dict(zip("abcd", choices, strict=True)), "a") is None
+    assert exercises.verify_python_objective_question(prompt, "single", dict(zip("abcd", choices, strict=True)), "b")
+    with pytest.raises(ValueError, match="多个"):
+        check(single(prompt, [display, *_PHONE_OPTIONS[:3]], 0))
+    claim = prompt.replace("是什么？", "是 " + display + "。")
+    assert check({"kind": "boolean", "prompt": claim, "answer": True}) == "computed"
+    with pytest.raises(ValueError, match="实际输出"):
+        check({"kind": "boolean", "prompt": claim, "answer": False})
+    assert check({"kind": "fill", "prompt": prompt.replace("是什么？", "是 ____。"), "answer": [display]}) == "computed"
+    assert not exercises._same_collection_output("['甲，乙']", "['甲,乙']")
+    assert not exercises._same_collection_output("['甲，乙']", "['甲'，'乙']")
+    assert not exercises._same_collection_output("['甲  乙']", "['甲 乙']")
+    assert not exercises._same_collection_output("['甲']", "['甲'] # 备注")
+    assert not exercises._same_collection_output("['甲']", "['甲'] + []")
+    assert not exercises._same_collection_output("['甲']", "['甲', some_call()]")
+    assert not exercises._same_collection_output("[1]", "[True]")
+
+
+@pytest.mark.parametrize(("program", "answer"), [
+    ("fruits = ['苹果', '香蕉', '苹果', '橙子']\nprint(len(fruits) + fruits.count('苹果'))", "6"),
+    ("xs = ['甲', '乙', '丙']\nprint(xs[-2:] * 2)", "['乙','丙','乙','丙']"),
+    ("xs = [3, 1, 2]\nxs.sort()\nxs[1:2] = [8, 9]\nprint(xs[::-1])", "[3,9,8,1]"),
+    ("xs = [1,2]\ny = xs[:]\ny.append(3)\nprint([xs, y])", "[[1,2],[1,2,3]]"),
+    ("xs = ('甲', '乙', '甲')\nprint((xs.index('乙'), xs.count('甲')))", "（1，2）"),
+    ("xs = ['甲','乙','丙']\nprint('、'.join(xs[::-1]))", "丙、乙、甲"),
+    ("items = [1,2]\nitems.insert(0, items.pop())\nprint(items)", "[2,1]"),
+    ("xs = ['甲','乙']\nprint(list(reversed(xs)))", "['乙','甲']"),
+    ("xs = ['甲','乙']\nprint(list(enumerate(xs,1)))", "[(1,'甲'),(2,'乙')]"),
+    ("xs = [1,2]\nprint(list(zip(xs,xs[::-1])))", "[(1,2),(2,1)]"),
+    ("a = [1]\nrows = [a, [2]]\nrows.pop(0).append(rows.pop(0))\nprint(a)", "[1,[2]]"),
+])
+def test_common_sequence_outputs(program, answer):
+    prompt = "执行以下代码后，输出结果是什么？\n\n" + program
+    options = [answer, "0", "[]", "抛出异常"]
+    assert check(single(prompt, options, 0)) == "computed"
+    with pytest.raises(ValueError, match="实际输出"):
+        check(single(prompt, options, 1))
+
+
+def test_expression_target_must_be_unambiguous_and_present():
+    options = ["[1]", "[2]", "[1, 2]", "[]"]
+    program = "\nx = [1]\ny = [2]\nprint(y)"
+    assert check(single("执行以下代码后，变量 x 的值是？" + program, options, 0)) == "computed"
+    with pytest.raises(ValueError, match="实际输出"):
+        check(single("执行以下代码后，变量 x 的值是？" + program, options, 1))
+    for heading in ["变量 z 的值是？", "表达式 x 的结果是什么？", "表达式 x + y 的值是？"]:
+        assert check(single("执行以下代码后，" + heading + program, options, 1)) == "manual"
+    for snippet in ["print([1])\nprint([2])", "import os\nprint([2])", "print(input())", "print([2])\nx=[3]",
+                    "print([2] * 8000)", "x = [2]", "print([2], [1])", "print(reversed([2]))",
+                    "print(zip([1],[2]))", "print(enumerate([2]))", "print(list({'甲','乙'}))",
+                    "print(unknown([].pop()))"]:
+        assert check(single(_PHONE_LEAD + "\n\n" + snippet, options, 1)) == "manual"
+    pop = "以下表达式 xs.pop() 的结果是什么？\nxs = [1,2]\nxs.pop()"
+    assert check(single(pop, ["1", "2", "3", "4"], 1)) == "computed"
+    assert check(single("以下代码输出结果是什么？\nx = [1]\nx + [2]", options, 2)) == "manual"
+    failed = _PHONE_LEAD + "\n\nxs = ['甲']\nprint(xs[1])"
+    with pytest.raises(ValueError, match=r"第 2 行.*IndexError"):
+        check(single(failed, _PHONE_OPTIONS, 0))
+    assert check(single(failed, ["IndexError", *_PHONE_OPTIONS[1:]], 0)) == "computed"
+
+
+_FRUITS = 'fruits = ["苹果", "香蕉", "苹果"]'
+_FRUIT_PRINT = 'print(len(fruits) + fruits.count("苹果"))'
+_FRUIT_QUERY = f"执行以下代码后，{_FRUIT_PRINT} 的输出是什么？"
+
+
+@pytest.mark.parametrize("prompt", [
+    _FRUIT_QUERY + "\n\n" + _FRUITS,
+    _FRUIT_QUERY + "\n\n" + _FRUITS + "\nprint(len(fruits)+fruits.count('苹果'))",
+    f"运行下面的程序后，`{_FRUIT_PRINT}`的输出结果为（ ）。\r\n\r\n```python\r\n{_FRUITS}\r\n```",
+    f"{_FRUITS}\n\n{_FRUIT_PRINT} 的输出是什么？",
+    f"执行以下代码后，{_FRUIT_PRINT} 的输出是多少？\nitems = ['苹果', '香蕉']\nfruits = items + ['苹果']",
+])
+def test_print_in_query_is_evaluated_after_the_setup(prompt):
+    choices = ["4", "5", "3", "6"]
+    assert check(single(prompt, choices, 1)) == "computed"
+    with pytest.raises(ValueError, match="实际输出"):
+        check(single(prompt, choices, 0))
+    with pytest.raises(ValueError, match="没有选项"):
+        check(single(prompt, ["4", "7", "3", "6"], 0))
+    letters = dict(zip("abcd", choices, strict=True))
+    assert exercises.verify_python_objective_question(prompt, "single", letters, "b") is None
+    assert exercises.verify_python_objective_question(prompt, "single", letters, "a")
+
+
+def test_print_in_query_does_not_repeat_mutation_or_invent_a_source_line():
+    lead = "执行以下代码后，print(xs.pop()) 的输出是什么？"
+    for body in ["xs = [1, 2]", "xs = [1, 2]\nprint(xs.pop())"]:
+        assert check(single(lead + "\n\n" + body, ["1", "2", "3", "4"], 1)) == "computed"
+    assert check({"kind": "fill", "prompt": lead.replace("是什么？", "是 ____。") + "\nxs = [1, 2]", "answer": ["2"]}) == "computed"
+    choices = ["1", "2", "IndexError", "ValueError"]
+    assert check(single(lead + "\nxs = []", choices, 2)) == "computed"
+    with pytest.raises(ValueError, match="问句中的 print 表达式会触发 IndexError"):
+        check(single(lead + "\nxs = []", choices, 0))
+    with pytest.raises(ValueError, match="程序第 1 行会触发 IndexError"):
+        check(single(lead + "\nxs = [][1]", choices, 0))
+
+
+@pytest.mark.parametrize(("lead", "body"), [
+    (_FRUIT_QUERY, _FRUITS + "\nprint(3)"),
+    (_FRUIT_QUERY, _FRUITS + "\nprint(3)\n" + _FRUIT_PRINT),
+    (_FRUIT_QUERY, _FRUITS + "\n" + _FRUIT_PRINT + "\nfruits = []"),
+    (_FRUIT_QUERY, _FRUITS + "\nif True:\n    " + _FRUIT_PRINT),
+    (_FRUIT_QUERY, "fruits = input()"),
+    (_FRUIT_QUERY, "print = 3\n" + _FRUITS),
+    (_FRUIT_QUERY, "import math\n" + _FRUITS),
+    (_FRUIT_QUERY, "items = [1]"),
+    ("执行以下代码后，print(len(fruits)) 和 print(3) 的输出是什么？", _FRUITS + "\nprint(3)"),
+    ("执行以下代码后，print(len(fruits)) or (3) 的输出是什么？", _FRUITS),
+    ("执行以下代码后，print(3); (3) 的输出是什么？", _FRUITS),
+    ("执行以下代码后，print(input()) 的输出是什么？", _FRUITS + "\nprint(3)"),
+    ("执行以下代码后，print(__import__('os')) 的输出是什么？", _FRUITS),
+    ("如果替换了一个元素，print(len(fruits)) 的输出是什么？", _FRUITS + "\nprint(len(fruits))"),
+])
+def test_ambiguous_or_unsupported_print_query_cannot_fall_back_to_unrelated_output(lead, body):
+    prompt = lead + "\n\n" + body
+    choices = ["4", "5", "3", "6"]
+    assert check(single(prompt, choices, 2)) == "manual"
+    assert exercises.verify_python_objective_question(prompt, "single", dict(zip("abcd", choices, strict=True)), "b") is None
 
 
 @pytest.mark.parametrize("source", [

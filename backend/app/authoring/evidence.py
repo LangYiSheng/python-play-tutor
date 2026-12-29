@@ -21,6 +21,7 @@ from ..course_studio import adapter
 from ..course_studio.knowledge_service import resolved_point_sources
 from ..models import Chapter, KnowledgePoint, Material, MaterialChapter, User
 
+from .intent import correct_choice_count, preserve_answer, requested_examples, requested_program
 from .models import AuthoringItem
 
 Location = tuple[int, int]
@@ -314,7 +315,8 @@ class Sources:
             plan = item.plan
             notes = [plan.get("note", "")]
             if reason := item.result.get("retry_reason"):
-                notes.append(f"上一版未通过校验（{reason}）。请换一道，先求解再确定选项及解析，核对最终答案后只返回定稿。")
+                retry = "请基于原题重新修改" if item.operation == "revise" else "请换一道"
+                notes.append(f"上一版未通过校验（{reason}）。{retry}，先求解再确定选项及解析，核对最终答案后只返回定稿。")
             if plan.get("revision_note"):
                 notes.append("本次修改要求 " + plan["revision_note"])
             for group, i, _, quote, locations in item.evidence["refs"]:
@@ -324,6 +326,12 @@ class Sources:
                 label = "改题" if group == "revise" else ""
                 (rules if group == "batch" else notes).append(f"{label}[引用{i}] 材料 {nums} {quote}")
             slot = {k: plan.get(k) for k in ("id", "chapter_id", "point_id", "kind", "coding_type", "angle")}
+            if requested_program(plan):
+                slot["require_snippet"] = True
+            if plan["kind"] == "multiple_choice":
+                slot["correct_count"] = correct_choice_count(
+                    plan.get("revision_note", ""), plan.get("note", ""), settings["requirements"],
+                )
             slot.update(
                 topic=item.evidence["topic"],
                 difficulty=settings["difficulty"],
@@ -333,6 +341,12 @@ class Sources:
             )
             if item.operation == "revise":
                 original = item.result["question"]
+                slot["keep_answer"] = preserve_answer(plan.get("revision_note", ""))
+                # If the first rewrite lost an object used in the choices, a
+                # requested new setting can frame the intact problem instead.
+                slot["frame_original"] = bool(
+                    slot["keep_answer"] and item.result.get("retry_reason") and requested_examples(plan)
+                )
                 slot["question"] = {key: original.get(key) for key in ("title", "prompt", "options", "samples", "starter_code", "structure")}
             slots.append(slot)
         return slots, pages, {v: k for k, v in numbers.items()}, "\n".join(filter(None, rules))

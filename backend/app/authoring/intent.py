@@ -36,11 +36,63 @@ def requested_examples(plan: dict) -> list[str]:
     text = plan.get("revision_note") or plan.get("note") or ""
     found: list[str] = []
     for line in re.split(r"[。！!\n；;]", text):
-        if _SKIP.search(line) or "解析" in line or "选项" in line:
+        if _SKIP.search(line):
             continue
-        for pattern in (_EXAMPLE, _REQUIRED):
-            for match in pattern.finditer(line):
-                word = _example_word(match[1]) if pattern is _EXAMPLE else match[1]
-                if word:
-                    found.append(word)
+        for clause in re.split("[，,]", line):
+            if "解析" in clause or "选项" in clause:
+                continue
+            for pattern in (_EXAMPLE, _REQUIRED):
+                for match in pattern.finditer(clause):
+                    word = _example_word(match[1]) if pattern is _EXAMPLE else match[1]
+                    if word:
+                        found.append(word)
     return list(dict.fromkeys(found))[:3]
+
+
+def requested_program(plan: dict) -> bool:
+    """Only enforce an explicit request for a snippet in the question itself."""
+    text = plan.get("revision_note") or plan.get("note") or ""
+    for clause in re.split(r"[。！!\n；;，,]", text):
+        if _SKIP.search(clause) or re.search(r"解析|选项|答案|无需|可选|可以|讲解", clause):
+            continue
+        if re.search(
+            r"(?:给出|附上|提供|使用|包含|写出|保留)(?:一小?段|简短的?|短小的?|完整的?|原有的?|原)?"
+            r"\s*(?:Python\s*)?(?:短程序|小程序|代码片段|程序片段|代码|程序)(?!设计|的?概念|语言|员|风格|量|分析|阅读|题)",
+            clause, re.I,
+        ):
+            return True
+    return False
+
+
+def correct_choice_count(*notes: str) -> int | None:
+    """An explicit number of correct options, never a count of questions or a source quotation."""
+    for note in notes:
+        counts: set[int] = set()
+        for clause in re.split(r"[。！!\n；;，,]", note):
+            if re.search(r"至少|至多|不超过|不多于|不少于|最多|不必|不用|不要|避免|不得|示例|例如|比如|或|[?？]", clause):
+                continue
+            for count in re.findall(
+                r"(?:^|恰好|正好|仅有|只有|只设(?:置)?|有且仅有|设置|设计|需要|应有|要求|改成|改为)\s*([两二三23])\s*"
+                r"(?:[个条项]?\s*(?:说法|选项|陈述)(?:是|为)?(?:正确|成立)|[个条项]?\s*正确(?:答案|选项|的选项)"
+                r"|项(?:是|为)?正确(?!率))",
+                clause,
+            ):
+                counts.add(3 if count in ("三", "3") else 2)
+        if counts:
+            return counts.pop() if len(counts) == 1 else None
+    return None
+
+
+def preserve_answer(note: str) -> bool:
+    """Only lock a draft for a teacher's explicit request, never from source text."""
+    for clause in re.split(r"[。！!\n；;，,]", note):
+        if re.search(r"(?:无需|不必|不用|不要|不需|可以不|别|不再|不应|是否|[?？])\s*(?:要|再)?(?:保留|保持|沿用)|[?？]", clause):
+            continue
+        if re.search(
+            r"(?:保留|保持|沿用|不要改(?:变|动)?|不改变|不修改)(?:这道题|本题|原题|原来|题目|原)?(?:中的|的)?"
+            r"(?:(?:代码|程序|选项|题干|数值|条件)(?:、|和|与|及)){0,5}(?:正确|参考)?答案(?!的|中|里|格式|位置|顺序|解析)"
+            r"|(?:正确|参考)?答案(?:保持)?不(?:变|动|改)",
+            clause,
+        ):
+            return True
+    return False

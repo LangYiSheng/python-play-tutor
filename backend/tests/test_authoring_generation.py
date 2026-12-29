@@ -42,13 +42,20 @@ def raw(**changes):
     }
 
 
+def ballot(*keys):
+    return {"checks": [
+        {"id": index, "choices": [{"fact": "独立核对", "selected": letter in key} for letter in "abcd"]}
+        for index, key in enumerate(keys, 1)
+    ]}
+
+
 def test_mixed_batch_binds_ids_pages_and_public_fields():
     model = FakeLLM({"questions": [
         raw(slot_id="s4", type="fill_blank", question="下列代码输出结果是 ____ 。\nprint(0)", answer=0, options={}),
         raw(slot_id="s2", type="true_false", question="循环会一直执行。", answer=False, options={}, page_number=2),
         raw(slot_id="s3", type="multiple", question="下列哪些是偶数？", answer=["b", "d"]),
         raw(answer="c", difficulty="难", knowledge_points=["伪造知识点"], status="ready", chapter_ids=[666]),
-    ]})
+    ]}, ballot("bd"))
     original = {"prompt": "原题", "answer": "private", "options": ["可见", {"answer": "private"}],
                 "hidden_cases": ["private"], "structure": {"goal": {"reference": "private"}},
                 "samples": [{"input": "1", "output": "2", "debug": "private"}], "source": {"explanation": "private"}}
@@ -56,7 +63,10 @@ def test_mixed_batch_binds_ids_pages_and_public_fields():
         slot(question=original, note="保留主题", evidence=[1], point_id=None),
         slot("boolean", "s2", evidence=[2]), slot("multiple_choice", "s3"), slot("fill", "s4"),
     ], model)
-    assert len(model.calls) == 1
+    assert len(model.calls) == 2
+    assert json.loads(model.calls[1][0][1]["content"]) == [
+        {"id": 1, "prompt": "下列哪些是偶数？", "options": ["1", "2", "3", "4"]},
+    ]
     messages, settings = model.calls[0]
     assert settings["task"] == "basic" and settings["allow_partial"]
     user = messages[1]["content"]
@@ -76,6 +86,8 @@ def test_isolates_bad_missing_and_duplicate_slots_without_reissuing():
                                    raw(slot_id="unknown")]})
     result = generate([slot(), slot(uid="s2"), slot(uid="s3"), slot(uid="s4", evidence=[2])], model)
     assert list(result) == ["s1", "s2", "s3", "s4"] and "question" in result["s1"]
+    tasks = json.loads(model.calls[0][0][1]["content"])["tasks"]
+    assert tasks[3]["page_number"] == 2 and "page_number" not in tasks[0]
     assert all(result[k]["retryable"] for k in ["s2", "s3", "s4"])
     assert len(model.calls) == 1
     assert not generate([slot(evidence=[])], model)["s1"]["retryable"]
@@ -83,6 +95,186 @@ def test_isolates_bad_missing_and_duplicate_slots_without_reissuing():
         with pytest.raises(ValueError):
             generate(slots, model)
     assert len(model.calls) == 1
+
+
+def test_revise_uses_locked_source_and_private_answer_is_never_in_the_prompt():
+    model = FakeLLM({"questions": [raw()]})
+    item = slot(evidence=[1], context_pages=[1, 2], keep_answer=True, question={"answer": "private", "prompt": "旧题"})
+    generate([item], model)
+    encoded = model.calls[0][0][1]["content"]
+    task = json.loads(encoded)["tasks"][0]
+    assert task["keep_answer"] and task["page_number"] == 1 and task["context_pages"] == [1, 2]
+    assert "private" not in encoded
+
+
+@pytest.mark.parametrize("options", [None, {}, [], ["1", "2", "3", "4"]])
+def test_locked_rewrite_uses_only_public_choices_and_requires_independent_solution(options):
+    item = slot(keep_answer=True, question={"prompt": "旧题", "answer": "private", "options": ["1", "2", "3", "4"]})
+    model = FakeLLM({"questions": [raw(options=options)]})
+    q = generate([item], model)["s1"]["question"]
+    assert q["options"] == item["question"]["options"] and q["answer"] == "3"
+    encoded = model.calls[0][0][1]["content"]
+    task = json.loads(encoded)["tasks"][0]
+    assert task["fixed_options"] == raw()["options"] and task["original"] == {"prompt": "旧题"}
+    assert "private" not in encoded
+    for invalid in [raw(options={}, answer="b"), raw(options=["2", "1", "3", "4"])]:
+        assert "error" in generate([item], FakeLLM({"questions": [invalid]}))["s1"]
+
+
+def test_locked_multiple_choice_cannot_override_the_original_options():
+    item = slot("multiple_choice", keep_answer=True, question={"prompt": "旧题", "options": ["1", "2", "3", "4"]})
+    answer = raw(type="multiple", options={}, answer=["b", "d"], question="下列哪些是偶数？", explanation="能被 2 整除。")
+    result = generate([item], FakeLLM({"questions": [answer]}, ballot("bd")))["s1"]
+    assert result["question"]["answer"] == ["2", "4"]
+    item["keep_answer"] = False
+    assert "error" in generate([item], FakeLLM({"questions": [answer]}))["s1"]
+
+
+@pytest.mark.parametrize(("stem", "option", "term"), [
+    ("根据房屋面积预测成交价格，属于什么任务？", "回归，成交价格是连续的数值", "成交价格"),
+    ("句子A：“猫追狗”", "句子A中“追”在中间", "猫追狗"),
+    ("按钮 A 使用 pack()", "只有 A 会显示", "A"),
+])
+def test_locked_rewrite_keeps_terms_linking_the_stem_to_public_choices(stem, option, term):
+    item = slot(keep_answer=True, question={"prompt": stem, "options": [option, "其他", "以上都对", "以上都错"]})
+    model = FakeLLM({"questions": [raw(question="图书馆的借阅量是多少？", options={}, answer="a")]})
+    result = generate([item], model)["s1"]
+    assert term in json.loads(model.calls[0][0][1]["content"])["tasks"][0]["option_terms"]
+    assert result["retryable"] and "遗漏" in result["error"]
+
+
+def test_scenario_retry_combines_one_introduction_with_the_exact_original_problem():
+    stem = "根据房屋面积预测房价，属于什么任务？"
+    introduction = "图书馆的读书会上，大家讨论了这样一个案例："
+    item = slot(keep_answer=True, frame_original=True, question={
+        "prompt": stem, "options": ["回归", "分类", "聚类", "降维"], "answer": "private",
+    })
+    row = raw(introduction=introduction, explanation="房价是连续数值，预测其大小属于回归任务。", answer="a")
+    del row["question"], row["options"]
+    model = FakeLLM({"questions": [row]})
+    question = generate([item], model)["s1"]["question"]
+    assert question["prompt"] == introduction + stem
+    assert question["answer"] == "回归" and question["options"] == item["question"]["options"]
+    assert "private" not in model.calls[0][0][1]["content"]
+    for invalid in ({"introduction": ""}, {"introduction": "另选一个问题？"}, {"question": "替换原题"}):
+        assert "error" in generate([item], FakeLLM({"questions": [row | invalid]}))["s1"]
+
+
+def test_explicit_short_program_cannot_be_satisfied_by_only_putting_code_in_options():
+    from app.authoring.intent import requested_program
+
+    assert requested_program({"note": "考查[引用1]，请使用短程序，要求恰好 2 个选项正确。"})
+    assert requested_program({"note": "请给出一段 Python 代码"})
+    for text in ("解析使用短程序解释", "可以使用短程序", "采用程序设计题", "不要提供代码", "使用程序阅读题"):
+        assert not requested_program({"note": text})
+    task = slot(require_snippet=True)
+    no_code = raw(question="哪项是序列相加？", options=["1+2", "1-2", "[1]+[2]", "1/2"])
+    model = FakeLLM({"questions": [no_code]})
+    result = generate([task], model)["s1"]
+    assert json.loads(model.calls[0][0][1]["content"])["tasks"][0]["require_snippet"]
+    assert result["retryable"] and "缺少老师要求的程序" in result["error"]
+    assert generate([task], FakeLLM({"questions": [raw()]}))["s1"]["verification"] == "computed"
+
+
+def test_only_requested_number_of_correct_choices_is_enforced():
+    from app.authoring.intent import correct_choice_count
+
+    assert correct_choice_count("设计恰好两个说法成立的多选题。", "设置三个正确选项") == 2
+    assert correct_choice_count("", "只设置 3 个正确答案") == 3
+    assert correct_choice_count("将这道多选改成两项正确，另两项是错的。") == 2
+    assert correct_choice_count("3 个正确选项") == 3
+    for note in ("出两道多选题", "至少需要两个正确选项", "不要设置三个正确选项", "两三个都可以", "例如设计两个正确选项",
+                 "两项正确率分别是 70% 和 80%"):
+        assert correct_choice_count(note) is None
+    row = raw(type="multiple", answer=["a", "b", "c"], question="下列哪些是小于 4 的数？", explanation="1、2、3 均小于 4。")
+    for count in (None, 2, 3):
+        item = slot("multiple_choice", correct_count=count)
+        model = FakeLLM({"questions": [row]}, ballot("abc"))
+        result = generate([item], model)["s1"]
+        assert json.loads(model.calls[0][0][1]["content"])["tasks"][0].get("correct_count") == count
+        if count == 2:
+            assert result["retryable"] and "恰好 2 个" in result["error"]
+        else:
+            assert result["question"]["answer"] == ["1", "2", "3"]
+
+
+def test_grouped_choice_generation_shuffles_before_independent_check(monkeypatch):
+    monkeypatch.setattr("app.authoring.generation.random.shuffle", lambda options: options.reverse())
+    item = slot("multiple_choice", correct_count=2)
+    row = raw(type="multiple", answer=None, question="以下哪些是偶数？",
+              options={"true": ["2", "4"], "false": ["1", "3"]}, explanation="2 和 4 可以被 2 整除。")
+    model = FakeLLM({"questions": [row]}, ballot("cd"))
+    result = generate([item], model)["s1"]
+    assert "distractor_count" in model.calls[0][0][0]["content"]
+    assert json.loads(model.calls[0][0][1]["content"])["tasks"][0]["distractor_count"] == 2
+    assert result["question"]["options"] == ["3", "1", "4", "2"]
+    assert set(result["question"]["answer"]) == {"2", "4"}
+    assert json.loads(model.calls[1][0][-1]["content"]) == [
+        {"id": 1, "prompt": row["question"], "options": ["3", "1", "4", "2"]},
+    ]
+    for aligned in ([], ["a", "b"], ["2", "4"]):
+        checked = generate([item], FakeLLM({"questions": [row | {"answer": aligned}]}, ballot("cd")))
+        assert set(checked["s1"]["question"]["answer"]) == {"2", "4"}
+    mixed = FakeLLM({"questions": [row]}, ballot("cd"))
+    assert "question" in generate([slot("multiple_choice")], mixed)["s1"]
+    assert "distractor_count" not in mixed.calls[0][0][0]["content"]
+    for invalid in (
+        {"options": {"true": ["2", "4", "6"], "false": ["1"]}},
+        {"options": {"true": ["2", "4"], "false": ["1", "2"]}},
+        {"options": {"true": ["2", "4"], "false": [None, "3"]}},
+        {"answer": ["a", "d"]},
+    ):
+        assert "error" in generate([item], FakeLLM({"questions": [row | invalid]}))["s1"]
+
+
+def test_second_read_catches_unmarked_true_claims_without_receiving_the_key_or_retrying_siblings():
+    wrong = raw(type="multiple", slot_id="twice", question="哪些说法成立？\ndef f(n):\n    return n * 2\nprint(f(3) + f(4))",
+                options=["程序用 def 定义函数。", "程序输出 14。", "返回参数的两倍。", "函数未定义。"],
+                answer=["a", "b"], explanation="函数计算两倍的值。")
+    other = raw(type="multiple", slot_id="even", question="下列哪些是偶数？", answer=["b", "d"], explanation="2 和 4 是偶数。")
+    checks = ballot("abc", "bd")
+    checks["checks"].reverse()
+    model = FakeLLM({"questions": [wrong, other, raw()]}, checks)
+    result = generate([
+        slot("multiple_choice", "twice", correct_count=2, note="教师补充"),
+        slot("multiple_choice", "even"), slot(),
+    ], model)
+    assert len(model.calls) == 2 and result["s1"]["verification"] == "computed"
+    sent = model.calls[-1][0][1]["content"]
+    assert not any(token in sent for token in ("answer", "教师补充", "函数计算两倍的值", "even", "correct_count"))
+    assert "独立复核" in result["twice"]["error"] and result["twice"]["retryable"]
+    assert result["even"]["verification"] == "manual"
+
+
+def test_incomplete_choice_check_cannot_imply_acceptance_or_touch_other_types():
+    from app.authoring.choice_review import review_choices
+    from app.authoring.limits import BudgetExceeded, LostLease
+
+    verified = {"verification": "computed", "question": {"kind": "multiple_choice"}}
+    single = {"verification": "manual", "question": {"kind": "single_choice"}}
+    review_choices({"a": verified, "b": single}, FakeLLM())
+    multiple = {"verification": "manual", "question": {
+        "kind": "multiple_choice", "options": ["1", "2", "3", "4"], "answer": ["2", "4"], "prompt": "哪些是偶数？",
+    }}
+    one = ballot("bd")["checks"][0]
+    for checks in ([], [one, one], [one | {"id": True}], [one | {"choices": one["choices"][:3]}],
+                   [one | {"choices": [{"fact": "不确定", "selected": None}] * 4}]):
+        results = {"a": verified, "b": multiple}
+        review_choices(results, FakeLLM({"checks": checks}))
+        assert results["a"] == verified and results["b"]["retryable"] and "question" not in results["b"]
+
+    class Limited:
+        def __init__(self, err):
+            self.err = err
+
+        def chat_json(self, *args, **kwargs):
+            raise self.err
+
+    results = {"a": verified, "b": multiple}
+    review_choices(results, Limited(BudgetExceeded("达到限额")))
+    assert results == {"a": verified, "b": {"error": "达到限额", "retryable": False}}
+    with pytest.raises(LostLease):
+        review_choices({"b": multiple}, Limited(LostLease()))
 
 
 def test_stable_prefix_and_exclusion_of_malformed_siblings():
@@ -118,7 +310,7 @@ def test_real_trial_shapes_in_batch_do_not_swap_or_guess_answers():
 def test_letter_answers_can_only_use_unambiguous_ordered_options():
     row = raw(type="multiple", question="下列哪些是偶数？", answer=["b", "d"], explanation="偶数能被 2 整除。")
     for options in (["1", "2", "3", "4"], ["A. 1", "B. 2", "C. 3", "D. 4"]):
-        model = FakeLLM({"questions": [{**row, "options": options}]})
+        model = FakeLLM({"questions": [{**row, "options": options}]}, ballot("bd"))
         assert generate([slot("multiple_choice")], model)["s1"]["question"]["answer"] == ["2", "4"]
     for invalid in (["D. 1", "A. 2", "B. 3", "C. 4"], ["1", "2", "3"], ["1", {}, "3", "4"]):
         model = FakeLLM({"questions": [{**row, "options": invalid}]})
