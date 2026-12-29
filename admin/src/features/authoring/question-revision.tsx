@@ -1,12 +1,15 @@
-import { useState } from "react";
-import { Check, PencilLine, Sparkles, X } from "lucide-react";
+import { useId, useMemo, useRef, useState } from "react";
+import { Check, Diff, Eye, PencilLine, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import type { AuthoringEdit, AuthoringQuestion, AuthoringSlot } from "@/lib/authoring-api";
+import { QTypeTag } from "@/features/assessments/studio-v2-shared";
+import type { AuthoringEdit, AuthoringSlot } from "@/lib/authoring-api";
 import { Composer, hasMissing, type PageCitation, type Prompt } from "./composer";
 import { answerValues, explanationOf, QuestionNotices, QuestionView } from "./question";
+import { questionDiff } from "./question-diff";
+import type { DiffLine } from "./revision-diff";
 import type { Workflow } from "./use-workflow";
 import "./question-revision.css";
 
@@ -142,26 +145,65 @@ export function AIEdit({ slot, number, session, close, prompt, setPrompt, citati
   </>;
 }
 
-export function CompareSuggestion({ session, slot, number }: Omit<RevisionProps, "close">) {
-  const [old, showOld] = useState(false);
-  const views: [string, AuthoringQuestion][] = [
-    ["修改建议", slot.suggestion!], ["原题", slot.question!],
-  ];
+function RevisionLine({ row }: { row: DiffLine }) {
+  const Text = row.code ? "code" : "span";
+  const Revision = row.action === "delete" ? "del" : row.action === "insert" ? "ins" : "div";
+  return <Revision className="qr-line" data-change={row.action} data-code={row.code}>
+    <span className="qr-sign" aria-hidden>
+      {row.action === "delete" ? "−" : row.action === "insert" ? "+" : ""}
+    </span>
+    {row.action !== "same" && <span className="sr-only">{row.action === "delete" ? "删除" : "新增"}</span>}
+    {row.label && <span className="qr-label">{row.label}</span>}
+    <Text className="qr-value">{row.parts?.map((part, i) => part.changed
+      ? <mark key={i}>{part.text}</mark> : part.text) ?? row.text}</Text>
+  </Revision>;
+}
+
+export function CompareSuggestion({ session, slot, number }: {
+  session: Pick<Workflow, "busy" | "action">; slot: AuthoringSlot; number: number;
+}) {
+  const [result, showResult] = useState(false);
+  const panel = useRef<HTMLElement>(null);
+  const id = useId();
+  const { question, suggestion } = slot;
+  const fields = useMemo(() => question && suggestion ? questionDiff(question, suggestion) : [], [question, suggestion]);
+  if (!suggestion) return null;
+  const comparing = !!question && !result;
+  const rows = fields.flatMap(field => field.rows);
+  const removed = rows.filter(row => row.action === "delete").length;
+  const added = rows.filter(row => row.action === "insert").length;
   return <>
-    <section className="wf-scroll">
+    <section className="wf-scroll" ref={panel}>
       <div className="wf-editor qr-results">
-        <div className="wf-line">
+        <div className="wf-line qr-head">
           <h3>第 {number} 题 · 修改建议</h3>
-          <Button size="sm" variant="outline" className="ml-auto" aria-expanded={old} onClick={() => showOld(!old)}>
-            {old ? "收起原题" : "对比原题"}
-          </Button>
+          {question && <Button size="sm" variant="outline" className="ml-auto" aria-controls={id} onClick={() => {
+            showResult(!result);
+            if (panel.current) panel.current.scrollTop = 0;
+          }}>
+            {comparing ? <><Eye />显示结果</> : <><Diff />显示差异</>}
+          </Button>}
         </div>
-        <div className={old ? "grid grid-cols-[repeat(auto-fit,minmax(min(100%,310px),1fr))] gap-5" : ""}>
-          {views.slice(0, old ? 2 : 1).map(([label, question]) => <section key={label} className="min-w-0 space-y-3">
-            {old && <h4 className="text-sm font-semibold">{label}</h4>}
-            {question === slot.question && <QuestionNotices slot={slot} />}
-            <QuestionView question={question} blocked={question === slot.question && !!slot.blocked_reason} meta={slot.topic} />
-          </section>)}
+        <div id={id} role="region" aria-label={comparing ? "题目修改差异" : "修改后的题目"} className="qr-content">
+          {comparing ? <div className="qr-diff">
+            <div className="wf-line qr-overview">
+              <QTypeTag kind={suggestion.kind === "python" ? String(suggestion.source?.coding_type ?? "design") : suggestion.kind} />
+              <span className="wf-meta truncate">{slot.topic}</span>
+              <span className="qr-legend">
+                {removed + added ? <>
+                  <span data-change="delete"><b aria-hidden>−</b> 删除 {removed} 行</span>
+                  <span data-change="insert"><b aria-hidden>+</b> 新增 {added} 行</span>
+                </> : "内容没有变化"}
+              </span>
+            </div>
+            <div className="qr-original-notices"><QuestionNotices slot={slot} /></div>
+            {fields.map(({ title, rows }) => <section key={title} className="qr-field" aria-label={title}>
+              <h4>{title}</h4>
+              <div className="qr-lines">
+                {rows.map((row, i) => <RevisionLine key={i} row={row} />)}
+              </div>
+            </section>)}
+          </div> : <QuestionView question={suggestion} meta={slot.topic} />}
         </div>
       </div>
     </section>

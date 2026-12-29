@@ -1,0 +1,161 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { CompareSuggestion } from "@/features/authoring/question-revision";
+import { questionDiff } from "@/features/authoring/question-diff";
+import { lineDiff, type Line } from "@/features/authoring/revision-diff";
+import type { AuthoringQuestion, AuthoringSlot } from "@/lib/authoring-api";
+
+const original: AuthoringQuestion = {
+  id: "q", title: "求和", kind: "single_choice", samples: [], options: ["1", "3", "6"],
+  prompt: "以下代码输出什么？\n~~~python\ntotal = 0\nfor i in range(3):\n    total += i\nprint(total)\n~~~",
+  source: { explanation: "累加 0、1、2。", difficulty: "适中" },
+  answer: "3", chapter_ids: [5], knowledge_point_ids: [50],
+};
+const suggestion: AuthoringQuestion = {
+  ...original, prompt: original.prompt.replace("range(3)", "range(4)").replace("以下", "下面的"),
+  options: ["2", "3", "6"], answer: "6", source: { explanation: "累加 0、1、2、3。", difficulty: "适中" },
+};
+const slot: AuthoringSlot = {
+  id: "slot", point_id: 50, chapter_id: 5, kind: original.kind, version: 3, topic: "循环", angle: "输出结果",
+  status: "review", question: original, suggestion, error: "", checked: false, skipped: false, warnings: [],
+};
+
+describe("AI 改题审阅", () => {
+  it("默认比较，原文与新增行语义分明，未改的代码和选项只显示一遍，答案带对应字母", () => {
+    render(<CompareSuggestion number={2} slot={slot} session={{ busy: "", action: vi.fn() }} />);
+    expect(screen.getByRole("button", { name: "显示结果" })).toBeEnabled();
+    const diff = screen.getByRole("region", { name: "题目修改差异" });
+    const prompt = within(diff).getByRole("region", { name: "题干" });
+    expect(prompt.querySelector("del code mark")).toHaveTextContent("3");
+    expect(prompt.querySelector("ins code mark")).toHaveTextContent("4");
+    expect(prompt.querySelector("code")?.textContent).toEqual("total = 0");
+    const unchanged = Array.from(prompt.querySelectorAll("[data-change='same'] code"), node => node.textContent);
+    expect(unchanged).toEqual(["total = 0", "    total += i", "print(total)"]);
+    const choices = within(diff).getByRole("region", { name: "选项" });
+    expect(choices.querySelector("del")).toHaveTextContent("A1");
+    expect(choices.querySelector("ins")).toHaveTextContent("A2");
+    expect(choices.querySelectorAll("[data-change='same']")).toHaveLength(2);
+    const answer = screen.getByRole("region", { name: "参考答案" });
+    expect(answer.querySelector("del")).toHaveTextContent("B · 3");
+    expect(answer.querySelector("ins")).toHaveTextContent("C · 6");
+    expect(screen.getByRole("region", { name: "解析" }).querySelector("ins")).toHaveTextContent("累加 0、1、2、3。");
+    expect(diff).not.toHaveTextContent("~~~");
+  });
+
+  it("可以用键盘切换结果和差异，执行采用或保留时始终指向同一版本", async () => {
+    const action = vi.fn();
+    const user = userEvent.setup();
+    const { rerender } = render(<CompareSuggestion number={3} slot={slot} session={{ busy: "", action }} />);
+    const button = screen.getByRole("button", { name: "显示结果" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("region", { name: "题目修改差异" })).toBeNull();
+    const result = screen.getByRole("region", { name: "修改后的题目" });
+    expect(result).toHaveTextContent("range(4)");
+    expect(result).not.toHaveTextContent("range(3)");
+    expect(within(result).getByLabelText("正确选项")).toBeVisible();
+    expect(screen.getByRole("button", { name: "显示差异" })).toHaveFocus();
+    await user.keyboard(" ");
+    expect(screen.getByRole("region", { name: "题目修改差异" })).toBeVisible();
+    expect(action).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "保留原题" }));
+    expect(action).toHaveBeenCalledWith("discard", [slot]);
+    await user.click(screen.getByRole("button", { name: "采用修改" }));
+    expect(action).toHaveBeenCalledWith("accept", [slot]);
+    rerender(<CompareSuggestion number={3} slot={slot} session={{ busy: "accept", action }} />);
+    expect(screen.getByRole("button", { name: "采用修改" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "保留原题" })).toBeDisabled();
+  });
+
+  it("复验失败提示只跟随原题，纯结果不继承原题的错误", async () => {
+    const user = userEvent.setup();
+    render(<CompareSuggestion number={2} slot={{ ...slot, blocked_reason: "答案与输出不一致" }}
+      session={{ busy: "", action: vi.fn() }} />);
+    expect(screen.getByText(/答案与输出不一致/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "显示结果" }));
+    expect(screen.queryByText(/答案与输出不一致/)).toBeNull();
+  });
+});
+
+describe("题型对照", () => {
+  it("编程题检查初始代码、公开样例和参考解，忽略验题标识及其他内部字段", () => {
+    const q: AuthoringQuestion = {
+      ...original, kind: "python", options: [], prompt: "输出 n。",
+      starter_code: "n = int(input())\nprint(n)", samples: [{ input: "1", output: "1" }],
+      answer: { reference_solution: "print(int(input()))", verification: "receipt" },
+    };
+    const fields = questionDiff(q, {
+      ...q, starter_code: "n = int(input())\nprint(n+1)", samples: [{ input: "1", expected_output: "2" }],
+      answer: { reference_solution: "print(int(input()) + 1)", verification: "new-receipt" },
+    });
+    const changed = fields.filter(field => field.rows.some(row => row.action !== "same"));
+    expect(changed.map(field => field.title)).toEqual(["初始代码", "公开样例", "参考答案"]);
+    expect(JSON.stringify(fields)).not.toContain("receipt");
+    expect(changed[1].rows.map(r => r.action)).toEqual(["same", "delete", "insert"]);
+    expect(changed[2].rows[1].code).toBe(true);
+  });
+
+  it("代码排序以块序号和缩进对照，不显示程序内部 ID", () => {
+    const q: AuthoringQuestion = {
+      ...original, kind: "code_order", options: [], prompt: "排序代码块。",
+      structure: { blocks: [{ id: "old1", code: "a = 1" }, { id: "old2", code: "print(a)" }] },
+      answer: { orders: [["old1", "old2"]] },
+    };
+    const next: AuthoringQuestion = {
+      ...q, structure: { version: 2, layout: "module", runner: "stdio", input: { type: "stdin" }, tests: [],
+        blocks: [{ id: "next1", code: "a = 1" }, { id: "next2", code: "print(a)" }] },
+      answer: { reference_order: ["next2", "next1"], reference_indents: { next2: 0, next1: 1 } },
+    };
+    const fields = questionDiff(q, next);
+    expect(JSON.stringify(fields)).not.toContain("old1");
+    expect(fields.find(f => f.title === "代码块")?.rows.every(line => line.action === "same")).toBe(true);
+    expect(fields.find(f => f.title === "参考答案")?.rows.map(r => r.text)).toEqual(["1 → 2", "2 → 1（缩进 1 级）"]);
+  });
+
+  it("代码辨析保留两段程序及反例，零值和布尔结果不会被丢掉", () => {
+    const q: AuthoringQuestion = {
+      ...original, kind: "code_compare", options: [], prompt: "比较两段代码。",
+      structure: { version: 2, runner: "solve", input: { type: "integer" }, parameter: "x",
+        programs: { A: "return x > 0", B: "return x >= 0" } },
+      answer: { program: "A", example: { input: 0, A: false, B: true } },
+    };
+    const fields = questionDiff(q, { ...q, answer: { program: "B", example: { input: 0, A: false, B: true } } });
+    expect(fields.find(f => f.title === "程序 A")?.rows[0]).toMatchObject({ action: "same", code: true });
+    expect(fields.find(f => f.title === "程序 B")?.rows[0].text).toBe("return x >= 0");
+    expect(fields.find(f => f.title === "参考答案")?.rows.map(r => r.text))
+      .toEqual(["程序 A", "程序 B", "0", "False", "True"]);
+  });
+
+  it("输入构造检查目标、代码和参考输入，判断题和填空题保留实际答案", () => {
+    const q: AuthoringQuestion = {
+      ...original, kind: "code_input", options: [], prompt: "构造输入。",
+      structure: { version: 2, runner: "solve", input: { type: "integer" }, setup: "", parameter: "x",
+        code: "result = x", goal: { type: "target", expected: 0 } },
+      answer: { witness: 0 },
+    };
+    const fields = questionDiff(q, q);
+    expect(fields.find(f => f.title === "输入要求")?.rows.at(-1)?.text).toContain("result 等于 0");
+    expect(fields.find(f => f.title === "程序代码")?.rows[0]).toMatchObject({ text: "result = x", code: true });
+    expect(fields.find(f => f.title === "参考答案")?.rows[0].text).toBe("0");
+    const boolean = { ...q, kind: "boolean" as const, structure: null };
+    const changes = questionDiff({ ...boolean, answer: false }, { ...boolean, answer: true });
+    expect(changes.find(f => f.title === "参考答案")?.rows.map(r => r.text)).toEqual(["错误", "正确"]);
+    const fill = { ...boolean, kind: "fill" as const, answer: { value: ["0", "1"] } };
+    expect(questionDiff(fill, fill).find(f => f.title === "参考答案")?.rows.map(r => r.text)).toEqual(["0", "1"]);
+  });
+
+  it("长程序、重复行和空行均可无损还原两侧，行内比较保留 Unicode 字符", () => {
+    const make = (text: string): Line => ({ code: true, text });
+    const rows = Array.from({ length: 660 }, (_, i) => make(i % 5 ? "print(" + i + ")" : ""));
+    const a = [make("旧版"), ...rows, make("结束")];
+    const b = [make("新版"), ...rows, make("返回")];
+    const diff = lineDiff(a, b);
+    expect(diff.filter(r => r.action !== "insert").map(r => r.text)).toEqual(a.map(r => r.text));
+    expect(diff.filter(r => r.action !== "delete").map(r => r.text)).toEqual(b.map(r => r.text));
+    expect(diff.filter(r => r.action === "same")).toHaveLength(660);
+    const [removed, added] = lineDiff([make("分组 🐍：共 3 人")], [make("分组 🦊：共 4 人")]);
+    expect(removed.parts?.filter(t => t.changed).map(t => t.text)).toEqual(["🐍", "3"]);
+    expect(added.parts?.filter(t => t.changed).map(t => t.text)).toEqual(["🦊", "4"]);
+  });
+});

@@ -12,6 +12,7 @@ import { scoped } from "@/lib/api";
 import { useResource } from "@/lib/use-resource";
 import { readReferenceSolution } from "../../../../shared/codingQuestions";
 import { isStructuredKind } from "../../../../shared/questions";
+import { promptMarkdown } from "./question-markdown";
 import "./workflow.css";
 import "./motion.css";
 
@@ -61,27 +62,6 @@ interface ViewProps {
   meta?: ReactNode;
   hideType?: boolean;
   blocked?: boolean;
-}
-
-// Earlier drafts sometimes store bare list mutations between lines of prose.
-// Keep existing fenced Markdown and inline references untouched.
-function promptMarkdown(text: string) {
-  if (/^\s*(?:~{3}|`{3})/m.test(text)) return text;
-  const list = /^[a-zA-Z_]\w*\s*=\s*(?:\[.*\]|list\(.*\))$/;
-  const mutation = /^(?:(?:[a-zA-Z_]\w*\s*=\s*)?[a-zA-Z_]\w*\.(?:pop|remove|clear|append|insert|extend|sort|reverse)\(.*\)|del\s+[a-zA-Z_]\w*\[.*\])$/;
-  const output = /^print\(.*\)$/;
-  const lines = text.split(/\r?\n/);
-  const result: string[] = [];
-  let inList = false;
-  for (const line of lines) {
-    const trimmed = line.trim();
-    const code: boolean = list.test(trimmed) || mutation.test(trimmed) || (inList && output.test(trimmed));
-    if (code !== inList) result.push(code ? "~~~python" : "~~~");
-    result.push(line);
-    inList = code;
-  }
-  if (inList) result.push("~~~");
-  return result.join("\n");
 }
 
 export function QuestionView({ question, showAnswers = true, ...rest }: ViewProps) {

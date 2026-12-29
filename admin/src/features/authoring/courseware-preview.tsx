@@ -1,11 +1,12 @@
-import { useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import {
-  AtSign, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Maximize2, PanelRightClose, PanelRightOpen, Presentation,
+  Check, ChevronDown, ChevronLeft, ChevronRight, Maximize2, PanelRightClose, PanelRightOpen, Presentation,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { usePageMedia } from "@/features/materials/narration/use-page-media";
-import type { AuthoringPage, AuthoringRef } from "@/lib/authoring-api";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Neighbour, PageSurface, SlideCard } from "./slide-card";
+import type { AuthoringRef } from "@/lib/authoring-api";
 import type { KnowledgeChapter } from "@/lib/course-studio-api";
 import type { PageCitation } from "./composer";
 import { pageKey, relatedPages, type Link, type PreviewSlot } from "./courseware-pages";
@@ -20,29 +21,6 @@ function subscribe(onChange: () => void) {
 }
 const wide = () => window.matchMedia?.(query).matches ?? window.innerWidth >= 1180;
 
-function PageSurface({ page, text, busy, error, compact }: {
-  page: Link; text?: string; busy?: boolean; error?: string; compact?: boolean;
-}) {
-  const { courseId } = useSources();
-  const media = usePageMedia(courseId, page.material_id, page.page_no, "");
-  const label = page.title + " · 第 " + page.page_no + " 页";
-  const image = !media.imageFailed && media.pageImage;
-  const unavailable = media.imageFailed && !media.pdfLoading && !media.pagePdf;
-  return <>
-    <div className="wf-slide-paper">
-      {image ? <img src={image} alt={label} onError={() => media.setImageFailed(true)} />
-        : media.pagePdf ? <iframe title={label} src={media.pagePdf + "#toolbar=0&navpanes=0&scrollbar=0&view=Fit"} />
-        : unavailable && !busy ? <div className="wf-slide-text" tabIndex={0}>
-          {text ? <><strong>本页原文</strong><p>{text}</p></> : <p>{error || "本页暂无可用预览"}</p>}
-        </div> : <span role="status" className="wf-meta">正在读取课件…</span>}
-    </div>
-    {!compact && page.quote && <blockquote className="wf-slide-quote">{page.quote}</blockquote>}
-    {!compact && text && (image || media.pagePdf) && <section className="wf-slide-text">
-      <strong><FileText size={14} />本页原文</strong><p>{text}</p>
-    </section>}
-  </>;
-}
-
 function PageNavigation({ pages, index, select }: {
   pages: Link[]; index: number; select: (n: number) => void;
 }) {
@@ -51,21 +29,14 @@ function PageNavigation({ pages, index, select }: {
     <span className="wf-slide-name" title={current.title}>{current.title}</span>
     {pages.length > 1 && <Button size="icon-sm" variant="ghost" aria-label="上一张关联课件"
       disabled={index === 0} onClick={() => select(index - 1)}><ChevronLeft /></Button>}
-    <span className="wf-slide-position" aria-live="polite">第 {current.page_no} 页
-      {pages.length > 1 && <>
-        <ChevronDown size={12} />
-        <select aria-label="选择关联课件页" value={index} onChange={e => select(Number(e.target.value))}>
-          {pages.map((p, i) => <option key={pageKey(p)} value={i}>{p.title} · 第 {p.page_no} 页 · {p.reason}</option>)}
-        </select>
-      </>}
-    </span>
+    <span className="wf-slide-position" aria-live="polite">第 {current.page_no} 页</span>
     {pages.length > 1 && <Button size="icon-sm" variant="ghost" aria-label="下一张关联课件"
       disabled={index === pages.length - 1} onClick={() => select(index + 1)}><ChevronRight /></Button>}
   </div>;
 }
 
 function navigate(e: KeyboardEvent, index: number, length: number, select: (n: number) => void) {
-  if (e.target instanceof HTMLSelectElement || length < 2) return;
+  if (length < 2) return;
   if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
   e.preventDefault();
   e.stopPropagation();
@@ -84,74 +55,92 @@ export function LinkedSlides({ pages, known }: {
   const original = data.pages?.find(p => p.material_id === page.material_id && p.page_no === page.page_no);
   return <div className="wf-picker-slides" onKeyDown={e => navigate(e, index, pages.length, move)}>
     <PageNavigation pages={pages} index={index} select={move} />
-    <PageSurface key={pageKey(page)} page={page} compact text={original?.text} busy={data.loading} error={data.error} />
+    <PageSurface key={pageKey(page)} page={page} text={original?.text} busy={data.loading} error={data.error} />
   </div>;
 }
 
 type Material = KnowledgeChapter["materials"][number];
 
-function CitePage({ citation, page }: { citation: PageCitation; page?: AuthoringPage }) {
-  const { prompt, limit } = citation;
-  const cited = page && prompt.refs.some(r => r.kind === "page" &&
-    r.material_id === page.material_id && r.page_no === page.page_no);
-  const size = prompt.text.length + ("[引用" + (prompt.refs.length + 1) + "]").length -
-    (prompt.text.includes("[待引用]") ? "[待引用]".length : 0);
-  const reason = cited ? "已引用本页" : !page?.text.trim() || !page.revision ? "本页暂无可引用的原文" :
-    prompt.refs.length >= 12 ? "最多引用 12 条资料" : size > limit ? "最多输入 " + limit + " 个字符" : "";
-  return <Button size="sm" variant="ghost" disabled={citation.disabled || !!reason} title={reason || "引用本页"}
-    onClick={() => { if (page) citation.editor.current?.(page); }}>
-    {cited ? <><Check />已引用</> : <><AtSign />引用本页</>}
-  </Button>;
-}
-
-function DocumentReader({ links, books, dialog, open, collapse, end, cursor, documentId, move, citation, chapter }: {
-  links: Link[]; books: Material[]; dialog: boolean; open: () => void; collapse: () => void; end: number;
+function DocumentReader({ links, books, topic, dialog, open, collapse, end, cursor, documentId, move, citation, chapter }: {
+  links: Link[]; books: Material[]; topic: string; dialog: boolean; open: () => void; collapse: () => void; end: number;
   cursor?: string; documentId?: number; move: (page?: Link, book?: number) => void;
   citation?: PageCitation; chapter: boolean;
 }) {
+  const scroll = useRef<HTMLDivElement>(null);
+  const restored = useRef<number | undefined>(undefined);
   const selected = links.find(p => pageKey(p) === cursor) ?? links[0];
-  const book = books.find(b => b.id === (documentId ?? selected?.material_id)) ?? books[0];
-  const browse = !links.length || (chapter && books.some(b => b.id === selected?.material_id));
-  const mid = browse ? book?.id : selected.material_id;
+  const browse = !links.length || chapter;
+  const documents = new Map<number, string>();
+  if (browse) for (const b of books) documents.set(b.id, b.title);
+  for (const link of links) documents.set(link.material_id, link.title);
+  const mid = documentId && documents.has(documentId) ? documentId : selected?.material_id ?? books[0]?.id;
+  const title = documents.get(mid) ?? "课件";
   const { pages, loading, error } = useDocumentPages(mid);
-  // For a chapter-only question no point map exists yet. Show only real page
-  // numbers returned by the server, not a guessed continuous page range.
-  const candidates: Link[] = !browse ? links : (pages ?? []).filter(p => p.page_no <= end && p.material_id === mid)
-    .map(p => links.find(link => pageKey(link) === pageKey(p)) ??
-      { material_id: p.material_id, page_no: p.page_no, title: book.title, reason: "本章课件" });
-  const position = cursor ?? (selected && pageKey(selected));
-  const index = Math.max(0, candidates.findIndex(p => pageKey(p) === position));
-  const current = candidates[index];
-  const select = (i: number) => move(candidates[i], candidates[i].material_id);
-  const location = current && pageKey(current);
-  const body = pages?.find(p => current && p.page_no === current.page_no && p.material_id === current.material_id);
-  return <div className="wf-slide-reader" onKeyDown={e => navigate(e, index, candidates.length, select)}>
-    {!dialog && <header>
-      <h3><Presentation size={16} />课件对照</h3>
-      <Button size="icon-sm" variant="ghost" title="放大课件" aria-label="放大课件" disabled={!current} onClick={open}>
-        <Maximize2 />
-      </Button>
-      <Button size="icon-sm" variant="ghost" title="收起课件" aria-label="收起课件" onClick={collapse}>
-        <PanelRightClose />
-      </Button>
-    </header>}
-    {browse && books.length > 1 && <label className="wf-slide-doc">
-      本章课件
-      <select value={mid} onChange={e => move(undefined, Number(e.target.value))}>
-        {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
-      </select>
-    </label>}
-    {current ? <>
-      <PageNavigation pages={candidates} index={index} select={select} />
-      <div className="wf-slide-scroll" key={location} tabIndex={0} aria-label="课件页内容">
-        <div className="wf-slide-caption">
-          <span>{current.reason}{current.excerpt ? " · 命题仅使用部分原文" : ""}</span>
-          {candidates.length > 1 && <span className="shrink-0">{index + 1} / {candidates.length}</span>}
-          {citation && <CitePage citation={citation} page={body} />}
-        </div>
-        <PageSurface page={current} text={body?.text} busy={loading} error={error} />
-      </div>
-    </> : <p className="wf-meta p-4" role="status">{loading ? "正在读取课件…" : error || "本章暂无可预览的课件页"}</p>}
+  const bodies = new Map((pages ?? []).filter(p => p.material_id === mid).map(p => [p.page_no, p]));
+  const visible = new Map(links.filter(p => p.material_id === mid).map(p => [p.page_no, p]));
+  function link(no: number): Link {
+    return { material_id: mid, page_no: no, title, reason: "本章课件" };
+  }
+  if (browse) for (const no of bodies.keys()) {
+    if (no <= end && !visible.has(no)) visible.set(no, link(no));
+  }
+  const cards = [...visible.values()].sort((a, b) => a.page_no - b.page_no);
+  const first = cards[0]?.page_no;
+  const last = cards.at(-1)?.page_no;
+  const focus = cursor ?? (selected && selected.reason !== "随堂插入页" ? pageKey(selected) : undefined);
+
+  // Only position a newly opened topic/book. A citation changes link priority,
+  // but the teacher should stay on the same slide with the same side showing.
+  useLayoutEffect(() => {
+    const node = scroll.current;
+    if (!node || !cards.length || loading || restored.current === mid) return;
+    restored.current = mid;
+    const target = cards.find(p => pageKey(p) === focus);
+    const card = target && node.querySelector<HTMLElement>('[data-page="' + target.page_no + '"]');
+    node.scrollTop = card && target.page_no !== first ? Math.max(0, card.offsetTop - 14) : 0;
+  });
+
+  function rememberPosition() {
+    const node = scroll.current;
+    if (!node) return;
+    const top = node.scrollTop + Math.min(90, node.clientHeight / 4);
+    const card = Array.from(node.querySelectorAll<HTMLElement>("[data-page]"))
+      .find(el => el.offsetTop + el.offsetHeight > top);
+    const page = visible.get(Number(card?.dataset.page));
+    if (page && pageKey(page) !== cursor) move(page, mid);
+  }
+
+  return <div className="wf-slide-reader">
+    <header>
+      {!dialog && <h3><Presentation size={16} />课件对照</h3>}
+      {documents.size > 1 ? <DropdownMenu>
+        <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="wf-slide-doc" aria-label="切换课件" />}>
+          <span className="truncate">{title}</span><ChevronDown />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {Array.from(documents, ([id, name]) => <DropdownMenuItem key={id} onClick={() => move(undefined, id)}>
+            {name}{id === mid && <Check className="ml-auto" />}
+          </DropdownMenuItem>)}
+        </DropdownMenuContent>
+      </DropdownMenu> : <span className="wf-slide-name" title={title}>{title}</span>}
+      {!dialog && <>
+        <Button size="icon-sm" variant="ghost" title="放大课件" aria-label="放大课件" disabled={!cards.length} onClick={open}>
+          <Maximize2 />
+        </Button>
+        <Button size="icon-sm" variant="ghost" title="收起课件" aria-label="收起课件" onClick={collapse}>
+          <PanelRightClose />
+        </Button>
+      </>}
+    </header>
+    {!loading && cards.length ? <div className="wf-slide-scroll" key={mid} ref={scroll} tabIndex={0}
+      role="region" aria-label="课件页内容" onScroll={rememberPosition}>
+      {/* Unlinked neighbours are cropped visual context only, never citation targets or model inputs. */}
+      {bodies.has(first - 1) && <Neighbour page={link(first - 1)} before />}
+      <div className="wf-slide-divider"><span>{topic}</span></div>
+      {cards.map(p => <SlideCard page={p} key={pageKey(p)} body={bodies.get(p.page_no)}
+        citation={citation} error={error} />)}
+      {last && bodies.has(last + 1) && <Neighbour page={link(last + 1)} />}
+    </div> : <p className="wf-meta p-4" role="status">{loading ? "正在读取课件…" : error || "本章暂无可预览的课件页"}</p>}
   </div>;
 }
 
@@ -159,7 +148,7 @@ export function CoursewareRail({ slot, materialId, batch, writing, citation }: {
   slot: PreviewSlot; materialId?: number; batch?: AuthoringRef[]; writing?: AuthoringRef[];
   citation?: PageCitation;
 }) {
-  const { chapters, sheet } = useSources();
+  const { chapters, sheet, topic } = useSources();
   const [collapsed, collapse] = useState(false);
   const [expanded, open] = useState(false);
   const [reading, remember] = useState<{ key: string; cursor?: string; book?: number }>();
@@ -170,9 +159,9 @@ export function CoursewareRail({ slot, materialId, batch, writing, citation }: {
     .filter(m => m.pages > 0 && (!material || m.id === material)) ?? [];
   if (!links.length && !books.length) return null;
   const inline = desktop && !collapsed;
-  const key = slot.id + ":" + (links[0] ? pageKey(links[0]) : "chapter");
+  const key = slot.id + ":" + slot.chapter_id + ":" + (slot.point_id ?? "") + ":" + (material ?? "");
   const current = reading?.key === key ? reading : undefined;
-  const reader = <DocumentReader
+  const reader = <DocumentReader key={key} topic={topic(slot)}
     links={links} books={books} end={slot.after_page_no ?? Infinity}
     citation={citation} chapter={!slot.point_id && !slot.after_page_no && !slot.evidence_pages?.length && !slot.question}
     cursor={current?.cursor} documentId={current?.book}

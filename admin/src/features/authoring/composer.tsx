@@ -2,15 +2,15 @@ import { useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEv
 import { AtSign } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import type { AuthoringPage, AuthoringRef, AuthoringSlotInput } from "@/lib/authoring-api";
+import type { AuthoringRef, AuthoringSlotInput } from "@/lib/authoring-api";
 import { useSources } from "./sources";
 import { ReferencePicker } from "./reference-picker";
 import "./composer.css";
 
 export interface Prompt { text: string; refs: AuthoringRef[] }
-export function usePageCitation(prompt: Prompt, disabled: boolean, limit: number) {
-  const editor = useRef<((page: AuthoringPage) => void) | null>(null);
-  return { editor, prompt, disabled, limit };
+export function usePageCitation(prompt: Prompt, disabled: boolean, limit: number, start?: (ref: AuthoringRef) => void) {
+  const editor = useRef<((ref: AuthoringRef) => void) | null>(null);
+  return { editor, prompt, disabled, limit, start };
 }
 export type PageCitation = ReturnType<typeof usePageCitation>;
 const placeholder = "[待引用]";
@@ -160,8 +160,16 @@ export function Composer({ label, hint, value, change, limit = 1500, compact, ex
       if (empty) r.selectNode(empty);
       else r.collapse(false);
     } else if (picker?.replace && root.current?.contains(picker.replace)) r.selectNode(picker.replace);
-    const part = typeof item === "string" ? document.createTextNode(item) : chip(item, sources.label(item));
     r.deleteContents();
+    let truncated = false;
+    if (typeof item === "string") {
+      const remaining = Math.max(0, limit - read(root.current!).text.length);
+      if (item.length > remaining) {
+        item = item.slice(0, remaining).replace(/[\uD800-\uDBFF]$/, "");
+        truncated = true;
+      }
+    }
+    const part = typeof item === "string" ? document.createTextNode(item) : chip(item, sources.label(item));
     const fragment = document.createDocumentFragment();
     const end = document.createTextNode("");
     fragment.append(part, end);
@@ -171,12 +179,13 @@ export function Composer({ label, hint, value, change, limit = 1500, compact, ex
     show(null);
     focus(r);
     sync();
+    if (truncated) warn("已达上限，超出的文字未插入。");
   }
-  useImperativeHandle(citation?.editor, () => page => {
-    if (composing.current || !page.text.trim() || !page.revision) return;
-    if (read(root.current!).refs.some(r => r.kind === "page" &&
-      r.material_id === page.material_id && r.page_no === page.page_no)) return;
-    insert({ kind: "page", material_id: page.material_id, page_no: page.page_no, revision: page.revision }, true);
+  useImperativeHandle(citation?.editor, () => ref => {
+    if (composing.current || ref.kind === "point" || !ref.revision) return;
+    if (read(root.current!).refs.some(r => r.kind === ref.kind && r.material_id === ref.material_id &&
+      r.page_no === ref.page_no && r.quote === ref.quote)) return;
+    insert(ref, true);
   });
   function clickRef(e: MouseEvent<HTMLDivElement> | KeyboardEvent<HTMLDivElement>) {
     const token = (e.target as HTMLElement).closest<HTMLElement>("[data-ref]");
@@ -247,10 +256,9 @@ export function Composer({ label, hint, value, change, limit = 1500, compact, ex
           </PopoverContent>
         </Popover>
         {extra}
-        <span className="wf-meta ml-auto">{value.text.length} / {limit}</span>
       </div>
     </div>
     {hasMissing(value) && <p className="wf-reminder">点击橙色标签，选择本次要引用的资料。</p>}
-    {warning && <p role="alert" className="wf-reminder">{warning}</p>}
+    {warning && <p role="alert" className="text-destructive text-xs mt-1">{warning}</p>}
   </div>;
 }

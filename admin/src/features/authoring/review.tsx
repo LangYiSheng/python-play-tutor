@@ -137,7 +137,6 @@ export function Review({ session, job }: Props) {
   const [id, choose] = useState<string>();
   const [editing, edit] = useState<Mode>();
   const [revision, setRevision] = useState<Prompt>({ text: "", refs: [] });
-  const editor = usePageCitation(revision, !!busy, 1500);
   const [onlyRisk, filter] = useState(false);
   const [individual, setIndividual] = useState(() => job.slots.some(s => s.checked && canApprove(s)));
   const [approval, ask] = useState<AuthoringSlot[]>();
@@ -151,6 +150,11 @@ export function Review({ session, job }: Props) {
   const list = onlyRisk && flagged.length ? flagged : slots;
   const slot = list.find(s => s.id === id) ?? list.find(s => s.status === "review" && (!s.checked || s.blocked_reason) && !s.skipped)
     ?? list.find(s => s.status === "review") ?? failed[0] ?? list.find(s => s.status !== "approved") ?? list[0];
+  const editor = usePageCitation(editing === "ai" ? revision : { text: "", refs: [] }, !!busy, 1500, ref => {
+    choose(slot.id);
+    setRevision({ text: "[引用1] ", refs: [ref] });
+    edit("ai");
+  });
   if (!slot) return null;
   const page = Math.floor(list.indexOf(slot) / 10);
   const number = slots.indexOf(slot) + 1;
@@ -221,7 +225,7 @@ export function Review({ session, job }: Props) {
         </div>
       </section>}
       {slot.question && <CoursewareRail slot={slot} materialId={job.material_id}
-        citation={editing === "ai" && !slot.suggestion ? editor : undefined}
+        citation={slot.status === "review" && !slot.suggestion && editing !== "manual" ? editor : undefined}
         batch={job.refs} writing={editing === "ai" ? revision.refs : undefined} />}
     </div>
     {!editing && !slot.suggestion && <DialogFooter className="wf-footer">

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as files from "@/lib/api";
@@ -106,11 +106,11 @@ describe("关联原课件预览", () => {
     const box = screen.getByRole("textbox", { name: "要求" });
     await user.click(box);
     await user.keyboard("{Control>}a{/Control}");
-    const next = await screen.findByRole("button", { name: "下一张关联课件" });
-    await user.click(next);
-    await user.click(next);
+    const card = within(await screen.findByRole("article", { name: "循环.pptx · 第 6 页" }));
+    expect(screen.queryByRole("combobox", { name: "选择关联课件页" })).toBeNull();
+    expect(screen.queryByText(/\d+\s*\/\s*500/)).toBeNull();
     await screen.findByRole("img", { name: "循环.pptx · 第 6 页" });
-    await user.click(screen.getByRole("button", { name: "引用本页" }));
+    await user.click(card.getByRole("button", { name: "引用本页" }));
     expect(JSON.parse(screen.getByTestId("result").textContent!)).toEqual({
       text: "已写好的要求[引用1]", refs: [{ kind: "page", material_id: 9, page_no: 6, revision: "v1" }],
     });
@@ -123,15 +123,16 @@ describe("关联原课件预览", () => {
     const user = userEvent.setup();
     vi.spyOn(files, "fileBlob").mockResolvedValue(new Blob(["image"], { type: "image/png" }));
     render(<ReferenceEditor initial="参照[待引用]出题" byChapter />);
-    await user.selectOptions(await screen.findByRole("combobox", { name: "本章课件" }), "10");
-    await user.click(await screen.findByRole("button", { name: "下一张关联课件" }));
+    await user.click(await screen.findByRole("button", { name: "切换课件" }));
+    await user.click(await screen.findByRole("menuitem", { name: "循环条件.pdf" }));
+    const card = within(await screen.findByRole("article", { name: "循环条件.pdf · 第 4 页" }));
     await screen.findByRole("img", { name: "循环条件.pdf · 第 4 页" });
-    await user.click(screen.getByRole("button", { name: "引用本页" }));
+    await user.click(card.getByRole("button", { name: "引用本页" }));
     expect(JSON.parse(screen.getByTestId("result").textContent!)).toEqual({
       text: "参照[引用1]出题", refs: [{ kind: "page", material_id: 10, page_no: 4, revision: "v1" }],
     });
     expect(screen.getByRole("img", { name: "循环条件.pdf · 第 4 页" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "下一张关联课件" })).toBeEnabled();
+    expect(screen.getAllByRole("article")).toHaveLength(4);
   });
 
   it("随题切换原图，切页释放旧资源，放大和收起保留阅读位置", async () => {
@@ -140,11 +141,19 @@ describe("关联原课件预览", () => {
     const { rerender } = render(<Sources><CoursewareRail slot={slot} /></Sources>);
     await screen.findByRole("img", { name: "循环.pptx · 第 2 页" });
     expect(read.mock.calls[0][0]).toMatch(/courses\/7\/materials\/9\/.*2\/page-image/);
-    await user.click(screen.getByRole("button", { name: "下一张关联课件" }));
     await screen.findByRole("img", { name: "循环.pptx · 第 4 页" });
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:page");
+    const scroller = screen.getByRole("region", { name: "课件页内容" });
+    expect(within(scroller).getByText("循环结构")).toBeVisible();
+    const cards = within(scroller).getAllByRole("article");
+    expect(cards.map(c => c.dataset.page)).toEqual(["2", "4", "6", "12"]);
+    for (const [i, card] of cards.entries()) {
+      Object.defineProperty(card, "offsetTop", { value: i * 250 });
+      Object.defineProperty(card, "offsetHeight", { value: 240 });
+    }
+    fireEvent.scroll(scroller, { target: { scrollTop: 270 } });
     await user.click(screen.getByRole("button", { name: "放大课件" }));
     await screen.findByRole("dialog", { name: "课件对照" });
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:page");
     await screen.findByRole("img", { name: "循环.pptx · 第 4 页" });
     await user.click(screen.getByRole("button", { name: "关闭" }));
     await user.click(await screen.findByRole("button", { name: "收起课件" }));
@@ -158,17 +167,73 @@ describe("关联原课件预览", () => {
   it("窄屏点开再取资料，缺图读取单页 PDF，PDF 不可用时保留原文", async () => {
     vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false })));
     const user = userEvent.setup();
-    const read = vi.spyOn(files, "fileBlob").mockRejectedValue(new Error("暂无可用图片"))
-      .mockRejectedValueOnce(new Error("图片不可用")).mockResolvedValueOnce(new Blob(["pdf"], { type: "application/pdf" }));
+    const read = vi.spyOn(files, "fileBlob").mockImplementation(async path => {
+      if (path.endsWith("/2/page-pdf")) return new Blob(["pdf"], { type: "application/pdf" });
+      throw new Error("暂无可用图片");
+    });
     render(<Sources><CoursewareRail slot={slot} /></Sources>);
     const open = await screen.findByRole("button", { name: "查看课件" });
     expect(read).not.toHaveBeenCalled();
     await user.click(open);
     await screen.findByTitle("循环.pptx · 第 2 页");
-    expect(read.mock.calls[1][0]).toMatch(/\/2\/page-pdf$/);
-    await user.click(screen.getByRole("button", { name: "下一张关联课件" }));
+    expect(read.mock.calls.some(call => call[0].endsWith("/2/page-pdf"))).toBe(true);
     await screen.findByText("原文 9/4");
-    expect(screen.queryByTitle("循环.pptx · 第 2 页")).toBeNull();
+    expect(screen.getByTitle("循环.pptx · 第 2 页")).toBeVisible();
+  });
+
+  it("翻面只引用本页所选的原文，保留正文与引用版本，跨页选择无效", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(files, "fileBlob").mockResolvedValue(new Blob(["image"], { type: "image/png" }));
+    render(<ReferenceEditor initial="关注" />);
+    const card = within(await screen.findByRole("article", { name: "循环.pptx · 第 4 页" }));
+    expect(card.queryByText("原文 9/4")).toBeNull();
+    await user.click(card.getByRole("button", { name: "翻到原文" }));
+    const text = card.getByText("原文 9/4");
+    const range = document.createRange();
+    range.selectNodeContents(document.querySelector(".wf-slide-scroll")!);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    fireEvent(document, new Event("selectionchange"));
+    expect(card.queryByRole("button", { name: "引用选中原文" })).toBeNull();
+    range.setStart(text.firstChild!, 0);
+    range.setEnd(text.firstChild!, 2);
+    fireEvent(document, new Event("selectionchange"));
+    await user.click(await card.findByRole("button", { name: "引用选中原文" }));
+    expect(JSON.parse(screen.getByTestId("result").textContent!)).toEqual({
+      text: "关注[引用1]", refs: [{ kind: "quote", material_id: 9, page_no: 4, revision: "v1", quote: "原文" }],
+    });
+    await user.click(card.getByRole("button", { name: "翻回课件" }));
+    expect(card.queryByText("原文 9/4")).toBeNull();
+    await user.click(card.getByRole("button", { name: "引用本页" }));
+    expect(JSON.parse(screen.getByTestId("result").textContent!).refs).toHaveLength(2);
+  });
+
+  it("上下邻页仅作视觉提示，超出随堂范围的页不能引用", async () => {
+    vi.spyOn(files, "fileBlob").mockResolvedValue(new Blob(["image"], { type: "image/png" }));
+    vi.mocked(authoringApi.pages).mockImplementation(async (_, mid) => ({
+      pages: [1, 2, 3, 4, 5, 6].map(page_no => ({ material_id: mid, page_no, text: "课件原文", revision: "r" })),
+    }));
+    render(<Sources><CoursewareRail slot={{ ...slot, after_page_no: 4 }} materialId={9} /></Sources>);
+    await screen.findByRole("img", { name: "循环.pptx · 第 2 页" });
+    expect(document.querySelectorAll('.wf-slide-edge[aria-hidden="true"]')).toHaveLength(2);
+    expect(screen.getAllByRole("article").map(n => n.dataset.page)).toEqual(["2", "4"]);
+    expect(document.querySelector(".wf-slide-edge button")).toBeNull();
+    expect(files.fileBlob).not.toHaveBeenCalledWith(expect.stringMatching(/\/6\/page-image$/), expect.anything());
+  });
+
+  it("日常不显示计数，超长粘贴截到上限并提示，保留完整字符和模板占位", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(files, "fileBlob").mockResolvedValue(new Blob(["image"], { type: "image/png" }));
+    render(<ReferenceEditor initial="" />);
+    const box = screen.getByRole("textbox", { name: "要求" });
+    await user.click(box);
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.paste("甲".repeat(499) + "🐍结束");
+    expect(JSON.parse(screen.getByTestId("result").textContent!).text).toBe("甲".repeat(499));
+    expect(screen.getByRole("alert")).toHaveTextContent("已达上限");
+    await user.keyboard("乙");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("引用卡内知识点可翻页预览，键盘确认引用仍指向该知识点", async () => {
