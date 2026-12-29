@@ -7,12 +7,14 @@ import { QuestionMarkdown } from "@/features/questions/question-markdown";
 import { StructuredPreview } from "@/features/questions/structured-preview";
 import { editorQuestion } from "@/features/questions/use-editor";
 import type { Question } from "@/lib/types";
-import type { AuthoringQuestion, AuthoringSlot } from "@/lib/authoring-api";
+import type { AuthoringChecks, AuthoringQuestion } from "@/lib/authoring-api";
 import { scoped } from "@/lib/api";
 import { useResource } from "@/lib/use-resource";
 import { readReferenceSolution } from "../../../../shared/codingQuestions";
 import { isStructuredKind } from "../../../../shared/questions";
-import { promptMarkdown } from "./question-markdown";
+import { isStructuredV2 } from "../../../../shared/structuredQuestions";
+import { promptMarkdown, questionStem } from "./question-markdown";
+import { ProgramAnswer, ProgramPrompt, ProgramTask, Samples } from "./program-view";
 import "./workflow.css";
 import "./motion.css";
 
@@ -44,12 +46,17 @@ export function explanationOf(q: AuthoringQuestion | Question) {
   return typeof text === "string" ? text.trim() : "";
 }
 
-export function QuestionNotices({ slot }: { slot: AuthoringSlot }) {
+export function QuestionNotices({ slot }: { slot: AuthoringChecks & { checked?: boolean; reviewing?: boolean } }) {
   const reason = slot.blocked_reason?.trim();
   const warnings = [...new Set(slot.warnings.map(item => item.trim()).filter(item =>
     item && item !== reason && !/^(?:请人工核对|请核对本题的答案和解析)[。.!！]?$/.test(item)))];
   return <>
     {reason && <ErrorNotice message={"这道题需要修改后才能通过。" + reason} />}
+    {!reason && !slot.reviewing && slot.ai_review?.status === "attention" && <div className="wf-disagreement" role="status">
+      <strong>{slot.checked ? "已人工确认" : "复审有分歧"}</strong>
+      <p>{slot.ai_review.reason}</p>
+      {!slot.checked && <p>这题暂不计入批量通过。可以改题，或核对后单独通过。</p>}
+    </div>}
     {warnings.length > 0 && <ul className="space-y-1 text-sm text-amber-800 dark:text-amber-300">
       {warnings.map(warning => <li key={warning}>{warning}</li>)}
     </ul>}
@@ -62,6 +69,7 @@ interface ViewProps {
   meta?: ReactNode;
   hideType?: boolean;
   blocked?: boolean;
+  disputed?: boolean;
 }
 
 export function QuestionView({ question, showAnswers = true, ...rest }: ViewProps) {
@@ -69,13 +77,16 @@ export function QuestionView({ question, showAnswers = true, ...rest }: ViewProp
   return <QuestionContent key={q.id + String(showAnswers)} question={q} showAnswers={showAnswers} {...rest} />;
 }
 
-function QuestionContent({ question: q, showAnswers, meta, hideType, blocked }: ViewProps) {
+function QuestionContent({ question: q, showAnswers, meta, hideType, blocked, disputed }: ViewProps) {
   const [reveal, setReveal] = useState(showAnswers);
   const structured = isStructuredKind(q.kind);
   const coding = q.kind === "python";
+  const program = structured && isStructuredV2(q.structure) ? q.structure : null;
   const answers = structured || coding ? [] : answerValues(q.answer);
   const choices = q.kind === "boolean" ? ["正确", "错误"] : q.options ?? [];
   const explanation = explanationOf(q);
+  const stem = questionStem(q.prompt || q.title, q.starter_code);
+  const lettersOnly = !blocked && !disputed && choices.some(value => value.length > 24 || value.includes("\n"));
   const code = coding && reveal && readReferenceSolution(q.answer);
   const format = (pos: number) => String.fromCharCode(pos + 65);
   const matches = (answer: string, pos: number) =>
@@ -86,37 +97,41 @@ function QuestionContent({ question: q, showAnswers, meta, hideType, blocked }: 
       {!hideType && <QTypeTag kind={coding ? String(q.source?.coding_type ?? "design") : q.kind} />}
       {meta && <span className="wf-meta">{meta}</span>}
     </div>}
-    <QuestionMarkdown content={promptMarkdown(q.prompt || q.title)} className="text-base font-medium" />
-    {structured && <StructuredPreview question={q} showAnswer={!!reveal && !blocked} />}
+    {coding ? <ProgramPrompt text={stem} /> :
+      <QuestionMarkdown content={promptMarkdown(stem)} className="text-base font-medium" />}
+    {program ? <ProgramTask data={program} /> :
+      structured && <StructuredPreview question={q} showAnswer={!!reveal && !blocked} />}
     {coding && q.starter_code?.trim() && <>
-      <b>初始代码</b>
+      <b>{q.source?.coding_type === "debug" ? "待改错程序" : q.source?.coding_type === "fill_code" ? "待补全程序" : "初始代码"}</b>
       <pre>{q.starter_code}</pre>
     </>}
     {choices.map((choice, i) => {
-      const correct = !blocked && reveal && answers.some(answer => matches(answer, i));
+      const correct = !blocked && !disputed && reveal && answers.some(answer => matches(answer, i));
       return <div key={i} className="wf-choice cursor-default" data-correct={!!correct}>
         <span>{format(i)}</span>
         <div className="min-w-0 whitespace-pre-wrap break-words">{choice}</div>
         {correct && <Check className="ml-auto" aria-label="正确选项" />}
       </div>;
     })}
-    {q.samples?.map((sample, i) => <div key={i} className="space-y-1">
-      <b>公开样例 {i + 1}</b>
-      <div className="grid gap-2 sm:grid-cols-2">
-        <div className="min-w-0"><span className="wf-meta">输入</span><pre>{sample.input || "（无输入）"}</pre></div>
-        <div className="min-w-0"><span className="wf-meta">输出</span><pre>{sample.expected_output ?? sample.output}</pre></div>
-      </div>
-    </div>)}
-    <div className="wf-solution" data-blocked={!!blocked}>
+    {!program && <Samples rows={q.samples} />}
+    {coding && !!q.hints?.length && <details className="wf-hints">
+      <summary>学生可见提示 · {q.hints.length} 条</summary>
+      {q.hints.map((text, i) => <QuestionMarkdown key={i} content={text} compact />)}
+    </details>}
+    <div className="wf-solution" data-blocked={!!blocked || !!disputed}>
       <Button variant="ghost" size="sm" className="-ml-2.5" aria-expanded={!!reveal} onClick={() => setReveal(!reveal)}>
-        {blocked ? <>原标答案{reveal ? <ChevronUp /> : <ChevronDown />}</> :
+        {blocked || disputed ? <>原标答案{reveal ? <ChevronUp /> : <ChevronDown />}</> :
           reveal ? <><Check />参考答案<ChevronUp /></> : <><Eye />查看答案与解析<ChevronDown /></>}
       </Button>
       {reveal && <>
+        {program && !blocked && <ProgramAnswer data={program} answer={q.answer} />}
         {!!answers.length && <div className="wf-answer-key">
           {answers.map((answer, i) => {
             const pos = choices.findIndex((_, j) => matches(answer, j));
-            return <span key={i}>{pos >= 0 && <b>{format(pos)}</b>}{pos >= 0 ? choices[pos] : answer}</span>;
+            if (pos < 0) return <span key={i}>{answer}</span>;
+            return <span key={i} title={lettersOnly ? choices[pos] : undefined}>
+              <b>{format(pos)}</b>{!lettersOnly && choices[pos]}
+            </span>;
           })}
         </div>}
         {code && <pre className="wf-sorted-code"><code>{code}</code></pre>}

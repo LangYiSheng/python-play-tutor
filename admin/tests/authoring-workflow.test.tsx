@@ -227,6 +227,48 @@ describe("教师出题操作", () => {
     expect(cb.changed).toHaveBeenCalledOnce();
   });
 
+  it("组合改题要求时难度互斥，取消后恢复保留答案和只补解析的范围", async () => {
+    const user = userEvent.setup();
+    render(<ReviewSession initial={job()} cb={callbacks()} />);
+    const button = (name: string) => screen.getByRole("button", { name });
+    await user.click(button("AI 改题"));
+    const field = screen.getByRole("textbox", { name: "修改要求" });
+    await user.click(button("补充解析"));
+    expect(field).toHaveTextContent("只补充解析");
+    await user.click(button("换个场景"));
+    expect(field).not.toHaveTextContent("只补充解析");
+    await user.click(button("提高难度"));
+    await user.click(button("降低难度"));
+    expect(button("提高难度")).toHaveAttribute("aria-pressed", "false");
+    expect(button("降低难度")).toHaveAttribute("aria-pressed", "true");
+    expect(field).toHaveTextContent("降低难度");
+    expect(field).not.toHaveTextContent(/提高难度|保留原答案/);
+    await user.click(button("降低难度"));
+    await user.click(button("换个场景"));
+    expect(field).toHaveTextContent("只补充解析中的关键推理步骤和常见易错点，保留原答案。");
+  });
+
+  it("复审有分歧的题显示具体原因，只能人工单独通过或重新复审", async () => {
+    const user = userEvent.setup();
+    const draft = slot("a", { verification: "manual", ai_review: { status: "attention", reason: "A 项的条件与题意不符。" } });
+    const initial = job({ slots: [draft, slot("b")] });
+    const send = vi.spyOn(authoringApi, "act").mockResolvedValueOnce(job({ revision: 10, slots: [
+      { ...draft, version: 3, ai_review: { status: "matched" } }, slot("b"),
+    ] }));
+    render(<ReviewSession initial={initial} cb={callbacks()} />);
+    expect(screen.getByText(/A 项的条件/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "原标答案" })).toBeVisible();
+    expect(screen.queryByLabelText("正确选项")).toBeNull();
+    expect(screen.getByRole("button", { name: /批量通过并入库.*1 题/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /通过本题/ })).toBeEnabled();
+    expect(send).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "重新复审" }));
+    await screen.findByText("AI 复审一致");
+    expect(send.mock.calls[0][2]).toMatchObject({ action: "ai_review", slots: [{ id: "a", version: 2 }] });
+    expect(screen.queryByText(/A 项的条件/)).toBeNull();
+    expect(screen.getByRole("button", { name: /整批通过并入库.*2 题/ })).toBeEnabled();
+  });
+
   it("旧草稿复验错误仍可改题，逐题和批量通过都跳过有明确错误的题", async () => {
     const user = userEvent.setup();
     const old = slot("a", { checked: true, verification: "manual", blocked_reason: "程序实际输出 2，参考答案为 3。",

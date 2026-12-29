@@ -155,15 +155,24 @@
 .qr-legend > span {
   color: var(--qr-ink);
 }
-.qr-original-notices:not(:empty) {
-  margin-block: 12px;
-}
-.qr-original-notices:not(:empty)::before {
-  content: "原题";
-  display: block;
-  margin-bottom: 4px;
+.qr-unchanged {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 0;
   font-size: 12px;
+  text-align: start;
+  color: var(--primary);
+  cursor: pointer;
+}
+.qr-unchanged span {
   color: var(--muted-foreground);
+  flex: 1;
+  min-width: 0;
+}
+.qr-unchanged:hover {
+  text-decoration: underline;
 }
 .qr-field {
   padding-block: 10px;

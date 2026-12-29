@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { CompareSuggestion } from "@/features/authoring/question-revision";
 import { questionDiff } from "@/features/authoring/question-diff";
+import { VerificationSummary } from "@/features/authoring/verification";
+import { QuestionView } from "@/features/authoring/question";
 import { lineDiff, type Line } from "@/features/authoring/revision-diff";
 import type { AuthoringQuestion, AuthoringSlot } from "@/lib/authoring-api";
 
@@ -22,6 +24,68 @@ const slot: AuthoringSlot = {
 };
 
 describe("AI 改题审阅", () => {
+  it("按原题统计，一题同时通过运行和复审时只算一次", async () => {
+    const user = userEvent.setup();
+    render(<VerificationSummary slots={[
+      { ...slot, verification: "sandbox", ai_review: { status: "matched" } },
+      { ...slot, verification: "manual", ai_review: { status: "matched" } },
+      { ...slot, verification: "computed", suggestion_checks: { verification: "manual", warnings: [] } },
+      { ...slot, verification: "manual", ai_review: { status: "attention", reason: "缺条件" } },
+      { ...slot, status: "failed", question: undefined },
+    ]} />);
+    await user.click(screen.getByRole("button", { name: "验题情况" }));
+    expect(await screen.findByText("4 道题")).toBeVisible();
+    expect(screen.getByText(/其中 1 道也通过了 AI 复审/)).toBeVisible();
+    expect(screen.getAllByText("1 道")).toHaveLength(4);
+    expect(screen.getByText("已验算")).toBeVisible();
+    expect(screen.getByText("复审有分歧")).toBeVisible();
+  });
+
+  it("题干新增场景后不把原文整段标成被替换", () => {
+    const changed = questionDiff(original, { ...original, prompt: "现在模拟食堂打饭。\n\n" + original.prompt });
+    const rows = changed.find(f => f.title === "题干")!.rows;
+    expect(rows.find(r => r.text === "以下代码输出什么？")?.action).toBe("same");
+  });
+
+  it("只提取明确的输入和输出标题，题干和初始代码中的相同程序只显示一次", () => {
+    const code = "n = int(input())\nprint(n + 1)";
+    const q: AuthoringQuestion = { ...original, kind: "python", options: [], starter_code: code,
+      prompt: "改正程序。\n输入格式：\n一个整数。\n输出：整数本身。\n程序如下：\n~~~python\n" + code + "\n~~~",
+      source: { coding_type: "debug" }, answer: {} };
+    const view = render(<QuestionView question={q} />);
+    expect(screen.getByText("输入格式").tagName).toBe("DT");
+    expect(screen.getByText("输出").tagName).toBe("DT");
+    expect(screen.getByText("待改错程序")).toBeVisible();
+    expect(screen.getAllByText(/print\(n \+ 1\)/)).toHaveLength(1);
+    view.rerender(<QuestionView question={{ ...q, prompt: q.prompt + "\n~~~\n输入：0\n输出：0\n~~~" }} />);
+    expect(view.container.querySelector("dt")).toBeNull();
+    expect(view.container).toHaveTextContent("输出：0");
+  });
+
+  it("正确选项已高亮时不在答案下面重复长段文字", () => {
+    const long = "正确的长选项，附带足够的解释和条件，在审题面板里只需要呈现一次。";
+    const q = { ...original, options: ["1", long, "2", "3"], answer: long };
+    const { container } = render(<QuestionView question={q} />);
+    expect(screen.getAllByText(long)).toHaveLength(1);
+    expect(container.querySelector(".wf-answer-key")).toHaveTextContent("B");
+  });
+
+  it("只改解析时折叠相同的字段，并分别显示建议和原题的验题结果", async () => {
+    const user = userEvent.setup();
+    render(<CompareSuggestion number={1} slot={{ ...slot, blocked_reason: "原题输出有误",
+      suggestion: { ...original, source: suggestion.source },
+      suggestion_checks: { verification: "computed", warnings: [] },
+    }} session={{ busy: "", action: vi.fn() }} />);
+    expect(screen.getByText("已验算")).toBeVisible();
+    expect(screen.getByText(/原题输出有误/)).toBeVisible();
+    expect(screen.queryByRole("region", { name: "选项" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /展开未改内容/ }));
+    expect(screen.getByRole("region", { name: "选项" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "显示结果" }));
+    expect(screen.getByText("已验算")).toBeVisible();
+    expect(screen.queryByText(/原题输出有误/)).toBeNull();
+  });
+
   it("默认比较，原文与新增行语义分明，未改的代码和选项只显示一遍，答案带对应字母", () => {
     render(<CompareSuggestion number={2} slot={slot} session={{ busy: "", action: vi.fn() }} />);
     expect(screen.getByRole("button", { name: "显示结果" })).toBeEnabled();

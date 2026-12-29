@@ -6,7 +6,7 @@ import {
   displayProbe, displayReturn, goalText, inputHint, isStructuredV2, type Probe,
 } from "../../../../shared/structuredQuestions";
 import { answerValues, explanationOf } from "./question";
-import { splitPrompt } from "./question-markdown";
+import { questionStem, splitPrompt } from "./question-markdown";
 import { lineDiff, type Line } from "./revision-diff";
 
 const sections = [
@@ -16,7 +16,7 @@ const sections = [
 type Section = (typeof sections)[number];
 const letter = (index: number) => String.fromCharCode(65 + index);
 const lines = (text: string, code: boolean, label?: string): Line[] =>
-  text.replace(/\r\n?/g, "\n").split("\n").map((text, i) => ({ text, code, label: i ? undefined : label }));
+  text.replace(/\r\n?/g, "\n").split("\n").map((text, i) => ({ text, code, label: i ? undefined : label || undefined }));
 
 // Compare teacher-facing fields, never raw payloads. In particular a fresh
 // verification receipt or opaque block ID is not a change to the question.
@@ -33,7 +33,7 @@ function fields(q: AuthoringQuestion) {
   }
   if (q.title && !q.prompt?.startsWith(q.title)) add("题目名称", q.title);
   if (typeof q.source?.difficulty === "string") add("难度", q.source.difficulty);
-  add("题干", q.prompt || q.title, "markdown");
+  add("题干", questionStem(q.prompt || q.title, q.starter_code), "markdown");
   add("初始代码", q.starter_code, "code");
   const example = (i: number, input: string, output: string) => {
     add("公开样例", input || "（无输入）", "code", "输入 " + (i + 1));

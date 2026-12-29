@@ -10,6 +10,7 @@ import type { AuthoringSlotInput } from "@/lib/authoring-api";
 import { hasMissing, SourceText, usePageCitation } from "./composer";
 import { difficultyLabels } from "./plan";
 import { Pager, QuestionNotices, QuestionView } from "./question";
+import { Verification } from "./verification";
 import { CoursewareRail } from "./courseware-preview";
 import { PromptPane } from "./prompt-pane";
 import { useSources } from "./sources";
@@ -19,11 +20,14 @@ export function Progress({ session, trial }: { session: Workflow; trial?: boolea
   const { job, action, busy } = session;
   if (!job) return null;
   const active = job.slots.filter(s => s.status === "running" || s.status === "queued").length;
+  const runningKinds = [...new Set(job.slots.filter(s => s.status === "running")
+    .map(s => questionKindMeta(s.coding_type ?? s.kind).label))];
   return <section className="wf-progress">
     <LoaderCircle className="animate-spin" />
     <h2>{trial ? "正在试出题" : "正在生成并验题"}</h2>
     <p role="status">已生成 {job.completed} 题 · 处理中 {active} 题{job.failed ? " · 失败 " + job.failed + " 题" : ""}</p>
     <progress value={job.completed + job.failed} max={job.completed + job.failed + active || 1} />
+    {!!runningKinds.length && <p className="wf-meta">正在处理 {runningKinds.join("、")}</p>}
     <p className="wf-meta">退出后仍会继续生成，可从顶部「待处理」查看进度。</p>
     <Button variant="outline" disabled={!!busy} onClick={() => void action("stop", [])}>
       <Square />停止生成，保留已有题目
@@ -153,7 +157,9 @@ export function Generate({ session }: { session: Workflow }) {
                 <Button size="sm" variant="outline" className="ml-auto" onClick={() => choose()}>调整其余题目要求</Button>
               </div>
               <QuestionNotices slot={result} />
-              <QuestionView question={result.question} blocked={!!result.blocked_reason} />
+              <QuestionView question={result.question} blocked={!!result.blocked_reason}
+                disputed={result.ai_review?.status === "attention" && !result.checked}
+                meta={<Verification checks={result} question={result.question} />} />
               <p className="wf-meta">这道题已保留。继续生成只会补齐其余题目。</p>
             </> : <>
               {current && <SlotHeading slot={current} slots={todo} index={slots.indexOf(current)} session={session} choose={choose} />}

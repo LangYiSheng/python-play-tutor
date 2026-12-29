@@ -37,10 +37,18 @@ export type AuthoringQuestion = Pick<Question,
   "knowledge_point_ids" | "hints" | "starter_code" | "structure" | "answer"
 >;
 export type AuthoringEdit = Partial<Pick<AuthoringQuestion, "title" | "prompt" | "options" | "answer" | "hints">> & { explanation?: string };
-export interface AuthoringSlot extends AuthoringSlotInput {
+export interface AuthoringChecks {
+  verification?: "computed" | "manual" | "sandbox" | null;
+  ai_review?: { status: "matched" | "attention"; reason?: string } | null;
+  blocked_reason?: string | null;
+  warnings: string[];
+}
+export interface AuthoringSlot extends AuthoringSlotInput, AuthoringChecks {
   topic: string;
   evidence_pages?: { material_id: number; page_no: number; excerpt?: boolean; focus?: boolean }[];
-  blocked_reason?: string | null;
+  reviewing?: boolean;
+  revising?: boolean;
+  suggestion_checks?: AuthoringChecks | null;
   angle: string;
   version: number;
   status: "pending" | "queued" | "running" | "review" | "failed" | "approved" | "cancelled";
@@ -50,9 +58,7 @@ export interface AuthoringSlot extends AuthoringSlotInput {
   checked: boolean;
   skipped: boolean;
   duplicate?: { id?: string | null; prompt: string; exact: boolean } | null;
-  verification?: "computed" | "manual" | "sandbox" | null;
   error: string;
-  warnings: string[];
 }
 export interface AuthoringSummary {
   id: string;
@@ -78,7 +84,7 @@ export interface AuthoringPage { material_id:number; page_no:number; text:string
 export interface AuthoringAction {
   expected_revision?: number;
   action: "generate" | "retry" | "regenerate" | "cancel" | "stop" | "check" | "uncheck" |
-    "skip" | "unskip" | "keep" | "revise" | "accept" | "discard" | "edit" | "approve" | "save";
+    "skip" | "unskip" | "keep" | "revise" | "accept" | "discard" | "edit" | "approve" | "save" | "ai_review";
   // Always send the versions displayed to the teacher. Only selected slots are affected.
   slots: { id:string; version:number }[];
   request_id: string;

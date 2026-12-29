@@ -181,6 +181,10 @@ export function targets(slots: AuthoringSlot[]) {
   return slots.map(({ id, version }) => ({ id, version }));
 }
 
-export function canApprove(slot: AuthoringSlot) {
+export function canCheck(slot: AuthoringSlot) {
   return slot.status === "review" && !slot.blocked_reason && !slot.skipped && !slot.duplicate && !slot.suggestion && !!slot.question;
+}
+
+export function canApprove(slot: AuthoringSlot) {
+  return canCheck(slot) && (slot.ai_review?.status !== "attention" || slot.checked);
 }

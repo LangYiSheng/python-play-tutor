@@ -6,7 +6,7 @@ import { authoringApi, type AuthoringAction, type AuthoringJob, type AuthoringSl
 import { newId } from "@/lib/id";
 import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import {
-  activitySelection, approvedMap, canApprove, createInput, fillActivity, isActive, planFor, sheetContext,
+  activitySelection, approvedMap, canApprove, canCheck, createInput, fillActivity, isActive, planFor, sheetContext,
   startPlan, stepFor, targets, type JobStep, type Requirements, type Sheet,
 } from "./plan";
 
@@ -332,7 +332,7 @@ export function useWorkflow({ courseId, close, reopen, changed, refresh }: WorkP
         const current = new Map(job.slots.map(slot => [slot.id, slot]));
         if (slots.some(slot => {
           const latest = current.get(slot.id);
-          return !latest || latest.version !== slot.version || !canApprove(latest);
+          return !latest || latest.version !== slot.version || !(name === "check" ? canCheck(latest) : canApprove(latest));
         })) throw new Error("题目或审核状态已变化，请重新查看后再通过。");
       }
       const next = await request(job, {

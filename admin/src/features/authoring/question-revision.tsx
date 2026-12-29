@@ -8,6 +8,7 @@ import { QTypeTag } from "@/features/assessments/studio-v2-shared";
 import type { AuthoringEdit, AuthoringSlot } from "@/lib/authoring-api";
 import { Composer, hasMissing, type PageCitation, type Prompt } from "./composer";
 import { answerValues, explanationOf, QuestionNotices, QuestionView } from "./question";
+import { Verification } from "./verification";
 import { questionDiff } from "./question-diff";
 import type { DiffLine } from "./revision-diff";
 import type { Workflow } from "./use-workflow";
@@ -98,11 +99,42 @@ export function ManualEdit({ slot, session, close }: RevisionProps) {
 }
 
 const suggestions = [
-  ["换个场景", "换成贴近学生生活的场景，保留考点。"],
-  ["补充解析", "补充关键推理步骤和常见易错点。"],
-  ["降低难度", "降低难度，减少推理步骤。"],
-  ["提高难度", "提高难度，增加边界条件的考查。"],
+  { kind: "scene", label: "换个场景", text: "换成贴近学生生活的场景，保留原答案。", combined: "换成贴近学生生活的场景。" },
+  { kind: "explain", label: "补充解析", text: "只补充解析中的关键推理步骤和常见易错点，保留原答案。", combined: "补充解析中的关键推理步骤和常见易错点。" },
+  { kind: "level", label: "降低难度", text: "降低难度，减少推理步骤。" },
+  { kind: "level", label: "提高难度", text: "提高难度，增加边界条件的考查。" },
 ];
+
+// Keep custom instructions and reference placeholders. Opposing difficulty
+// requests cannot coexist, and a combined rewrite is no longer explanation-only.
+function shortcuts(value: string) {
+  const choices = suggestions.map(s => ({
+    ...s, current: [s.text, s.combined].find(phrase => phrase && value.includes(phrase)),
+  }));
+  return choices.map(choice => {
+    const pressed = !!choice.current;
+    const selected = choices.filter(item => {
+      if (item === choice) return !pressed;
+      if (item.kind === "level" && choice.kind === "level") return false;
+      return !!item.current;
+    });
+    const hasLevel = selected.some(item => item.kind === "level");
+    function phrase(item: typeof choice) {
+      if (!selected.includes(item)) return "";
+      const combine = hasLevel || (item.kind === "explain" && selected.length > 1);
+      return combine && item.combined ? item.combined : item.text;
+    }
+    let text = value;
+    for (const item of choices) {
+      if (item.current) text = text.replace(item.current, phrase(item));
+    }
+    if (!pressed) {
+      if (text && !/[。！!，,；;\n]$/.test(text)) text += "\n";
+      text += phrase(choice);
+    }
+    return { label: choice.label, pressed, text };
+  });
+}
 
 export function AIEdit({ slot, number, session, close, prompt, setPrompt, citation }: RevisionProps & {
   prompt: Prompt; setPrompt: (prompt: Prompt) => void; citation: PageCitation;
@@ -117,7 +149,8 @@ export function AIEdit({ slot, number, session, close, prompt, setPrompt, citati
       <div className="wf-editor qr-original">
         <h3>第 {number} 题 · 原题</h3>
         <QuestionNotices slot={slot} />
-        <QuestionView question={slot.question!} blocked={!!slot.blocked_reason} meta={slot.topic} />
+        <QuestionView question={slot.question!} blocked={!!slot.blocked_reason} disputed={slot.ai_review?.status === "attention" && !slot.checked}
+          meta={<>{slot.topic}<Verification question={slot.question!} checks={slot} /></>} />
       </div>
     </div>
     <div className="qr-request">
@@ -125,11 +158,10 @@ export function AIEdit({ slot, number, session, close, prompt, setPrompt, citati
         <PencilLine className="qr-pen" aria-hidden />
         <Composer label="修改要求" hint="想怎么改这道题？按 @ 引用资料" value={prompt} change={setPrompt}
           compact disabled={disabled} slot={slot} citation={citation} extra={<>
-            {suggestions.map(([label, text]) => {
-              const pressed = prompt.text.includes(text);
+            {shortcuts(prompt.text).map(({ label, pressed, text }) => {
               return <Button key={label} size="sm" variant="ghost" aria-pressed={pressed}
-                disabled={disabled || (!pressed && prompt.text.length + text.length > 1500)}
-                onClick={() => setPrompt({ ...prompt, text: pressed ? prompt.text.replace(text, "") : prompt.text + text })}>
+                disabled={disabled || text.length > 1500}
+                onClick={() => setPrompt({ ...prompt, text })}>
                 {label}
               </Button>;
             })}
@@ -163,6 +195,7 @@ export function CompareSuggestion({ session, slot, number }: {
   session: Pick<Workflow, "busy" | "action">; slot: AuthoringSlot; number: number;
 }) {
   const [result, showResult] = useState(false);
+  const [allFields, showAll] = useState(false);
   const panel = useRef<HTMLElement>(null);
   const id = useId();
   const { question, suggestion } = slot;
@@ -170,6 +203,8 @@ export function CompareSuggestion({ session, slot, number }: {
   if (!suggestion) return null;
   const comparing = !!question && !result;
   const rows = fields.flatMap(field => field.rows);
+  const changed = fields.filter(field => field.rows.some(row => row.action !== "same"));
+  const hidden = fields.filter(field => !changed.includes(field));
   const removed = rows.filter(row => row.action === "delete").length;
   const added = rows.filter(row => row.action === "insert").length;
   return <>
@@ -185,10 +220,12 @@ export function CompareSuggestion({ session, slot, number }: {
           </Button>}
         </div>
         <div id={id} role="region" aria-label={comparing ? "题目修改差异" : "修改后的题目"} className="qr-content">
+          {slot.suggestion_checks && <QuestionNotices slot={slot.suggestion_checks} />}
           {comparing ? <div className="qr-diff">
             <div className="wf-line qr-overview">
               <QTypeTag kind={suggestion.kind === "python" ? String(suggestion.source?.coding_type ?? "design") : suggestion.kind} />
               <span className="wf-meta truncate">{slot.topic}</span>
+              <Verification checks={slot.suggestion_checks} question={suggestion} />
               <span className="qr-legend">
                 {removed + added ? <>
                   <span data-change="delete"><b aria-hidden>−</b> 删除 {removed} 行</span>
@@ -196,14 +233,23 @@ export function CompareSuggestion({ session, slot, number }: {
                 </> : "内容没有变化"}
               </span>
             </div>
-            <div className="qr-original-notices"><QuestionNotices slot={slot} /></div>
-            {fields.map(({ title, rows }) => <section key={title} className="qr-field" aria-label={title}>
+            {slot.blocked_reason && <p className="my-2 text-sm text-muted-foreground">
+              <strong className="mr-2">原题</strong>{slot.blocked_reason}
+            </p>}
+            {hidden.length > 0 && <button type="button" className="qr-unchanged"
+              aria-expanded={allFields} onClick={() => showAll(!allFields)}>
+              {allFields ? "收起未改内容" : "展开未改内容"}
+              <span>{hidden.map(field => field.title).join("、")}</span>
+            </button>}
+            {(allFields ? fields : changed).map(({ title, rows }) => <section key={title} className="qr-field" aria-label={title}>
               <h4>{title}</h4>
               <div className="qr-lines">
                 {rows.map((row, i) => <RevisionLine key={i} row={row} />)}
               </div>
             </section>)}
-          </div> : <QuestionView question={suggestion} meta={slot.topic} />}
+          </div> : <QuestionView question={suggestion} blocked={!!slot.suggestion_checks?.blocked_reason}
+            meta={<>{[suggestion.source?.difficulty, slot.topic].filter(Boolean).join(" · ")}
+              <Verification question={suggestion} checks={slot.suggestion_checks} /></>} />}
         </div>
       </div>
     </section>
@@ -211,7 +257,7 @@ export function CompareSuggestion({ session, slot, number }: {
       <Button variant="outline" disabled={!!session.busy} onClick={() => void session.action("discard", [slot])}>
         <X />保留原题
       </Button>
-      <Button disabled={!!session.busy} onClick={() => void session.action("accept", [slot])}>
+      <Button disabled={!!session.busy || !!slot.suggestion_checks?.blocked_reason} onClick={() => void session.action("accept", [slot])}>
         <Check />采用修改
       </Button>
     </DialogFooter>

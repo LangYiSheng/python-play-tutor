@@ -102,6 +102,21 @@ function chunksOf(source: string): Chunk[] {
   return chunks;
 }
 
+/** Older drafts can contain the whole starter a second time inside the prompt. */
+export function questionStem(prompt: string, starter?: string) {
+  const code = starter?.trim().replaceAll("\r\n", "\n");
+  if (!code) return prompt;
+  const normalized = prompt.replaceAll("\r\n", "\n");
+  let text = normalized.replace(/(?:```|~~~)(?:python|py)?[ \t]*\n([\s\S]*?)(?:```|~~~)/gi,
+    (full, body: string) => body.trim() === code ? "" : full);
+  if (code.includes("\n")) {
+    text = ("\n" + text + "\n").replace("\n" + code + "\n", "\n").slice(1).trimEnd();
+  }
+  if (text === normalized) return prompt;
+  return text.replace(/^(?:初始|原始|待改错的?)?(?:程序|代码)如下[：:][ \t]*\n(?=\n|$)/gm, "")
+    .replace(/\n{3,}/g, "\n\n").trim();
+}
+
 export function promptMarkdown(text: string) {
   const chunks = chunksOf(text);
   if (!chunks.some((c) => c.kind === "code" && !c.fenced)) return text;
