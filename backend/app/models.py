@@ -415,6 +415,7 @@ class Submission(Base):
             sqlite_where=text("status = 'prepared'"),
         ),
         Index("ix_submissions_classroom_mode_created", "classroom_id", "mode", "created_at"),
+        Index("ix_submissions_room_question_user", "classroom_id", "question_id", "user_id", "created_at"),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)

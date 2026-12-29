@@ -109,6 +109,11 @@ _CONCLUDE_TRUE_RE = re.compile(
 _CONCLUDE_FALSE_RE = re.compile(
     r"(?:因此|所以|故|综上)\s*(?:该说法|原说法|原题|本题|说法|表述|判断|结论|题目)?(?:是|为)?(?<!无)(?<!不)(?<!没有)(?<!非)错误$"
 )
+_BOOLEAN_VERDICT = re.compile(
+    r"(?:^|[，,；;。！？!\n]|因此|所以|故|可见)\s*"
+    r"(?:(?:该|此|原|题中|题干中?|上述)(?:说法|表述|判断|论断|断言|命题|结论)|本题(?:答案)?|答案)"
+    r"\s*(?:是|为)?\s*(正确|错误|不正确|不成立|成立|对|错|真|假)(?:的)?(?=[，,；;。！？!\n]|$)"
+)
 _CONCLUDE_CHOICE_RE = re.compile(
     r"(?:(?:因此|所以|故|综上)[^。！？!\n]{0,14}?(?:应?选|正确(?:选项|答案)?(?:为|是)|答案(?:为|是))"
     r"|(?:正确(?:选项|答案)|本题答案|答案)(?:为|是|应?选))"
@@ -297,20 +302,26 @@ def check_explanation_clean(
     if canon_type == "true_false" and answer in {"a", "b"}:
         main_body = re.split(r"\n+\s*(?:易错提醒|常见误区|注意(?:事项)?)[：:]", text, maxsplit=1)[0].strip() or text
         parts = [seg.strip() for seg in re.split(r"[。！？!?\n]+", main_body) if seg.strip()]
-        tail = parts[-1] if parts else ""
-        if answer == "b" and _CONCLUDE_TRUE_RE.search(tail):
-            return "判断题答案与解析结论自相矛盾"
-        if answer == "a" and _CONCLUDE_FALSE_RE.search(tail):
+        # A later sentence can merely re-state a wrong key. Check every explicit verdict.
+        verdicts = {v in {"正确", "成立", "对", "真"} for v in _BOOLEAN_VERDICT.findall(main_body)}
+        for part in parts:
+            if _CONCLUDE_TRUE_RE.search(part):
+                verdicts.add(True)
+            if _CONCLUDE_FALSE_RE.search(part):
+                verdicts.add(False)
+        if (answer == "b") in verdicts:
             return "判断题答案与解析结论自相矛盾"
     if canon_type in {"single", "multiple"}:
         expected_letters = set(_letters(answer))
         if expected_letters:
             main_body = re.split(r"\n+\s*(?:易错提醒|常见误区|注意(?:事项)?)[：:]", text, maxsplit=1)[0].strip() or text
             matches = list(_CONCLUDE_CHOICE_RE.finditer(main_body))
-            if matches:
-                last_m = matches[-1]
-                concluded_letters = set(_letters(last_m.group(1) or last_m.group(2) or ""))
-                if concluded_letters and concluded_letters != expected_letters:
+            for match in matches:
+                concluded_letters = set(_letters(match.group(1) or match.group(2) or ""))
+                # "因此 A 正确" may describe one option in a multiple-choice explanation.
+                # A conclusive "答案为 ..." still has to name the full set.
+                partial = canon_type == "multiple" and match.group(2) and concluded_letters <= expected_letters
+                if concluded_letters and not partial and concluded_letters != expected_letters:
                     return "选择题答案与解析结论中的选项字母自相矛盾"
     return None
 
@@ -319,6 +330,7 @@ _SAFE_AST_NODES = (
     ast.Module,
     ast.Assign,
     ast.AugAssign,
+    ast.Delete,
     ast.Expr,
     ast.If,
     ast.For,
@@ -334,6 +346,7 @@ _SAFE_AST_NODES = (
     ast.Name,
     ast.Load,
     ast.Store,
+    ast.Del,
     ast.BinOp,
     ast.UnaryOp,
     ast.BoolOp,
@@ -522,7 +535,7 @@ def _is_safe_pure_python(code: str) -> tuple[bool, bool]:
         return False, False
     try:
         tree = ast.parse(code)
-    except SyntaxError:
+    except (SyntaxError, ValueError, RecursionError):
         return False, False
     if not tree.body:
         return False, False
@@ -556,7 +569,7 @@ def _is_safe_pure_python(code: str) -> tuple[bool, bool]:
 
 def _extract_verifiable_python(stem: str) -> str | None:
     """Extract a self-contained pure Python snippet or expression evaluation script from a stem."""
-    if not stem or _ERROR_QUESTION_RE.search(stem) or "random" in stem.lower():
+    if not stem or len(stem) > 5000 or _ERROR_QUESTION_RE.search(stem) or "random" in stem.lower():
         return None
     if not _OUTPUT_QUESTION_RE.search(stem):
         return None
@@ -566,25 +579,22 @@ def _extract_verifiable_python(stem: str) -> str | None:
     if fenced:
         candidate = fenced.group(1).strip()
         safe, has_print = _is_safe_pure_python(candidate)
-        if safe and has_print:
+        if safe and has_print and stem.count("```") == 2:
             return candidate
+        return None
 
-    # 2. Multi-line stem containing embedded Python lines after the leading prompt sentence
+    # 2. Evaluate a complete block, never a convenient prefix/suffix of an unsupported program.
     lines = [line.rstrip() for line in stem.splitlines()]
     if len(lines) >= 2:
-        for start in range(1, min(len(lines), 40)):
-            tail = "\n".join(lines[start:]).strip()
-            if tail:
-                safe, has_print = _is_safe_pure_python(tail)
-                if safe and has_print:
-                    return tail
-            # Also try stopping before a trailing Chinese question line
-            for end in range(len(lines) - 1, start, -1):
-                mid = "\n".join(lines[start:end]).strip()
-                if mid:
-                    safe, has_print = _is_safe_pure_python(mid)
-                    if safe and has_print:
-                        return mid
+        if _OUTPUT_QUESTION_RE.search(lines[0]):
+            lines = lines[1:]
+        elif _OUTPUT_QUESTION_RE.search(lines[-1]):
+            lines = lines[:-1]
+        script = "\n".join(lines).strip("\n")
+        safe, has_print = _is_safe_pure_python(script)
+        if safe and has_print:
+            return script
+        return None
 
     # 3. Single-line expression evaluation like "已知整数 x = 2025，表达式 x // 100 % 10 的值为 0。"
     expr_m = _EXPR_STATEMENT_RE.search(stem)
@@ -623,9 +633,28 @@ class _SafeAstEvaluator:
             if len(val) > _MAX_EVAL_CONTAINER:
                 raise _EvalAbort("str_too_long")
         elif isinstance(val, (list, tuple, set, frozenset, dict)):
+            # Count repeated references too. A tiny outer list can represent a
+            # huge nested value when later rendered, hashed or compared.
+            self._container_cost(val, 0, _MAX_EVAL_CONTAINER * 4)
+        return val
+
+    def _container_cost(self, val: Any, depth: int, remaining: int) -> int:
+        if depth > _MAX_EVAL_DEPTH or remaining <= 0:
+            raise _EvalAbort("container_budget")
+        remaining -= 1
+        if isinstance(val, (list, tuple, set, frozenset, dict)):
             if len(val) > _MAX_EVAL_CONTAINER:
                 raise _EvalAbort("container_too_large")
-        return val
+            for child in val:
+                remaining = self._container_cost(child, depth + 1, remaining)
+            if isinstance(val, dict):
+                for child in val.values():
+                    remaining = self._container_cost(child, depth + 1, remaining)
+        elif isinstance(val, str):
+            remaining -= len(val)
+        if remaining < 0:
+            raise _EvalAbort("container_budget")
+        return remaining
 
     def _safe_range(self, *args: Any) -> range:
         if not 1 <= len(args) <= 3 or not all(isinstance(a, int) and not isinstance(a, bool) for a in args):
@@ -647,6 +676,8 @@ class _SafeAstEvaluator:
     def _safe_print(self, *args: Any, sep: str = " ", end: str = "\n") -> None:
         if not isinstance(sep, str) or not isinstance(end, str):
             raise _EvalAbort("bad_print")
+        if any(isinstance(x, (set, frozenset)) and len(x) > 1 for x in args):
+            raise _EvalAbort("unordered_output")
         piece = sep.join(str(a) for a in args) + end
         self.output_len += len(piece)
         if self.output_len > _MAX_EVAL_OUTPUT:
@@ -712,6 +743,8 @@ class _SafeAstEvaluator:
         if isinstance(receiver, str) and method in _SAFE_STR_METHODS:
             if kwargs:
                 raise _EvalAbort("str_kw")
+            if method in {"zfill", "center", "ljust", "rjust"} and args and args[0] > _MAX_EVAL_CONTAINER:
+                raise _EvalAbort("str_width")
             if method == "join" and args:
                 items = list(args[0])
                 if len(items) > _MAX_EVAL_CONTAINER:
@@ -809,6 +842,21 @@ class _SafeAstEvaluator:
             return self._check_val(left >> right)
         raise _EvalAbort("unsupported_binop")
 
+    def _augmented(self, op: ast.operator, current: Any, rhs: Any) -> Any:
+        # A list may have multiple names. Rebinding a copy here gives a false
+        # answer for aliasing questions, e.g. b = a; a += [1]; print(b).
+        if isinstance(current, list) and isinstance(op, ast.Add):
+            # list += iterable accepts e.g. tuples, unlike list + tuple.
+            current.extend(rhs)
+            return self._check_val(current)
+        result = self._apply_binop(op, current, rhs)
+        if isinstance(current, list) and isinstance(result, list):
+            current[:] = result
+            return self._check_val(current)
+        if isinstance(current, (set, dict)):
+            raise _EvalAbort("unsupported_mutation")
+        return result
+
     def eval_slice(self, node: ast.AST, env: dict[str, Any]) -> Any:
         if isinstance(node, ast.Slice):
             lower = None if node.lower is None else self.eval_expr(node.lower, env)
@@ -844,7 +892,7 @@ class _SafeAstEvaluator:
             raise _EvalAbort("const_type")
         if isinstance(node, ast.Name):
             if node.id in env:
-                return env[node.id]
+                return self._check_val(env[node.id])
             raise _EvalAbort(f"undef:{node.id}")
         if isinstance(node, ast.List):
             return self._check_val([self.eval_expr(e, env) for e in node.elts])
@@ -910,10 +958,10 @@ class _SafeAstEvaluator:
                     ok = left in right
                 elif isinstance(op, ast.NotIn):
                     ok = left not in right
-                elif isinstance(op, ast.Is):
-                    ok = left is right
-                elif isinstance(op, ast.IsNot):
-                    ok = left is not right
+                elif isinstance(op, (ast.Is, ast.IsNot)):
+                    if left is not None and right is not None and type(left) is not bool and type(right) is not bool:
+                        raise _EvalAbort("implementation_dependent_identity")
+                    ok = (left is right) == isinstance(op, ast.Is)
                 else:
                     raise _EvalAbort("cmp")
                 if not ok:
@@ -943,7 +991,8 @@ class _SafeAstEvaluator:
                 val = ascii(val)
             if node.format_spec is not None:
                 spec = str(self.eval_expr(node.format_spec, env))
-                if len(spec) > 24 or not re.fullmatch(r"[<>^=+-]?[0-9,#_.]*[bcdeEfFgGnosxX%]?", spec):
+                if (len(spec) > 24 or not re.fullmatch(r"[<>^=+-]?[0-9,#_.]*[bcdeEfFgGnosxX%]?", spec)
+                        or any(int(n) > _MAX_EVAL_CONTAINER for n in re.findall(r"\d+", spec))):
                     raise _EvalAbort("fmt_spec")
                 return self._check_val(format(val, spec))
             return self._check_val(str(val))
@@ -962,11 +1011,13 @@ class _SafeAstEvaluator:
             args = [self.eval_expr(a, env) for a in node.args]
             kwargs: dict[str, Any] = {}
             for kw in node.keywords:
-                if kw.arg is None:
+                if kw.arg is None or kw.arg in kwargs:
                     raise _EvalAbort("kw_unpack")
                 kwargs[kw.arg] = self.eval_expr(kw.value, env)
             fn = node.func
             if isinstance(fn, ast.Name):
+                if fn.id in env:
+                    raise _EvalAbort("shadowed_name")
                 if fn.id in self.functions:
                     return self._call_user_fn(self.functions[fn.id], args, kwargs, env)
                 if fn.id in _SAFE_BUILTIN_NAMES:
@@ -992,6 +1043,8 @@ class _SafeAstEvaluator:
             a = fn_def.args
             if a.posonlyargs or a.kwonlyargs or a.vararg or a.kwarg:
                 raise _EvalAbort("complex_sig")
+            if any(not isinstance(value, ast.Constant) for value in a.defaults):
+                raise _EvalAbort("nonconstant_default")
             param_names = [p.arg for p in a.args]
             defaults = [self.eval_expr(d, parent_env) for d in a.defaults]
             local_env: dict[str, Any] = {}
@@ -1003,7 +1056,7 @@ class _SafeAstEvaluator:
             for idx, val in enumerate(args):
                 local_env[param_names[idx]] = val
             for k, v in kwargs.items():
-                if k not in param_names:
+                if k not in param_names or k in param_names[:len(args)]:
                     raise _EvalAbort("bad_kwarg")
                 local_env[k] = v
             if any(p not in local_env for p in param_names):
@@ -1028,18 +1081,30 @@ class _SafeAstEvaluator:
             for tgt in stmt.targets:
                 self._assign_target(tgt, val, env)
             return
+        if isinstance(stmt, ast.Delete):
+            # Only mutate plain containers produced by the bounded interpreter.
+            for target in stmt.targets:
+                if not isinstance(target, ast.Subscript):
+                    raise _EvalAbort("unsupported_delete_target")
+                container = self.eval_expr(target.value, env)
+                if not isinstance(container, (list, dict)):
+                    raise _EvalAbort("unsupported_delete_container")
+                key = self.eval_slice(target.slice, env)
+                del container[key]
+            return
         if isinstance(stmt, ast.AugAssign):
             if isinstance(stmt.target, ast.Name):
                 cur = self.eval_expr(ast.Name(id=stmt.target.id, ctx=ast.Load()), env)
                 rhs = self.eval_expr(stmt.value, env)
-                env[stmt.target.id] = self._apply_binop(stmt.op, cur, rhs)
+                env[stmt.target.id] = self._augmented(stmt.op, cur, rhs)
                 return
             if isinstance(stmt.target, ast.Subscript):
                 container = self.eval_expr(stmt.target.value, env)
                 key = self.eval_slice(stmt.target.slice, env)
                 rhs = self.eval_expr(stmt.value, env)
                 if isinstance(container, (list, dict)):
-                    container[key] = self._apply_binop(stmt.op, container[key], rhs)
+                    container[key] = self._augmented(stmt.op, container[key], rhs)
+                    self._check_val(container)
                     return
             raise _EvalAbort("augassign")
         if isinstance(stmt, ast.If):
@@ -1114,11 +1179,11 @@ def _eval_pure_python_expr(expr: str, setup_assigns: Sequence[str] = ()) -> tupl
     cleaned = (expr or "").strip()
     if len(cleaned) >= 2 and cleaned[0] == "`" and cleaned[-1] == "`":
         cleaned = cleaned[1:-1].strip()
-    if not cleaned:
+    if not cleaned or len(cleaned) > 4000:
         return False, None
     try:
         expr_tree = ast.parse(cleaned, mode="eval")
-    except SyntaxError:
+    except (SyntaxError, ValueError, RecursionError):
         return False, None
     script = "\n".join([*setup_assigns, cleaned])
     safe, has_print = _is_safe_pure_python(script)
@@ -1153,7 +1218,7 @@ def _extract_option_expr_target(stem: str) -> tuple[Any, bool, int] | None:
         raw_target = "False"
     try:
         target_val = ast.literal_eval(raw_target)
-    except (ValueError, SyntaxError):
+    except (ValueError, SyntaxError, RecursionError):
         return None
     if not isinstance(target_val, (int, float, str, bool, type(None), list, tuple, dict, set)):
         return None
@@ -1177,13 +1242,12 @@ def _numeric_val_equal(val: Any, target: Any) -> bool:
     return False
 
 
-def _verify_python_option_expressions(
+def _evaluated_options(
     stem: str,
     canon_type: str,
     options: dict[str, str],
-    answer: Any,
-) -> str | None:
-    """Verify single/multiple questions where every option is a pure Python expression matched against a target value."""
+) -> tuple[dict[str, Any], set[str], set[str]] | None:
+    """Resolve every expression. An unsupported operand makes the result inconclusive."""
     if canon_type not in {"single", "multiple"} or not options:
         return None
     parsed = _extract_option_expr_target(stem)
@@ -1208,7 +1272,20 @@ def _verify_python_option_expressions(
         all_keys = set(evals)
         strict_matches = all_keys - strict_matches
         numeric_matches = all_keys - numeric_matches
+    return evals, strict_matches, numeric_matches
 
+
+def _verify_python_option_expressions(
+    stem: str,
+    canon_type: str,
+    options: dict[str, str],
+    answer: Any,
+) -> str | None:
+    """Verify single/multiple questions where every option is a pure Python expression matched against a target value."""
+    evaluated = _evaluated_options(stem, canon_type, options)
+    if evaluated is None:
+        return None
+    evals, strict_matches, numeric_matches = evaluated
     marked = set(_letters(answer))
     if marked != strict_matches and marked != numeric_matches:
         detail = "，".join(f"{k.upper()}={evals[k]!r}" for k in sorted(evals))
@@ -1225,10 +1302,26 @@ def _normalize_output_token(text: str) -> str:
     return s.strip()
 
 
+def _same_collection_output(a: str, b: str) -> bool:
+    """Accept alternate spacing/quotes in list and tuple answers without evaluating option text."""
+    if not a or a[0] not in "[(" or not b.startswith(a[0]) or max(len(a), len(b)) > _MAX_EVAL_CONTAINER:
+        return False
+    try:
+        left, right = (ast.parse(value, mode="eval").body for value in (a, b))
+        if not isinstance(left, (ast.List, ast.Tuple)):
+            return False
+        literal_nodes = (ast.List, ast.Tuple, ast.Load, ast.UnaryOp, ast.USub, ast.Constant)
+        if any(not isinstance(node, literal_nodes) for node in ast.walk(left)):
+            return False
+        return ast.dump(left) == ast.dump(right)
+    except (ValueError, SyntaxError, RecursionError):
+        return False
+
+
 def _outputs_equivalent(actual: str, candidate: str) -> bool:
     a = _normalize_output_token(actual)
     b = _normalize_output_token(candidate)
-    if a == b:
+    if a == b or _same_collection_output(a, b):
         return True
     try:
         if float(a) == float(b) and ("." in a) == ("." in b):
@@ -1307,6 +1400,8 @@ def verify_python_objective_question(
             return None
         # Only reject when options are concrete output values (not prose) and marked answer disagrees.
         if all(not _PROSE_OPTION_RE.search(v) for v in options.values()):
+            if not any(_outputs_equivalent(actual, v) for v in options.values()):
+                return f"代码实际运行结果为 {actual!r}，没有选项与程序的实际输出相符"
             return f"代码实际运行结果为 {actual!r}，与标注答案 {marked!r} 不一致"
         return None
 
@@ -2924,7 +3019,7 @@ def validate_xuexitong_export(questions: Sequence[dict[str, Any]], *, preserve_o
 
 
 def _format_question_for_explanation(no: int, q: dict[str, Any]) -> str:
-    """Format one verified question with locked stem/options/answer for dedicated explanation generation."""
+    """Only project public fields. Compare the proposed answer locally afterwards."""
     raw_kind = str(q.get("type") or q.get("kind") or "").strip().lower()
     canon = canonical_type(raw_kind)
     label = TYPE_LABELS.get(canon, "编程题" if raw_kind in {"python", "fill_code", "debug", "design"} else raw_kind or "试题")
@@ -2939,26 +3034,41 @@ def _format_question_for_explanation(no: int, q: dict[str, Any]) -> str:
     lines.append(f"题干：\n{stem}")
     options = q.get("options")
     if isinstance(options, dict) and options:
-        opt_lines = [f"{k.upper()}. {options[k]}" for k in "abcdefgh" if str(options.get(k) or "").strip()]
+        opt_lines = [f"{k.upper()}. {options[k]}" for k in "abcdefgh" if isinstance(options.get(k), str)]
         if opt_lines:
             lines.append("选项：\n" + "\n".join(opt_lines))
     elif isinstance(options, list) and options:
-        opt_lines = [f"{chr(65 + i)}. {v}" for i, v in enumerate(options[:8]) if str(v or "").strip()]
+        opt_lines = [f"{chr(65 + i)}. {v}" for i, v in enumerate(options[:8]) if isinstance(v, str)]
         if opt_lines:
             lines.append("选项：\n" + "\n".join(opt_lines))
-    locked_answer = answer_text({**q, "type": canon}) if canon in TYPE_LABELS else str(q.get("answer") or "").strip()
-    if locked_answer:
-        lines.append(f"已核验标准答案：{locked_answer}")
-    starter = str(q.get("starter_code") or "").strip()
-    if starter:
-        lines.append(f"初始代码：\n{starter}")
-    ref_code = str(q.get("reference_solution") or "").strip()
-    if ref_code:
-        lines.append(f"已通过沙箱的参考代码：\n{ref_code}")
-    kps = [str(p).strip() for p in (q.get("knowledge_points") or []) if str(p).strip()]
+    kps = [p.strip() for p in (q.get("knowledge_points") or []) if isinstance(p, str) and p.strip()]
     if kps:
         lines.append("关联知识点：" + "、".join(kps[:3]))
     return "\n".join(lines)
+
+
+def _agrees_with_private_key(canon: str, question: dict[str, Any], proposed: Any) -> bool:
+    if not isinstance(proposed, str) or not proposed.strip():
+        return False
+    if canon == "fill_blank":
+        return _blank_answers(question) == [proposed.strip()]
+    if canon in {"single", "multiple"}:
+        raw = question.get("answer")
+        keys = list(raw) if isinstance(raw, (list, tuple, str)) else []
+        if not keys or not all(isinstance(k, str) and re.fullmatch("[a-hA-H]", k) for k in keys):
+            return False
+        letters = _letters(keys)
+        if len(letters) != len(keys) or (len(letters) == 1) != (canon == "single"):
+            return False
+        options = question.get("options")
+        if isinstance(options, list):
+            options = dict(zip("abcdefgh", options, strict=False))
+        if not isinstance(options, dict) or not all(k in options and isinstance(options[k], str) for k in letters):
+            return False
+    if canon in {"single", "multiple", "true_false"}:
+        answer = xuexitong_answer({**question, "type": canon})
+        return bool(answer) and proposed.strip().upper() == answer
+    return False
 
 
 def generate_question_explanations(
@@ -2969,12 +3079,17 @@ def generate_question_explanations(
     model: str | None = None,
 ) -> dict[str, Any]:
     """Generate or rewrite clean student-facing explanations for already-verified questions."""
-    if not questions:
-        return {"explanations": {}, "flags": {}, "rejected": []}
+    flags: dict[int, str] = {
+        idx: "此题无法独立核对答案，请教师检查原解析。"
+        for idx, q in enumerate(questions, start=1)
+        if canonical_type(str(q.get("type") or q.get("kind") or "")) not in CORE_TYPES
+    }
+    if len(flags) == len(questions):
+        return {"explanations": {}, "flags": flags, "rejected": []}
     formatted = "\n\n".join(
-        _format_question_for_explanation(idx, q) for idx, q in enumerate(questions, start=1)
+        _format_question_for_explanation(idx, q) for idx, q in enumerate(questions, start=1) if idx not in flags
     )
-    notes = build_context(pages, max_chars=8000) if pages else "（无附加参考材料，请仅依据题干与已核验标准答案编写）"
+    notes = build_context(pages, max_chars=8000) if pages else "（请仅依据题干和选项求解）"
     user_prompt = prompts.PROMPT_EXERCISE_EXPLANATION_USER.format(questions=formatted, notes=notes)
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": prompts.PROMPT_EXERCISE_EXPLANATION_SYSTEM},
@@ -2992,24 +3107,27 @@ def generate_question_explanations(
         raise ValueError("解析生成结果缺少 explanations 数组")
 
     explanations: dict[int, str] = {}
-    flags: dict[int, str] = {}
     rejected: list[str] = []
     for entry in items:
         if not isinstance(entry, dict):
             continue
-        try:
-            no = int(entry.get("no") or 0)
-        except (TypeError, ValueError):
+        no = entry.get("no")
+        if type(no) is not int or not 1 <= no <= len(questions) or no in flags:
             continue
-        if not 1 <= no <= len(questions):
+        if no in explanations:
+            explanations.pop(no)
+            flags[no] = "同一题号返回多份解析，请教师核对。"
             continue
         flag = str(entry.get("flag") or "ok").strip().lower()
-        if flag == "mismatch":
+        if flag != "ok":
             reason = str(entry.get("flag_reason") or "题干与标准答案存在矛盾").strip()[:200]
             flags[no] = reason
             continue
         q = questions[no - 1]
         canon = canonical_type(str(q.get("type") or q.get("kind") or ""))
+        if not _agrees_with_private_key(canon, q, entry.get("proposed_answer")):
+            flags[no] = "独立求解与原答案未能核对一致，请教师检查。"
+            continue
         ans = q.get("answer")
         if canon == "true_false":
             x_ans = xuexitong_answer({**q, "type": canon}).lower()
@@ -3064,11 +3182,11 @@ def ai_edit_objective_question(
     payload_preview: dict[str, Any] = {
         "type": canon,
         "question": str(current.get("question") or "").strip(),
-        "options": current.get("options") if isinstance(current.get("options"), dict) else {},
-        "answer": current.get("answer"),
-        "explanation": str(current.get("explanation") or "").strip(),
+        "options": {
+            k: v for k, v in current["options"].items() if k in ("a", "b", "c", "d") and isinstance(v, str)
+        } if isinstance(current.get("options"), dict) else {},
         "difficulty": _xuexitong_difficulty(current.get("difficulty")) or "中",
-        "knowledge_points": list(current.get("knowledge_points") or []),
+        "knowledge_points": [p for p in (current.get("knowledge_points") or []) if isinstance(p, str)],
     }
     user_parts = [
         f"【当前原题（{kind_label}）】\n{json.dumps(payload_preview, ensure_ascii=False)}",

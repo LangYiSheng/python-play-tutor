@@ -879,6 +879,7 @@ def test_dedicated_explanation_prompt_cleans_markdown_rejects_rambling_and_isola
                             "no": 1,
                             "flag": "ok",
                             "flag_reason": "",
+                            "proposed_answer": "A",
                             "explanation": (
                                 "**判断依据**：strip(' =np') 按字符集移除首尾字符，先算两端依次剥离，最终输出 'ytho'，因此该说法正确。\n"
                                 "**易错提醒**：strip() 只处理字符串两端，不影响中间字符。"
@@ -934,10 +935,10 @@ def test_dedicated_explanation_prompt_cleans_markdown_rejects_rambling_and_isola
     )
     assert len(captured) == 1
     assert "锁定事实" in captured[0][0]["content"]
-    assert "已核验标准答案：正确" in captured[0][1]["content"]
-    assert "已通过沙箱的参考代码" in captured[0][1]["content"]
+    assert "已核验标准答案" not in captured[0][1]["content"]
+    assert "print(n ** 2)" not in captured[0][1]["content"]
     assert 1 in res["explanations"] and "**" not in res["explanations"][1]
-    assert 3 in res["explanations"] and "n ** 2" in res["explanations"][3]
+    assert 3 not in res["explanations"] and "教师检查" in res["flags"][3]
     assert 2 not in res["explanations"] and "实际输出 6" in res["flags"][2]
     assert res["rejected"] == []
 

@@ -12,7 +12,8 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import Session
 
-from ..models import User
+from ..authoring.limits import AllocationObserver, BudgetExceeded, Defer, LostLease
+from ..models import User, now
 from ..code_compare import COMPARE_METHODS
 from ..question_types import STRUCTURED_KINDS
 from ..teacher_scope import own_course
@@ -407,9 +408,23 @@ def plan_activity(db: Session, user: User, course_id: int, body: ActivityPlanReq
     codes = {k: slot for k, slot in _CODES.items() if slot in CATEGORY_SLOTS[body.category]}
     messages = _messages(body, inventory, _materials(pages), sources, codes)
     client = adapter.build_llm_client(db)
+    revision = course.revision
+    client.on_request = AllocationObserver(db, user.id, course_id, revision, getattr(client, "timeout", 120))
+    # Inventory was read under a shared course lock. Release it before the
+    # network call, then refuse a plan that targets an outdated inventory.
+    db.rollback()
     try:
         raw, _ = client.chat_json(messages, task="plan", temperature=0.35, max_tokens=6000)
+        if own_course(db, user, course_id).revision != revision:
+            raise LostLease()
         return _validate_plan(raw, body, ids, sources, codes, sections, _evidence(inventory["points"], pages, sources))
+    except LostLease as exc:
+        raise HTTPException(409, "课程内容已更新，请刷新后重新配题") from exc
+    except Defer as exc:
+        seconds = max(1, int((exc.until - now()).total_seconds()) + 1)
+        raise HTTPException(429, "出题服务正忙，请稍后重新分配或手动配置", headers={"Retry-After": str(seconds)}) from exc
+    except BudgetExceeded as exc:
+        raise HTTPException(429, str(exc)) from exc
     except LLMUnavailable as exc:
         raise HTTPException(409, "配题模型暂不可用，请检查模型配置或手动配置") from exc
     except (LLMFailed, ValidationError, ValueError) as exc:

@@ -1,0 +1,264 @@
+"""Review candidates, check for races against the bank and insert approved versions only."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import HTTPException
+from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..case_contracts import is_v2
+from ..case_evidence import mark_verified
+from ..course_content.question_contracts import QuestionInput
+from ..course_content.questions import stage_question
+from ..course_studio import adapter
+from ..models import CourseInstance, Question, QuestionChapter, User, now
+from ..question_similarity import QuestionFingerprint, is_near_duplicate_question, question_fingerprint
+from ..question_types import CORE_OBJECTIVE_KINDS, STRUCTURED_KINDS
+from ..teacher_scope import scoped_key
+from .contracts import Edit
+from .evidence import digest
+from .intent import requested_examples
+from .models import AuthoringItem, AuthoringJob
+from .verification import verify_objective_question
+
+_VALIDATOR = 2
+
+
+class UnmetRequirement(ValueError):
+    pass
+
+
+class Duplicate(ValueError):
+    pass
+
+
+def avoid_stems(db: Session, job: AuthoringJob, user: User, items: list[AuthoringItem]) -> list[str]:
+    # Avoid topics outside a lesson's cutoff. Never include answers or solutions.
+    first = items[0]
+    if job.origin == "lesson":
+        candidates = []
+    else:
+        candidates = list(
+            db.scalars(
+                adapter.visible_query(Question, job.course_instance_id, user)
+                .join(QuestionChapter, QuestionChapter.question_id == Question.id)
+                .where(QuestionChapter.chapter_id == first.plan["chapter_id"], Question.kind.in_({item.plan["kind"] for item in items}))
+                .with_only_columns(Question.prompt)
+                .order_by(Question.id)
+                .limit(10)
+            )
+        )
+    results = db.scalars(
+        select(AuthoringItem)
+        .where(AuthoringItem.job_id == job.id, AuthoringItem.status.in_(("approved", "review", "running")))
+        .order_by(AuthoringItem.ordinal)
+    )
+    own = {item.key for item in items if item.operation == "revise"}
+    for row in results:
+        if row.key in own or row.plan["chapter_id"] != first.plan["chapter_id"]:
+            continue
+        if (row.plan.get("after_page_no") or 0) > (first.plan.get("after_page_no") or 0):
+            continue
+        prompt = (row.result.get("question") or {}).get("prompt")
+        if prompt:
+            candidates.append(prompt)
+    return [str(prompt)[:150] for prompt in candidates[-12:]]
+
+
+def _fp(q: dict) -> QuestionFingerprint:
+    return question_fingerprint(q["prompt"], q["kind"], title=q["title"], options=q["options"], structure=q.get("structure"))
+
+
+def _identity(q: dict, fp: QuestionFingerprint) -> str:
+    # The similarity key deliberately strips punctuation. A minus sign, quotes
+    # and Python indentation must survive an *exact* match, though.
+    if fp.structure_key:
+        return digest([fp.kind, fp.structure_key])
+    prompt = q["prompt"].replace("\r\n", "\n").strip()
+    options = sorted(str(option).strip() for option in q["options"] or [])
+    return digest([fp.kind, prompt, options])
+
+
+class Inventory:
+    """Use inside a course write transaction. Compare in-flight items, never return another teacher's private content."""
+
+    def __init__(self, db: Session, job: AuthoringJob, user: User):
+        self.rows: list[tuple[int | None, str | None, bool, str, QuestionFingerprint, str]] = []
+        self.teacher = job.teacher_id
+        visible = adapter.visible_query(Question, job.course_instance_id, user).with_only_columns(
+            Question.id, Question.prompt, Question.title, Question.kind, Question.options, Question.structure
+        )
+        for q in db.execute(visible).mappings():
+            self.add(dict(q), None, q["id"], True)
+        pending = (
+            select(AuthoringItem, AuthoringJob.teacher_id)
+            .join(AuthoringJob)
+            .where(
+                AuthoringJob.course_instance_id == job.course_instance_id,
+                AuthoringJob.status != "cancelled",
+                AuthoringItem.status.in_(("review", "queued", "running")),
+            )
+        )
+        for item, owner in db.execute(pending):
+            if item.result.get("question"):
+                self.add(item.result["question"], item.id, None, owner == self.teacher)
+
+    def add(self, q: dict, item_id: int | None, qid: str | None, visible: bool) -> None:
+        fp = _fp(q)
+        self.rows.append((item_id, qid, visible, q["prompt"], fp, _identity(q, fp)))
+
+    def match(self, q: dict, exclude: int) -> dict | None:
+        candidate = _fp(q)
+        key = _identity(q, candidate)
+        found = None
+        for item_id, qid, visible, prompt, fp, identity in self.rows:
+            exact = key == identity
+            if item_id == exclude or (not exact and not is_near_duplicate_question(candidate, fp)):
+                continue
+            hit = {
+                "prompt": prompt[:1600] if visible else "同一课程的另一份出题任务有相似题目",
+                "id": qid if visible else None,
+                "exact": exact,
+                "signature": identity,
+            }
+            if exact:
+                return hit
+            if not found:
+                found = hit
+        return found
+
+
+def candidate(job: AuthoringJob, item: AuthoringItem, out: dict, locations: dict, inventory: Inventory) -> dict:
+    q = out["question"]
+    source = dict(q["source"])
+    number = source.pop("page_number", None)
+    if number not in locations or list(locations[number]) not in item.evidence.get("focus", item.evidence["primary"]):
+        raise ValueError("题目依据页不在出题范围内")
+    for word in requested_examples(item.plan):
+        if word.casefold() not in q["prompt"].casefold():
+            raise UnmetRequirement(f"题干未采用本题指定的「{word}」，请围绕这一要求重新出题")
+    mid, no = locations[number]
+    source.update(material_id=mid, page_no=no)
+    if job.origin == "assessment":
+        source["usage"] = "assessment"
+    if q["kind"] != item.plan["kind"]:
+        raise ValueError("题型与计划不符")
+    payload = {
+        **q,
+        "source": source,
+        "chapter_ids": [item.plan["chapter_id"]],
+        "source_type": "ai_generated",
+        "knowledge_point_ids": [item.plan["point_id"]] if item.plan.get("point_id") else [],
+    }
+    verify = out["verification"]
+    if q["kind"] not in CORE_OBJECTIVE_KINDS and verify != "sandbox":
+        raise ValueError("题目未完成隔离验证")
+    if q["kind"] in STRUCTURED_KINDS and is_v2(q["structure"]):
+        payload["answer"] = mark_verified(q["kind"], q["structure"], q["answer"], job.course_instance_id)
+    QuestionInput.model_validate({**payload, "status": "ready"}, strict=True)
+    previous = item.result.get("question")
+    if previous and _identity(previous, _fp(previous)) == _identity(payload, _fp(payload)):
+        if item.operation != "revise" or (
+            previous.get("source", {}).get("explanation") == source.get("explanation") and previous.get("answer") == payload.get("answer")
+        ):
+            raise Duplicate("与原题相同，请换一种考法")
+    hit = inventory.match(payload, item.id)
+    if hit and hit["exact"]:
+        raise Duplicate("题目已存在，请换一种考法")
+    return {"question": payload, "validator": _VALIDATOR, "verification": verify, "duplicate": hit, "warnings": out.get("warnings", [])}
+
+
+def edit_candidate(item: AuthoringItem, change: Edit, inventory: Inventory) -> dict:
+    q = item.result["question"]
+    if q["kind"] not in CORE_OBJECTIVE_KINDS:
+        raise HTTPException(422, "请通过换题或 AI 改题重新执行隔离验题")
+    fields = change.model_dump(exclude_none=True)
+    source = dict(q["source"])
+    if "explanation" in fields:
+        source["explanation"] = fields.pop("explanation").strip()
+    revised = {**q, **fields, "source": source}
+    try:
+        QuestionInput.model_validate({**revised, "status": "ready"}, strict=True)
+        if q["kind"] in {"single_choice", "multiple_choice"}:
+            options = revised["options"]
+            if len(options) != 4 or len({v.strip() for v in options if v.strip()}) != 4:
+                raise ValueError("请填写四个不重复的选项")
+        elif revised.get("options") != q["options"]:
+            raise ValueError("此题型不支持修改选项")
+        verification = verify_objective_question(revised)
+    except ValidationError as exc:
+        raise HTTPException(422, "请核对题干、选项和答案格式") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    hit = inventory.match(revised, item.id)
+    if hit and hit["exact"]:
+        raise HTTPException(409, "该题已经存在，不能重复入库")
+    return {
+        "question": revised,
+        "duplicate": hit,
+        "verification": verification,
+        "validator": _VALIDATOR,
+        "warnings": [],
+    }
+
+
+def blocked_reason(data: dict) -> str | None:
+    """Evaluate drafts from an earlier verifier without changing their saved state."""
+    q = data.get("question")
+    if not q or q.get("kind") not in CORE_OBJECTIVE_KINDS or data.get("validator") == _VALIDATOR:
+        return None
+    try:
+        verify_objective_question(q)
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
+def require_valid(data: dict) -> None:
+    if reason := blocked_reason(data):
+        raise HTTPException(409, f"{reason}。请修改或换一道题后再通过。")
+
+
+def approve(db: Session, course: CourseInstance, user: User, item: AuthoringItem, inventory: Inventory) -> None:
+    data = item.result
+    if item.skipped or data.get("suggestion") or data.get("duplicate"):
+        raise HTTPException(409, "请先处理跳过、相似题或待确认的修改建议")
+    require_valid(data)
+    q = data["question"]
+    match = inventory.match(q, item.id)
+    if match and (match["exact"] or match["signature"] != data.get("kept")):
+        raise HTTPException(409, "题库刚刚发生变化，有相同或相似题目，请换题后再入库")
+    try:
+        body = QuestionInput.model_validate({**q, "status": "ready", "source": {**q["source"], "created_at": now().isoformat()}}, strict=True)
+    except ValidationError as exc:
+        raise HTTPException(422, "题目未通过入库校验，请修改或重新生成") from exc
+    key = scoped_key(course.id, "question", body.id)
+    question = Question(id=key, stable_id=body.id, course_instance_id=course.id, owner_id=course.teacher_id, origin="ai_generated")
+    stage_question(db, user, question, body)
+    item.question_id = key
+    item.status = "approved"
+    item.checked = True
+
+
+def public_result(result: dict[str, Any], *, recheck: bool = False) -> dict:
+    def render(q: dict | None) -> dict | None:
+        if not q:
+            return None
+        payload = {k: v for k, v in q.items() if k not in {"hidden_cases", "status", "source_type"}}
+        if isinstance(payload.get("answer"), dict):
+            payload["answer"] = {k: v for k, v in payload["answer"].items() if k != "verification"}
+        return payload
+
+    hit = result.get("duplicate")
+    return {
+        "question": render(result.get("question")),
+        "suggestion": render((result.get("suggestion") or {}).get("question")),
+        "verification": result.get("verification"),
+        "error": result.get("error", ""),
+        "blocked_reason": blocked_reason(result) if recheck else None,
+        "warnings": [w for w in result.get("warnings", []) if w not in {"请核对本题的答案和解析", "请人工核对"}],
+        "duplicate": {k: v for k, v in hit.items() if k != "signature"} if hit else None,
+    }

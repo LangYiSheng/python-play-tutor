@@ -1,0 +1,466 @@
+import json
+
+import httpx
+import pytest
+
+from app import case_verification
+from app.authoring.generation import generate_batch
+from app.authoring.generation_coding import _private_inputs
+from app.course_studio.engine import exercises
+from app.course_studio.engine.llm import LLMClient, LLMFailed, _complete_questions
+
+
+class FakeLLM:
+    check_cancel = None
+
+    def __init__(self, *responses):
+        self.responses = iter(responses)
+        self.calls = []
+
+    def chat_json(self, messages, **kwargs):
+        self.calls.append((messages, kwargs))
+        return next(self.responses), {}
+
+
+def slot(kind="single_choice", uid="s1", **kwargs):
+    return {"kind": kind, "id": uid, "point_id": 42, "chapter_id": 7, "topic": "循环", "difficulty": "medium", **kwargs}
+
+
+def generate(slots, model, runner=None):
+    return generate_batch(
+        slots, llm=model, runner=runner, requirements="用签到场景。", avoid=["旧题标题"],
+        pages=[{"page_no": 2, "text": "判断语句", "answer": "private"},
+               {"page_no": 1, "text": "循环统计签到", "secret": "private"}],
+    )
+
+
+def raw(**changes):
+    return {
+        "type": "single", "slot_id": "s1", "page_number": 1, "question": "以下程序输出结果是？\nprint(2+1)",
+        "options": {"a": "1", "b": "2", "c": "3", "d": "4"}, "answer": "c", "explanation": "2 加上 1 得到 3。",
+        **changes,
+    }
+
+
+def test_mixed_batch_binds_ids_pages_and_public_fields():
+    model = FakeLLM({"questions": [
+        raw(slot_id="s4", type="fill_blank", question="下列代码输出结果是 ____ 。\nprint(0)", answer=0, options={}),
+        raw(slot_id="s2", type="true_false", question="循环会一直执行。", answer=False, options={}, page_number=2),
+        raw(slot_id="s3", type="multiple", question="下列哪些是偶数？", answer=["b", "d"]),
+        raw(answer="c", difficulty="难", knowledge_points=["伪造知识点"], status="ready", chapter_ids=[666]),
+    ]})
+    original = {"prompt": "原题", "answer": "private", "options": ["可见", {"answer": "private"}],
+                "hidden_cases": ["private"], "structure": {"goal": {"reference": "private"}},
+                "samples": [{"input": "1", "output": "2", "debug": "private"}], "source": {"explanation": "private"}}
+    result = generate([
+        slot(question=original, note="保留主题", evidence=[1], point_id=None),
+        slot("boolean", "s2", evidence=[2]), slot("multiple_choice", "s3"), slot("fill", "s4"),
+    ], model)
+    assert len(model.calls) == 1
+    messages, settings = model.calls[0]
+    assert settings["task"] == "basic" and settings["allow_partial"]
+    user = messages[1]["content"]
+    assert all(k in user for k in ["用签到场景", "保留主题", "旧题标题", "原题", "循环统计签到", "可见"])
+    assert "private" not in user
+    assert [result[k]["question"]["answer"] for k in result] == ["3", False, ["2", "4"], ["0"]]
+    q = result["s1"]["question"]
+    assert q["status"] == "draft" and q["chapter_ids"] == [7] and not q["knowledge_point_ids"]
+    assert q["source"]["difficulty"] == "中" and q["source"]["page_number"] == 1
+    assert result["s1"]["verification"] == "computed"
+    assert result["s2"]["verification"] == "manual" and result["s2"]["warnings"] == []
+    assert result["s2"]["question"]["knowledge_point_ids"] == [42]
+
+
+def test_isolates_bad_missing_and_duplicate_slots_without_reissuing():
+    model = FakeLLM({"questions": [raw(), raw(slot_id="s3"), raw(slot_id="s3"), raw(slot_id="s4", page_number=1),
+                                   raw(slot_id="unknown")]})
+    result = generate([slot(), slot(uid="s2"), slot(uid="s3"), slot(uid="s4", evidence=[2])], model)
+    assert list(result) == ["s1", "s2", "s3", "s4"] and "question" in result["s1"]
+    assert all(result[k]["retryable"] for k in ["s2", "s3", "s4"])
+    assert len(model.calls) == 1
+    assert not generate([slot(evidence=[])], model)["s1"]["retryable"]
+    for slots in ([slot()] * 2, [slot(), slot("python", "s2")], [slot(uid=str(i)) for i in range(5)]):
+        with pytest.raises(ValueError):
+            generate(slots, model)
+    assert len(model.calls) == 1
+
+
+def test_stable_prefix_and_exclusion_of_malformed_siblings():
+    responses = {"questions": [raw(), raw(slot_id="b", answer="b"), raw(slot_id="c", type="multiple"),
+                               raw(slot_id="d", question="invalid\u0000text")]}
+    model = FakeLLM(responses, {"questions": [raw()]})
+    results = generate([slot(), slot(uid="b"), slot(uid="c"), slot(uid="d")], model)
+    assert "question" in results["s1"] and all("error" in results[k] for k in "bcd")
+    generate([slot(angle="另一个角度")], model)
+    a, b = [x[0] for x in model.calls]
+    assert a[0] == b[0]
+    assert a[1]["content"].split('"tasks":')[0] == b[1]["content"].split('"tasks":')[0]
+
+
+def test_real_trial_shapes_in_batch_do_not_swap_or_guess_answers():
+    cases = [
+        raw(type="fill_blank", question="执行下面的程序后，变量 n 的值是多少？请填写一个整数。\n\nn = 8\nn += 2",
+            options={}, answer=["10"], explanation="从 8 开始再加 2。"),
+        raw(type="fill_blank", slot_id="s2", question="执行程序后输出的结果是 ____。\nn=0\nwhile n < 5:\n    n+=2\nprint(n)",
+            options={}, answer="4", explanation="最后一次循环得到 4。"),
+        raw(type="fill_blank", slot_id="s3", question="在条件处补充适当的式子。\nif ____:\n    print(n)",
+            options={}, answer="n>0", explanation="需要正数。"),
+        raw(type="multiple", slot_id="s4", question="下面哪些片段成立？\nA. 1\nB. 2\nC. 3\nD. 4",
+            options=dict(zip("abcd", "ABCD", strict=True)), answer=["a", "b"]),
+    ]
+    result = generate([slot("fill"), slot("fill", "s2"), slot("fill", "s3"), slot("multiple_choice", "s4")],
+                      FakeLLM({"questions": cases}))
+    assert result["s1"]["verification"] == "computed"
+    assert "____" in result["s1"]["question"]["prompt"]
+    assert all(result[k]["retryable"] for k in ["s2", "s3", "s4"])
+
+
+def test_letter_answers_can_only_use_unambiguous_ordered_options():
+    row = raw(type="multiple", question="下列哪些是偶数？", answer=["b", "d"], explanation="偶数能被 2 整除。")
+    for options in (["1", "2", "3", "4"], ["A. 1", "B. 2", "C. 3", "D. 4"]):
+        model = FakeLLM({"questions": [{**row, "options": options}]})
+        assert generate([slot("multiple_choice")], model)["s1"]["question"]["answer"] == ["2", "4"]
+    for invalid in (["D. 1", "A. 2", "B. 3", "C. 4"], ["1", "2", "3"], ["1", {}, "3", "4"]):
+        model = FakeLLM({"questions": [{**row, "options": invalid}]})
+        assert generate([slot("multiple_choice")], model)["s1"]["retryable"]
+
+
+def test_existing_question_revision_and_explanation_use_no_private_context():
+    private = "DO_NOT_FORWARD"
+    original = raw(type="fill_blank", page=1, question="请填写唯一值 ____。", options={}, answer=[private],
+                   explanation=private, hidden_cases=[private], reference_solution=private)
+    expected = raw()
+    model = FakeLLM({"explanations": [
+        {"no": 1, "proposed_answer": "C", "explanation": "相加即得到 3。"},
+        {"no": 2, "proposed_answer": "B", "explanation": "该说明与私有答案不一致。"},
+        {"no": 3, "proposed_answer": "3", "explanation": "模型自行猜测的答案。"},
+        {"no": 4, "proposed_answer": "C", "explanation": "解析其一。"},
+        {"no": 4, "proposed_answer": "C", "explanation": "解析其二。"},
+        {"no": 5, "proposed_answer": "A", "explanation": "原题答案并非有效键。"},
+    ]}, raw(type="fill_blank", question="请输入程序的输出 ____。\nprint(2+1)", options={}, answer="3"))
+    review = exercises.generate_question_explanations([expected, expected, original, expected, raw(answer="abc")], model)
+    assert review["explanations"] == {1: "相加即得到 3。"}
+    assert set(review["flags"]) == {2, 3, 4, 5}
+    revision = exercises.ai_edit_objective_question(original, "改成算术题", model)
+    assert revision["answer"] == ["3"] and private not in str(model.calls)
+
+
+def test_in_class_list_deletion_trial_rejects_fault_and_preserves_good_siblings():
+    lead = (
+        "把列表想成一排垃圾桶，每个桶里放着一个编号。del 相当于直接搬走指定位置的桶，"
+        "pop 相当于从指定位置取出一个桶并拿到里面的编号，remove 相当于找到第一个装着指定编号的桶并搬走。"
+        "执行以下程序后，输出结果是什么？"
+    )
+    program = "\nls = [10, 20, 30, 20, 40]\ndel ls[1]\nls.pop(2)\nls.remove(20)\nprint(ls)"
+    failing = raw(question=lead + program, options={"a": "[10, 30, 40]", "b": "[10, 30]", "c": "[20]", "d": "[]"},
+                  answer="a", explanation="remove(20) 会抛出 ValueError。若忽略异常继续执行，输出 [10, 30, 40]。")
+    fixed = {**failing, "slot_id": "s2", "question": lead + program.replace("ls.pop(2)", "ls.pop(0)"),
+             "options": {**failing["options"], "b": "[30,40]"}, "answer": "b",
+             "explanation": "删除第二项后弹出首项，剩下的 20 可以正常删除。"}
+    no_choice = {**fixed, "slot_id": "s3", "options": failing["options"]}
+    unsupported = raw(slot_id="s4", question="下面程序输出什么？\nprint(input())",
+                      explanation="实际上没有正确选项，只能选择最接近的结果。")
+    model = FakeLLM({"questions": [failing, fixed, no_choice, unsupported]})
+    result = generate([slot(uid=f"s{i}") for i in range(1, 5)], model)
+    assert result["s2"]["verification"] == "computed"
+    assert result["s2"]["question"]["answer"] == "[30,40]"
+    assert "ValueError" in result["s1"]["error"] and "第 4 行" in result["s1"]["error"]
+    assert "没有选项" in result["s3"]["error"]
+    assert "解析" in result["s4"]["error"]
+    assert all(result[key]["retryable"] for key in ["s1", "s3", "s4"])
+    assert len(model.calls) == 1
+
+
+@pytest.mark.parametrize("kind", ["code_order", "code_compare", "code_input"])
+def test_structured_reuses_isolated_verifier(monkeypatch, kind):
+    monkeypatch.setenv("REBORN_GO_JUDGE_URL", "http://judge.invalid")
+    messages = exercises._generation_messages(kind, "", "", "")
+    q = {
+        "type": kind, "question": "给定整数列表，计算目标结果。", "page_number": 1, "explanation": "逐项计算符合条件的结果。",
+    }
+    if kind == "code_input":
+        q.update(mode="target", parameter="n", input={"type": "integer", "min": 10, "max": 50},
+                 code="result = n // 6 + n % 6", expected=7, witness=22)
+    else:
+        q.update(json.loads(next(s for s in messages[0]["content"].splitlines() if s.startswith('{"structure":'))))
+    calls = []
+
+    def judge(source, runner, pair, inputs, label):
+        calls.append(label)
+        if kind == "code_order":
+            return [{"actual": t["expected"]} for t in q["structure"]["tests"]]
+        return [{"actual": 7 if kind == "code_input" else int(label.endswith("B"))}]
+
+    monkeypatch.setattr(case_verification, "_run", judge)
+    model = FakeLLM({"questions": [q]}, {"questions": [{**q, "page_number": 99}]})
+    result = generate([slot(kind)], model)["s1"]
+    assert result["verification"] == "sandbox" and result["question"]["kind"] == kind
+    assert len(calls) == (2 if kind == "code_compare" else 1)
+    assert not generate([slot(kind)], model)["s1"]["retryable"]
+
+
+def coding_raw(**changes):
+    return {
+        "slot_id": "s1", "title": "计算两倍", "prompt": "输入一个整数 n，输出 n 的两倍。只输出一行整数。", "page_number": 1,
+        "input_domain": {"type": "integer", "min": -10, "max": 10},
+        "reference_solution": "n = int(input())\nprint(n * 2)  # private",
+        "starter_code": "", "explanation": "将输入的整数乘以二。", "hints": ["先读取整数。"],
+        "samples": [{"input": str(n), "expected_output": str(n * 2)} for n in (1, 2, 3)],
+        "hidden_cases": [{"input": "private", "expected_output": "private"}],
+        **changes,
+    }
+
+
+class JudgeDouble:
+    def __init__(self, *, fail=""):
+        self.fail = fail
+        self.calls = []
+
+    def run(self, code, stdin_text, **kwargs):
+        # Pure fixture arithmetic. Never execute code supplied by a model.
+        self.calls.append((code, stdin_text))
+        if self.fail == "network":
+            return "infrastructure_error", "", "private", 0
+        if self.fail == "blind" and "# blind" in code:
+            return "ok", "private", "", 10
+        if code.endswith("# starter") or "pass" in code:
+            return "ok", "0", "", 1
+        return "ok", str(int(stdin_text) * 2), "", 8
+
+
+@pytest.mark.parametrize("coding_type", ["design", "debug", "fill_code"])
+def test_coding_public_projection_and_distinct_hidden_inputs(coding_type):
+    q = coding_raw()
+    if coding_type == "debug":
+        q["starter_code"] = "print(int(input()) + 2)  # starter"
+    elif coding_type == "fill_code":
+        template = "n = int(input())\n# === 填空区 1 开始 ===\n{}\n# === 填空区 1 结束 ==="
+        q["starter_code"] = template.format("pass")
+        q["reference_solution"] = template.format("print(n * 2)  # private")
+    model = FakeLLM({"questions": [q]}, {"code": q["reference_solution"].replace("private", "blind")})
+    judge = JudgeDouble()
+    result = generate([slot("python", coding_type=coding_type)], model, judge)["s1"]
+    assert result["verification"] == "sandbox"
+    payload = result["question"]
+    assert payload["source"]["coding_type"] == coding_type and payload["status"] == "draft"
+    assert len(payload["hidden_cases"]) == 5
+    inputs = {r["input"] for r in payload["samples"] + payload["hidden_cases"]}
+    assert len(inputs) == 8 and "private" not in inputs
+    assert {x for code, x in judge.calls if "# blind" in code} == inputs
+    assert len(model.calls) == 2
+    assert "private" not in json.dumps(model.calls, ensure_ascii=False)
+
+
+def test_failed_judge_does_not_pass_or_publish_logs(monkeypatch):
+    monkeypatch.delenv("REBORN_GO_JUDGE_URL", raising=False)
+    model = FakeLLM()
+    for kind in ("python", "code_order"):
+        with pytest.raises(case_verification.CaseVerificationUnavailable):
+            generate([slot(kind)], model)
+    assert not model.calls
+    q = coding_raw()
+    with pytest.raises(case_verification.CaseVerificationUnavailable):
+        generate([slot("python")], FakeLLM(q), JudgeDouble(fail="network"))
+    result = generate([slot("python")], FakeLLM(q, {"code": "print(1)  # blind"}), JudgeDouble(fail="blind"))
+    assert "error" in result["s1"] and "private" not in str(result)
+    q["samples"][1]["expected_output"] = "0"
+    model = FakeLLM(q)
+    assert "error" in generate([slot("python")], model, JudgeDouble())["s1"] and len(model.calls) == 1
+
+
+@pytest.mark.parametrize(("domain", "samples"), [
+    ({"type": "word", "max_length": 4}, ["a", "ab", "abc"]),
+    ({"type": "list", "min": -1, "max": 8, "max_length": 4}, ["1", "2 3", "-1"]),
+    ({"type": "lines", "count": 2, "min": 0, "max": 9}, ["1\n2", "3\n4", "4\n4"]),
+])
+def test_private_input_domains(domain, samples):
+    _, hidden = _private_inputs(domain, samples)
+    assert len(set(samples + hidden)) == 8
+    with pytest.raises(ValueError):
+        _private_inputs(domain, [*samples[:2], "!!!!"])
+
+
+@pytest.mark.parametrize("mode", ["lines", "interval"])
+def test_interval_respects_stated_order_for_public_and_private_inputs(mode):
+    domain = {"type": mode, "count": 2, "min": -10, "max": 20}
+    prompt = "输入两个整数 start 和 end，保证 start <= end。"
+    samples = ["1\n10", "3\n3", "-5\n5"]
+    description, hidden = _private_inputs(domain, samples, prompt=prompt)
+    assert len(set(samples + hidden)) == 8 and "起点" not in description
+    for case in hidden:
+        start, end = map(int, case.splitlines())
+        assert -10 <= start <= end <= 20
+    with pytest.raises(ValueError, match="起点"):
+        _private_inputs(domain, [*samples[:2], "4\n2"], prompt=prompt)
+
+
+@pytest.mark.parametrize("mode", ["lines", "counted"])
+def test_counted_requires_explicit_header_and_validates_actual_length(mode):
+    domain = {"type": mode, "count": 2, "min": -10, "max": 20, "max_length": 12}
+    prompt = "第一行是一个整数 n，表示接下来要读入的整数个数。接下来共 n 行，每行一个整数。"
+    samples = ["3\n1\n2\n3", "2\n4\n5", "4\n1\n2\n3\n4"]
+    _, hidden = _private_inputs(domain, samples, prompt=prompt)
+    assert len(set(samples + hidden)) == 8
+    for case in hidden:
+        n, *nums = map(int, case.splitlines())
+        assert n == len(nums) and 1 <= n <= 12 and all(-10 <= i <= 20 for i in nums)
+    with pytest.raises(ValueError):
+        _private_inputs(domain, [*samples[:2], "3\n1\n2"], prompt=prompt)
+
+
+def test_domain_conflicts_are_rejected_and_matching_range_is_not_repeated():
+    domain = {"type": "integer", "min": -5, "max": 100}
+    samples = ["1", "2", "3"]
+    for prompt in ["给定一个正整数 n。若 n 小于 1，则输出 -1。", "输入一个整数 b，且 b 不为 0。",
+                   "输入一个非负整数。", "输入一个整数 n，取值范围为 0 到 20。", "输入整数 n，1 ≤ n ≤ 100。"]:
+        with pytest.raises(ValueError):
+            _private_inputs(domain, samples, prompt=prompt)
+    for prompt in ["输入整数 n，-5 ≤ n ≤ 100。", "输入整数 n，数据范围为 -5 至 100。"]:
+        description, _ = _private_inputs(domain, samples, prompt=prompt)
+        assert not description
+    counted = {**domain, "type": "counted", "max_length": 8}
+    prompt = "第一行输入正整数 n（1 ≤ n ≤ 8），接下来 n 行每行一个整数。"
+    sizes = ["1\n1", "1\n3", "2\n4\n2"]
+    description, _ = _private_inputs(counted, sizes, prompt=prompt)
+    assert "≤" not in description and "后续" in description
+    with pytest.raises(ValueError, match="首行"):
+        _private_inputs(counted, sizes, prompt=prompt.replace("≤ 8", "≤ 9"))
+
+
+def test_repeated_public_sample_section_is_removed_only_on_exact_match():
+    base = "给定一个整数，输出其两倍。\n输入格式：\n第一行为一个整数。\n输出格式：一个整数。"
+    samples = "\n\n样例：\n输入：1\n输出：2\n\n输入：2\n输出：4\n\n输入：3\n输出：6"
+    row = coding_raw(prompt=base + samples)
+    slot_list = [slot("python")]
+    good = FakeLLM(row, {"code": "print(2 * int(input()))"})
+    prompt = generate(slot_list, good, JudgeDouble())["s1"]["question"]["prompt"]
+    assert prompt.count("取值范围") == 1 and prompt.index("取值范围") < prompt.index("输出格式")
+    assert "样例" not in prompt
+    bad = FakeLLM(coding_raw(prompt=base + samples.replace("输出：6", "输出：8")))
+    assert "示例" in generate(slot_list, bad, JudgeDouble())["s1"]["error"]
+
+
+def test_constant_reference_is_not_validated_by_constant_samples():
+    class ConstantJudge:
+        def run(self, *args, **kwargs):
+            return "ok", "1", "", 5
+
+    model = FakeLLM(coding_raw(
+        samples=[{"input": str(n), "expected_output": "1"} for n in (1, 2, 3)],
+    ))
+    result = generate([slot("python")], model, ConstantJudge())
+    assert "error" in result["s1"] and len(model.calls) == 1
+
+
+class Observer:
+    def __init__(self):
+        self.events = []
+
+    def before(self, model, max_tokens, input_chars):
+        self.events.append(("before", model, max_tokens, input_chars))
+
+    def after(self, status, usage, elapsed, retry_after):
+        self.events.append(("after", status, usage, retry_after))
+
+
+def client(observer):
+    return LLMClient({"model": "course", "api_key": "hidden", "base_url": "https://example.invalid", "max_tokens": 600},
+                     on_request=observer)
+
+
+def test_request_observer_accounts_for_partial_completion(monkeypatch):
+    spy = Observer()
+    content = '{"questions":[' + json.dumps(raw()) + ',{"slot_id":"s2","ques'
+    usage = {"total_tokens": 17, "prompt_tokens": 13, "completion_tokens": 4,
+             "prompt_tokens_details": {"cached_tokens": 8}, "secret": "private"}
+
+    def send(self, url, *, headers, json):
+        assert json["max_tokens"] == 600
+        return httpx.Response(200, json={"choices": [{"finish_reason": "length", "message": {"content": content}}],
+                                         "usage": usage})
+
+    monkeypatch.setattr(httpx.Client, "post", send)
+    results = generate([slot(), slot(uid="s2")], client(spy))
+    assert "question" in results["s1"] and results["s2"]["retryable"]
+    assert len(spy.events) == 2 and spy.events[0][:3] == ("before", "course", 600)
+    assert spy.events[0][-1] > 100
+    counters = spy.events[-1][2]
+    assert counters["cache_hit_tokens"] == 8 and counters["cache_miss_tokens"] == 5
+    assert counters["total_tokens"] == 17 and "secret" not in counters
+
+
+@pytest.mark.parametrize("content", [
+    'Some explanation {"questions":[{"slot_id":"s1"}',
+    '{"more":{"questions":[{"slot_id":"s1"}',
+    '{"questions":[{"slot_id":"s1","slot_id":"s2"}',
+    '{"questions":[{"slot_id":"s1"},{"slot_id":"s2","slot_id":"s3"}',
+    '{"questions":[{"slot_id":"s1"}{"slot_id":"s2"}',
+    '{"questions":[{"slot_id":"s1"}], "questions":[',
+    '{"questions":[{"slot_id":"s1"}]} more text',
+    '{"questions":[{},{},{},{},{}',
+])
+def test_partial_response_only_recovers_unambiguous_top_level_array(content):
+    assert _complete_questions(content) is None
+
+
+@pytest.mark.parametrize("status", [None, 429, 503, 200])
+def test_request_observer_settles_once_without_invisible_retries(monkeypatch, status):
+    spy = Observer()
+
+    def send(self, *args, **kwargs):
+        if status is None:
+            raise httpx.ReadTimeout("private")
+        return httpx.Response(status, headers={"Retry-After": "2.5"}, json={"usage": {"prompt_tokens": 3}})
+
+    monkeypatch.setattr(httpx.Client, "post", send)
+    with pytest.raises(LLMFailed) as caught:
+        client(spy).chat_json([])
+    assert "private" not in str(caught.value) and len(spy.events) == 2
+    assert spy.events[1] == ("after", status, {"prompt_tokens": 3} if status else {}, 2.5 if status else None)
+
+
+@pytest.mark.parametrize("stage", ["before", "after"])
+def test_observer_can_interrupt(monkeypatch, stage):
+    spy = Observer()
+    posts = []
+
+    def interrupt(*args):
+        raise RuntimeError("cancelled")
+
+    def send(self, *args, **kwargs):
+        posts.append(1)
+        return httpx.Response(200, json={})
+
+    monkeypatch.setattr(spy, stage, interrupt)
+    monkeypatch.setattr(httpx.Client, "post", send)
+    with pytest.raises(RuntimeError, match="cancelled"):
+        generate([slot()], client(spy))
+    assert posts == ([] if stage == "before" else [1])
+
+def test_cited_slide_and_context_are_distinct_and_share_a_prompt_prefix():
+    pages = [
+        {"page_no": 28, "text": "按值删除首个匹配项"},
+        {"page_no": 26, "text": "按索引删除元素"},
+        {"page_no": 27, "text": "使用 pop(i) 删除元素并返回其值"},
+    ]
+    prompt = "垃圾桶里依次放入三张编号纸条。执行下列代码后，输出结果是什么？\nitems = [10, 20, 30]\npicked = items.pop(1)\nprint(picked)"
+    good = raw(
+        question=prompt, page_number=27, answer="b",
+        options={"a": "10", "b": "20", "c": "30", "d": "1"},
+        explanation="索引从零开始，pop(1) 移除并返回编号 20，列表剩下 10 和 30。",
+    )
+    model = FakeLLM({"questions": [good]}, {"questions": [{**good, "page_number": 26}]})
+    item = slot(topic="列表删除元素", evidence=[27], context_pages=[26, 27, 28])
+    def attempt(note):
+        return generate_batch([dict(item, note=note)], llm=model, pages=pages, requirements="用实例", avoid=[])["s1"]
+
+    assert attempt("用垃圾桶做比喻")["verification"] == "computed"
+    assert "依据页" in attempt("换个场景")["error"]
+    first, second = [m for m, _ in model.calls]
+    assert first[0] == second[0]
+    assert first[1]["content"].split('"tasks"')[0] == second[1]["content"].split('"tasks"')[0]
+    data = json.loads(first[1]["content"])
+    assert [p["page_number"] for p in data["pages"]] == [26, 27, 28]
+    task = data["tasks"][0]
+    assert task["evidence"] == [27] and task["context_pages"] == [26, 27, 28]
+    assert "垃圾桶" in task["note"]

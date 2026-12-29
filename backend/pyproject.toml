@@ -11,6 +11,7 @@ dev = ["pytest", "ruff", "mypy"]
 # 渐进式严格类型检查：逐步将已完成完整注解的核心模块纳入 `files`，不放宽全局约束。
 python_version = "3.12"
 files = [
+  "app/authoring",
   "app/narration",
   "app/material_blocks",
   "app/market",

@@ -9,7 +9,9 @@ from app.auth import current_user, require_teacher
 from app.classrooms.access import own_classroom
 from app.db import get_db
 from app.materials.access import teacher_material
-from app.models import MaterialChapter, User
+from app.models import MaterialChapter, QuestionSecret, User
+from app.question_types import grade_answer, question_type
+from app.question_usages import inserted_page_question_ids
 from app.teacher_scope import commit_content, own_course
 
 from . import authoring, batch_jobs, contracts as c, learner, stats
@@ -83,6 +85,20 @@ def candidates(
     return cat.candidates(knowledge_point_id, kind, search, limit)
 
 
+@teacher.post("/try-question")
+def try_question(body: c.TeacherTrial, cat: Read) -> dict[str, bool]:
+    """Use the learner's grading rules without writing attempts or reading evidence."""
+    question = cat.questions([body.question_id]).get(body.question_id)
+    if question is None:
+        raise HTTPException(404, "本课程中没有这道可试做的随堂题")
+    if not question_type(question.kind).complete(question, body.answer, None):
+        raise HTTPException(422, "请完整填写本题作答")
+    secret = cat.db.get(QuestionSecret, question.id)
+    if secret is None:
+        raise HTTPException(422, "本题缺少判题依据")
+    return {"correct": grade_answer(body.answer, secret.answer, question.kind)}
+
+
 @teacher.post("/recommend")
 def recommend(cat: Read, body: c.Recommend | None = None) -> c.Recommendations:
     req = body or c.Recommend()
@@ -97,10 +113,16 @@ def apply_recommendations(body: c.Apply, cat: Edit, user: Teacher) -> c.Applied:
     with edit(cat):
         saved_pages = []
         seen_ids: set[int] = set()
+        occupied = inserted_page_question_ids(cat.db, cat.course_id) if any(i.expected_page is not None for i in body.items) else set()
         for item in body.items:
             target = cat.resolve_batch_target(item, seen_ids)
+            if item.expected_page is not None:
+                retained = set(target.config.get("question_ids", [])) if target else set()
+                if (set(item.question_ids) - retained) & occupied:
+                    raise HTTPException(409, "所选题目已用于其他随堂练习，请重新选题")
+            occupied.update(item.question_ids)
             data = validate(c.CreatePage, {
-                **item.model_dump(exclude={"question_ids", "inserted_page_id"}),
+                **item.model_dump(exclude={"question_ids", "inserted_page_id", "expected_page"}),
                 "sort_order": target.sort_order if target else 0,
                 "config": {"question_ids": item.question_ids},
             })

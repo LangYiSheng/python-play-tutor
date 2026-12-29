@@ -79,9 +79,14 @@ class Recommend(Request):
     randomize: bool = False
 
 
+class PageSnapshot(PageFields):
+    question_ids: list[str]
+
+
 class RecommendedPage(PageFields):
     inserted_page_id: PositiveInteger | None = None
     question_ids: list[str]
+    expected_page: PageSnapshot | Literal["empty"] | None = None
 
 
 class Apply(Request):
@@ -163,6 +168,11 @@ class Submit(Request):
     question_id: str
     answer: Answer
     idempotency_key: str = Field(min_length=8, max_length=100)
+
+
+class TeacherTrial(Request):
+    question_id: str = Field(min_length=1)
+    answer: Answer
 
 
 class PublicQuestion(BaseModel):

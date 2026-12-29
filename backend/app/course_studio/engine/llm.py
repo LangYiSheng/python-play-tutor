@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Callable, Mapping
-from typing import Any
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from typing import Any, Protocol
 
 import httpx
 
@@ -44,6 +47,74 @@ class LLMFailed(RuntimeError):
 
 class InvalidModelJSON(LLMFailed):
     """The provider returned a completion, but its text was not JSON."""
+
+
+class RequestObserver(Protocol):
+    """Reserve and settle one physical request. Never pass credentials or message bodies."""
+
+    def before(self, model: str, max_tokens: int, input_chars: int, /) -> None: ...
+    def after(self, status_code: int | None, usage: dict[str, Any], elapsed: float, retry_after: float | None, /) -> None: ...
+
+
+def _wait_seconds(response: httpx.Response) -> float | None:
+    raw = (getattr(response, "headers", {}).get("retry-after") or "").strip()
+    if not raw:
+        return None
+    try:
+        if re.fullmatch(r"\d{1,12}(?:\.\d+)?", raw):
+            return float(raw)
+        when = parsedate_to_datetime(raw)
+        if when.tzinfo is not None:
+            return max(0.0, (when - datetime.now(UTC)).total_seconds())
+    except (ValueError, OverflowError, TypeError, IndexError):
+        pass
+    return None
+
+
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("模型返回了重复字段")
+    return obj
+
+
+def _strip_json_fence(content: str) -> str:
+    body = content.strip()
+    if body.startswith("```"):
+        body = re.sub(r"^```(?:json)?[ \t]*\r?\n", "", body, count=1, flags=re.I)
+        body = body.removesuffix("```").strip()
+    return body
+
+
+def _complete_questions(content: str) -> str | None:
+    """Recover fully closed objects only from a truncated top-level questions array."""
+    content = _strip_json_fence(content)
+    start = re.match(r'\s*\{\s*"questions"\s*:\s*\[\s*', content)
+    if start is None:
+        return None
+    pos = start.end()
+    decoder = json.JSONDecoder(object_pairs_hook=_unique_fields)
+    items: list[dict[str, Any]] = []
+    while pos < len(content):
+        if not content.startswith("{", pos) or len(items) == 4:
+            return None
+        try:
+            item, pos = decoder.raw_decode(content, pos)
+        except json.JSONDecodeError:
+            # An incomplete last object is never returned, repaired, or assigned by position.
+            break
+        except (ValueError, RecursionError):
+            return None
+        if not isinstance(item, dict):
+            return None
+        items.append(item)
+        sep = re.match(r"\s*,\s*", content[pos:])
+        if not sep:
+            if not re.fullmatch(r"\s*(?:\]\s*\}?)?\s*", content[pos:]):
+                return None
+            break
+        pos += sep.end()
+    return json.dumps({"questions": items}, ensure_ascii=False) if items else None
 
 
 _LENGTH_HINTS = (
@@ -95,13 +166,15 @@ def _normalize_usage(data: dict[str, Any]) -> dict[str, Any]:
         return {}
     details = raw.get("prompt_tokens_details")
     cached = details.get("cached_tokens") if isinstance(details, dict) else None
-    hit = raw.get("prompt_cache_hit_tokens", cached) or 0
+    hit = raw.get("prompt_cache_hit_tokens", cached)
     miss = raw.get("prompt_cache_miss_tokens")
+    if hit is None and miss is None:
+        return dict(raw)
     try:
-        hit_val = max(0, int(hit))
         prompt_val = max(0, int(raw.get("prompt_tokens") or 0))
+        hit_val = max(0, int(hit)) if hit is not None else max(0, prompt_val - int(miss or 0))
         miss_val = max(0, int(miss)) if miss is not None else max(0, prompt_val - hit_val)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return dict(raw)
     return {**raw, "cache_hit_tokens": hit_val, "cache_miss_tokens": miss_val}
 
@@ -114,6 +187,7 @@ class LLMClient:
         settings: Mapping[str, Any],
         *,
         check_cancel: Callable[[], None] | None = None,
+        on_request: RequestObserver | None = None,
     ) -> None:
         self.base_url = str(settings.get("base_url") or "").rstrip("/")
         self.api_key = str(settings.get("api_key") or "")
@@ -123,6 +197,40 @@ class LLMClient:
         self.effort = str(settings.get("effort") or "").strip()
         self.task_efforts = dict(settings.get("task_efforts") or {})
         self.check_cancel = check_cancel
+        self.on_request = on_request
+
+    def _post(self, body: dict[str, Any]) -> httpx.Response:
+        observer = self.on_request
+        if observer is not None:
+            observer.before(body["model"], body["max_tokens"], sum(len(m.get("content", "")) for m in body["messages"]))
+        started = time.monotonic()
+        response = None
+        try:
+            with httpx.Client(base_url=self.base_url, timeout=self.timeout) as client:
+                response = client.post(
+                    "/chat/completions",
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                    json=body,
+                )
+            return response
+        finally:
+            if observer is not None:
+                status = response.status_code if response is not None else None
+                usage: dict[str, Any] = {}
+                wait = None
+                if response is not None:
+                    wait = _wait_seconds(response)
+                    try:
+                        data = response.json()
+                        if isinstance(data, dict):
+                            counters = _normalize_usage(data)
+                            for key in ("prompt_tokens", "completion_tokens", "total_tokens", "cache_hit_tokens", "cache_miss_tokens"):
+                                amount = counters.get(key)
+                                if type(amount) is int and 0 <= amount <= 2_147_483_647:
+                                    usage[key] = amount
+                    except (ValueError, RecursionError, OverflowError):
+                        pass
+                observer.after(status, usage, time.monotonic() - started, wait)
 
     def chat_text(
         self,
@@ -133,6 +241,7 @@ class LLMClient:
         effort: str | None = None,
         temperature: float | None = None,
         json_mode: bool = False,
+        allow_partial: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         """Execute one chat completion request and return (content_text, usage_dict)."""
         if self.check_cancel is not None:
@@ -145,6 +254,11 @@ class LLMClient:
 
         chosen_effort = self.effort if effort is None else effort
         current_max_tokens = int(max_tokens or self.max_tokens)
+        # Managed authoring calls are retried by the durable queue, per failed slot.
+        transient_limit = 0 if self.on_request is not None else _MAX_TRANSIENT_RETRIES
+        content_limit = 0 if self.on_request is not None else _MAX_CONTENT_RETRIES
+        if self.on_request is not None:
+            current_max_tokens = min(self.max_tokens, current_max_tokens)
         transient_attempts = 0
         content_attempts = 0
 
@@ -164,14 +278,9 @@ class LLMClient:
                 body["response_format"] = {"type": "json_object"}
 
             try:
-                with httpx.Client(base_url=self.base_url, timeout=self.timeout) as client:
-                    response = client.post(
-                        "/chat/completions",
-                        headers={"Authorization": f"Bearer {self.api_key}"},
-                        json=body,
-                    )
+                response = self._post(body)
             except httpx.HTTPError as exc:
-                if not isinstance(exc, _NO_RETRY_TRANSPORT) and transient_attempts < _MAX_TRANSIENT_RETRIES:
+                if not isinstance(exc, _NO_RETRY_TRANSPORT) and transient_attempts < transient_limit:
                     _sleep(_RETRY_DELAYS[transient_attempts])
                     transient_attempts += 1
                     continue
@@ -184,7 +293,7 @@ class LLMClient:
                 if (
                     not has_length
                     and (response.status_code == 429 or response.status_code >= 500)
-                    and transient_attempts < _MAX_TRANSIENT_RETRIES
+                    and transient_attempts < transient_limit
                 ):
                     _sleep(_retry_after(response, _RETRY_DELAYS[transient_attempts]))
                     transient_attempts += 1
@@ -201,8 +310,8 @@ class LLMClient:
 
             try:
                 data = response.json()
-            except ValueError as exc:
-                if content_attempts < _MAX_CONTENT_RETRIES:
+            except (ValueError, RecursionError) as exc:
+                if content_attempts < content_limit:
                     _sleep(_RETRY_DELAYS[content_attempts])
                     content_attempts += 1
                     continue
@@ -210,18 +319,21 @@ class LLMClient:
 
             choices = data.get("choices") if isinstance(data, dict) else None
             if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-                if content_attempts < _MAX_CONTENT_RETRIES:
+                if content_attempts < content_limit:
                     _sleep(_RETRY_DELAYS[content_attempts])
                     content_attempts += 1
                     continue
                 raise LLMFailed("作者期模型响应缺少有效结果（HTTP 200）")
             choice = choices[0]
-            if choice.get("finish_reason") == "length":
-                raise LLMFailed("模型输出被截断，请重试或调高输出上限")
             message = choice.get("message")
             content = message.get("content") if isinstance(message, dict) else None
+            if choice.get("finish_reason") == "length":
+                partial = _complete_questions(content) if allow_partial and isinstance(content, str) else None
+                if partial:
+                    return partial, _normalize_usage(data)
+                raise LLMFailed("模型输出被截断，请重试或调高输出上限")
             if not isinstance(content, str) or not content.strip():
-                if content_attempts < _MAX_CONTENT_RETRIES:
+                if content_attempts < content_limit:
                     _sleep(_RETRY_DELAYS[content_attempts])
                     content_attempts += 1
                     if chosen_effort and chosen_effort != "none":
@@ -240,6 +352,7 @@ class LLMClient:
         effort: str | None = None,
         task: str = "",
         temperature: float | None = None,
+        allow_partial: bool = False,
     ) -> tuple[Any, dict[str, Any]]:
         """Execute a JSON-mode chat request and parse the returned payload."""
         text, usage = self.chat_text(
@@ -249,11 +362,20 @@ class LLMClient:
             effort=effort if effort is not None else self.task_efforts.get(task),
             temperature=temperature,
             json_mode=True,
+            allow_partial=allow_partial,
         )
+        if self.on_request is not None or allow_partial:
+            try:
+                return json.loads(_strip_json_fence(text), object_pairs_hook=_unique_fields), usage
+            except (ValueError, RecursionError) as exc:
+                partial = _complete_questions(text) if allow_partial else None
+                if partial is not None:
+                    return json.loads(partial), usage
+                raise InvalidModelJSON("模型返回的 JSON 无效或字段重复，请重试") from exc
         try:
             return json.loads(text), usage
-        except ValueError:
+        except (ValueError, RecursionError):
             try:
                 return extract_json_payload(text), usage
-            except ValueError as exc:
+            except (ValueError, RecursionError) as exc:
                 raise InvalidModelJSON("模型返回的不是有效 JSON，请重试") from exc

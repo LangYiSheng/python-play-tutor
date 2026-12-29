@@ -6,6 +6,7 @@ import json
 import logging
 from collections import defaultdict
 from collections.abc import Callable, Sequence
+from itertools import batched
 from typing import Any, Literal
 
 from fastapi import HTTPException
@@ -83,6 +84,10 @@ def resolved_point_sources(
 
 def list_knowledge(db: Session, user: User, course_id: int) -> dict[str, Any]:
     """Return course chapters with materials and normalized knowledge points."""
+    from ..course_content.page_references import page_refs, source_pages
+    from ..narration.models import PageContent
+    from ..narration.repository import page_map
+
     instance_id = teacher_instance_id(db, user, course_id)
     chapters = list(db.scalars(adapter.visible_query(Chapter, instance_id, user).order_by(Chapter.order_index, Chapter.id)))
     materials = list(db.scalars(adapter.visible_query(Material, instance_id, user).order_by(Material.id)))
@@ -119,6 +124,23 @@ def list_knowledge(db: Session, user: User, course_id: int) -> dict[str, Any]:
         )
         q_counts = {pid: int(cnt) for pid, cnt in rows}
 
+    # Only the number of pages is needed here. As in adapter.material_pages,
+    # a digest can add a page number, while a narration cannot.
+    page_numbers = {mid: {no for no in page_map(mat) if no > 0} for mid, mat in mat_by_id.items()}
+    if page_numbers:
+        digest_pages = select(PageContent.material_id, PageContent.page_no).where(
+            PageContent.material_id.in_(list(mat_by_id)), PageContent.page_no > 0,
+        )
+        for mid, no in db.execute(digest_pages):
+            page_numbers[mid].add(no)
+
+    # Every point used to scan every courseware page separately. Resolve the
+    # visible course's unique legacy IDs together, including ambiguous matches.
+    refs = {ref for pt in points for ref in page_refs((pt.content or {}).get("page_refs"))}
+    resolved = {}
+    for chunk in batched(refs, 5000):
+        resolved.update(source_pages(db, instance_id, user, chunk))
+
     points_by_chapter: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for pt in points:
         studio_meta = (pt.content or {}).get("course_studio")
@@ -133,7 +155,7 @@ def list_knowledge(db: Session, user: User, course_id: int) -> dict[str, Any]:
                 "section": sec,
                 "brief": brief,
                 "question_count": q_counts.get(pt.id, 0),
-                "sources": resolved_point_sources(db, instance_id, user, pt, mat_by_stable, mat_by_id),
+                "sources": resolved_point_sources(db, instance_id, user, pt, mat_by_stable, mat_by_id, resolved_refs=resolved),
             }
         )
 
@@ -150,7 +172,7 @@ def list_knowledge(db: Session, user: User, course_id: int) -> dict[str, Any]:
                         "stable_id": m.stable_id,
                         "title": m.title,
                         "kind": m.kind,
-                        "pages": len(adapter.material_pages(db, m)),
+                        "pages": len(page_numbers[m.id]),
                     }
                     for m in chapter_materials[ch.id]
                 ],

@@ -6,7 +6,7 @@ from typing import Annotated, ClassVar, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import JSON, DateTime, delete, func, select, or_
+from sqlalchemy import JSON, DateTime, Index, delete, func, select, or_
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.auth import as_utc, current_user, require_teacher
@@ -46,6 +46,7 @@ Teacher = Annotated[User, Depends(require_teacher)]
 
 class Rating(Base):
     __tablename__ = "practice_ratings"
+    __table_args__ = (Index("ix_practice_ratings_question_version", "room", "question", "revision"),)
     room: Mapped[int] = mapped_column(primary_key=True)
     learner: Mapped[int] = mapped_column(primary_key=True)
     question: Mapped[str] = mapped_column(primary_key=True)
@@ -302,6 +303,11 @@ def moderate(
 
 class Work(Base):
     __tablename__ = "student_works"
+    __table_args__ = (
+        Index("ix_work_expiry", "expires"),
+        Index("ix_student_works_author_updated", "room", "author", "updated"),
+        Index("ix_student_works_state_chapter", "room", "state", "chapter"),
+    )
     updated: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
     id: Mapped[str] = mapped_column(primary_key=True)
     room: Mapped[int]
@@ -311,7 +317,7 @@ class Work(Base):
     state: Mapped[str]
     question: Mapped[str | None]
     featured: Mapped[bool] = mapped_column(default=False)
-    expires: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    expires: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     request: Mapped[str] = mapped_column(default="", server_default="")
     author_note: Mapped[str] = mapped_column(default="", server_default="")
     version: Mapped[int] = mapped_column(default=1, server_default="1")
@@ -510,6 +516,7 @@ def page_image(cid: int, chapter: int, mid: int, page: int, db: Db, user: Actor)
 
 class Review(Base):
     __tablename__ = "work_reviews"
+    __table_args__ = (Index("ix_work_reviews_work_id", "work", "id"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     work: Mapped[str]
     actor: Mapped[int]

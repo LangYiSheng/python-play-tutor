@@ -667,6 +667,63 @@ def list_questions(db: Session, user: User, course_id: int | None = None):
     return _teacher_questions_payload_batch(db, items, user)
 
 
+def _bank_points(instance_id: int, user: User):
+    """Only count links the teacher can see in both the tree and question list."""
+    links = (
+        select(
+            QuestionChapter.question_id.label("qid"),
+            Chapter.id.label("chapter"),
+            KnowledgePoint.id.label("point"),
+        )
+        .select_from(QuestionChapter)
+        .join(Chapter, Chapter.id == QuestionChapter.chapter_id)
+        .join(QuestionKnowledgePoint, QuestionKnowledgePoint.question_id == QuestionChapter.question_id)
+        .join(KnowledgePoint, KnowledgePoint.id == QuestionKnowledgePoint.knowledge_point_id)
+        .where(
+            Chapter.course_instance_id == instance_id,
+            Chapter.deleted_at.is_(None),
+            KnowledgePoint.course_instance_id == instance_id,
+            KnowledgePoint.chapter_id == Chapter.id,
+            KnowledgePoint.deleted_at.is_(None),
+        )
+    )
+    if user.role != "admin":
+        links = links.where(
+            Chapter.owner_id.is_(None) | (Chapter.owner_id == user.id),
+            KnowledgePoint.owner_id.is_(None) | (KnowledgePoint.owner_id == user.id),
+        )
+    return links
+
+
+def question_distribution(db: Session, user: User, course_id: int):
+    """Unfiltered visible inventory. A question may belong to several topics."""
+    instance_id = teacher_instance_id(db, user, course_id)
+    inventory = visible_questions(db, user, course_id, bank=True).with_only_columns(
+        Question.id, Question.kind, Question.source["coding_type"].as_string().label("coding_type"),
+    ).subquery()
+    chapters = (
+        select(QuestionChapter.question_id.label("qid"), Chapter.id.label("chapter"))
+        .join(Chapter, Chapter.id == QuestionChapter.chapter_id)
+        .where(Chapter.course_instance_id == instance_id, Chapter.deleted_at.is_(None))
+    )
+    if user.role != "admin":
+        chapters = chapters.where(Chapter.owner_id.is_(None) | (Chapter.owner_id == user.id))
+
+    def counts(links=None, key=None):
+        fields = [inventory.c.kind, inventory.c.coding_type]
+        query = select(*fields, func.count(inventory.c.id.distinct()).label("count"))
+        if links is not None:
+            query = query.join(links, links.c.qid == inventory.c.id).add_columns(links.c[key].label("id"))
+            fields.append(links.c[key])
+        return [dict(row) for row in db.execute(query.group_by(*fields)).mappings()]
+
+    return {
+        "all": counts(),
+        "chapters": counts(chapters.subquery(), "chapter"),
+        "points": counts(_bank_points(instance_id, user).subquery(), "point"),
+    }
+
+
 def _visible_inline_question_ids(db: Session, instance_id: int, user: User) -> set[str]:
     """Return question IDs referenced by live exercise inserted pages visible to the teacher."""
     pages = (
@@ -708,6 +765,7 @@ def question_page(
     usage_state=None,
     approval_only=False,
     bank=False,
+    grouped=False,
 ):
     from app.course_content.catalog import page_window, point_detail
 
@@ -717,6 +775,7 @@ def question_page(
     usage_col = Question.source["usage"].as_string()
     created_at_col = Question.source["created_at"].as_string()
     source_column = Question.origin if bank or source in ("student", "manual") else Question.source_type
+    grouped = grouped and bank and not approval_only
     bank = bank and not reviewable and not approval_only
     if bank:
         from app.question_domain import DIFFICULTY_LABELS
@@ -803,6 +862,18 @@ def question_page(
                 query = query.where(Question.id.not_in(chunk))
     if approval_only:
         query = query.with_only_columns(Question.id, Question.title, Question.kind, Question.status)
+    if grouped:
+        links = _bank_points(instance_id, user)
+        if chapter_id is not None:
+            links = links.where(Chapter.id == chapter_id)
+        if knowledge_point_id is not None:
+            links = links.where(KnowledgePoint.id == knowledge_point_id)
+        primary = (
+            links.with_only_columns(func.min(KnowledgePoint.id))
+            .where(QuestionChapter.question_id == Question.id)
+            .scalar_subquery()
+        )
+        query = query.order_by(primary.asc().nulls_last())
     meta, window = page_window(
         db,
         query.order_by(
@@ -830,6 +901,7 @@ def question_page(
                 "usage": ("assessment" if row.get("usage") == "assessment" else ""),
                 "created_at": (row.get("created_at") or ""),
                 "chapter_ids": [],
+                **({"knowledge_point_ids": []} if grouped else {}),
                 "knowledge_point_titles": [],
             }
         )
@@ -853,6 +925,7 @@ def question_page(
             .join(Chapter, Chapter.id == QuestionChapter.chapter_id)
             .where(
                 QuestionChapter.question_id.in_(by_id),
+                Chapter.course_instance_id == instance_id,
                 Chapter.deleted_at.is_(None),
             )
         )
@@ -878,9 +951,11 @@ def question_page(
         )
         if user.role != "admin":
             points = points.where(KnowledgePoint.owner_id.is_(None) | (KnowledgePoint.owner_id == user.id))
-        for question_id, _kp_id, kp_cid, kp_title in db.execute(points):
+        for question_id, kp_id, kp_cid, kp_title in db.execute(points):
             if user.role != "admin" and kp_cid not in by_id[question_id]["chapter_ids"]:
                 continue
+            if grouped:
+                by_id[question_id]["knowledge_point_ids"].append(kp_id)
             cleaned_title = (kp_title or "").strip()
             if cleaned_title and cleaned_title not in by_id[question_id]["knowledge_point_titles"]:
                 by_id[question_id]["knowledge_point_titles"].append(cleaned_title)

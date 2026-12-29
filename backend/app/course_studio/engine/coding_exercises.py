@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import json
 import os
 import subprocess
 import sys
@@ -507,7 +506,7 @@ def _format_knowledge_block(
     return "\n".join(lines) if count else "（本章暂无结构化知识点，knowledge_points 可留空数组 []）"
 
 
-def _blind_solve(llm: llm_mod.LLMClient, item: dict[str, Any]) -> str:
+def _blind_solve(llm: llm_mod.LLMClient, item: dict[str, Any], *, max_tokens: int | None = None) -> str:
     samples_text = "\n".join(
         f"样例 {idx}：\n输入：\n{c['input']}\n输出：\n{c['expected_output']}"
         for idx, c in enumerate(item["samples"], start=1)
@@ -532,11 +531,11 @@ def _blind_solve(llm: llm_mod.LLMClient, item: dict[str, Any]) -> str:
             {"role": "system", "content": prompts.PROMPT_CODING_BLIND_SOLVE_SYSTEM},
             {"role": "user", "content": user_prompt},
         ],
-        task="coding", temperature=0.2,
+        task="coding", temperature=0.2, max_tokens=max_tokens,
     )
     if not isinstance(data, dict):
         return ""
-    return str(data.get("code") or "")
+    return data["code"] if isinstance(data.get("code"), str) else ""
 
 
 def _is_duplicate_coding(
@@ -564,12 +563,12 @@ def _build_repair_guidance(errors: Sequence[str], coding_type: str) -> str:
             "并同步确保题干【输入格式】与样例输入格式完全匹配。"
         )
     if "禁止传入提示语参数" in joined:
-        tips.append("关于 input()：将所有 input('...') 替换为无参 input()。")
+        tips.append("关于 input()：禁止传入提示语参数，将所有 input('...') 替换为无参 input()。")
     if "未作修改即可通过全部" in joined or "通过了全部公开样例" in joined:
         if coding_type == "debug":
             tips.append(
                 "关于改错题 starter_code 全部通过：你注入的 Bug 在当前所有测试输入上都没有触发。"
-                "请保持正确的 reference_solution 不变，在 starter_code 中注入会真实改变输出或触发报错的实质性错误"
+                "请独立编写正确的 reference_solution，在 starter_code 中注入会真实改变输出或触发报错的实质性错误"
                 "（例如去掉 int()/float() 转换、把 // 误写成 /、把 >= 误写成 >、切片边界差一或优先级漏括号），"
                 "同时确保至少 1 组公开样例和若干隐藏用例的输入精准踩中该错误，让未修改的 starter_code 必定失败。"
             )
@@ -791,7 +790,7 @@ def generate_coding_exercises_from_pages(
 
             next_attempt = attempt + 1
             if next_attempt < total_attempts:
-                feedback = "\n".join(f"- {err}" for err in last_errors[:8])
+                # Neither the candidate's private fields nor raw sandbox diagnostics may leave the server.
                 guidance = _build_repair_guidance(last_errors, coding_type)
                 next_is_redesign = next_attempt >= 3 and next_attempt == total_attempts - 1
                 if next_is_redesign:
@@ -802,8 +801,7 @@ def generate_coding_exercises_from_pages(
                             "role": "user",
                             "content": (
                                 f"{user_prompt}\n\n"
-                                f"【换题重出说明】此前构思的题目「{prev_title}」经过多次修复仍未通过自动沙箱验题，主要失败原因：\n"
-                                f"{feedback}{guidance}\n\n"
+                                f"【换题重出说明】此前构思的题目「{prev_title}」经过多次修复仍未通过自动沙箱验题。{guidance}\n\n"
                                 "请彻底放弃旧题面，换一个本章内全新的、逻辑更清晰且无歧义的场景重新命制 1 道完整编程题，严格规避上述问题。"
                             ),
                         },
@@ -811,11 +809,11 @@ def generate_coding_exercises_from_pages(
                 else:
                     messages = [
                         *messages[:2],
-                        {"role": "assistant", "content": json.dumps(item, ensure_ascii=False)[:10_000]},
                         {
                             "role": "user",
                             "content": (
-                                f"上一轮生成的编程题未通过自动沙箱验题，问题如下：\n{feedback}{guidance}\n\n"
+                                f"上一轮生成的编程题未通过自动沙箱验题。{guidance}\n\n"
+                                f"请依据公开题干重新求解：\n{item['prompt'][:4000]}\n"
                                 "请逐项修复后重新输出完整 JSON 对象。"
                             ),
                         },

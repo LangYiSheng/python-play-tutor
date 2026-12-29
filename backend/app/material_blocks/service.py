@@ -258,7 +258,28 @@ class Catalog:
 
     def resolve_batch_target(self, item: c.RecommendedPage | c.Approve, saved_ids: set[int]) -> MaterialInsertedPage | None:
         target: MaterialInsertedPage | None = None
-        if item.inserted_page_id is not None:
+        if isinstance(item, c.RecommendedPage) and item.expected_page is not None:
+            # A job may finish long after its planning step. Never infer a target by
+            # knowledge point for these requests, or overwrite a concurrent edit.
+            p = MaterialInsertedPage
+            matches = list(self.db.scalars(select(p).where(
+                p.course_instance_id == self.course_id, p.material_id == self.material.id,
+                p.block_type == "exercise",
+                (p.after_page_no == item.after_page_no) | (p.id == item.inserted_page_id),
+            )))
+            if item.expected_page == "empty":
+                if item.inserted_page_id is not None or matches:
+                    raise HTTPException(409, "该页已有随堂练习，请重新查看课件后再插入")
+            else:
+                target = matches[0] if len(matches) == 1 else None
+                if (target is None or target.id != item.inserted_page_id
+                        or target.after_page_no != item.expected_page.after_page_no
+                        or target.review_page_no != item.expected_page.review_page_no
+                        or target.title != item.expected_page.title
+                        or target.knowledge_point_id != item.expected_page.knowledge_point_id
+                        or target.config.get("question_ids") != item.expected_page.question_ids):
+                    raise HTTPException(409, "随堂练习已变更，请重新查看课件后再插入")
+        elif item.inserted_page_id is not None:
             target = self.page(item.inserted_page_id)
             if target.block_type != "exercise":
                 raise HTTPException(422, "所选插页不是随堂练习")

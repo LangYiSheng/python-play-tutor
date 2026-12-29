@@ -3,7 +3,9 @@ from sqlalchemy import create_engine, pool
 from app.config import DATABASE_URL
 from app.db import Base
 from app import models, integration_models, course_exchange_models, deletion_models, platform_roles  # noqa: F401 -- register migration metadata
+from app import creation  # noqa: F401 -- student work, reviews, views and practice ratings
 from app.course_studio import models as course_studio_models  # noqa: F401 -- register course_studio tables
+from app.authoring import models as authoring_models  # noqa: F401 -- teacher job queue
 from app.material_blocks import models as material_block_models  # noqa: F401 -- register inline exercise tables
 from app.market import models as market_models  # noqa: F401 -- register market tables
 from app.narration import models as narration_models  # noqa: F401 -- register narration table

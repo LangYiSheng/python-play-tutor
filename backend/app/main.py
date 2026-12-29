@@ -48,6 +48,7 @@ APP_VERSION = "0.2.1"
 
 @asynccontextmanager
 async def lifespan(app):
+    from .authoring.worker import worker as authoring_worker
     from .bootstrap import initialize_admin
     from .creation import trash_worker
 
@@ -68,6 +69,7 @@ async def lifespan(app):
             # 整册生成/校准/音频在后台线程里跑，老师关掉页面也不中止。
             asyncio.create_task(narration_jobs.worker()),
             asyncio.create_task(course_studio.worker()),
+            asyncio.create_task(authoring_worker()),
         ]
     try:
         yield
@@ -91,6 +93,7 @@ def create_app() -> FastAPI:
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, exc):
         if (request.url.path in {"/api/teacher/assistant/model", "/api/student/preferences"} or request.url.path.startswith("/api/teacher/services/")
+                or "/authoring/" in request.url.path
                 or request.url.path.startswith(("/api/admin/", "/api/auth/", "/api/assistant/sessions/"))):
             # Avoid reflecting credentials, learner input, or a rejected non-JSON numeric value.
             return JSONResponse(status_code=422, content={"detail": [{key: error[key] for key in ("loc", "msg", "type")} for error in exc.errors()]})
@@ -135,10 +138,12 @@ def create_app() -> FastAPI:
     app.include_router(narration.router, prefix="/api")
     app.include_router(narration_voices.router, prefix="/api")
     from .course_studio.router import router as course_studio_router
+    from .authoring.router import router as authoring_router
     from .material_blocks.router import router as material_blocks_router
 
     app.include_router(material_blocks_router, prefix="/api")
     app.include_router(course_studio_router, prefix="/api")
+    app.include_router(authoring_router, prefix="/api")
     app.include_router(synthesis_management.router, prefix="/api")
     app.include_router(synthesis_management.global_router, prefix="/api")
     app.include_router(course_exchange.shared_router, prefix="/api")

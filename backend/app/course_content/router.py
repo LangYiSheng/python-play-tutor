@@ -24,7 +24,7 @@ from app.course_content.questions import create_question as _create_question
 from app.course_content.questions import delete_question as _delete_question
 from app.course_content.questions import import_coding_questions as _import_coding_questions
 from app.course_content.questions import list_questions as _list_questions
-from app.course_content.questions import activity_question_previews, chapter_candidates, question_detail, question_page
+from app.course_content.questions import activity_question_previews, chapter_candidates, question_detail, question_distribution, question_page
 from app.course_content.questions import update_question as _update_question
 from app.course_content.releases import ReleaseInput
 from app.course_content.releases import list_releases as _list_releases
@@ -176,6 +176,12 @@ def batch_update_question_usage(
     return _batch_update_question_usage(body=body, db=db, user=user, course_id=course_id)
 
 
+@router.get("/teacher/courses/{course_id}/question-distribution")
+def bank_distribution(course_id: int, db: Annotated[Session, Depends(get_db)],
+                      user: Annotated[User, Depends(require_teacher)]):
+    return question_distribution(db, user, course_id)
+
+
 @router.get("/teacher/courses/{course_id}/questions")
 def list_questions(db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)], course_id: int | None = None,
                    page: int | None = Query(None, ge=1), size: int = Query(10, ge=1, le=100), search: str = "",
@@ -183,7 +189,7 @@ def list_questions(db: Annotated[Session, Depends(get_db)], user: Annotated[User
                    difficulty: str | None = None, coding_type: Literal["fill_code", "debug", "design"] | None = None, usage: str | None = None,
                    usage_state: Literal["used", "unused"] | None = None,
                    knowledge_point_id: int | None = None, chapter_id: int | None = None, reviewable: bool = False,
-                   projection: Literal["list", "approval"] = "list", bank: bool = False):
+                   projection: Literal["list", "approval"] = "list", bank: bool = False, grouped: bool = False):
     if (
         page is not None
         or kind is not None
@@ -199,7 +205,7 @@ def list_questions(db: Annotated[Session, Depends(get_db)], user: Annotated[User
         return question_page(db, user, course_id, page or 1, size, search, kind, status, source,
                              knowledge_point_id, chapter_id, reviewable=reviewable,
                              difficulty=difficulty, coding_type=coding_type, usage=usage, usage_state=usage_state,
-                             approval_only=projection == "approval" and reviewable, bank=bank)
+                             approval_only=projection == "approval" and reviewable, bank=bank, grouped=grouped)
     return _list_questions(db=db, user=user, course_id=course_id)
 
 
