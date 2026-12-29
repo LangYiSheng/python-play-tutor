@@ -326,6 +326,9 @@ class Sources:
                 label = "改题" if group == "revise" else ""
                 (rules if group == "batch" else notes).append(f"{label}[引用{i}] 材料 {nums} {quote}")
             slot = {k: plan.get(k) for k in ("id", "chapter_id", "point_id", "kind", "coding_type", "angle")}
+            examples = requested_examples(plan)
+            if examples:
+                slot["example_terms"] = examples
             if requested_program(plan):
                 slot["require_snippet"] = True
             if plan["kind"] == "multiple_choice":
@@ -344,9 +347,7 @@ class Sources:
                 slot["keep_answer"] = preserve_answer(plan.get("revision_note", ""))
                 # If the first rewrite lost an object used in the choices, a
                 # requested new setting can frame the intact problem instead.
-                slot["frame_original"] = bool(
-                    slot["keep_answer"] and item.result.get("retry_reason") and requested_examples(plan)
-                )
+                slot["frame_original"] = bool(slot["keep_answer"] and item.result.get("retry_reason") and examples)
                 slot["question"] = {key: original.get(key) for key in ("title", "prompt", "options", "samples", "starter_code", "structure")}
             slots.append(slot)
         return slots, pages, {v: k for k, v in numbers.items()}, "\n".join(filter(None, rules))

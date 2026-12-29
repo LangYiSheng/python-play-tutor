@@ -130,6 +130,26 @@ def test_locked_multiple_choice_cannot_override_the_original_options():
     assert "error" in generate([item], FakeLLM({"questions": [answer]}))["s1"]
 
 
+def test_locked_selection_binds_exact_text_including_pairs_without_guessing_a_letter():
+    choices = ["[2,1] 和 [1,0]", "[2,1] 和 [1,1]", "[1,2] 和 [1,1]", "[2,0] 和 [1,1]"]
+    item = slot(keep_answer=True, question={"prompt": "按顺序统计词频", "options": choices, "answer": "private"})
+    row = raw(question="按猫和狗的顺序统计两组词频，猫猫狗与狗猫对应哪一项？",
+              explanation="第一组猫2狗1，第二组猫1狗1。", selected_options=[choices[1]])
+    del row["options"], row["answer"]
+    model = FakeLLM({"questions": [row]}, ballot("b"))
+    q = generate([item], model)["s1"]["question"]
+    assert q["answer"] == choices[1] and q["options"] == choices
+    assert "private" not in str(model.calls)
+    assert "selected_options" in model.calls[0][0][0]["content"]
+    for bad in [{"answer": "a"}, {"selected_options": ["b"]}, {"selected_options": choices[:2]},
+                {"selected_options": ["[2,1]"]}, {"selected_options": [choices[1]] * 2}]:
+        assert generate([item], FakeLLM({"questions": [row | bad]}))["s1"]["retryable"]
+    multi = raw(type="multiple", question="哪些数是偶数？", explanation="能被2整除。", selected_options=["4", "2"])
+    del multi["options"], multi["answer"]
+    item = slot("multiple_choice", keep_answer=True, question={"prompt": "找偶数", "options": ["1", "2", "3", "4"]})
+    assert generate([item], FakeLLM({"questions": [multi]}, ballot("bd")))["s1"]["question"]["answer"] == ["2", "4"]
+
+
 @pytest.mark.parametrize(("stem", "option", "term"), [
     ("根据房屋面积预测成交价格，属于什么任务？", "回归，成交价格是连续的数值", "成交价格"),
     ("句子A：“猫追狗”", "句子A中“追”在中间", "猫追狗"),
@@ -146,14 +166,15 @@ def test_locked_rewrite_keeps_terms_linking_the_stem_to_public_choices(stem, opt
 def test_scenario_retry_combines_one_introduction_with_the_exact_original_problem():
     stem = "根据房屋面积预测房价，属于什么任务？"
     introduction = "图书馆的读书会上，大家讨论了这样一个案例："
-    item = slot(keep_answer=True, frame_original=True, question={
+    item = slot(keep_answer=True, frame_original=True, example_terms=["图书馆"], question={
         "prompt": stem, "options": ["回归", "分类", "聚类", "降维"], "answer": "private",
     })
     row = raw(introduction=introduction, explanation="房价是连续数值，预测其大小属于回归任务。", answer="a")
     del row["question"], row["options"]
-    model = FakeLLM({"questions": [row]})
+    model = FakeLLM({"questions": [row]}, ballot("a"))
     question = generate([item], model)["s1"]["question"]
     assert question["prompt"] == introduction + stem
+    assert json.loads(model.calls[0][0][1]["content"])["tasks"][0]["example_terms"] == ["图书馆"]
     assert question["answer"] == "回归" and question["options"] == item["question"]["options"]
     assert "private" not in model.calls[0][0][1]["content"]
     for invalid in ({"introduction": ""}, {"introduction": "另选一个问题？"}, {"question": "替换原题"}):
@@ -246,13 +267,32 @@ def test_second_read_catches_unmarked_true_claims_without_receiving_the_key_or_r
     assert result["even"]["verification"] == "manual"
 
 
+def test_single_and_multiple_share_blind_check_without_assuming_one_correct_selection():
+    missing = raw(question="关于函数调用，哪项正确？", answer="a",
+                  options=["random.randint(10) 会正常返回", "函数不能复用", "函数没有参数", "函数只能运行一次"])
+    ambiguous = raw(slot_id="bow", question="将猫追狗和狗追猫分成单字，用词袋模型向量化。哪项成立？",
+                    options=["相同，因为词频相同", "不同", "相同，因为忽略词序", "一定报错"], answer="a")
+    # One public option is a substring of another. A single key must match in full.
+    correct = raw(slot_id="valid", question="以下哪个词是一个汉字出现两次？",
+                  options=["猫", "猫猫", "猫狗", "小狗"], answer="b", explanation="猫字出现两次。")
+    other = raw(type="multiple", slot_id="even", question="下列哪些是偶数？", answer=["b", "d"], explanation="2 和 4 是偶数。")
+    model = FakeLLM({"questions": [missing, ambiguous, correct, other]}, ballot("", "ac", "b", "bd"))
+    result = generate([slot(), slot(uid="bow"), slot(uid="valid"), slot("multiple_choice", "even")], model)
+    assert len(model.calls) == 2
+    assert all(set(item) == {"id", "prompt", "options"} for item in json.loads(model.calls[1][0][1]["content"]))
+    assert result["s1"]["retryable"] and "未找到" in result["s1"]["error"]
+    assert result["bow"]["retryable"] and "多项" in result["bow"]["error"]
+    assert result["valid"]["verification"] == result["even"]["verification"] == "manual"
+
+
 def test_incomplete_choice_check_cannot_imply_acceptance_or_touch_other_types():
     from app.authoring.choice_review import review_choices
     from app.authoring.limits import BudgetExceeded, LostLease
+    from app.course_studio.engine.llm import InvalidModelJSON
 
     verified = {"verification": "computed", "question": {"kind": "multiple_choice"}}
-    single = {"verification": "manual", "question": {"kind": "single_choice"}}
-    review_choices({"a": verified, "b": single}, FakeLLM())
+    other = {"verification": "manual", "question": {"kind": "boolean"}}
+    review_choices({"a": verified, "b": other}, FakeLLM())
     multiple = {"verification": "manual", "question": {
         "kind": "multiple_choice", "options": ["1", "2", "3", "4"], "answer": ["2", "4"], "prompt": "哪些是偶数？",
     }}
@@ -273,6 +313,10 @@ def test_incomplete_choice_check_cannot_imply_acceptance_or_touch_other_types():
     results = {"a": verified, "b": multiple}
     review_choices(results, Limited(BudgetExceeded("达到限额")))
     assert results == {"a": verified, "b": {"error": "达到限额", "retryable": False}}
+    results = {"a": verified, "b": multiple, "c": other}
+    review_choices(results, Limited(InvalidModelJSON("raw model response")))
+    assert results["a"] is verified and results["c"] is other
+    assert results["b"]["retryable"] and "raw model response" not in results["b"]["error"]
     with pytest.raises(LostLease):
         review_choices({"b": multiple}, Limited(LostLease()))
 

@@ -616,6 +616,7 @@ def test_named_analogy_must_appear_in_stem_and_only_missed_slot_retries(kit, db,
     def again(slots, **kw):
         response = kit.fake(slots, **kw)
         assert [s["id"] for s in slots] == ["2"] and "未采用本题指定的「书架」" in slots[0]["note"]
+        assert slots[0]["example_terms"] == ["书架"]
         response["2"]["question"]["prompt"] = "书架有几个空位？"
         return response
 
