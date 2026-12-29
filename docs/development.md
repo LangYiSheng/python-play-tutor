@@ -256,7 +256,19 @@ docker compose --env-file deploy/.env -p pythontopia-reborn -f deploy/compose.ym
 
 ### 资料讲解与语音合成
 
-讲解生成使用一套独立的作者期模型配置，与助教预算分开：`REBORN_AUTHORING_AI_API_KEY`、`REBORN_AUTHORING_AI_BASE_URL`、`REBORN_AUTHORING_AI_MODEL`、`REBORN_AUTHORING_AI_VISION_MODEL`，以及可选 `REBORN_AUTHORING_AI_EFFORT`、`REBORN_AUTHORING_AI_MAX_TOKENS`、`REBORN_AUTHORING_AI_TIMEOUT_SECONDS`、`REBORN_AUTHORING_AI_DAILY_PAGES`。接口为 OpenAI 兼容的 chat completions；上述变量统一放在 `deploy/.env`（模板 `deploy/.env.example`）。管理员也可在“全站设置 → 智能体设置 → 讲稿生成 / 语音合成”分别填写连接、模型/音色与额度。每项服务未保存时读取环境初始化值；保存后以数据库配置为准，新请求生效，无需重启。未配置时审校界面显示真实不可用，不伪造讲解。
+讲解和教师命题使用一套独立的作者期模型配置，与助教预算分开：`REBORN_AUTHORING_AI_API_KEY`、`REBORN_AUTHORING_AI_BASE_URL`、`REBORN_AUTHORING_AI_MODEL`、`REBORN_AUTHORING_AI_VISION_MODEL`，以及可选 `REBORN_AUTHORING_AI_EFFORT`、`REBORN_AUTHORING_AI_MAX_TOKENS`、`REBORN_AUTHORING_AI_TIMEOUT_SECONDS`、`REBORN_AUTHORING_AI_DAILY_PAGES`。接口为 OpenAI 兼容的 chat completions；上述变量统一放在 `deploy/.env`（模板 `deploy/.env.example`）。管理员也可在“全站设置 → 智能体设置 → 讲稿生成 / 语音合成”分别填写连接、模型/音色与额度。每项服务未保存时读取环境初始化值；保存后以数据库配置为准，新请求生效，无需重启。未配置时审校界面显示真实不可用，不伪造讲解。
+
+新版命题队列和智能配题共用模型请求限额，配置见 `deploy/.env.example`。并发按实际模型请求计数，包含验证阶段的追加请求。任务内可并行处理不同题位，同章、同一插入边界且材料预算允许的基础题每次最多 4 道，重试最多 2 道，结构化代码题、编程题和改题逐题处理。系统提示和按页排序的课件在前，逐题要求和避重信息在后。缓存命中仅在提供方返回用量时统计。
+
+| 环境变量 | 默认值 | 作用 |
+| --- | --- | --- |
+| `REBORN_AUTHORING_PARALLEL` | 4 | 全部新命题请求并发上限 |
+| `REBORN_AUTHORING_TEACHER_PARALLEL` | 2 | 每位教师同时占用的请求数 |
+| `REBORN_AUTHORING_JOB_PARALLEL` | 2 | 每项任务同时占用的请求数 |
+| `REBORN_AUTHORING_RPM` / `REBORN_AUTHORING_TPM` | 60 / 400000 | 滚动一分钟的请求和令牌上限 |
+| `REBORN_AUTHORING_TEACHER_DAILY_TOKENS` / `REBORN_AUTHORING_COURSE_DAILY_TOKENS` | 1000000 / 3000000 | 教师和课程日预算，UTC 零点刷新 |
+
+PostgreSQL 在短事务内仲裁领取和额度预留，网络请求不占用课程写锁。未报告用量的请求保留预扣额。遇到 429 暂停新调用，恢复的首分钟降低并发。已获调用许可但结果未知的中断请求须教师核对后重试。并发回归见 `backend/tests/test_authoring_postgres.py`，必须使用独立的 `REBORN_TEST_DATABASE_URL` 测试库，不能指向课程库。
 
 页图渲染需要宿主机或镜像内安装并可执行 `pdftoppm`（poppler）。程序先转PNG，再由Pillow压成JPEG；不要求某台机器的固定安装路径。缺少依赖或字体时应检查具体材料的渲染结果。
 

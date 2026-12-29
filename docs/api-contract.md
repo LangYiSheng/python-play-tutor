@@ -179,6 +179,15 @@ Pausing a chapter suspends learner access. Reopening it restores access to the c
   - `GET ""?classroom_id=…` 返回本课件知识点分段 `knowledge_segments` 及可见插页列表（仅返回脱敏 `PublicQuestion` 含 `hints` 及学生本人历史 `latest_attempt`/`attempt_count`/`ever_correct`/`first_attempt_correct`/`had_wrong_attempt` 与页级 `progress`，绝不返回标准答案）。
   - `POST "/{page_id}/submit"`（201）仅限学生账号，接收 `{classroom_id, question_id, answer, idempotency_key}`，服务端经 `grade_answer` 判题并按 `(user_id, classroom_id, idempotency_key)` 幂等回放（异参 409），返回本人作答状态、反馈与解析（不返回 `correct_answer`）、回溯页码 `review_page_no` 及最新页级进度。
 
+### 教师命题任务
+
+前缀 `/api/teacher/courses/{course_id}/authoring`。要求教师身份、课程权限和任务归属。同一课程的个人任务、模板按教师隔离。
+
+- `GET /jobs` 列出尚待处理或回填的任务。后台的配题请求不作为命题草稿出现。`GET /jobs/{job_id}` 返回计划、各题状态与版本、实际取材位置 `evidence_pages`、结果、重复提示、失败原因和用量。每页的 `focus` 表示指定出题页，`excerpt` 表示正文有节选。`blocked_reason` 表示已发现无法通过的具体冲突。响应剔除隐藏用例和内部验题凭证。
+- `POST /jobs` 返回 202。提交 `request_id`、标题、入口 `origin`、来源 `source`、难度、整批要求与引用以及最多 120 个题位。每题有独立 `id`、章节、可空知识点、题型、补充要求和引用。按知识点抽题必须给出知识点。随堂还要有课件和各题的插入位置。`generate_ids` 为空数组时保存草稿，省略时生成全部，指定子集可试出并保留成功结果。
+- `POST /jobs/{job_id}/actions` 使用独立 `request_id` 和题位的 `id`、`version`。保存计划可用 `expected_revision` 保护整批版本。支持 `save`、`generate`、`retry`、`stop`、`cancel`、`regenerate`、`revise`、`accept`、`discard`、`edit`、`check`、`uncheck`、`skip`、`unskip`、`keep`、`approve`。通过本题只记审核进度，明确执行 `approve` 才将所选题写入题库。相同请求可安全重放，相同编号的不同请求或版本冲突返回 409。停止生成保留已有结果，放弃整批保留已入库题目。
+- `GET /materials/{material_id}/pages` 返回授权课件页的正文与版本，用于定位和摘引。图片与单页 PDF 复用资料预览鉴权。`GET /templates` 与 `POST /templates` 读取和保存个人模板，修改已有模板须匹配版本。客户端草稿不能代替服务端校验课件、题目、章节或插页权限。
+
 ### 课程工作室（知识图谱、智能出题与组卷）
 
 智能配题将课件正文的 24,000 字符额度按页共享，短页用不完的额度留给长页。规划时结合知识点所在小节、简介、关联页与库存。题量超出预算时从全章候选中选取，兼顾小节覆盖、知识点重要性与题型多样性，最后恢复教学顺序。客观练习按课件操作选择题型，构造输入适合寻找错误、倒推结果或触发异常，代码排序考查步骤依赖，代码辨析考查相近写法的差异。库存用于抵扣待补数量，不规定题型比例。固定客观练习优先保留模型推荐的代码排序、代码辨析和输入构造，每种优先一次。动手题结合知识点关联页的代码、算式或操作依据筛选，缺少依据时回到基础题。纯编程练习没有合适任务时返回空 `rows`、零估时与改用客观练习的建议。
