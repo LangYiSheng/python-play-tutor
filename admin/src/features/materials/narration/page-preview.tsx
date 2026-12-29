@@ -144,7 +144,7 @@ export function NarrationPagePreview({
         inputMode="numeric"
         aria-label="跳到页码"
         className="h-7 w-16 shrink-0 rounded-none border-0 bg-transparent px-2 text-left text-xs tabular-nums shadow-none placeholder:text-muted-foreground/70 focus-visible:border-transparent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-foreground/20"
-        placeholder={data.coverage.pages > 0 ? `1-${data.coverage.pages}` : "页码"}
+        placeholder={(data.original_page_count ?? data.coverage.pages) > 0 ? `1-${(data.original_page_count ?? data.coverage.pages)}` : "页码"}
         value={jumpValue}
         onChange={(event) => setJumpValue(event.target.value.replace(/[^\d]/g, ""))}
         onKeyDown={(event) => {
@@ -241,7 +241,7 @@ export function NarrationPagePreview({
             </Button>
           </div>
           <span className="hint shrink-0 whitespace-nowrap tabular-nums">
-            第 {page.page_no} / {data.coverage.pages} 页
+            第 {page.page_no} / {(data.original_page_count ?? data.coverage.pages)} 页
           </span>
           <span
             className="min-w-0 flex-1 truncate px-1 font-medium text-foreground/85"
@@ -347,7 +347,7 @@ export function NarrationPagePreview({
           下一页 <ChevronRight />
         </Button>
         <span className="hint">
-          第 {page.page_no} / {data.coverage.pages} 页
+          第 {page.page_no} / {(data.original_page_count ?? data.coverage.pages)} 页
         </span>
         <div className="ml-auto">{jumpControl}</div>
       </div>

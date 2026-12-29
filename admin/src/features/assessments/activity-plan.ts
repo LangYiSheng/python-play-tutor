@@ -72,10 +72,12 @@ export function applyActivityPlan(plan: ActivityPlan, bank: Candidate[], level: 
   const places = positions(plan);
   const pointIds: NonNullable<FixedTarget["pointIds"]> = {};
   for (const { id, slot } of places) (pointIds[slot] ??= []).push(id);
+  const matched = matchPositions(places, sorted);
   return {
+    matched,
     goals, slots, pointIds, quotas: countSlots(slots),
     ids: selected.map(r => r.knowledge_point_id),
-    questions: matchPositions(places, sorted).flatMap(p => p.qid ? [p.qid] : []),
+    questions: matched.flatMap(p => p.qid ? [p.qid] : []),
   };
 }
 

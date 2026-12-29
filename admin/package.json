@@ -6,6 +6,7 @@
   "scripts": {
     "predev": "node ../frontend/scripts/prepare-python-runtime.mjs",
     "dev": "vite --port 5179",
+    "demo:questions": "vite --mode question-demo --port 17348 --host 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
     "lint": "eslint . --max-warnings 0",

@@ -7,12 +7,14 @@ import { QTypeTag, questionKindMeta } from "./studio-v2-shared";
 import { SLOT_LABELS } from "./wizard-v2-shared-ui";
 import type { estimatePlan, PlanLevel, PlanMinutes } from "./activity-plan";
 
-export function ChapterStock({ inventory }: { inventory: ActivityInventoryResponse }) {
+export function ChapterStock({ inventory, onAdjust, onPick }: { inventory: ActivityInventoryResponse; onAdjust?: () => void; onPick?: () => void }) {
   return <div className="flex min-h-0 flex-col gap-4 overflow-auto p-4">
     <div className="flex flex-wrap items-center gap-2">
       <BookOpen aria-hidden className="size-4" />
       <h3 className="text-sm font-semibold">本章知识点 · {inventory.points.length}</h3>
       <span className="ml-auto text-xs text-muted-foreground">题库可用 {inventory.total_ready} 道</span>
+      {onPick && <Button size="sm" variant="outline" onClick={onPick}>从题库挑题</Button>}
+      {onAdjust && <Button size="sm" variant="outline" onClick={onAdjust}>调整题量</Button>}
     </div>
     <div className="rounded-lg border bg-background text-xs">
       <div className="grid grid-cols-[2fr_3fr_4rem] gap-3 border-b bg-muted/50 px-4 py-2 text-muted-foreground">
@@ -27,7 +29,7 @@ export function ChapterStock({ inventory }: { inventory: ActivityInventoryRespon
         </span>
         <span className="text-right tabular-nums">{pt.ready_total} 道</span>
       </div>)}
-      {!inventory.points.length && <p className="p-6 text-center text-muted-foreground">请先整理本章知识点，或使用手动配置。</p>}
+      {!inventory.points.length && <p className="p-6 text-center text-muted-foreground">{onAdjust ? "请先添加本章知识点。" : "请先整理本章知识点，或使用手动配置。"}</p>}
     </div>
   </div>;
 }
@@ -35,6 +37,7 @@ export function ChapterStock({ inventory }: { inventory: ActivityInventoryRespon
 interface PlanRailProps {
   inventory: ActivityInventoryResponse;
   goals: boolean;
+  compact?: boolean;
   minutes: PlanMinutes;
   level: PlanLevel;
   only: boolean;
@@ -58,28 +61,30 @@ interface PlanRailProps {
 }
 
 export function ActivityPlanSidebar({
-  inventory, goals, minutes, level, only, plan, advice, showSummary, estimate, reserve, blocked, pending,
+  inventory, goals, compact = false, minutes, level, only, plan, advice, showSummary, estimate, reserve, blocked, pending,
   reviewing, gap, onOnly, onMinutes, onLevel, onPlan, onFill, onReview, onTune, onMode,
 }: PlanRailProps) {
   const plannedPool = goals && Object.keys(estimate.poolCounts).length > 0;
-  const items = Object.entries(plannedPool ? estimate.poolCounts : estimate.counts);
+  const items = Object.entries(plannedPool ? estimate.poolCounts : estimate.counts).filter(([, n]) => n > 0);
   const total = Math.round(Object.values(estimate.counts).reduce((n, count) => n + count, 0));
   const canPlan = inventory.points.length > 0 && inventory.points.length <= 65;
-  return <div className="space-y-4 text-sm">
+  return <div className={cn("text-sm", compact ? "space-y-6" : "space-y-4")}>
     {inventory.category === "objective_practice" && <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
       {([true, false] as const).map(isGoal => <Button
         key={String(isGoal)} size="sm" variant={goals === isGoal ? "outline" : "ghost"}
         aria-pressed={goals === isGoal} disabled={blocked} onClick={() => { if (goals !== isGoal) onMode(); }}
       >{isGoal ? "按知识点抽题" : "固定题单"}</Button>)}
     </div>}
-    <fieldset disabled={blocked} className="space-y-4">
+    <fieldset disabled={blocked} className={compact ? "space-y-6" : "space-y-4"}>
       <legend className="flex items-center gap-1.5 font-semibold"><Sparkles className="size-4" />AI 智能配题</legend>
       <div className="space-y-2">
         <p className="text-xs font-medium">希望学生{goals ? "每轮" : ""}做多久？</p>
         <div className="grid grid-cols-3 gap-2">
           {([10,20,30] as const).map(n => <Button key={n} variant="outline" aria-pressed={minutes === n}
-            onClick={() => onMinutes(n)} className={cn(!showSummary && "h-16 flex-col gap-0", minutes === n && "border-foreground bg-muted ring-1 ring-foreground")}>
-            <span className={cn("font-semibold tabular-nums", !showSummary && "text-lg")}>{n}</span><span className="text-xs text-muted-foreground">分钟</span>
+            onClick={() => onMinutes(n)} className={cn((!showSummary || compact) && "h-16 flex-col gap-0", minutes === n && (compact
+              ? "bg-primary/5 text-primary border-primary/25 shadow-none [&>span]:text-primary"
+              : "border-foreground bg-muted ring-1 ring-foreground"))}>
+            <span className={cn("font-semibold tabular-nums", (!showSummary || compact) && "text-lg")}>{n}</span><span className="text-xs text-muted-foreground">分钟</span>
           </Button>)}
         </div>
       </div>
@@ -90,7 +95,7 @@ export function ActivityPlanSidebar({
             aria-pressed={level === k} onClick={() => onLevel(k)}>{k}</Button>)}
         </div>
       </div>
-      {inventory.category === "assessment" && !showSummary && <label className="flex items-center gap-2 text-xs">
+      {inventory.category === "assessment" && !compact && !showSummary && <label className="flex items-center gap-2 text-xs">
         <Switch size="sm" checked={only} onCheckedChange={onOnly} disabled={blocked} />仅用测验专用题
       </label>}
       <Button className="w-full" variant={plan ? "outline" : "default"} disabled={blocked || !canPlan || (reviewing > 0 && inventory.category !== "programming_practice")} onClick={onPlan}>
@@ -98,21 +103,24 @@ export function ActivityPlanSidebar({
         {pending ? "正在分析课件…" : plan || advice ? "重新分配" : "AI 智能分配"}
       </Button>
     </fieldset>
-    {!canPlan && <p className="text-xs text-muted-foreground">智能配题支持 1 至 65 个知识点，请使用手动配置。</p>}
+    {!canPlan && <p className="text-xs text-muted-foreground">智能配题支持 1 至 65 个知识点。</p>}
     {advice && !pending && <p role="status" className="rounded-md bg-muted p-3 text-xs leading-5">
       {advice}{showSummary && " 已保留原配置。"}
     </p>}
-    {!showSummary && !advice && <p className="text-xs leading-5 text-muted-foreground">根据课件重点分配题量和题型，优先从题库选题。确认后再补题。</p>}
-    {showSummary && <section className="space-y-3 border-t pt-4 text-xs">
+    {!compact && !showSummary && !advice && <p className="text-xs leading-5 text-muted-foreground">根据课件重点分配题量和题型，优先从题库选题。确认后再补题。</p>}
+    {showSummary && !compact && <section className="space-y-3 border-t pt-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span>{goals ? "每轮" : "共"} <b className="text-xl">{total}</b> 道</span>
+        <span className="tabular-nums">
+          {goals ? "每轮" : "共"} <b className="text-xl">{total}</b> 道
+        </span>
         <span className="flex items-center gap-1"><Clock3 className="size-3.5" />约 {estimate.minutes} 分钟</span>
       </div>
-      {plannedPool && <p className="font-medium">题池目标 {total + reserve} 道，含 {reserve} 道备用题</p>}
-      <div className="flex h-1.5 gap-0.5 overflow-hidden rounded-full" aria-hidden>
-        {items.map(([k,n]) => <span key={k} style={{ flex: n, background: questionKindMeta(k).colorVar }} />)}
-      </div>
-      <div className="flex flex-wrap gap-2">{items.map(([k,n]) => <span key={k}>{SLOT_LABELS[k] ?? k} {n}</span>)}</div>
+      {!compact && plannedPool && <p className="font-medium">题池目标 {total + reserve} 道，含 {reserve} 道备用题</p>}
+      {items.length > 0 && <div className="flex h-1.5 gap-0.5 overflow-hidden rounded-full" role="img"
+        aria-label={(plannedPool ? "题池" : "题型") + items.map(([k,n]) => (SLOT_LABELS[k] ?? k) + " " + n).join("，")}>
+        {items.map(([k,n]) => <span key={k} title={`${SLOT_LABELS[k] ?? k} ${n} 道`} style={{ flex: n, background: questionKindMeta(k).colorVar }} />)}
+      </div>}
+      {!compact && <><div className="flex flex-wrap gap-2">{items.map(([k,n]) => <span key={k}>{SLOT_LABELS[k] ?? k} {n}</span>)}</div>
       {plannedPool && <p className="text-muted-foreground">每轮按知识点抽取，题型可以变化。按题池比例估时，答错再练另计。</p>}
       {goals && !plannedPool && <p className="text-muted-foreground">题池目标 {total + reserve} 道，含 {reserve} 道备用题。备用题不计入每轮时长。</p>}
       {reviewing > 0 && <Button className="w-full" disabled={blocked} onClick={onReview}>审核草稿（{reviewing}）</Button>}
@@ -124,7 +132,7 @@ export function ActivityPlanSidebar({
           <span>{SLOT_LABELS[k] ?? k} × {Number(n.toFixed(2))}</span><span>{Math.round(estimate.seconds[k])} 秒</span>
         </div>)}
       </details>
-      {plan && <p className="leading-5 text-muted-foreground">{plan.strategy}</p>}
+      {plan && <p className="leading-5 text-muted-foreground">{plan.strategy}</p>}</>}
     </section>}
   </div>;
 }

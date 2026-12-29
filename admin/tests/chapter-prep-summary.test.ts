@@ -298,6 +298,26 @@ describe("computeChapterPrepSummary (unified 6-step content readiness + independ
     expect(paused.stages[2].done).toBe(false);
   });
 
+  it("groups script work by deck in the authoring preview regardless of pending page count", () => {
+    const chapterMaterials = [601, 602, 603].map((id) => ({ ...READY_DECK, id }));
+    const result = computeChapterPrepSummary({
+      reviewByDeck: true,
+      chapter: BASE_CHAPTER,
+      chapterMaterials,
+      activities: [],
+      videosByMaterialId: new Map(chapterMaterials.map(({ id }, index) => [
+        id, makeVideo({ material_id: id, total_pages: 10, accepted_pages: [0, 4, 10][index] }),
+      ])),
+      activeClassrooms: [BASE_CLASSROOM],
+      releasesByClassroom: new Map(),
+      releasesLoaded: true,
+    });
+    expect(result.checks.find((item) => item.key === "script")?.detail).toBe("2 份课件讲稿待审");
+    const scripts = result.todos.filter((t) => t.actionKind === "open_deck_script");
+    expect(scripts.map((t) => t.materialId)).toEqual([601, 602]);
+    expect(scripts.every((t) => t.actionLabel === "审核整份")).toBe(true);
+  });
+
   it("formats explicit category/todo units and groups multi-deck todos by courseware name", () => {
     const deckA: Material = { ...READY_DECK, id: 601, title: "2-1列表.pptx", kind: "presentation" };
     const deckB: Material = { ...READY_DECK, id: 602, title: "2-2字典讲义.pdf", kind: "pdf" };

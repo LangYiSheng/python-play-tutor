@@ -1,0 +1,95 @@
+/* Keep dialog, scroll and editable surfaces in their normal coordinate systems.
+   Only newly mounted panes enter; typing and job progress reuse the same nodes. */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes wf-reveal-pane {
+    from {
+      opacity: 0.55;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes wf-reveal-content {
+    from {
+      opacity: 0.45;
+      translate: 0 4px;
+    }
+    to {
+      opacity: 1;
+      translate: 0 0;
+    }
+  }
+  @keyframes wf-check-step {
+    from {
+      clip-path: inset(0 100% 0 0);
+    }
+    to {
+      clip-path: inset(0);
+    }
+  }
+
+  .wf-steps .wf-line > button,
+  .wf-steps .wf-line > button > span,
+  .wf-grid :is(.wf-item, .wf-all, .wf-choice),
+  .qb-layout :is(.qb-node, .qb-leaves button, .qb-line, .qb-ln-stem strong, .qb-heat th button) {
+    transition:
+      background-color 140ms ease-out,
+      border-color 140ms ease-out,
+      color 140ms ease-out;
+  }
+  .wf-steps .wf-line > button > span svg {
+    animation: wf-check-step 160ms ease-out;
+  }
+  .wf-steps .wf-connector::before {
+    content: '';
+    display: block;
+    height: 100%;
+    background: var(--muted-foreground);
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 210ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .wf-steps
+    .wf-line:has(> [aria-current='step'], ~ .wf-line > [aria-current='step'])
+    > .wf-connector::before {
+    transform: scaleX(1);
+  }
+
+  .wf-steps + .wf-plan,
+  .wf-steps + .wf-grid > .wf-list,
+  .wf-generate .wf-scroll > .wf-editor,
+  .wf-edit-panel .wf-scroll > .wf-editor,
+  .wf-edit-panel .qr-request {
+    animation: wf-reveal-pane 160ms ease-out;
+  }
+  .wf-review > .wf-scroll > .wf-editor > .wf-question,
+  .wf-edit-panel .qr-results > :is(.qr-field, .wf-question),
+  .qb-inline > .wf-question {
+    animation: wf-reveal-content 170ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .wf-grid .wf-items,
+  .wf-grid .wf-solution > .wf-answer-key,
+  .wf-grid .wf-passed,
+  .qb-layout .qb-extra,
+  .qb-layout .qb-selected,
+  .qb-layout .wf-solution > .wf-answer-key {
+    animation: wf-reveal-pane 130ms ease-out;
+  }
+  .qb-layout :is(.qb-arrow, .qb-fold-icon) {
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .qb-layout .qb-heat td button {
+    transition:
+      background-color 140ms ease-out,
+      filter 140ms ease-out;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wf-progress .animate-spin {
+    animation: none;
+  }
+  .wf-notes .transition-transform,
+  .qb-layout :is(.qb-branch-panel, .qb-matrix-panel) {
+    transition: none;
+  }
+}

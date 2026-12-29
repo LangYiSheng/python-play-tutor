@@ -1,3 +1,5 @@
+import { useAuthoringFlow } from "./authoring-flow";
+import { DrawSettings, PreviewActions } from "./activity-preview-tools";
 import { matchesQuestionKind, QuestionKindSelect } from "@/components/question-kind-select";
 import { useMemo, useState, type ReactNode } from "react";
 import {
@@ -21,7 +23,7 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import { Empty } from "@/components/common";
+import { Empty, Pager } from "@/components/common";
 import { QuestionUsageBadges } from "@/components/question-usage-badges";
 import { SelectField } from "@/components/select-field";
 import { Badge } from "@/components/ui/badge";
@@ -177,13 +179,14 @@ export function FixedActivityLeftRail({
   onSubmitAiFill,
   onOpenFullAiDialog,
 }: FixedLeftRailProps) {
+  const flow = useAuthoringFlow();
   const isAssessment = category === "assessment";
   const quotaModeActive = !isExistingFixedPaper || reassembleOpen || reassembled;
   const locked = !!paper && (paper.busy || paper.generating > 0 || isChapterFillRunning || fillSubmitting);
   const { confirm, dialog } = usePaperConfirmation(locked);
   const [recipeOpen, setRecipeOpen] = useState(false);
   const showFillBlock =
-    !isChapterFillRunning && quotaModeActive && (isAssessment ? assessmentFillPlan.total > 0 : isColdStart || totalGap > 0);
+    !flow && !isChapterFillRunning && quotaModeActive && (isAssessment ? assessmentFillPlan.total > 0 : isColdStart || totalGap > 0);
   const compactCards = isAssessment && showFillBlock && fillPreset === "custom";
 
   const codingFillTotal =
@@ -750,6 +753,7 @@ export function FixedActivityRightCanvas({
   onClearSelectedQuestions,
   onOpenCoursewarePage,
 }: FixedRightCanvasProps) {
+  const flow = useAuthoringFlow();
   const isAssessment = category === "assessment";
   const rightTab = paper && requestedTab === "blueprint" ? "paper" : requestedTab;
   const locked = !!paper && (paper.busy || paper.generating > 0 || isChapterFillRunning || fillSubmitting || assembling);
@@ -781,9 +785,13 @@ export function FixedActivityRightCanvas({
   const [poolKind, setPoolKind] = useState("all");
   const [poolPoint, setPoolPoint] = useState<number | null>(null);
   const [poolPage, setPoolPage] = useState(1);
-  const [poolPageSize, setPoolPageSize] = useState(8);
+  const [poolPageSize, setPoolPageSize] = useState(flow ? 10 : 8);
+  const poolEligible = useMemo(
+    () => flow && difficulty !== "all" ? eligibleAll.filter(q => q.difficulty === difficulty) : eligibleAll,
+    [flow, difficulty, eligibleAll],
+  );
 
-  const showReviewTab = !isChapterFillRunning && (paper || draftCount > 0 || rightTab === "review");
+  const showReviewTab = !flow && !isChapterFillRunning && (paper || draftCount > 0 || rightTab === "review");
   const selectedKpSet = useMemo(() => new Set(selectedKpIds), [selectedKpIds]);
   const kpTitleById = useMemo(() => new Map(points.map((p) => [p.id, p.title])), [points]);
 
@@ -831,7 +839,7 @@ export function FixedActivityRightCanvas({
 
   const tabs = useMemo(() => {
     const list: { key: FixedRightTab; label: string; badge?: number; highlight?: boolean }[] = [];
-    if (!paper && isColdStart && selectedQuestionIds.length === 0) {
+    if (!flow && !paper && isColdStart && selectedQuestionIds.length === 0) {
       list.push({
         key: "blueprint",
         label: "练习结构蓝图",
@@ -846,10 +854,10 @@ export function FixedActivityRightCanvas({
       });
       list.push({
         key: "picker",
-        label: isAssessment ? "手动选题" : "从题库挑题",
-        badge: eligibleAll.length,
+        label: isAssessment && !flow ? "手动选题" : "从题库挑题",
+        badge: poolEligible.length,
       });
-      if (rightTab === "custom") {
+      if (flow || rightTab === "custom") {
         list.push({ key: "custom", label: "题型与知识点" });
       }
     }
@@ -869,9 +877,10 @@ export function FixedActivityRightCanvas({
     paper,
     isAssessment,
     blueprintData.total,
-    eligibleAll.length,
+    poolEligible.length,
     rightTab,
     showReviewTab,
+    flow,
     draftCount,
   ]);
 
@@ -883,13 +892,13 @@ export function FixedActivityRightCanvas({
 
   const poolFiltered = useMemo(() => {
     const term = poolSearch.trim().toLowerCase();
-    return eligibleAll.filter((q) => {
+    return poolEligible.filter((q) => {
       if (!matchesQuestionKind(poolKind, q)) return false;
       if (poolPoint && !q.knowledge_point_ids.includes(poolPoint)) return false;
       if (!term) return true;
       return `${q.title} ${q.prompt_preview ?? ""}`.toLowerCase().includes(term);
     });
-  }, [eligibleAll, poolKind, poolPoint, poolSearch]);
+  }, [poolEligible, poolKind, poolPoint, poolSearch]);
 
   const poolTotalPages = Math.max(1, Math.ceil(poolFiltered.length / poolPageSize));
   const safePoolPage = Math.min(poolPage, poolTotalPages);
@@ -927,7 +936,30 @@ export function FixedActivityRightCanvas({
   }
 
   const rightSlot =
-    rightTab === "paper" || rightTab === "blueprint" ? (
+    flow && (rightTab === "paper" || rightTab === "picker") ? (
+      <>
+        <DrawSettings
+          locked={locked || assembling}
+          assessmentOnly={isAssessment ? assessmentOnly : undefined}
+          onAssessmentOnlyChange={value => { setPoolPage(1); onAssessmentOnlyChange(value); }}
+          difficulty={difficulty}
+          onDifficultyChange={value => { setPoolPage(1); onDifficultyChange(value); }}
+        />
+        {rightTab === "paper" && (
+          <PreviewActions
+            redraw={!fixedPractice && quotaModeActive && !isColdStart ? {
+              label: selectedQuestionIds.length > 0 ? "整套重抽" : "从题库抽题",
+              disabled: locked || poolEligible.length === 0,
+              busy: assembling,
+              onClick: () => assemble(selectedQuestionIds.length > 0),
+            } : undefined}
+            showAnswers={showAnswers}
+            onShowAnswers={setShowAnswers}
+            hasQuestions={paperQuestionIds.length > 0}
+          />
+        )}
+      </>
+    ) : rightTab === "paper" || rightTab === "blueprint" ? (
       <>
         {isAssessment && (
           <label
@@ -984,10 +1016,10 @@ export function FixedActivityRightCanvas({
         size="sm"
         disabled={locked || assembling}
         onClick={() => {
-          if (eligibleAll.length > 0) {
+          if (poolEligible.length > 0) {
             assemble(false);
           } else {
-            onSelectTab(!paper && isColdStart ? "blueprint" : "paper");
+            onSelectTab(!flow && !paper && isColdStart ? "blueprint" : "paper");
           }
         }}
       >
@@ -996,7 +1028,7 @@ export function FixedActivityRightCanvas({
         ) : (
           <Wand2 aria-hidden="true" />
         )}
-        {eligibleAll.length > 0 ? "按配额抽卷" : "完成"}
+        {poolEligible.length > 0 ? (flow ? "从题库抽题" : "按配额抽卷") : "完成"}
       </Button>
     ) : null;
 
@@ -1050,18 +1082,18 @@ export function FixedActivityRightCanvas({
           <fieldset disabled={locked} className="min-w-0 space-y-4 rounded-lg border border-border bg-card p-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
               <div>
-                <h4 className="text-sm font-semibold text-foreground">题型配额与题量</h4>
-                <p className="text-xs text-muted-foreground tabular-nums">
+                <h4 className="text-sm font-semibold text-foreground">{flow ? "每种题型出几道？" : "题型配额与题量"}</h4>
+                {!flow && <p className="text-xs text-muted-foreground tabular-nums">
                   合计目标 {totalTargetCount} 题 · 预计作答约 {targetMinutes} 分钟
-                </p>
+                </p>}
               </div>
-              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-foreground">
+              {!fixedPractice && <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-foreground">
                 <Checkbox
                   checked={splitCoding}
                   onCheckedChange={(checked: boolean) => onSplitCodingChange(checked)}
                 />
                 <span>细分编程子类（填空/改错/设计）</span>
-              </label>
+              </label>}
             </div>
 
             <div className="divide-y divide-border">
@@ -1226,11 +1258,11 @@ export function FixedActivityRightCanvas({
                   onClick={() => onReorderPractice(sortPracticeSelection(selectedQuestionIds, sortable, points, "point"))}>
                   按知识点排序
                 </Button>
-                <span className="text-xs text-muted-foreground">
+                {!flow && <span className="text-xs text-muted-foreground">
                   {paper?.drafts.length || sortableCount < selectedQuestionIds.length
                     ? "仅调整可用题目的顺序，其他题位保持不变。"
                     : "排序后仍可手动调整。"}
-                </span>
+                </span>}
               </div>
             )}
             {coverage && coverage.uncovered.length > 0 && (
@@ -1247,7 +1279,7 @@ export function FixedActivityRightCanvas({
                     .join("、")}
                   {coverage.uncovered.length > 2 ? ` 等 ${coverage.uncovered.length} 个` : ""}
                 </span>
-                {!isChapterFillRunning && (
+                {!flow && !isChapterFillRunning && (
                   <button
                     type="button"
                     disabled={locked || fillSubmitting}
@@ -1270,7 +1302,7 @@ export function FixedActivityRightCanvas({
               <div className="py-10">
                 <Empty
                   title="当前尚未选入题目"
-                  description={isAssessment
+                  description={flow ? "可从题库挑题，或点击「下一步」生成新题。" : isAssessment
                     ? "可从「手动选题」加入题目，或在左侧设置目标题量后补题。"
                     : "可按配额自动抽卷，或切换到「从题库挑题」加入题目。"}
                 />
@@ -1444,7 +1476,7 @@ export function FixedActivityRightCanvas({
                   }}
                 />
               </div>
-              {paper?.bindings && (
+              {(paper?.bindings || (flow && points.length > 0)) && (
                 <SelectField aria-label="按知识点筛选可选题库" className="h-7 max-w-48 bg-background text-xs"
                   value={String(poolPoint ?? "all")} onValueChange={v => {
                     setPoolPoint(v === "all" ? null : Number(v));
@@ -1454,7 +1486,7 @@ export function FixedActivityRightCanvas({
                   {points.map(p => <option key={p.id} value={String(p.id)}>{p.title}</option>)}
                 </SelectField>
               )}
-              {paper && (
+              {(paper || flow) && (
                 <QuestionKindSelect
                   aria-label="按题型筛选可选题库"
                   className="h-7 w-28 bg-background text-xs"
@@ -1463,7 +1495,7 @@ export function FixedActivityRightCanvas({
                     setPoolKind(v);
                     setPoolPage(1);
                   }}
-                  scope={isAssessment ? "assessment" : "objective"}
+                  scope={isAssessment ? "assessment" : fixedPractice ? "objective" : "programming"}
                 />
               )}
             </div>
@@ -1471,7 +1503,8 @@ export function FixedActivityRightCanvas({
               <div className="py-10">
                 <Empty
                   title="暂无匹配的可用题目"
-                  description={paper ? `可调整筛选条件，或返回${isAssessment ? "试卷预览" : "已选题单"}用 AI 补题。` : undefined}
+                  description={flow ? "可调整抽题设置，或点击「下一步」生成新题。" :
+                    paper ? `可调整筛选条件，或返回${isAssessment ? "试卷预览" : "已选题单"}用 AI 补题。` : undefined}
                 />
               </div>
             ) : (
@@ -1531,13 +1564,19 @@ export function FixedActivityRightCanvas({
                 })}
               </div>
             )}
-            <CompactPager
+            {flow ? <Pager
+              page={safePoolPage}
+              size={poolPageSize}
+              total={poolFiltered.length}
+              onPage={setPoolPage}
+              onSize={size => { setPoolPageSize(size); setPoolPage(1); }}
+            /> : <CompactPager
               page={safePoolPage}
               pageSize={poolPageSize}
               total={poolFiltered.length}
               onPage={setPoolPage}
               onPageSize={setPoolPageSize}
-            />
+            />}
           </div>
         )}
       </div>

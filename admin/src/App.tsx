@@ -1,3 +1,4 @@
+import { useAuthoringFlow } from "@/features/assessments/authoring-flow";
 import { TablePreferences } from "@/components/management-table";
 import { RouteErrorBoundary, lazyRoute } from "@/components/route-error-boundary";
 import brandIconUrl from "@/assets/favicon.svg";
@@ -728,9 +729,15 @@ function Workbench() {
       ? course.id
       : null;
   const creation = useCreationNotices(activeCourseIdForBadge, user?.id, inboxOpen);
-  const inboxBadge = useCourseInboxBadge(
+  const flow = useAuthoringFlow();
+  const inboxFeed = useCourseInboxBadge(
     activeCourseIdForBadge, inboxRevision, inboxOpen && inboxTab === "jobs", user?.id,
   );
+  const inboxBadge = flow ? {
+    ...inboxFeed, materialCount: 0, materialPagesCount: 0, questionCount: 0,
+    reviewCount: flow.queue.count, activeJobsCount: flow.queue.running.length,
+    totalBadge: flow.queue.total,
+  } : inboxFeed;
   const adminBadge = useAdminInboxBadge(
     Boolean(user && !user.must_change_password && user.role === "admin" && globalPage),
     inboxRevision,
@@ -1349,7 +1356,7 @@ function Workbench() {
     setTownDialogOpen(true);
   }
 
-  const documentTitle = resolveDocumentTitle({
+  const documentTitle = flow && page === "assessments" ? `智能题库 · ${course?.name ?? "教学工作台"}` : resolveDocumentTitle({
     loading,
     user,
     page,
@@ -2219,6 +2226,7 @@ function Workbench() {
                     <div key={group}>
                       <p className="nav-label">{group}</p>
                       {coursePrimaryNav
+                        .map(item => flow && item.key === "assessments" ? { ...item, title: "智能题库" } : item)
                         .filter((item) => item.group === group)
                         .map((item) => {
                           const Icon = item.icon;

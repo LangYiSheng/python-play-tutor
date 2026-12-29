@@ -1,3 +1,4 @@
+import { useAuthoringFlow } from "@/features/assessments/authoring-flow";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
@@ -93,6 +94,7 @@ export function ChapterKpsView({
   const [createOpen, setCreateOpen] = useState(false);
   const [editingPointId, setEditingPointId] = useState<number | null>(null);
   const [deletingPoint, setDeletingPoint] = useState<KnowledgePointItem | null>(null);
+  const flow = useAuthoringFlow();
   const [aiPoint, setAiPoint] = useState<KnowledgePointItem | null>(null);
 
   useEffect(() => {
@@ -404,7 +406,7 @@ export function ChapterKpsView({
                             type="button"
                             size="xs"
                             variant="outline"
-                            onClick={() => setAiPoint(pt)}
+                            onClick={() => flow ? flow.launch("kp", pt.id) : setAiPoint(pt)}
                           >
                             <Sparkles /> AI 出题
                           </Button>

@@ -68,6 +68,7 @@ export interface NarrationCoverage {
 }
 
 export interface NarrationList {
+  original_page_count?: number;
   material_id: number;
   title: string;
   coverage: NarrationCoverage;

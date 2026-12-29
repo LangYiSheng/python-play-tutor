@@ -1,3 +1,4 @@
+import { useAuthoringFlow } from "./authoring-flow";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Database,
@@ -78,17 +79,25 @@ function readParams(search: string = location.search): RouteParams {
   };
 }
 
-export function AssessmentsPage({
-  courseId,
-  routeSearch,
-  onOpenCoursewarePage,
-  onOpenChapterActivity,
-}: {
+interface AssessmentsPageProps {
   courseId: number;
   routeSearch?: string;
   onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
   onOpenChapterActivity?: (chapterId: number, activityId?: string | null) => void;
-}) {
+}
+
+export function AssessmentsPage(props: AssessmentsPageProps) {
+  const flow = useAuthoringFlow();
+  if (flow) return <flow.Bank courseId={props.courseId} routeSearch={props.routeSearch} />;
+  return <AssessmentWorkspace {...props} />;
+}
+
+function AssessmentWorkspace({
+  courseId,
+  routeSearch,
+  onOpenCoursewarePage,
+  onOpenChapterActivity,
+}: AssessmentsPageProps) {
   const [route, setRoute] = useState<RouteParams>(() => readParams(routeSearch ?? location.search));
   const lastRouteSearchRef = useRef<string | undefined>(routeSearch);
   const [aiOpen, setAiOpen] = useState(false);

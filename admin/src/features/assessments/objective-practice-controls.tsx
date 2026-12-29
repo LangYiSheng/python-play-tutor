@@ -1,7 +1,9 @@
+import { useState } from "react";
+import { Minus, Plus } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { fixedRatios, minimumCount, type FixedTarget, type PracticeTarget } from "@/features/activities/practice-quotas";
 import { objectivePracticeKinds, questionKindLabels } from "../../../../shared/questions";
-import { clampCustomMixRatios, practiceCounts, QuestionMixRecipeControl, type PracticeObjectiveKey } from "./studio-v2-shared";
+import { questionKindMeta, clampCustomMixRatios, practiceCounts, QuestionMixRecipeControl, type PracticeObjectiveKey } from "./studio-v2-shared";
 
 interface QuotaInputsProps {
   target: PracticeTarget;
@@ -9,6 +11,7 @@ interface QuotaInputsProps {
   disabled: boolean;
   point: string;
   available?: Record<string, number>;
+  compact?: boolean;
 }
 
 function boundedCount(raw: string, max: number) {
@@ -47,7 +50,7 @@ export function FixedDistribution({target, onChange, disabled}: {
 }
 
 export function PracticeQuotaInputs({
-  target, onChange, disabled, point, available,
+  target, onChange, disabled, point, available, compact,
 }: QuotaInputsProps) {
   const required = minimumCount(target.by_kind);
   const rest = target.total - required;
@@ -57,6 +60,52 @@ export function PracticeQuotaInputs({
   const limit = 20;
 
   const pool = target.pool_by_kind;
+  const [minimum, setMinimum] = useState(false);
+  const field = pool && !minimum ? "pool_by_kind" : "by_kind";
+  const update = (key: "by_kind" | "pool_by_kind", kind: typeof objectivePracticeKinds[number], next: number) => {
+    const counts = { ...target[key] };
+    if (next) counts[kind] = next;
+    else delete counts[kind];
+    if (key === "pool_by_kind") {
+      if (next < (target.by_kind[kind] ?? 0) || !minimumCount(counts)) return;
+      onChange({ ...target, pool_by_kind: counts });
+    } else {
+      const updated = { ...target, by_kind: counts };
+      if (pool && next > (pool[kind] ?? 0)) updated.pool_by_kind = { ...pool, [kind]: next };
+      onChange(updated);
+    }
+  };
+
+  if (compact) return (
+    <div className="wf-quota" role="group" aria-label={point + "题型"}>
+      <div className="wf-quota-head">
+        {pool ? <div>
+          <button type="button" aria-pressed={!minimum} onClick={() => setMinimum(false)}>备题数量</button>
+          <button type="button" aria-pressed={minimum} onClick={() => setMinimum(true)}>每轮必抽</button>
+        </div> : <b>每轮必抽</b>}
+        <span>{field === "pool_by_kind" && pool ? `共备 ${minimumCount(pool)} 道，每轮抽 ${target.total} 道`
+          : rest > 0 ? `其余 ${rest} 道随机抽取` : `每轮抽 ${required} 道`}</span>
+      </div>
+      <div className="wf-quota-grid">
+        {objectivePracticeKinds.map(kind => {
+          const meta = questionKindMeta(kind);
+          const count = target[field]?.[kind] ?? 0;
+          const min = field === "by_kind" ? 0 : Math.max(target.by_kind[kind] ?? 0, pool && minimumCount(pool) === count ? 1 : 0);
+          const label = point + questionKindLabels[kind] + (field === "by_kind" ? "每轮必抽" : "备题数量");
+          return <div key={kind}>
+            <span title={`题库有 ${available?.[kind] ?? 0} 道`}><i style={{background:meta.colorVar}}/>{meta.shortLabel}</span>
+            <div className="wf-adjust">
+              <button type="button" aria-label={"减少" + label} disabled={disabled || count <= min} onClick={() => update(field,kind,count-1)}><Minus/></button>
+              <input type="number" min={min} max={limit} aria-label={label} value={count}
+                onFocus={e=>e.currentTarget.select()} disabled={disabled}
+                onChange={e=>update(field,kind,boundedCount(e.target.value,limit))}/>
+              <button type="button" aria-label={"增加" + label} disabled={disabled || count >= limit} onClick={() => update(field,kind,count+1)}><Plus/></button>
+            </div>
+          </div>;
+        })}
+      </div>
+    </div>
+  );
   const inputs = (fieldName: "by_kind" | "pool_by_kind") => objectivePracticeKinds.map((kind) => {
     const label = questionKindLabels[kind];
     const value = target[fieldName]?.[kind] ?? 0;
@@ -69,18 +118,7 @@ export function PracticeQuotaInputs({
         className="h-7 min-w-0 bg-background px-1.5 text-center text-xs tabular-nums"
         onFocus={(e) => e.currentTarget.select()}
         onChange={(e) => {
-          const next = boundedCount(e.currentTarget.value, limit);
-          const counts = { ...target[fieldName] };
-          if (next) counts[kind] = next;
-          else delete counts[kind];
-          if (fieldName === "pool_by_kind") {
-            if (next < (target.by_kind[kind] ?? 0) || !minimumCount(counts)) return;
-            onChange({ ...target, pool_by_kind: counts });
-          } else {
-            const updated = { ...target, by_kind: counts };
-            if (pool && next > (pool[kind] ?? 0)) updated.pool_by_kind = { ...pool, [kind]: next };
-            onChange(updated);
-          }
+          update(fieldName, kind, boundedCount(e.currentTarget.value, limit));
         }}
       />
     );

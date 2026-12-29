@@ -249,6 +249,7 @@ export interface ChapterPrepSummary {
 }
 
 export interface ChapterPrepInput {
+  reviewByDeck?: boolean;
   chapter: Chapter;
   chapterMaterials: Material[];
   materialTasks?: ChapterMaterialTask[];
@@ -314,6 +315,7 @@ function detectThresholdTierLabel(
  * or triggers contradictory "missing release" blockers when opening a chapter.
  */
 export function computeChapterPrepSummary({
+  reviewByDeck = false,
   chapter,
   chapterMaterials,
   materialTasks,
@@ -408,6 +410,7 @@ export function computeChapterPrepSummary({
   let insertedCheckTodo: ChapterPrepTodoItem | null = null;
   let chapterTotalPages = 0;
   let chapterAcceptedPages = 0;
+  let pendingDeckCount = 0;
   let chapterPlayablePages = 0;
   let chapterInsertedCount = 0;
 
@@ -441,9 +444,10 @@ export function computeChapterPrepSummary({
 
       if (!hasValidVideoStats || acceptedPages < totalPages) {
         check2ScriptsReady = false;
+        pendingDeckCount++;
         const unaccepted = Math.max(0, totalPages - acceptedPages);
         const scriptTodo: ChapterPrepTodoItem =
-          acceptedPages === 0
+          acceptedPages === 0 && !reviewByDeck
             ? {
                 key: `script-empty-${deck.id}`,
                 stage: 1,
@@ -464,11 +468,11 @@ export function computeChapterPrepSummary({
                 key: `script-pending-${deck.id}`,
                 stage: 1,
                 level: "warn",
-                text: `「${name}」有 ${unaccepted} 页讲稿待审校`,
-                shortText: `有 ${unaccepted} 页讲稿待审校`,
-                sub: `已接受 ${acceptedPages}/${totalPages} 页，全部接受后即完成梳理`,
+                text: reviewByDeck ? `「${name}」讲稿待审` : `「${name}」有 ${unaccepted} 页讲稿待审校`,
+                shortText: reviewByDeck ? "讲稿待审" : `有 ${unaccepted} 页讲稿待审校`,
+                sub: reviewByDeck ? "可修改各页讲稿，整份确认通过" : `已接受 ${acceptedPages}/${totalPages} 页，全部接受后即完成梳理`,
                 actionKind: "open_deck_script",
-                actionLabel: "去审校讲稿",
+                actionLabel: reviewByDeck ? "审核整份" : "去审校讲稿",
                 materialId: deck.id,
                 materialTitle: deck.title,
                 materialKind: deck.kind,
@@ -791,7 +795,9 @@ export function computeChapterPrepSummary({
       label: "讲稿梳理",
       done: check2ScriptsReady,
       stage: 1,
-      detail: check2ScriptsReady
+      detail: reviewByDeck && readyDecks.length > 0
+        ? (pendingDeckCount ? `${pendingDeckCount} 份课件讲稿待审` : "讲稿已全部审核")
+        : check2ScriptsReady
         ? chapterTotalPages > 0
           ? `已审 ${chapterAcceptedPages}/${chapterTotalPages} 页`
           : "讲稿已全部审校"

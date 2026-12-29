@@ -1,3 +1,4 @@
+import { useAuthoringFlow } from "@/features/assessments/authoring-flow";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -312,6 +313,7 @@ function InboxDrawer({
   onOpenCourse,
   onUpdated,
 }: GlobalInboxSheetProps) {
+  const flow = useAuthoringFlow();
   const isAdminMode = mode === "admin" || !courseId;
   const [tab, setTab] = useState<InboxTab>(isAdminMode ? "jobs" : initialTab);
   const local = useInboxFeed(!feed && open ? (isAdminMode ? "admin" : courseId) : null, 0, isAdminMode || tab === "jobs");
@@ -364,7 +366,7 @@ function InboxDrawer({
   }, [debouncedQSearch.committed, courseId, qPageSize]);
 
   const review = inbox.reviewSummary;
-  const reviewing = open && !isAdminMode && courseId && tab === "review" && (review || inbox.jobsError);
+  const reviewing = !flow && open && !isAdminMode && courseId && tab === "review" && (review || inbox.jobsError);
   const matResource = useResource<MaterialReviewPage>(
     reviewing ? `/teacher/courses/${courseId}/content-review/materials?page=${matPageNum}&size=20` : null,
     review?.narration_count ?? 0,
@@ -539,7 +541,7 @@ function InboxDrawer({
   const qStart = qTotal === 0 ? 0 : (qPageNum - 1) * qPageSize + 1;
   const qEnd = Math.min(qTotal, qPageNum * qPageSize);
 
-  const activeRunningCount = inbox.activeJobsCount;
+  const activeRunningCount = flow && !isAdminMode ? flow.queue.running.length : inbox.activeJobsCount;
   const undismissedFailedCount = inbox.failedJobsCount;
 
   const pageNumbers = useMemo(() => {
@@ -1058,10 +1060,10 @@ function InboxDrawer({
             )}
             {isAdminMode ? "全站后台任务" : "待处理"}
           </SheetTitle>
-          <SheetDescription>
+          <SheetDescription className={flow && !isAdminMode ? "sr-only" : undefined}>
             {isAdminMode
               ? "查看全站讲稿、配音与 AI 工作室运行队列及异常恢复"
-              : "处理学生投稿与练习反馈，审校讲稿和题目，恢复异常任务"}
+              : flow ? "按批次审核题目，按课件审核讲稿。暂存的工作可在后台任务中继续。" : "处理学生投稿与练习反馈，审校讲稿和题目，恢复异常任务"}
           </SheetDescription>
         </SheetHeader>
 
@@ -1083,7 +1085,7 @@ function InboxDrawer({
                   <CheckCircle2 className="size-4" aria-hidden />
                   待审核
                   <Badge variant="secondary" className="h-4.5 px-1.5 text-[11px] tabular-nums">
-                    {reviewCountsLoaded ? reviewBadgeCount : "…"}
+                    {flow ? flow.queue.count + (creation?.count ?? 0) : reviewCountsLoaded ? reviewBadgeCount : "…"}
                   </Badge>
                 </TabsTrigger>
                 <TabsTrigger value="jobs" className="gap-1.5">
@@ -1161,6 +1163,7 @@ function InboxDrawer({
                   <Separator />
                 </>
               )}
+              {flow ? <flow.InboxPane tab="review" close={() => onOpenChange(false)} /> : <>
               {/* Section 1: Pending narration decks */}
               <section className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
@@ -1647,11 +1650,17 @@ function InboxDrawer({
                   </div>
                 )}
               </section>
+              </>}
             </TabsContent>
 
             {/* Tab 2: 后台任务 */}
             <TabsContent value="jobs" className="min-h-0 flex-1 overflow-hidden flex flex-col">
-              {jobsPanel}
+              {flow ? (
+                <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+                  <flow.InboxPane tab="jobs" close={() => onOpenChange(false)} />
+                  {(runningJobs.length > 0 || historyJobs.length > 0 || jobsError) && jobsPanel}
+                </div>
+              ) : jobsPanel}
             </TabsContent>
           </Tabs>
         )}

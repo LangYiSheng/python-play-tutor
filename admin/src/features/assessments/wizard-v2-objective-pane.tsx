@@ -1,3 +1,5 @@
+import { useAuthoringFlow } from "./authoring-flow";
+import { PracticeDrawPlan, type DrawView } from "./practice-draw-plan";
 import { drawPreview, requiredKinds } from "./practice-preview";
 import { objectivePracticeKinds, questionKindLabels } from "../../../../shared/questions";
 import type { FixedTarget, PracticeTarget } from "@/features/activities/practice-quotas";
@@ -174,6 +176,7 @@ export function ObjectiveLeftRail({
   onTargetChange,
   onOpenFullAiDialog,
 }: ObjectiveLeftRailProps) {
+  const flow = useAuthoringFlow();
   const showRecipe = !isChapterFillRunning && mode === "goals" && totalGap > 0;
   const compactTiers = mode === "goals" && showRecipe && fillPreset === "custom";
   const enabledRows = useMemo(() => allGoalRows.filter((r) => r.enabled), [allGoalRows]);
@@ -355,7 +358,7 @@ export function ObjectiveLeftRail({
           activeJobs={activeJobs}
           compact
         />
-      ) : showRecipe || mode === "fixed" ? (
+      ) : !flow && (showRecipe || mode === "fixed") ? (
         <div className="space-y-2.5 rounded-lg border border-border bg-card p-3">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-foreground">{mode === "goals" ? "AI 补题配方" : "AI 补齐空位"}</span>
@@ -578,10 +581,12 @@ export function ObjectiveRightCanvas({
   onRetryGoalsPreview,
   onOpenCoursewarePage,
 }: ObjectiveRightCanvasProps) {
+  const flow = useAuthoringFlow();
   const [previewSeed, setPreviewSeed] = useState(() => Math.floor(Math.random() * 2 ** 32));
   const [showAnswers, setShowAnswers] = useState(false);
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
   const [kpSearch, setKpSearch] = useState("");
+  const [drawView, setDrawView] = useState<DrawView>("matrix");
   const locked = paper.busy || isChapterFillRunning;
   const { confirm, dialog } = usePaperConfirmation(locked);
   const enabledRows = useMemo(() => allGoalRows.filter((r) => r.enabled), [allGoalRows]);
@@ -660,6 +665,35 @@ export function ObjectiveRightCanvas({
       else next.add(key);
       return next;
     });
+  }
+
+  if (flow && rightTab !== "review") {
+    return (
+      <PracticeDrawPlan
+        view={rightTab === "tune" ? "settings" : drawView}
+        DrawQuestion={flow.DrawQuestion}
+        rows={allGoalRows}
+        sample={sampledRound}
+        roundKey={previewSeed}
+        fillPlan={fillPlan}
+        activeGoalsPreviewError={activeGoalsPreviewError}
+        onRetryGoalsPreview={onRetryGoalsPreview}
+        locked={locked}
+        showAnswers={showAnswers}
+        onShowAnswers={setShowAnswers}
+        onRedraw={() => setPreviewSeed(Math.floor(Math.random() * 2 ** 32))}
+        onView={next => {
+          setDrawView(next === "round" ? "round" : "matrix");
+          if (next === "settings") onSelectTab("tune");
+          else if (rightTab !== "preview") onSelectTab("preview");
+        }}
+        onUpdateGoalField={onUpdateGoalField}
+        onGoalRequirements={onGoalRequirements}
+        onToggleKp={onToggleKp}
+        onSelectAllKps={onSelectAllKps}
+        onAdjustKpFillCount={onAdjustKpFillCount}
+      />
+    );
   }
 
   const rightSlot =

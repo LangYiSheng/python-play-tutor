@@ -1,0 +1,162 @@
+.wf-review .qr-original,
+.wf-review .qr-results {
+  gap: 14px;
+  padding-block: 20px;
+}
+.qr-original .wf-question {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+}
+.qr-original .wf-question > :not(.wf-choice) {
+  grid-column: 1 / -1;
+}
+.qr-original .wf-question .wf-choice {
+  padding: 7px 10px;
+  overflow-wrap: anywhere;
+}
+.qr-original .wf-solution {
+  padding: 10px 0 0;
+}
+.qr-original .wf-solution .wf-answer-key {
+  margin-top: 6px;
+}
+.qr-request {
+  flex: none;
+  max-height: 58%;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  background: color-mix(in srgb, var(--muted) 48%, var(--background));
+}
+.wf-review .qr-request .wf-editor {
+  position: relative;
+  container-type: inline-size;
+  padding-block: 10px 16px;
+  gap: 8px;
+}
+.qr-request .qr-pen {
+  position: absolute;
+  margin-top: 13px;
+  width: 16px;
+  height: 16px;
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+.qr-request:has(.wf-write:focus-visible) {
+  background: color-mix(in srgb, var(--muted) 90%, var(--background));
+}
+.qr-request:has(.wf-write:focus-visible) .qr-pen {
+  color: var(--foreground);
+}
+.qr-request .wf-compose.is-short {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.qr-request .wf-compose.is-short .wf-write {
+  min-height: clamp(54px, 7dvh, 78px);
+  max-height: max(78px, 15dvh);
+  padding: 8px 0 6px 26px;
+  caret-color: var(--foreground);
+}
+.qr-request .wf-compose > .wf-line {
+  margin-left: -8px;
+  padding: 0;
+  gap: 6px 2px;
+}
+.qr-request .wf-compose > .wf-line > button {
+  padding-inline: 8px;
+  font-size: 13px;
+}
+.qr-request .wf-compose .wf-line button[aria-pressed='true'] {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+}
+.qr-request .wf-compose > .wf-line > button:hover {
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+}
+.qr-request .qr-actions {
+  order: 1;
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-left: 10px;
+}
+.qr-request .wf-compose .qr-actions button {
+  color: var(--foreground);
+  font-size: 13px;
+}
+.qr-request .wf-compose .qr-actions button:last-child {
+  color: var(--primary-foreground);
+}
+@container (width < 660px) {
+  .qr-request .qr-actions {
+    flex: 1 0 100%;
+    margin: 2px 0 0;
+  }
+  .qr-request .wf-compose > .wf-line > button {
+    padding-inline: 6px;
+  }
+}
+.qr-field {
+  padding-block: 14px;
+  border-top: 1px solid var(--border);
+  container-type: inline-size;
+}
+.qr-field h4 {
+  font-size: 14px;
+  font-weight: 600;
+}
+.qr-changes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  margin-top: 10px;
+}
+.qr-changes > div {
+  color: var(--muted-foreground);
+}
+.qr-changes > div:last-child {
+  color: var(--foreground);
+}
+.qr-changes b {
+  display: block;
+  font-size: 12px;
+  font-weight: 550;
+}
+.qr-changes p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.85;
+  margin-top: 4px;
+}
+.qr-changes mark {
+  background: color-mix(in srgb, #ef8555 13%, transparent);
+  color: inherit;
+  border-radius: 3px;
+}
+.qr-changes > div:last-child :is(b, mark) {
+  color: light-dark(#087750, #7cdcb2);
+}
+.qr-changes > div:last-child mark {
+  background: color-mix(in srgb, #19a66e 12%, transparent);
+}
+@container (width < 520px) {
+  .qr-changes {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+}
+@media (max-width: 880px) {
+  .qr-request {
+    max-height: none;
+    overflow: visible;
+    position: sticky;
+    bottom: 0;
+  }
+  .qr-original .wf-question {
+    grid-template-columns: 1fr;
+  }
+}

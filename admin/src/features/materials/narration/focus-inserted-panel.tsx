@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "cn";
+import { useAuthoringFlow } from "@/features/assessments/authoring-flow";
 import {
   ArrowLeft,
   BookOpen,
-  ChevronDown,
   ChevronRight,
   ListChecks,
   Save,
@@ -16,11 +16,6 @@ import { ErrorNotice } from "@/components/common";
 import { SelectField } from "@/components/select-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/components/ui/toast";
@@ -122,6 +117,9 @@ export function FocusInsertedPanel({
   createForPageRequest,
   onConsumeCreateForPageRequest,
 }: FocusInsertedPanelProps) {
+  const flow = useAuthoringFlow();
+  const launchLesson = flow?.launchLesson;
+  const lastResult = useRef(flow?.lessonResult?.seq);
   const sortedItems = useMemo(
     () =>
       [...items].sort(
@@ -156,7 +154,6 @@ export function FocusInsertedPanel({
     knowledgePointId: number | null;
   } | null>(null);
 
-  const [ruleOpen, setRuleOpen] = useState(false);
   const [busy, setBusy] = useState("");
   const [actionError, setActionError] = useState("");
   const [recommendOpen, setRecommendOpen] = useState(false);
@@ -172,10 +169,11 @@ export function FocusInsertedPanel({
   useEffect(() => {
     if (!recommendRequest) return;
     if (hasAvailablePages) {
-      setRecommendOpen(true);
+      if (launchLesson) launchLesson(currentPageNo);
+      else setRecommendOpen(true);
     }
     onConsumeRecommendRequest(recommendRequest.seq);
-  }, [recommendRequest, hasAvailablePages, onConsumeRecommendRequest]);
+  }, [recommendRequest, hasAvailablePages, onConsumeRecommendRequest, currentPageNo, launchLesson]);
 
   // Strictly sync draft ONLY from explicit selectedId changes (never auto-select on slide flip!).
   useEffect(() => {
@@ -190,6 +188,23 @@ export function FocusInsertedPanel({
     }
     setDraft((prev) => (prev?.mode === "create" ? prev : null));
   }, [selectedItem]);
+
+  useEffect(() => {
+    const result = flow?.lessonResult;
+    if (!result || lastResult.current === result.seq) return;
+    if (result.pageId == null) {
+      lastResult.current = result.seq;
+      return;
+    }
+    const item = items.find((entry) => entry.id === result.pageId);
+    if (!item || !result.ids.every((id) => item.config.question_ids.includes(id))) return;
+    lastResult.current = result.seq;
+    if (draft && draft.afterPageNo === item.after_page_no) {
+      initialCreateSnapshotRef.current = null;
+      onSelectId(item.id);
+      setDraft(toDraft(item));
+    }
+  }, [flow?.lessonResult, items, onSelectId, draft]);
 
   const isDirty = useMemo(
     () => isFocusInsertedDraftDirty(draft, selectedItem),
@@ -235,6 +250,14 @@ export function FocusInsertedPanel({
       const validAfter = availablePageNos.includes(targetPageNo)
         ? targetPageNo
         : availablePageNos[0];
+      const existing = launchLesson && items.find((item) => item.after_page_no === validAfter);
+      if (existing) {
+        initialCreateSnapshotRef.current = null;
+        setActionError("");
+        onSelectId(existing.id);
+        setDraft(toDraft(existing));
+        return;
+      }
       const matchedKp =
         materialPoints.find((pt) =>
           pt.sources.some(
@@ -266,7 +289,7 @@ export function FocusInsertedPanel({
         questions: [],
       });
     },
-    [availablePageNos, hasAvailablePages, materialId, materialPoints, onSelectId],
+    [availablePageNos, hasAvailablePages, materialId, materialPoints, onSelectId, items, launchLesson],
   );
 
   useEffect(() => {
@@ -364,6 +387,21 @@ export function FocusInsertedPanel({
 
   function openAiFromDraft() {
     if (!draft || !canUseAi) return;
+    if (launchLesson) {
+      if (items.some((item) => item.id !== draft.id && item.after_page_no === draft.afterPageNo)) {
+        setActionError("这一页已有随堂练习，请直接编辑该练习。");
+        return;
+      }
+      launchLesson(draft.afterPageNo, {
+        insertedPageId: draft.id,
+        afterPageNo: draft.afterPageNo,
+        title: draft.title,
+        knowledgePointId: draft.knowledgePointId,
+        reviewPageNo: draft.reviewPageNo,
+        existingQuestionIds: draft.questions.map((q) => q.id),
+      });
+      return;
+    }
     keepRecommendOpenRef.current = false;
     const kp = materialPoints.find((p) => p.id === draft.knowledgePointId);
     const kpPages = (
@@ -428,32 +466,6 @@ export function FocusInsertedPanel({
       {!draft ? (
         /* ==================== 态 1：默认列表总览态 ==================== */
         <div data-testid="focus-inserted-overview" className="space-y-3">
-          {/* 顶部极简 1 行计星说明（可展开查看细则，绝不占大框） */}
-          <Collapsible
-            open={ruleOpen}
-            onOpenChange={setRuleOpen}
-            className="rounded-lg border border-border/75 bg-muted/20 px-2.5 py-1.5"
-          >
-            <CollapsibleTrigger
-              type="button"
-              className="flex w-full items-center justify-between gap-2 text-left text-[11px] text-muted-foreground transition-colors hover:text-foreground"
-            >
-              <span className="truncate">
-                计星：读满 1★ · 随堂作答 2★ · 最新全对 3★
-              </span>
-              <ChevronDown
-                className={cn(
-                  "size-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-                  ruleOpen && "rotate-180",
-                )}
-                aria-hidden="true"
-              />
-            </CollapsibleTrigger>
-            <CollapsibleContent className="mt-1.5 border-t border-border/60 pt-1.5 text-[11px] leading-relaxed text-muted-foreground">
-              读满阅读要求得 1★，随堂全部作答得 2★，最新一次全对得 3★；自由翻页不拦截，答错时将展示对应题目的参考课件页。
-            </CollapsibleContent>
-          </Collapsible>
-
           {/* 两个清晰操作按钮 */}
           <div className="flex flex-wrap items-center gap-1.5">
             <Button
@@ -463,14 +475,16 @@ export function FocusInsertedPanel({
               disabled={Boolean(busy) || !hasAvailablePages}
               onClick={() => startCreateAfterPage(currentPageNo)}
             >
-              <span>+ 插在第 {currentPageNo} 页后</span>
+              {launchLesson && items.some((item) => item.after_page_no === currentPageNo)
+                ? <span>编辑第 {currentPageNo} 页随堂</span>
+                : <span>+ 插在第 {currentPageNo} 页后</span>}
             </Button>
             <Button
               type="button"
               size="xs"
               variant="outline"
               disabled={Boolean(busy) || !hasAvailablePages}
-              onClick={() => setRecommendOpen(true)}
+              onClick={() => launchLesson ? launchLesson(currentPageNo) : setRecommendOpen(true)}
             >
               <Wand2 /> 按知识点推荐随堂
             </Button>
@@ -754,6 +768,7 @@ export function FocusInsertedPanel({
                           )}
                         </div>
                       </div>
+                      {flow && <flow.TryLesson id={q.id} />}
                       <Button
                         type="button"
                         size="icon-xs"

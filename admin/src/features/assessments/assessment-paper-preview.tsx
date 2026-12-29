@@ -1,3 +1,4 @@
+import { useAuthoringFlow } from "./authoring-flow";
 import { useState } from "react";
 import { CheckCheck, LoaderCircle, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -93,8 +94,10 @@ export function AssessmentPaperSummary({
   const pending = drafts.length;
   const retryCount = Math.min(batch?.failed ?? 0, emptySlots.length);
   const goals = paper.practiceMode === "goals";
+  const shortage = goals ? Math.max(0, target - ready) : emptySlots.length;
   const subject = goals ? "智能刷题" : paper.practiceMode ? "题单" : "试卷";
   const scope = goals ? "本次" : paper.practiceMode ? "本题单" : "本卷";
+  const flow = useAuthoringFlow();
   const canReplace = !goals && ready + pending > 0;
   return (
     <>
@@ -119,15 +122,17 @@ export function AssessmentPaperSummary({
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/35 px-3.5 py-2 text-xs">
         <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground tabular-nums">
-          {quotaMode && <span>{goals ? "每轮" : "目标"} {target} 道</span>}
-          <span className="font-medium text-foreground">已就绪 {ready} 道</span>
+          {!flow && quotaMode && <span>{goals ? "每轮" : "目标"} {target} 道</span>}
+          {(!flow || ready > 0 || !quotaMode || !shortage) && (
+            <span className="font-medium text-foreground">{flow && !goals ? "已选" : "已就绪"} {ready} 道</span>
+          )}
           {pending > 0 && (
             <span className="font-medium text-amber-700 dark:text-amber-300">待审核 {pending} 道</span>
           )}
           {generating > 0 && <span>生成中 {generating} 道</span>}
-          {quotaMode && (goals
-            ? <span>每轮缺 {Math.max(0, target - ready)} 道</span>
-            : <span>空缺 {emptySlots.length} 道</span>)}
+          {quotaMode && (!flow || shortage > 0) && (
+            <span>{flow ? "待补充" : goals ? "每轮缺" : "空缺"} {shortage} 道</span>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-1">
           {pending > 0 && (
@@ -141,7 +146,7 @@ export function AssessmentPaperSummary({
               审核{scope} {pending} 道题
             </Button>
           )}
-          {quotaMode && target > 0 && canReplace && (
+          {!flow && quotaMode && target > 0 && canReplace && (
             <Button
               type="button"
               size="xs"
@@ -162,8 +167,8 @@ export function AssessmentPaperSummary({
             <Button
               type="button"
               size="xs"
-              variant="ghost"
-              className="text-muted-foreground"
+              variant={flow ? "outline" : "ghost"}
+              className={flow ? undefined : "text-muted-foreground"}
               disabled={locked}
               onClick={() => pending === 0 ? onClear() : confirm({
                 title: "清空题单？",

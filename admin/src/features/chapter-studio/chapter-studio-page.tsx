@@ -1,3 +1,4 @@
+import { useAuthoringFlow } from "@/features/assessments/authoring-flow";
 import {
   Suspense,
   useCallback,
@@ -1520,6 +1521,7 @@ function DeckRowItem({
   onDeleteMaterial: (material: Material) => void;
 }) {
   const { task, material } = entry;
+  const reviewByDeck = !!useAuthoringFlow();
   const drag = useSortable({ id: task.material_id, disabled: busy || !sortable });
   const isRequired = task.task_role === "required";
   const isPpt = task.kind.trim().toLowerCase() === "presentation";
@@ -1656,15 +1658,16 @@ function DeckRowItem({
                       : "font-medium text-[#B4691F] underline decoration-[#B4691F]/45 underline-offset-3 hover:text-[#7A4512] dark:text-amber-400 dark:hover:text-amber-300",
                   )}
                 >
-                  讲稿 {acceptedPages}/{totalPages}
-                  {unacceptedPages > 0 ? ` · ${unacceptedPages} 待审` : ""}
+                  {reviewByDeck
+                    ? (isScriptDone ? "讲稿已审核" : "讲稿待审")
+                    : <>讲稿 {acceptedPages}/{totalPages}{unacceptedPages > 0 ? ` · ${unacceptedPages} 待审` : ""}</>}
                 </button>
               ) : (
                 <span
                   data-script-status={isScriptDone ? "done" : "pending"}
                   className="text-muted-foreground tabular-nums"
                 >
-                  讲稿 {acceptedPages}/{totalPages}
+                  {reviewByDeck ? (isScriptDone ? "讲稿已审核" : "讲稿待审") : `讲稿 ${acceptedPages}/${totalPages}`}
                 </span>
               )}
             </>
@@ -2301,6 +2304,11 @@ function ChapterStudioInner({
     editing: Activity | null;
     initialKind: "objective" | "programming" | "assessment";
   }>({ open: false, editing: null, initialKind: "objective" });
+  const flow = useAuthoringFlow();
+  const openWizard = useCallback((request: typeof wizardState) => {
+    if (flow) flow.open(request.initialKind, request.editing);
+    else setWizardState(request);
+  }, [flow]);
   const [previewActivity, setPreviewActivity] = useState<Activity | null>(null);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [previewData, setPreviewData] = useState<MaterialPreview | null>(null);
@@ -2448,6 +2456,10 @@ function ChapterStudioInner({
     reloadCatalog();
     reloadPreparation();
   }, [reloadCatalog, reloadPreparation]);
+  const revision = flow?.revision;
+  useEffect(() => {
+    if (revision) reloadCourse();
+  }, [revision, reloadCourse]);
   const reloadKnowledge = knowledge.reload;
 
   const reloadMaterials = useCallback(() => {
@@ -3319,6 +3331,7 @@ function ChapterStudioInner({
   );
 
   // Per-chapter prep summaries for D1 nav rail + D2 active chapter card
+  const reviewByDeck = !!flow;
   const prepByChapterId = useMemo(() => {
     const map = new Map<number, ChapterPrepSummary>();
     if (!snapshot || !course.data || !effectiveMaterialsPayload) return map;
@@ -3341,6 +3354,7 @@ function ChapterStudioInner({
       const row = readiness.get(ch.id);
       if (!row) continue;
       const detail = computeChapterPrepSummary({
+        reviewByDeck,
         chapter: ch,
         chapterMaterials: decks.get(ch.id) ?? [],
         materialTasks: snapshot.material_tasks_by_chapter?.[ch.id],
@@ -3368,7 +3382,7 @@ function ChapterStudioInner({
     }
     return map;
   }, [
-    snapshot, course.data, effectiveMaterialsPayload, chapters, materials, knowledgeChapters,
+    reviewByDeck, snapshot, course.data, effectiveMaterialsPayload, chapters, materials, knowledgeChapters,
     videosByMaterialId, liveVideoJobsByMaterialId, failedTaskJobs, activeClassrooms,
     refClassroom, releasesByClassroom, releasesLoaded,
   ]);
@@ -3384,7 +3398,7 @@ function ChapterStudioInner({
     const isAssessment = activity.kind === "assessment";
     const isProgramming =
       activity.kind === "practice" && activity.practice_kind === "programming";
-    setWizardState({
+    openWizard({
       open: true,
       editing: activity,
       initialKind: isAssessment
@@ -3633,6 +3647,13 @@ function ChapterStudioInner({
     }
   }
 
+  function openPendingScript(materialId: number) {
+    if (!onOpenInbox || !flow?.queue.decks.some((d) => d.id === materialId)) return false;
+    flow.requestDeck(materialId);
+    onOpenInbox("review");
+    return true;
+  }
+
   function handlePrepTodoAction(todo: ChapterPrepTodoItem) {
     if (!activeChapter || !todo.actionKind) return;
     switch (todo.actionKind) {
@@ -3640,16 +3661,16 @@ function ChapterStudioInner({
         openUploadDialog(activeChapter.id);
         break;
       case "open_deck_script":
-        if (todo.materialId) openDeckById(todo.materialId, null, "script");
+        if (todo.materialId && !openPendingScript(todo.materialId)) openDeckById(todo.materialId, null, "script");
         break;
       case "open_deck_inserted":
         if (todo.materialId) openDeckById(todo.materialId, null, "inserted");
         break;
       case "create_practice":
-        setWizardState({ open: true, editing: null, initialKind: "objective" });
+        openWizard({ open: true, editing: null, initialKind: "objective" });
         break;
       case "create_assessment":
-        setWizardState({ open: true, editing: null, initialKind: "assessment" });
+        openWizard({ open: true, editing: null, initialKind: "assessment" });
         break;
       case "publish_activity": {
         const target = chapterActivities.find((a) => a.id === todo.activityId);
@@ -3773,7 +3794,7 @@ function ChapterStudioInner({
             <button
               type="button"
               onClick={() =>
-                setWizardState({
+                openWizard({
                   open: true,
                   editing: activity,
                   initialKind: isAssessment
@@ -3896,7 +3917,7 @@ function ChapterStudioInner({
             size="sm"
             variant="outline"
             onClick={() =>
-              setWizardState({
+              openWizard({
                 open: true,
                 editing: activity,
                 initialKind: isAssessment
@@ -4779,6 +4800,7 @@ function ChapterStudioInner({
                     )}
                   </section>
 
+
                   {/* Carbon V2 Learning Journey Spine: ① 教学资料 -> ② 闯关练习 -> ★ 达标解锁线 -> ③ 章末测验 */}
                   <div data-learning-spine="true" className="space-y-6">
                     {/* Node ①: 教学资料 */}
@@ -4823,6 +4845,8 @@ function ChapterStudioInner({
                           >
                             <Upload /> 上传课件 / 资料
                           </Button>
+
+
                         </div>
                       </div>
 
@@ -4869,13 +4893,14 @@ function ChapterStudioInner({
                                   fromView: "chapter",
                                 })
                               }
-                              onOpenDeckPanel={(mat, panel) =>
+                              onOpenDeckPanel={(mat, panel) => {
+                                if (panel === "script" && openPendingScript(mat.id)) return;
                                 openDeckFocus(mat, {
                                   chapterId: activeChapter.id,
                                   panel,
                                   fromView: "chapter",
-                                })
-                              }
+                                });
+                              }}
                               onPreview={(mat) => void previewMaterial(mat)}
                               onEditMaterial={editMaterial}
                               onRetryMaterial={(mat) => void retryMaterial(mat)}
@@ -5055,7 +5080,7 @@ function ChapterStudioInner({
                             size="sm"
                             variant="outline"
                             onClick={() =>
-                              setWizardState({
+                              openWizard({
                                 open: true,
                                 editing: null,
                                 initialKind: "objective",
@@ -5069,7 +5094,7 @@ function ChapterStudioInner({
                             size="sm"
                             variant="outline"
                             onClick={() =>
-                              setWizardState({
+                              openWizard({
                                 open: true,
                                 editing: null,
                                 initialKind: "programming",
@@ -5080,6 +5105,7 @@ function ChapterStudioInner({
                           </Button>
                         </div>
                       </div>
+
 
                       {!practiceCounts.all ? (
                         <div className="rounded-xl border border-dashed bg-card px-4 py-5 text-center text-xs text-muted-foreground">
@@ -5209,7 +5235,7 @@ function ChapterStudioInner({
                             size="sm"
                             variant="outline"
                             onClick={() =>
-                              setWizardState({
+                              openWizard({
                                 open: true,
                                 editing: null,
                                 initialKind: "assessment",
@@ -5220,6 +5246,7 @@ function ChapterStudioInner({
                           </Button>
                         </div>
                       </div>
+
 
                       {chapterAssessments.length === 0 ? (
                         <div className="rounded-xl border border-dashed bg-card px-4 py-5 text-center text-xs text-muted-foreground">

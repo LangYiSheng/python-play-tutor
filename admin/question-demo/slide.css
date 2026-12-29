@@ -1,0 +1,119 @@
+.wf-slide-view {
+  container-type: inline-size;
+  width: 100%;
+  min-width: 0;
+}
+.wf-ppt {
+  box-sizing: border-box;
+  position: relative;
+  background: white;
+  color: #142d44;
+  aspect-ratio: 16/9;
+  padding: 4cqw 5cqw;
+  box-shadow: 0 1px 9px #19345010;
+  font-size: 2.65cqw;
+  font-weight: 400;
+  line-height: 1.5;
+  border-radius: 3px;
+}
+.wf-ppt header {
+  color: #247672;
+  display: flex;
+  align-items: center;
+  gap: 1.5cqw;
+  font-size: 2.45cqw;
+  font-weight: 600;
+}
+.wf-ppt header span {
+  font-weight: 700;
+  color: white;
+  background: #217975;
+  border-radius: 0.8cqw;
+  padding: 0.15cqw 1.1cqw;
+}
+.wf-ppt small {
+  margin-left: auto;
+  color: #718394;
+  font-weight: 400;
+  font-size: 2.1cqw;
+}
+.wf-ppt h2 {
+  font-size: 5.1cqw;
+  line-height: 1.2;
+  font-weight: 700;
+  margin: 2.8cqw 0 1.6cqw;
+}
+.wf-ppt p {
+  font-size: 2.75cqw;
+  line-height: 1.6;
+  color: #345269;
+}
+.wf-example {
+  display: flex;
+  gap: 3cqw;
+  align-items: center;
+  margin-top: 3cqw;
+}
+.wf-example pre {
+  margin: 0;
+  white-space: pre;
+  font: 2.55cqw/1.5 var(--font-mono);
+  background: #f2f6fa;
+  color: #193a57;
+  padding: 1.8cqw 2.3cqw;
+  border-radius: 1.4cqw;
+  flex: 1;
+}
+.wf-example em {
+  color: #137e77;
+  font-style: normal;
+  font-weight: 600;
+}
+.wf-illustration {
+  text-align: center;
+  color: #247672;
+  font-size: 2.35cqw;
+  flex: 0 0 34cqw;
+}
+.wf-illustration div {
+  display: flex;
+  gap: 0.85cqw;
+  justify-content: center;
+  margin-bottom: 1.35cqw;
+}
+.wf-illustration i {
+  display: grid;
+  place-items: center;
+  background: #d8f0e9;
+  font-weight: 600;
+  font-style: normal;
+  width: 5.9cqw;
+  aspect-ratio: 1;
+  border-radius: 1cqw;
+  font-size: 2.9cqw;
+}
+.wf-illustration i.is-skipped {
+  background: #edf1f4;
+  color: #8194a5;
+  text-decoration: line-through;
+}
+.wf-illustration i.is-end {
+  background: #fff2d5;
+  color: #a15108;
+}
+.wf-illustration .is-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 3.2cqw);
+}
+.wf-illustration .is-grid i {
+  width: 3.2cqw;
+  background: #71b5ac;
+  border-radius: 0.6cqw;
+}
+.wf-ppt footer {
+  position: absolute;
+  right: 4cqw;
+  bottom: 1.8cqw;
+  font-size: 2cqw;
+  color: #718394;
+}

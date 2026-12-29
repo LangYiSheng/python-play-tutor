@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useAuthoringFlow } from "@/features/assessments/authoring-flow";
 import {
   Eye,
   Film,
@@ -105,6 +106,7 @@ export function MaterialWorkspace({
   onDelete: (m: Material) => void;
   onRetry?: (m: Material) => void;
 }) {
+  const lessonRevision = useAuthoringFlow()?.lessonResult?.seq;
   const [activeTab, setActiveTab] = useState("script");
   const [focusPanel, setFocusPanel] = useState<FocusInspectorPanel>("script");
   const [jumpTarget, setJumpTarget] = useState<{ pageNo: number; seq: number } | null>(null);
@@ -160,7 +162,7 @@ export function MaterialWorkspace({
     const controller = new AbortController();
     void loadInsertedPages(controller.signal);
     return () => controller.abort();
-  }, [loadInsertedPages, readyNarratable]);
+  }, [loadInsertedPages, readyNarratable, lessonRevision]);
 
   const handleSelectTab = useCallback(
     (nextTab: string) => {

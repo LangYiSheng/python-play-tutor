@@ -574,6 +574,7 @@ export function FocusScriptScrollView({
   }, [isKnowledgeMode, pages, slideGroups]);
 
   const totalPages = pages.length || pipeline.totalPages;
+  const originalPages = review.data?.original_page_count ?? totalPages;
   const activePageNo = useMemo(() => {
     if (review.pageNo !== null && pages.some((p) => p.page_no === review.pageNo)) {
       return review.pageNo;
@@ -2226,7 +2227,8 @@ export function FocusScriptScrollView({
                 {pipeline.pendingCount > 0 && (
                   <button
                     type="button"
-                    disabled={review.busyNow}
+                    disabled={review.busyNow || anyLocalDirty}
+                    title={anyLocalDirty ? "先保存已修改的讲稿" : undefined}
                     onClick={onAcceptAllDrafts}
                     className="ml-1 font-medium text-[#B4691F] underline underline-offset-3 hover:opacity-80 disabled:opacity-50 dark:text-[#E5A762]"
                   >
@@ -2291,7 +2293,7 @@ export function FocusScriptScrollView({
                       className="h-7 px-2.5 text-xs tabular-nums"
                     >
                       <span>
-                        第 {activePageNo} / {totalPages} 页
+                        第 {activePageNo} / {originalPages} 页
                       </span>
                     </SelectTrigger>
                     <SelectContent
@@ -2506,7 +2508,7 @@ export function FocusScriptScrollView({
               data-testid="transport-page-duration"
               className="text-xs font-medium text-muted-foreground tabular-nums"
             >
-              第 {displayTransportPageNo} / {totalPages} 页 ·{" "}
+              第 {displayTransportPageNo} / {originalPages} 页 ·{" "}
               {formatClock(transportElapsedSeconds)} /{" "}
               {formatClock(transportDurationSeconds)}
             </span>
@@ -2820,7 +2822,7 @@ export function FocusScriptScrollView({
                   <span>上一页</span>
                 </Button>
                 <span className="px-1.5 text-xs text-muted-foreground">
-                  {lightboxPage.page_no} / {totalPages}
+                  {lightboxPage.page_no} / {originalPages}
                 </span>
                 <Button
                   type="button"
