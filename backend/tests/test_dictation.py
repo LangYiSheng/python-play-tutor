@@ -97,6 +97,36 @@ def test_noise_is_not_a_failed_recording(connect, teacher, monkeypatch):
     assert not responses
 
 
+def test_long_phrase_is_finalized_without_cutting_a_word(connect, teacher, monkeypatch):
+    calls = []
+    segments = iter(["开发。", "发环境和", "编程", "开发环境和编程基础。", "再来一道。"])
+    frames = [bytes((i, 4)) * 1600 for i in range(106)] + [bytes(3200)] * 4
+
+    async def recording(socket):
+        # Replay an utterance without waiting for real-time capture.
+        for frame in frames:
+            yield frame
+        yield b"\x30\x04" * 130
+
+    async def decode(client, model, pcm):
+        calls.append(pcm)
+        return next(segments)
+
+    monkeypatch.setattr(dictation, "frames", recording)
+    monkeypatch.setattr(dictation, "recognize", decode)
+    with connect() as ws:
+        ws.send_text(teacher["headers"]["Authorization"].split()[1])
+        assert ws.receive_json()["type"] == "ready"
+        for text in ("开发。", "开发。发环境和", "开发。发环境和编程", "开发环境和编程基础。"):
+            assert ws.receive_json() == {"type": "text", "text": text}
+        for kind in ("text", "done"):
+            assert ws.receive_json() == {"type": kind, "text": "开发环境和编程基础。再来一道。"}
+    # Provisional requests consume at most one extra copy of the recording.
+    assert b"".join(calls[:3]) == b"".join(frames[:98])
+    assert calls[3] == b"".join(frames)
+    assert len(calls[4]) == 260
+
+
 def test_lost_final_keeps_preview_without_sending_it(connect, teacher, monkeypatch):
     results = iter(["请补充", ""])
 

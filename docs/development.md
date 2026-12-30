@@ -274,7 +274,7 @@ docker compose --env-file deploy/.env -p pythontopia-reborn -f deploy/compose.ym
 
 PostgreSQL 在短事务内仲裁领取和额度预留，网络请求不占用课程写锁。未报告用量的请求保留预扣额。供应商限流时按连接冷却，智能配题出现短暂排队时允许取消或手动配题。已获调用许可但结果未知的中断请求须教师核对后重试。并发回归见 `backend/tests/test_authoring_postgres.py`，必须使用独立的 `REBORN_TEST_DATABASE_URL` 测试库，不能指向课程库。
 
-教师语音输入默认使用北京百炼 qwen-audio-3.1-asr-flash。短语音按停顿分段，较长语句会额外识别一次中间结果并用完整结果替换，按实际请求计费。实时 message、streaming 需另外确认模型授权。音频只在识别期间通过内存转发，本站不保存录音。浏览器需要 HTTPS 或 localhost 以及麦克风权限，反向代理需允许听写路径的 WebSocket 升级。
+教师语音输入默认使用北京百炼 qwen-audio-3.1-asr-flash。短语音按停顿分段。连续说话约 1.8 秒后先识别一段预览，此后约每 4 秒识别新增语音。停顿或停止时用整句重识别结果替换该句预览，避免定时切断词语。每段音频最多用于一次预览和一次整句识别，按实际请求计费。实时 message、streaming 需另外确认模型授权。音频只在识别期间通过内存转发，本站不保存录音。浏览器需要 HTTPS 或 localhost 以及麦克风权限，反向代理需允许听写路径的 WebSocket 升级。
 
 页图渲染需要宿主机或镜像内安装并可执行 `pdftoppm`（poppler）。程序先转PNG，再由Pillow压成JPEG；不要求某台机器的固定安装路径。缺少依赖或字体时应检查具体材料的渲染结果。
 

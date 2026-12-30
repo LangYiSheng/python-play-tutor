@@ -102,7 +102,7 @@ async def utterances(source: AsyncIterator[bytes]) -> AsyncIterator[tuple[bytes,
     buf = bytearray()
     quiet = 0
     speaking = False
-    previewed = False
+    previewed = 0
     async for data in source:
         samples = memoryview(data).cast("h")
         audible = sum(x * x for x in samples) > 120 * 120 * len(samples)
@@ -111,17 +111,18 @@ async def utterances(source: AsyncIterator[bytes]) -> AsyncIterator[tuple[bytes,
         quiet = 0 if audible else quiet + len(data)
         if not speaking:
             del buf[:-SECOND // 5]
-        elif (quiet >= SECOND * 0.4 and len(buf) >= SECOND * 0.8) or len(buf) >= SECOND * 6:
+        elif quiet >= SECOND * 0.4 and len(buf) >= SECOND * 0.8:
             yield bytes(buf), True
             buf.clear()
             quiet = 0
             speaking = False
-            previewed = False
-        elif not previewed and audible and len(buf) >= SECOND * 1.8:
-            # One provisional decode per long phrase. Replace it with the complete
-            # phrase on pause/stop, never concatenate both transcripts.
-            yield bytes(buf), False
-            previewed = True
+            previewed = 0
+        elif audible and len(buf) - previewed >= SECOND * (4 if previewed else 1.8):
+            # A time boundary can bisect a syllable. Only previews use these
+            # non-overlapping slices. Recognize the intact phrase once on pause
+            # or stop. frames() bounds the total audio held and sent.
+            yield bytes(buf[previewed:]), False
+            previewed = len(buf)
     if speaking:
         yield bytes(buf), True
 
@@ -142,20 +143,20 @@ async def short(socket: WebSocket, url: str, model: str, key: str) -> str:
                 if final or (isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code < 500):
                     raise
                 continue
-            if segment.strip():
-                await socket.send_json({"type": "text", "text": text + segment})
-            elif not final or not preview:
+            if not final:
+                if segment.strip():
+                    preview += segment
+                    await socket.send_json({"type": "text", "text": text + preview})
                 continue
-            else:
+            if segment.strip():
+                text += segment
+                await socket.send_json({"type": "text", "text": text})
+            elif preview:
                 # A previous preview contained words. Keep them, but never
                 # automatically send a provisional result as a complete prompt.
-                segment = preview
+                text += preview
                 incomplete = True
-            if final:
-                text += segment
-                preview = ""
-            else:
-                preview = segment
+            preview = ""
     if incomplete:
         raise HTTPException(422, "有一段语音只识别到部分内容，已保留文字，请核对后再发送。")
     return text

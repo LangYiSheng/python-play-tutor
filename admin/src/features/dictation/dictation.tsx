@@ -14,6 +14,7 @@ interface Listener {
 }
 
 function record(listener: Listener) {
+  const session = token();
   let stopped = false, finishing = false, send = false, text = "";
   let mic: MediaStream | undefined, audio: AudioContext | undefined, processor: AudioWorkletNode | undefined;
   let ws: WebSocket | undefined, timer: number, lastUpdate = 0;
@@ -22,11 +23,14 @@ function record(listener: Listener) {
     source?.disconnect();
     source = undefined;
     mic?.getTracks().forEach(track => track.stop());
+    mic = undefined;
     processor?.disconnect();
+    processor = undefined;
     if (audio && audio.state !== "closed") void audio.close();
     audio = undefined;
   }
   function cancel() {
+    if (stopped) return;
     stopped = true;
     clearTimeout(timer);
     release();
@@ -35,6 +39,7 @@ function record(listener: Listener) {
   function end(error?: string) {
     if (stopped) return;
     cancel();
+    if (session !== token()) return listener.complete({ text: "", send: false, error: "登录已变更。" });
     listener.complete({ text, send: send && !error, error });
   }
   function stop(autoSend: boolean) {
@@ -50,7 +55,6 @@ function record(listener: Listener) {
     if (stopped) return;
     if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext || !window.AudioWorkletNode)
       return end("请用支持麦克风的浏览器，通过 HTTPS 或 localhost 访问。");
-    const session = token();
     if (!session) return end("登录已过期，请先登录。");
     audio = new AudioContext({ sampleRate: 16000 });
     await audio.resume();
@@ -70,10 +74,7 @@ function record(listener: Listener) {
     socket.onerror = () => end("未能连接语音服务，请稍后再试。");
     socket.onmessage = event => {
       if (stopped) return;
-      if (token() !== session) {
-        text = "";
-        return end("登录已变更。");
-      }
+      if (token() !== session) return end();
       const msg = JSON.parse(event.data);
       if (msg.type === "error") return end(msg.message);
       if (msg.type === "ready" && audio && mic && !processor) {
