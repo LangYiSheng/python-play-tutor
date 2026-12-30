@@ -521,14 +521,17 @@ export function WizardStudioHeader({
           {editing ? `编辑${categoryLabel(category)}` : `新建${categoryLabel(category)}`}
         </DialogTitle>
         <span className="h-4 w-px bg-border max-sm:hidden" />
-        <div className="group relative flex min-w-44 max-w-sm flex-1 items-center">
+        <div className="relative flex h-8 w-fit min-w-0 max-w-[min(24rem,100%)] items-center">
+          <span className="invisible truncate pr-9 pl-2 text-sm font-medium whitespace-pre" aria-hidden="true">
+            {effectiveTitle || "输入活动名称…"}
+          </span>
           <Input
             aria-label="活动名称"
             maxLength={200}
             value={effectiveTitle}
             placeholder="输入活动名称…"
             onChange={(e) => onTitleChange(e.target.value)}
-            className="h-8 border-transparent bg-transparent pr-8 pl-2 text-sm font-medium shadow-none transition-colors hover:bg-muted focus-visible:border-input focus-visible:bg-muted/40 focus-visible:ring-0"
+            className="absolute inset-0 h-8 border-transparent bg-transparent pr-8 pl-2 text-sm font-medium shadow-none transition-colors hover:bg-muted focus-visible:border-input focus-visible:bg-muted/40 focus-visible:ring-0"
           />
           <Pencil
             className="pointer-events-none absolute right-2.5 size-3.5 text-muted-foreground"
