@@ -2,6 +2,8 @@ import { isAssessmentKind, objectivePracticeKinds } from "../../../../shared/que
 import { type KeyboardEvent, type ReactNode } from "react";
 import {
   CheckCircle2,
+  ClipboardCheck,
+  FileText,
   ChevronLeft,
   ChevronRight,
   Code2,
@@ -510,42 +512,47 @@ export function WizardStudioHeader({
   onRequiredChange: (next: boolean) => void;
   controls?: ReactNode;
 }) {
+  const Mark = category === "assessment" ? ClipboardCheck : category === "programming_practice" ? Code2 : FileText;
   return (
-    <DialogHeader className="shrink-0 gap-1.5 border-b border-border bg-popover px-5 py-3 pr-12">
-      <div className="flex flex-wrap items-center gap-2.5">
-        <DialogTitle className="shrink-0 font-heading text-base leading-none font-bold text-foreground">
+    <DialogHeader className="shrink-0 border-b bg-background px-5 py-3 pr-14">
+      <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2">
+        <DialogTitle className="flex shrink-0 items-center gap-2 text-base leading-6 font-semibold text-foreground">
+          <Mark aria-hidden className="size-4.5" />
           {editing ? `编辑${categoryLabel(category)}` : `新建${categoryLabel(category)}`}
         </DialogTitle>
-        <div className="relative flex min-w-44 max-w-xs flex-1 items-center">
+        <span className="h-4 w-px bg-border max-sm:hidden" />
+        <div className="group relative flex min-w-44 max-w-sm flex-1 items-center">
           <Input
             aria-label="活动名称"
             maxLength={200}
             value={effectiveTitle}
             placeholder="输入活动名称…"
             onChange={(e) => onTitleChange(e.target.value)}
-            className="h-7 border-transparent bg-muted/50 pr-7 text-sm font-medium text-foreground shadow-none transition-colors hover:border-border focus-visible:border-input focus-visible:bg-background"
+            className="h-8 border-transparent bg-transparent pr-8 pl-2 text-sm font-medium shadow-none transition-colors hover:bg-muted focus-visible:border-input focus-visible:bg-muted/40 focus-visible:ring-0"
           />
           <Pencil
-            className="pointer-events-none absolute right-2 size-3.5 text-muted-foreground"
+            className="pointer-events-none absolute right-2.5 size-3.5 text-muted-foreground"
             aria-hidden="true"
           />
         </div>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-x-5 gap-y-2">
         {category === "assessment" ? (
-          <Badge variant="outline" className="h-6 px-2 text-xs font-medium">
-            章末测验 · 必做
+          <Badge variant="secondary" className="h-6 px-2 text-xs font-medium">
+            必做
           </Badge>
         ) : (
-          <label className="inline-flex h-7 cursor-pointer items-center gap-2 rounded-md border border-border/80 bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted/40">
+          <label className="inline-flex h-8 cursor-pointer items-center gap-2 text-sm" title="计入星级门槛">
+            <span className="whitespace-nowrap">必做任务</span>
             <Switch
               size="sm"
               checked={required}
               aria-label="必做任务（计入星级门槛）"
               onCheckedChange={(checked: boolean) => onRequiredChange(checked)}
             />
-            <span className="whitespace-nowrap">必做任务（计入星级门槛）</span>
           </label>
         )}
         {practiceSettings}
+        </div>
         {controls}
         {isChapterFillRunning && (
           <Badge variant="info" className="h-6 gap-1 px-2 text-xs">
@@ -554,7 +561,7 @@ export function WizardStudioHeader({
           </Badge>
         )}
       </div>
-      <DialogDescription className="text-xs text-muted-foreground">
+      <DialogDescription className="sr-only">
         {chapterTitle || `第 ${chapterId} 章`} ·{" "}
         {category === "assessment"
           ? "优先使用测验专用题，审核新题后即可发布。"

@@ -1,37 +1,49 @@
-import { BookOpen, ChevronDown, Clock3, LoaderCircle, Sparkles } from "lucide-react";
+import { ChevronDown, Clock3, LoaderCircle, Sparkles } from "lucide-react";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { SectionRows } from "@/features/authoring/topic-sections";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import type { ActivityInventoryResponse, ActivityPlan } from "@/lib/course-studio-api";
 import { cn } from "cn";
-import { QTypeTag, questionKindMeta } from "./studio-v2-shared";
+import { questionKindMeta } from "./studio-v2-shared";
 import { SLOT_LABELS } from "./wizard-v2-shared-ui";
 import type { estimatePlan, PlanLevel, PlanMinutes } from "./activity-plan";
 
-export function ChapterStock({ inventory, onAdjust, onPick }: { inventory: ActivityInventoryResponse; onAdjust?: () => void; onPick?: () => void }) {
-  return <div className="flex min-h-0 flex-col gap-4 overflow-auto p-4">
-    <div className="flex flex-wrap items-center gap-2">
-      <BookOpen aria-hidden className="size-4" />
-      <h3 className="text-sm font-semibold">本章知识点 · {inventory.points.length}</h3>
-      <span className="ml-auto text-xs text-muted-foreground">题库可用 {inventory.total_ready} 道</span>
-      {onPick && <Button size="sm" variant="outline" onClick={onPick}>从题库挑题</Button>}
-      {onAdjust && <Button size="sm" variant="outline" onClick={onAdjust}>调整题量</Button>}
-    </div>
-    <div className="rounded-lg border bg-background text-xs">
-      <div className="grid grid-cols-[2fr_3fr_4rem] gap-3 border-b bg-muted/50 px-4 py-2 text-muted-foreground">
-        <span>知识点</span><span>已有题型</span><span className="text-right">可用</span>
+export function ChapterStock({ inventory, slots }: { inventory: ActivityInventoryResponse; slots: string[] }) {
+  return <section className="dp-plan overflow-auto p-5">
+    <header className="dp-sum">
+      <h3>题型分布</h3>
+      <span className="dp-sub">题库可用 {inventory.total_ready} 道</span>
+    </header>
+    {!inventory.points.length ? <p className="text-center text-sm text-muted-foreground">请先整理本章知识点，或使用手动配置。</p> :
+      <div className="dp-matrix fp-matrix">
+        <Table aria-label="本章题库分布">
+          <TableHeader><TableRow>
+            <TableHead>知识点</TableHead>
+            {slots.map(k => <TableHead key={k}>{SLOT_LABELS[k] ?? k}</TableHead>)}
+            <TableHead>可用</TableHead>
+          </TableRow></TableHeader>
+          <TableBody>
+            <SectionRows items={inventory.points} section={p => p.section} summary={group => <>
+              {slots.map(k => <TableCell key={k}>{group.reduce((s, p) => s + (p.ready_by_slot[k] || 0), 0) || "–"}</TableCell>)}
+              <TableCell>{group.reduce((s, p) => s + p.ready_total, 0)}</TableCell>
+            </>}>{pt =>
+              <TableRow key={pt.id}>
+                <TableHead scope="row">{pt.title}</TableHead>
+                {slots.map(k => <TableCell key={k}>
+                  <span className="block rounded-md py-2" style={{ background: pt.ready_by_slot[k]
+                    ? "color-mix(in srgb, " + questionKindMeta(k).colorVar + " 18%, var(--background))" : "var(--muted)" }}>
+                    {pt.ready_by_slot[k] || "–"}
+                  </span>
+                </TableCell>)}
+                <TableCell>{pt.ready_total}</TableCell>
+              </TableRow>
+            }</SectionRows>
+          </TableBody>
+        </Table>
       </div>
-      {inventory.points.map(pt => <div key={pt.id} className="grid grid-cols-[2fr_3fr_4rem] items-center gap-3 border-b px-4 py-3 last:border-b-0">
-        <span className="font-medium">{pt.title}</span>
-        <span className="flex flex-wrap gap-2">
-          {Object.entries(pt.ready_by_slot).filter(([k, n]) => k !== "python" && n > 0).map(([k,n]) =>
-            <span key={k} className="flex items-center gap-1"><QTypeTag kind={k} /> {n}</span>)}
-          {!pt.ready_total && <span className="text-muted-foreground">暂无可用题</span>}
-        </span>
-        <span className="text-right tabular-nums">{pt.ready_total} 道</span>
-      </div>)}
-      {!inventory.points.length && <p className="p-6 text-center text-muted-foreground">{onAdjust ? "请先添加本章知识点。" : "请先整理本章知识点，或使用手动配置。"}</p>}
-    </div>
-  </div>;
+    }
+  </section>;
 }
 
 interface PlanRailProps {

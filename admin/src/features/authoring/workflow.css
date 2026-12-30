@@ -213,8 +213,15 @@ div.wf-footer {
   padding: 6px 10px;
 }
 .wf-aux-head {
-  padding: 16px 52px 14px 22px;
+  padding: 12px 56px 12px 20px;
+  min-height: 56px;
+  background: var(--background);
   border-bottom: 1px solid var(--border);
+}
+.wf-aux-head > [data-slot="dialog-title"] {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.5;
 }
 .wf-aux,
 .wf-editor {

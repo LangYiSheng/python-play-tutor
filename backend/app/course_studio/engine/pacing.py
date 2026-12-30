@@ -89,9 +89,11 @@ _UNIT_CN = (
 HEADING_LEAD_RE = r"^[ \t]*(?:[•·▪●◆■□▸▹►][ \t]*|[\-\*][ \t]+)?"
 BULLET_LEAD_RE = re.compile(r"^[ \t]*(?:[•·▪●◆■□▸▹►]|[\-\*][ \t]+)")
 HEADING_SEP_RE = r"(?:[、：:．\-—–]|\.(?=[ \t]))?"
+_QUOTED_HEADING = r'[ \t]*[、：:．][ \t]*[“「《"][^\r\n]{1,32}[”」》"]'
 HEADING_TAIL_TITLE_RE = (
     r"(?![0-9]|\.[0-9])"
     r"(?="
+    rf"{_QUOTED_HEADING}|"
     rf"[ \t]*{HEADING_SEP_RE}[ \t]*(?!{_UNIT_CN})[\u3400-\u4dbf\u4e00-\u9fff]"
     rf"|[ \t]*{HEADING_SEP_RE}[ \t]*(?!(?i:(?:{_UNIT_EN_MULTI}))(?![A-Za-z]))"
     rf"(?!(?i:(?:{_UNIT_EN_SINGLE}))(?![A-Za-z]))"
@@ -100,6 +102,7 @@ HEADING_TAIL_TITLE_RE = (
 HEADING_TAIL_RE = (
     r"(?![0-9]|\.[0-9])"
     r"(?=[ \t\r]*$"
+    rf"|{_QUOTED_HEADING}"
     rf"|[ \t]*{HEADING_SEP_RE}[ \t]*(?!{_UNIT_CN})[\u3400-\u4dbf\u4e00-\u9fff]"
     rf"|[ \t]*{HEADING_SEP_RE}[ \t]*(?!(?i:(?:{_UNIT_EN_MULTI}))(?![A-Za-z]))"
     rf"(?!(?i:(?:{_UNIT_EN_SINGLE}))(?![A-Za-z]))"

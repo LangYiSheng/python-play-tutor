@@ -40,6 +40,8 @@ import {
   type FixedPosition,
 } from "./fixed-composition";
 import { MatrixQuantity } from "./matrix-quantity";
+import { SectionRows } from "@/features/authoring/topic-sections";
+import { TypeRatio } from "./type-ratio";
 import { QuestionSource } from "./question-source";
 import { questionKindMeta } from "./studio-v2-shared";
 import { slotForQuestion } from "./wizard-v2-shared-ui";
@@ -77,7 +79,7 @@ function TypeName({ slot }: { slot: string }) {
   );
 }
 
-type Point = { id: number | null; title: string };
+type Point = { id: number | null; title: string; section?: string };
 function Distribution({
   props,
   topics,
@@ -106,7 +108,14 @@ function Distribution({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {topics.map((point) => {
+          <SectionRows items={topics} section={p => p.section} summary={group => {
+            const ids = new Set(group.map(p => p.id));
+            const assigned = plan.filter(p => ids.has(p.pointId));
+            return <>
+              {slots.map(s => <TableCell key={s}>{assigned.filter(p => p.slot === s).length || "–"}</TableCell>)}
+              <TableCell>{assigned.length}</TableCell>
+            </>;
+          }}>{(point) => {
             const target = plan.filter((p) => p.pointId === point.id);
             return (
               <TableRow key={point.id ?? "any"}>
@@ -152,7 +161,7 @@ function Distribution({
                 </TableCell>
               </TableRow>
             );
-          })}
+          }}</SectionRows>
           <TableRow className="dp-total">
             <TableHead scope="row">合计</TableHead>
             {slots.map((slot) => (
@@ -403,7 +412,7 @@ export function FixedPlan(props: FixedProps) {
   const candidates = bank.filter((q) => difficulty === "all" || q.difficulty === difficulty);
   const pool = freshOnly ? [] : candidates;
   const parked = plan.filter((p) => p.bankQuestionId && !p.questionId).length;
-  const topics: Point[] = points.map(({ id, title }) => ({ id, title }));
+  const topics: Point[] = points.map(({ id, title, section }) => ({ id, title, section }));
   if (!topics.length || plan.some((p) => p.pointId === null))
     topics.push({ id: null, title: "不限知识点" });
   const settings = (
@@ -530,6 +539,9 @@ export function FixedPlan(props: FixedProps) {
                 <span className="dp-sub">点击 ＋ 添加题目，或使用左侧智能分配</span>
               )}
             </header>
+            <TypeRatio entries={props.slots.map(slot => ({
+              label: label(slot), color: color(slot), count: plan.filter(p => p.slot === slot).length,
+            }))} />
             {props.sourceLocked && (
               <p className="mb-3 text-xs text-muted-foreground">请先处理已生成的题目，再调整配题。</p>
             )}

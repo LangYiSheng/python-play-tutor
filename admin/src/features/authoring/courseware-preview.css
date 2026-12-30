@@ -220,16 +220,43 @@
   color: var(--foreground);
   font-weight: 500;
 }
-.wf-card-origin {
-  color: #006a55;
-  background: #e4f5ef;
-  font-weight: 600;
-  border-radius: 6px;
-  padding: 2px 8px;
+.wf-card-sheet:has(.wf-card-origin) {
+  --origin-ink: #058264;
 }
-.wf-card-origin[data-suggestion="true"] {
-  color: #1748a2;
-  background: #e6efff;
+.wf-card-sheet:has(.wf-card-origin[data-suggestion="true"]) {
+  --origin-ink: #2461bd;
+}
+.wf-card-sheet:has(.wf-card-origin)::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border: 2px solid var(--origin-ink);
+  border-radius: 10px;
+  pointer-events: none;
+}
+.wf-card-origin {
+  pointer-events: none;
+  position: absolute;
+  top: calc(100% - 0.5px);
+  right: 5px;
+  width: 110px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  color: white;
+  font-weight: 600;
+  font-size: 12px;
+  letter-spacing: .03em;
+}
+.wf-card-origin svg {
+  position: absolute;
+  inset: 0;
+  color: var(--origin-ink);
+}
+.wf-card-origin > span { position: relative; }
+.wf-slide-card:has(.wf-card-origin) footer {
+  padding-right: 114px;
+  min-height: 32px;
 }
 .wf-slide-card:has(.wf-card-origin) footer > span:first-child {
   color: var(--foreground);

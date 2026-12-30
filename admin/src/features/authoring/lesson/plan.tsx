@@ -21,6 +21,7 @@ import { materialBlocksApi, type ObjectiveQuestionKind } from "@/lib/material-bl
 import { useResource } from "@/lib/use-resource";
 import { kindColor, kindName, maxBatch } from "../bank/distribution";
 import { StoredQuestion } from "../question";
+import { SectionRows } from "../topic-sections";
 import {
   addToSelected, assign, buildRows, changeAmount, keyFor, kinds, lessonSelection, pageLimit, pageRange, switchPage, toggleQuestion,
   type LessonPlanState, type LessonResources, type LessonRow, type PagePlan,
@@ -302,10 +303,20 @@ function Setup({ courseId, materialId, pageNo, draft, busy, initial, data, chapt
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {rows.slice((pageNumber - 1) * size, pageNumber * size).map(({ page, topic, issue, sourcePages }, i) => {
+                      <SectionRows items={rows.slice((pageNumber - 1) * size, pageNumber * size)}
+                        section={r => chapter.points.find(pt => pt.id === r.page.knowledge_point_id)?.section}
+                        reveal={r => r.page === active.page} summary={group => {
+                          const slots = group.flatMap(r => r.page.enabled ? r.page.slots : []);
+                          return <>
+                            {kinds.map(kind => <TableCell key={kind}>{slots.filter(s => s.kind === kind).length || "–"}</TableCell>)}
+                            <TableCell>{slots.length}</TableCell>
+                            <TableCell>{group.reduce((n, r) => n + r.page.question_ids.length, 0)}</TableCell>
+                          </>;
+                        }}>{item => {
+                        const { page, topic, issue, sourcePages } = item;
                         const full = page.question_ids.length >= pageLimit;
                         const left = Math.max(0, pageLimit - page.question_ids.length - page.slots.length);
-                        const select = () => setIndex((pageNumber - 1) * size + i);
+                        const select = () => setIndex(rows.indexOf(item));
                         const locked = !!busy || full || !!issue;
                         return (
                           <TableRow key={keyFor(page)} onFocusCapture={select} onClick={select}>
@@ -335,7 +346,7 @@ function Setup({ courseId, materialId, pageNo, draft, busy, initial, data, chapt
                             <TableCell><span className="dp-sub">{full ? "5 已满" : page.question_ids.length || "—"}</span></TableCell>
                           </TableRow>
                         );
-                      })}
+                      }}</SectionRows>
                       {!draft && (
                         <TableRow className="dp-total">
                           <TableHead scope="row">合计</TableHead>

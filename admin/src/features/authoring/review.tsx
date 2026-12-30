@@ -15,7 +15,8 @@ import { SourceText, usePageCitation, type Prompt } from "./composer";
 import { CoursewareRail } from "./courseware-preview";
 import { canApprove, canCheck } from "./plan";
 import { Verification, VerificationSummary } from "./verification";
-import { Progress } from "./generate";
+import { Progress, SlotHeading } from "./generate";
+import { PromptPane } from "./prompt-pane";
 import { Pager, QuestionNotices, QuestionView, StoredQuestion } from "./question";
 import { AIEdit, CompareSuggestion, ManualEdit, SlideLink } from "./question-revision";
 import type { Workflow } from "./use-workflow";
@@ -24,7 +25,7 @@ interface Props { session: Workflow; job: AuthoringJob }
 type Mode = "ai" | "manual" | "replace";
 
 function draftPrompt(slot: AuthoringSlot, mode: Mode): Prompt {
-  if (mode === "replace") return { text: slot.note ?? "", refs: slot.refs ?? [] };
+  if (mode === "replace") return { text: "", refs: [] };
   const refs = slot.revision_refs ?? [];
   return { refs, text: refs.map((_, i) => "[引用" + (i + 1) + "] ").join("") };
 }
@@ -164,6 +165,7 @@ export function Review({ session, job }: Props) {
   const [id, choose] = useState<string>();
   const [editing, edit] = useState<Mode>();
   const [revision, setRevision] = useState<Prompt>({ text: "", refs: [] });
+  const [template, setTemplate] = useState<string>();
   const [filter, setFilter] = useState("");
   const [individual, setIndividual] = useState(() => job.slots.some(s => s.checked && canApprove(s)));
   const [approval, ask] = useState<AuthoringSlot[]>();
@@ -189,6 +191,11 @@ export function Review({ session, job }: Props) {
     { name: "修改稿", rows: drafts },
   ].filter(f => f.rows.length > 0);
   const selectedFilter = filters.find(f => f.name === filter);
+  const mainFilter = selectedFilter ?? filters.find(f => f.warning) ?? filters[0];
+  function changeFilter(next: string) {
+    choose(undefined);
+    setFilter(next);
+  }
   const list = selectedFilter?.rows ?? slots;
   const slot = list.find(s => s.id === id) ?? list.find(s => s.status === "review" && !!s.suggestion)
     ?? list.find(s => s.status === "review" && (!s.checked || s.blocked_reason) && !s.skipped)
@@ -197,6 +204,7 @@ export function Review({ session, job }: Props) {
     choose(slot.id);
     setFilter("");
     setRevision(draftPrompt(slot, mode));
+    setTemplate(undefined);
     edit(mode);
   }
   const writing = editing === "ai" || editing === "replace";
@@ -234,24 +242,36 @@ export function Review({ session, job }: Props) {
         <div className="wf-pad qr-summary">
           <div className="wf-line">
             <h3>{lesson ? "随堂练习" : "本次题目"}</h3>
-            <span className="wf-meta ml-auto">{job.total} 题</span>
+            <span className="wf-meta">{job.total} 题</span>
+            <div className="ml-auto"><VerificationSummary slots={slots} /></div>
           </div>
-          <div className="wf-line flex-wrap">
-            <span className="wf-meta mr-auto" aria-live="polite">
+          <div className="wf-line">
+            <span className="wf-meta" aria-live="polite">
               {active ? operation + "中 " + running.length + " 题" : passed.length ? "已通过 " + passed.length + " 题" :
                 job.approved ? "已入库 " + job.approved + " 题" : "可审 " + job.review + " 题"}
             </span>
-            <VerificationSummary slots={slots} />
+            {mainFilter && <div className="qr-filters" role="group" aria-label="按题目状态筛选">
+              <button type="button" disabled={!!busy || !!editing} data-warning={mainFilter.warning}
+                aria-pressed={!!selectedFilter} title={selectedFilter ? "查看全部题目" : "只看" + mainFilter.name}
+                onClick={() => changeFilter(selectedFilter ? "" : mainFilter.name)}>
+                {mainFilter.name} {mainFilter.rows.length}
+                {selectedFilter && <span aria-hidden> ×</span>}
+              </button>
+              {filters.length > 1 && <DropdownMenu>
+                <DropdownMenuTrigger disabled={!!busy || !!editing} aria-label="切换题目状态">
+                  更多状态 <ChevronDown size={13} />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {[{name: "", rows: slots}, ...filters].map(({name, rows}) =>
+                    <DropdownMenuItem key={name} onClick={() => changeFilter(name)}>
+                      <span className="size-4">{(selectedFilter?.name ?? "") === name && <Check/>}</span>
+                      {name || "全部题目"} <span className="ml-auto tabular-nums">{rows.length}</span>
+                    </DropdownMenuItem>)}
+                </DropdownMenuContent>
+              </DropdownMenu>}
+            </div>}
           </div>
           {active && operation === "生成" && <progress value={job.completed + job.failed} max={job.total} aria-label="生成进度" />}
-          {filters.length > 0 && <div className="qr-filters" role="group" aria-label="按题目状态筛选">
-            {filters.map(({ name, rows, warning }) => <button key={name} type="button" disabled={!!busy || !!editing}
-              data-warning={warning} aria-pressed={filter === name} title={filter === name ? "查看全部题目" : "只看" + name}
-              onClick={() => { choose(undefined); setFilter(filter === name ? "" : name); }}>
-              {name} {rows.length}
-            </button>)}
-            {selectedFilter && <button type="button" disabled={!!busy || !!editing} onClick={() => setFilter("")}>查看全部</button>}
-          </div>}
         </div>
         <div className="wf-items" key={page}>
           {list.slice(page * 10, page * 10 + 10).map(s => <button key={s.id} className="wf-item"
@@ -272,14 +292,24 @@ export function Review({ session, job }: Props) {
       {editing || comparing ? <div className="wf-edit-panel" key={slot.id}>
         {!editing ? <CompareSuggestion session={session} slot={slot} number={number} edit={begin} /> :
           editing === "manual" ? <ManualEdit session={session} slot={slot} number={number} close={() => edit(undefined)} /> :
-          <AIEdit session={session} slot={slot} number={number} close={() => edit(undefined)}
-            replace={editing === "replace"} prompt={revision} setPrompt={setRevision} citation={editor} />}
+          editing === "replace" ? <section className="wf-scroll">
+            <div className="wf-editor">
+              <SlotHeading slot={slot} index={number - 1} plan={job} />
+              <PromptPane slot={slot} value={revision} change={setRevision} original={template}
+                remember={setTemplate} disabled={!!busy} citation={editor} difficulty={job.difficulty}
+                regenerate={{ cancel: () => edit(undefined), send: async value => {
+                  if (await action("replace", [slot], { note: value.text, refs: value.refs })) edit(undefined);
+                } }} />
+            </div>
+          </section> : <AIEdit session={session} slot={slot} number={number} close={() => edit(undefined)}
+            prompt={revision} setPrompt={setRevision} citation={editor} />}
       </div> : <section className="wf-scroll" key={slot.id + slot.version}>
         <div className="wf-editor">
           <ReadQuestion session={session} job={job} slot={slot} select={choose} list={list} edit={begin} />
         </div>
       </section>}
-      {slot.question && <CoursewareRail slot={slot}
+      {slot.question && <CoursewareRail slot={editing === "replace"
+        ? { ...slot, question: null, suggestion: null, evidence_pages: [], refs: [], revision_refs: [] } : slot}
         materialId={job.material_id} citation={slot.status === "review" && editing !== "manual" ? editor : undefined}
         batch={job.refs} writing={writing ? revision.refs : slot.revision_refs} />}
     </div>

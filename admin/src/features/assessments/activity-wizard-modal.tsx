@@ -354,8 +354,7 @@ function ActivityWizardBody({
   const paperBlocked = work.loading || Boolean(work.loadError);
   const smart = Boolean(inventory?.seconds_by_slot && !manual);
   const [customizing, setCustomizing] = useState(false);
-  const choosingPlan = smart && !allocation && !editing && !work.restored && !work.tracking
-    && !flow?.initial?.reassembled && !(flow && (customizing || flow.initial?.manual || flow.initial?.selected?.length));
+  const choosingPlan = !flow && smart && !allocation && !editing && !work.restored && !work.tracking;
   // Studio jobs polling (calm AI fill running lifecycle)
   const [fillSubmittedAtPoll, setFillSubmittedAtPoll] = useState<number | null>(null);
   const sawActiveChapterFillRef = useRef(false);
@@ -2184,11 +2183,7 @@ function ActivityWizardBody({
                 }}
                 DrawQuestion={flow.DrawQuestion}
               />
-            ) : choosingPlan && inventory ? <ChapterStock inventory={inventory} onAdjust={flow ? () => {
-                  setCustomizing(true);
-                  setReassembled(true);
-                  setObjRightTab("tune");
-                } : undefined} /> : isGoals ? (
+            ) : choosingPlan && inventory ? <ChapterStock inventory={inventory} slots={activeSlots} /> : isGoals ? (
               <ObjectiveRightCanvas
                 targetSeconds={poolMinutes * 60} costs={inventory?.seconds_by_slot}
                 paper={paper!}

@@ -353,8 +353,6 @@ class Sources:
             )
             if item.operation == "replace":
                 slot["replace"] = True
-                level = item.result["question"].get("source", {}).get("difficulty", "")
-                slot["difficulty"] = revision_difficulty("", level, settings["difficulty"])
             if item.operation == "revise":
                 base = item.result.get("suggestion") or item.result
                 original = base["question"]

@@ -57,7 +57,7 @@ def avoid_stems(db: Session, job: AuthoringJob, user: User, items: list[Authorin
         .where(AuthoringItem.job_id == job.id, AuthoringItem.status.in_(("approved", "review", "running")))
         .order_by(AuthoringItem.ordinal)
     )
-    own = {item.key for item in items if item.operation == "revise"}
+    own = {item.key for item in items if item.operation in {"revise", "replace"}}
     for row in results:
         if row.key in own or row.plan["chapter_id"] != first.plan["chapter_id"]:
             continue
@@ -66,8 +66,6 @@ def avoid_stems(db: Session, job: AuthoringJob, user: User, items: list[Authorin
         prompt = (row.result.get("question") or {}).get("prompt")
         if prompt:
             candidates.append(prompt)
-    if first.operation == "replace":
-        candidates.append(first.result["question"]["prompt"])
     return [str(prompt)[:150] for prompt in candidates[-12:]]
 
 

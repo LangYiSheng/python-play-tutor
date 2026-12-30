@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import unicodedata
 import uuid
 import zipfile
 from collections.abc import Iterable, Sequence
@@ -30,6 +31,9 @@ _HEADING_RE = re.compile(
     rf"[ \t]*{pacing.HEADING_SEP_RE}[ \t]*(.*)$",
     re.MULTILINE,
 )
+# Some PDF fonts encode ordinary Han characters as Kangxi radicals. Fold only
+# those glyphs for title detection, leaving lesson text and Python literals alone.
+_RADICALS = {n: unicodedata.normalize("NFKC", chr(n)) for n in range(0x2F00, 0x2FD6)}
 _CHAPTER_LINE_RE = re.compile(r"^[ \t]*第[一二三四五六七八九十百\d]+[章讲]", re.MULTILINE)
 _CHAPTER_NUM_RE = re.compile(r"^[ \t]*第[ \t]*([一二三四五六七八九十百\d]+)[ \t]*[章讲]", re.MULTILINE)
 _POINT_PREFIX_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -90,7 +94,7 @@ def _stacked_title(lines: list[str], start: int) -> str:
 
 def headings(raw_text: str) -> list[tuple[str, str]]:
     """Extract numbered section headings [(number, title), ...] from a page."""
-    lines = (raw_text or "").splitlines()
+    lines = (raw_text or "").translate(_RADICALS).splitlines()
     out: list[tuple[str, str]] = []
     for i, line in enumerate(lines):
         m = _HEADING_RE.match(line)
@@ -114,7 +118,7 @@ def headings(raw_text: str) -> list[tuple[str, str]]:
 
 
 def _cn_headings(raw_text: str) -> list[tuple[str, str]]:
-    lines = (raw_text or "").splitlines()
+    lines = (raw_text or "").translate(_RADICALS).splitlines()
     out: list[tuple[str, str]] = []
     for i, line in enumerate(lines):
         m = pacing.CN_SECTION_RE.match(line)
@@ -440,7 +444,13 @@ def parse_points(text: str | Any, sections: Sequence[dict[str, Any]], valid_page
                     by_key[f"{num}{sep}{title}"] = s
     by_title = {s["title"]: s for s in sections if s["title"]}
     found: dict[str, list[dict[str, Any]]] = {_section_key(s): [] for s in sections}
-    global_seen: dict[str, dict[str, Any]] = {}
+    # A point may be listed under the wrong heading even when the citation is
+    # correct. Only override the model when every page has the same unique owner.
+    owners: dict[int, set[str]] = {}
+    for s in sections:
+        for page in s["pages"]:
+            owners.setdefault(page, set()).add(_section_key(s))
+    global_seen: dict[str, tuple[str | None, dict[str, Any]]] = {}
     for item in data:
         if not isinstance(item, dict):
             continue
@@ -449,21 +459,28 @@ def parse_points(text: str | Any, sections: Sequence[dict[str, Any]], valid_page
         section = by_key.get(raw_key) or by_key.get(trimmed) or by_title.get(raw_key) or by_title.get(trimmed)
         if section is None and len(sections) == 1:
             section = sections[0]
-        if section is None:
-            continue
-        bucket = found[_section_key(section)]
+        assigned = _section_key(section) if section else None
         for raw in (item.get("points") or [])[:MAX_POINTS]:
             point = _clean_point(raw, valid_pages)
             if not point or not point["title"]:
                 continue
             key = squeeze_text(point["title"])
             if key in global_seen:
-                old = global_seen[key]
+                prior, old = global_seen[key]
                 old["pages"] = sorted(set(old["pages"]) | set(point["pages"]))
+                if prior is None and assigned:
+                    global_seen[key] = (assigned, old)
                 continue
-            global_seen[key] = point
+            global_seen[key] = (assigned, point)
             point["number"] = ""
-            bucket.append(point)
+    for assigned, point in global_seen.values():
+        pages = point["pages"]
+        if pages:
+            first = owners.get(pages[0], set())
+            if len(first) == 1 and all(owners.get(p) == first for p in pages):
+                assigned = next(iter(first))
+        if assigned is not None:
+            found[assigned].append(point)
     return [
         {"number": s["number"], "title": s["title"], "pages": s["pages"], "points": found[_section_key(s)]}
         for s in sections

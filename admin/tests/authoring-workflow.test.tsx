@@ -291,21 +291,24 @@ describe("教师出题操作", () => {
     expect(send.mock.calls[0][2]).toMatchObject({ action: "approve", slots: [{ id: "b", version: 2 }] });
   });
 
-  it("换一道先展示原题和可编辑的要求，取消不调用模型，确认才发起单题替换", async () => {
+  it("换一道从空白命题框开始，不带出原题和旧要求，确认才发起单题替换", async () => {
     const user = userEvent.setup();
     const first = slot("a", { note: "保留校园场景" });
     const initial = job({ slots: [first, slot("b")] });
     const send = vi.spyOn(authoringApi, "act").mockResolvedValue(initial);
     render(<ReviewSession initial={initial} cb={callbacks()} />);
     await user.click(screen.getByRole("button", { name: "换一道" }));
-    expect(screen.getByRole("textbox", { name: "换题要求" })).toHaveTextContent("保留校园场景");
+    expect(screen.getByRole("textbox", { name: "换题要求" })).toBeEmptyDOMElement();
+    expect(screen.queryByText("参考答案")).not.toBeInTheDocument();
+    expect(screen.getByText("新题命题要求")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "取消" }));
     expect(send).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "换一道" }));
+    await user.type(screen.getByRole("textbox", { name: "换题要求" }), "改考列表边界");
     await user.click(screen.getByRole("button", { name: "生成新题" }));
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][2]).toMatchObject({
-      action: "replace", slots: [{ id: "a", version: 2 }], note: "保留校园场景", refs: [],
+      action: "replace", slots: [{ id: "a", version: 2 }], note: "改考列表边界", refs: [],
     });
   });
 
@@ -354,11 +357,16 @@ describe("教师出题操作", () => {
     try {
       render(<ReviewSession initial={initial} cb={callbacks()} />);
       expect(screen.getByText("102 题")).toBeVisible();
-      await user.click(screen.getByRole("button", { name: "重试中 1" }));
+      expect(screen.getByRole("button", { name: "未完成 1" })).toBeVisible();
+      const filter = async (name: string) => {
+        await user.click(screen.getByRole("button", { name: "切换题目状态" }));
+        await user.click(await screen.findByRole("menuitem", { name }));
+      };
+      await filter("重试中 1");
       expect(screen.getByText("等待第 2 次重试")).toBeVisible();
-      await user.click(screen.getByRole("button", { name: "未完成 1" }));
+      await filter("未完成 1");
       expect(screen.getByText("第 97 题 · 生成失败")).toBeVisible();
-      await user.click(screen.getByRole("button", { name: "需处理 1" }));
+      await filter("需处理 1");
       await user.click(screen.getByRole("button", { name: "课件第 4 页" }));
       expect(locate.mock.calls[0][0].detail).toEqual({ materialId: 18, page: 4 });
     } finally {

@@ -12,6 +12,7 @@ import { chapterName, formatChapterLabel } from "@/features/chapter-studio/chapt
 import { useResource } from "@/lib/use-resource";
 import type { KnowledgeChapter, KnowledgeOverview } from "@/lib/course-studio-api";
 import { kindName, topicsOf, types, type Topic } from "./distribution";
+import { TopicTree } from "../topic-sections";
 import "./bank.css";
 
 interface Selection {
@@ -130,13 +131,13 @@ function Tree({ chapters, inventory, filter }: { chapters: KnowledgeChapter[]; i
             <CollapsibleContent className="qb-branch-panel">
               <div className="qb-leaves">
                 {!chapter.points.length && <small className="p-2">还没有知识点</small>}
-                {chapter.points.map((p) => (
+                <TopicTree points={chapter.points} current={filter.point}>{(p) => (
                   <button key={p.id} type="button" aria-pressed={filter.point === p.id}
                     onClick={() => filter.select({ ...filter, chapter: chapter.id, point: p.id })}>
                     <span className="truncate" title={p.title}>{p.title}</span>
                     <small>{inventory.total == null ? "—" : inventory.points.get(p.id)?.total ?? 0}</small>
                   </button>
-                ))}
+                )}</TopicTree>
               </div>
             </CollapsibleContent>
           </Collapsible>

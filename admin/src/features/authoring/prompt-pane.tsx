@@ -90,15 +90,16 @@ function personalTemplate(tpl?: Template): tpl is AuthoringTemplate {
   return !!tpl && "revision" in tpl && typeof tpl.revision === "number";
 }
 
-export function PromptPane({ slot, value, change, difficulty, setDifficulty, original, remember, disabled, citation }: {
+export function PromptPane({ slot, value, change, difficulty, setDifficulty, original, remember, disabled, citation, regenerate }: {
   slot?: AuthoringSlotInput; value: Prompt; change: (value: Prompt) => void;
-  difficulty: AuthoringDifficulty; setDifficulty: (next: AuthoringDifficulty) => void;
+  difficulty: AuthoringDifficulty; setDifficulty?: (next: AuthoringDifficulty) => void;
+  regenerate?: { send: (value: Prompt) => void; cancel: () => void };
   original?: string; remember: (id: string) => void; disabled: boolean; citation?: PageCitation;
 }) {
   const { templates, preferred, prefer, templateError } = useSources();
   const [incoming, switchTo] = useState<Template>();
   const [saving, open] = useState(false);
-  const label = slot ? "这道题的补充要求" : "本次命题要求";
+  const label = regenerate ? "换题要求" : slot ? "这道题的补充要求" : "本次命题要求";
   const text = reusable(value.text);
   const previous = templates.find(t => t.id === original);
   const active = previous?.text === text ? previous : templates.find(t => t.text === text);
@@ -117,7 +118,7 @@ export function PromptPane({ slot, value, change, difficulty, setDifficulty, ori
   }
   return <>
     <div className="wf-line wf-prompt-header">
-      <h3>{slot ? "本题补充要求" : label}</h3>
+      <h3>{regenerate ? "新题命题要求" : slot ? "本题补充要求" : label}</h3>
       <DropdownMenu>
         <DropdownMenuTrigger render={<Button variant="outline" size="sm" disabled={disabled} />}>
           <BookMarked />
@@ -145,7 +146,7 @@ export function PromptPane({ slot, value, change, difficulty, setDifficulty, ori
           </DropdownMenuItem>}
         </DropdownMenuContent>
       </DropdownMenu>
-      {!slot && <DropdownMenu>
+      {!slot && setDifficulty && <DropdownMenu>
         <DropdownMenuTrigger render={<Button variant="outline" size="sm" disabled={disabled} />}>
           难度 · {difficultyLabels[difficulty]}<ChevronDown />
         </DropdownMenuTrigger>
@@ -162,7 +163,9 @@ export function PromptPane({ slot, value, change, difficulty, setDifficulty, ori
         if (active && !previous) remember(active.id);
         change(prompt);
       }} slot={slot} disabled={disabled} limit={limit}
-        hint={slot ? "例如，用一个容易出错的边界值来考查。输入 @ 引用资料。" : "输入教学目标、易错点或要避免的考法，按 @ 引用资料"}
+        onSend={regenerate?.send} onCancel={regenerate?.cancel} allowEmpty={!!regenerate} sendLabel={regenerate && "生成新题"}
+        hint={regenerate ? "这次想考什么？可按 @ 引用资料，留空则按整批要求重新出题。" :
+          slot ? "例如，用一个容易出错的边界值来考查。输入 @ 引用资料。" : "输入教学目标、易错点或要避免的考法，按 @ 引用资料"}
         extra={<Button variant="ghost" size="sm" disabled={disabled || !value.text.trim()} onClick={() => open(true)}>
           <BookmarkPlus />存为模板
         </Button>} />

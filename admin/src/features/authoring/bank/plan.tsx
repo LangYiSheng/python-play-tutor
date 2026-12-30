@@ -10,6 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { MatrixQuantity } from "@/features/assessments/matrix-quantity";
 import type { BankPlanProps } from "@/features/assessments/authoring-flow";
 import type { KnowledgeChapter, KnowledgeOverview } from "@/lib/course-studio-api";
+import { TopicTree } from "../topic-sections";
 import { useResource } from "@/lib/use-resource";
 import {
   asChapterPlan, chapterRows, initialBankPlan, kindColor, kindName, maxBatch, maxCoding, maxColumn,
@@ -37,7 +38,7 @@ function Scope({ chapters, plan, byChapter, onMode, onChange }: {
   const scope = !!plan.byChapter === byChapter ? plan.scope : [];
   function toggle(ids: number[]) {
     const remove = ids.every((id) => scope.includes(id));
-    onChange(remove ? scope.filter((id) => !ids.includes(id)) : [...scope, ...ids]);
+    onChange(remove ? scope.filter((id) => !ids.includes(id)) : [...new Set([...scope, ...ids])]);
   }
   return (
     <aside className="bp-scope qb">
@@ -83,7 +84,7 @@ function Scope({ chapters, plan, byChapter, onMode, onChange }: {
               {!byChapter && expanded && (
                 <div className="qb-leaves">
                   {chapter.points.length === 0 && <small className="p-2">本章还没有知识点，可切换至「按章节」</small>}
-                  {chapter.points.map((p) => {
+                  <TopicTree points={chapter.points} selection={scope} toggle={toggle}>{(p) => {
                     const selected = scope.includes(p.id);
                     return (
                       <div key={p.id} className="bp-leaf" data-active={selected && !all}>
@@ -99,7 +100,7 @@ function Scope({ chapters, plan, byChapter, onMode, onChange }: {
                         )}
                       </div>
                     );
-                  })}
+                  }}</TopicTree>
                 </div>
               )}
             </div>

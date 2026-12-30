@@ -26,6 +26,8 @@ import { SLOT_TO_OBJECTIVE_API, type GoalRowView } from "./wizard-v2-shared-ui";
 import type { ObjectiveRightCanvasProps } from "./wizard-v2-objective-pane";
 import type { AuthoringFlow } from "./authoring-flow";
 import { MatrixQuantity } from "./matrix-quantity";
+import { SectionRows } from "@/features/authoring/topic-sections";
+import { TypeRatio } from "./type-ratio";
 import { PreviewActions } from "./activity-preview-tools";
 
 export type DrawView = "matrix" | "settings" | "round";
@@ -67,8 +69,24 @@ function allocate(props: DrawPlanProps) {
     const quota = props.fillPlan.quotaByKpId.get(id);
     const count = quota ? practiceTotal(quota) : 0;
     const chosen = props.sample.flatMap((s) => (s.kpId === id && s.question ? [s.question] : []));
-    const byType = row.goal.pool_by_kind ?? row.goal.by_kind;
-    return { id, title, row, chosen, byType, count, quota, reused: inPool(row) };
+    const reused = inPool(row);
+    const pool = row.goal.pool_by_kind;
+    // Count only known members. A surplus of suitable questions is sampled later.
+    // Never use the mix of one preview round as the mix of the whole pool.
+    const known = { ...row.goal.by_kind };
+    if (!pool && row.enabled) {
+      for (const k of kinds) {
+        const stock = reused === row.pt.ready_total ? (row.pt.ready_by_slot[k] ?? 0) : 0;
+        const generated = quota && count <= row.gap ? quota[SLOT_TO_OBJECTIVE_API[k]] : 0;
+        const n = stock + (generated ?? 0);
+        if (n > (known[k] || 0)) known[k] = n;
+      }
+    }
+    const tracked = minimumCount(known);
+    const projected = !pool && row.enabled && row.need === tracked && kinds.every(k => (known[k] || 0) <= 20);
+    const byType = pool ?? (projected ? known : row.goal.by_kind);
+    const distribution = !pool && tracked <= row.need ? known : byType;
+    return { id, title, row, chosen, byType, count, quota, reused, distribution, exact: !!pool || projected };
   });
 }
 type Topic = ReturnType<typeof allocate>[number];
@@ -175,7 +193,13 @@ function Overview({ plan }: { plan: Plan }) {
   const reused = plan.items.reduce((sum, i) => sum + i.reused, 0);
   const extra = plan.items.reduce((sum, i) => sum + Math.max(0, i.count - i.row.gap), 0);
   const waiting = plan.items.reduce((sum, i) => sum + i.row.pending.length + i.row.generating, 0);
+  const mix = kinds.map(k => ({
+    label: meta(k).shortLabel, color: meta(k).colorVar,
+    count: plan.items.reduce((sum, i) => sum + (i.distribution[k] ?? 0), 0),
+  }));
+  const random = total - mix.reduce((n, t) => n + t.count, 0);
   return (
+    <>
     <header className="dp-sum" role="status">
       <h3>
         每轮抽 <strong>{draw}</strong> 道<span className="dp-sub ml-1 font-normal">共备 {total} 道</span>
@@ -193,6 +217,8 @@ function Overview({ plan }: { plan: Plan }) {
         )}
       </div>
     </header>
+    <TypeRatio name="题池构成" entries={[...mix, { label: "不限题型", color: "var(--muted-foreground)", count: random }]} />
+    </>
   );
 }
 
@@ -256,7 +282,7 @@ function TypeSettings({ item, plan }: { item: Topic; plan: Plan }) {
     const by_kind = { ...goal.by_kind };
     if (value) by_kind[kind] = value;
     else delete by_kind[kind];
-    const pool = goal.pool_by_kind;
+    const pool = item.exact ? item.byType : undefined;
     const pool_by_kind = pool && (pool[kind] ?? 0) < value ? { ...pool, [kind]: value } : pool;
     plan.onGoalRequirements(goal, { ...goal, by_kind, pool_by_kind });
   }
@@ -268,7 +294,7 @@ function TypeSettings({ item, plan }: { item: Topic; plan: Plan }) {
           <TypeLabel key={kind} kind={kind} />
         ))}
         <span className="dp-type-label">备题数量</span>
-        {goal.pool_by_kind ? (
+        {item.exact ? (
           kinds.map((kind) => <TypeQuantity key={kind} item={item} kind={kind} plan={plan} />)
         ) : (
           <StartPool item={item} plan={plan} />
@@ -276,7 +302,7 @@ function TypeSettings({ item, plan }: { item: Topic; plan: Plan }) {
         <span className="dp-type-label">每轮必抽</span>
         {kinds.map((kind) => {
           const value = goal.by_kind[kind] ?? 0;
-          const pool = goal.pool_by_kind;
+          const pool = item.exact ? item.byType : undefined;
           const available = pool ? (pool[kind] ?? 0) + Math.max(0, 40 - row.buffer) : 20;
           return (
             <Nudge
@@ -459,7 +485,8 @@ function TypeQuantity({ item, kind, plan }: { item: Topic; kind: (typeof kinds)[
   const { row, byType, title } = item;
   const name = title + " " + meta(kind).label;
   const value = byType[kind] ?? 0;
-  const pool = !!row.goal.pool_by_kind;
+  // Editing a complete forecast pins this point's mix, without changing other points.
+  const pool = item.exact;
   const min = pool ? Math.max(row.goal.by_kind[kind] ?? 0, value - row.buffer) : 0;
   const max = Math.min(20, value + (pool ? 40 - row.buffer : row.base - minimumCount(byType)));
   const setCount = (next: number) => {
@@ -482,13 +509,13 @@ function TypeQuantity({ item, kind, plan }: { item: Topic; kind: (typeof kinds)[
 }
 
 function MixMatrix({ plan }: { plan: Plan }) {
-  const autoRows = plan.items.filter((i) => !i.row.goal.pool_by_kind).length;
+  const autoRows = plan.items.filter((i) => !i.exact).length;
   return (
     <div className="dp-matrix">
       <Table aria-label="按知识点调整各题型数量">
         <TableHeader>
           <TableRow>
-            <TableHead>知识点</TableHead>
+            <TableHead>{autoRows === plan.items.length && autoRows ? "知识点 · 每轮至少" : "知识点"}</TableHead>
             {kinds.map((k) => (
               <TableHead key={k}>
                 <TypeLabel kind={k} />
@@ -499,11 +526,15 @@ function MixMatrix({ plan }: { plan: Plan }) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {plan.items.map((i) => (
+          <SectionRows items={plan.items} section={item => item.row.pt.section} summary={group => <>
+            {kinds.map(k => <TableCell key={k}>{group.reduce((n, i) => n + (i.byType[k] ?? 0), 0) || "–"}</TableCell>)}
+            <TableCell>{group.reduce((n, i) => n + i.row.need, 0)}</TableCell>
+            <TableCell>{group.reduce((n, i) => n + i.row.base, 0)}</TableCell>
+          </>}>{(i) => (
             <TableRow key={i.id}>
               <TableHead scope="row">
                 {i.title}
-                {!i.row.goal.pool_by_kind && <small>每轮至少</small>}
+                {!i.exact && autoRows !== plan.items.length && <small>每轮至少</small>}
               </TableHead>
               {kinds.map((k) => (
                 <TableCell key={k}>
@@ -517,7 +548,7 @@ function MixMatrix({ plan }: { plan: Plan }) {
                 <RoundCount item={i} plan={plan} />
               </TableCell>
             </TableRow>
-          ))}
+          )}</SectionRows>
           {!autoRows && (
             <TableRow className="dp-total">
               <TableHead scope="row">合计</TableHead>

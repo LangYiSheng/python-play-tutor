@@ -35,13 +35,12 @@ export function Progress({ session, trial }: { session: Workflow; trial?: boolea
   </section>;
 }
 
-function SlotHeading({ slot, slots, index, session, choose }: {
-  slot: AuthoringSlotInput; slots: AuthoringSlotInput[]; index: number;
-  session: Workflow; choose: (id: string) => void;
+export function SlotHeading({ slot, slots = [], index, plan, choose }: {
+  slot: AuthoringSlotInput; slots?: AuthoringSlotInput[]; index: number;
+  plan: Pick<Workflow["plan"], "requirements" | "refs" | "difficulty">; choose?: (id: string) => void;
 }) {
   const [expanded, toggle] = useState(false);
   const { topic } = useSources();
-  const { plan } = session;
   const pos = slots.indexOf(slot);
   const long = plan.requirements.length > 75 || plan.requirements.includes("\n");
   return <section className="wf-slot-heading">
@@ -49,7 +48,7 @@ function SlotHeading({ slot, slots, index, session, choose }: {
       <h3>第 {index + 1} 题</h3>
       <QTypeTag kind={slot.coding_type ?? slot.kind} />
       <span className="wf-slot-topic">{topic(slot)}</span>
-      {slots.length > 1 && <div className="wf-line ml-auto">
+      {choose && slots.length > 1 && <div className="wf-line ml-auto">
         <Button size="sm" variant="outline" disabled={pos <= 0} onClick={() => choose(slots[pos - 1].id)}>
           <ChevronLeft />上一题
         </Button>
@@ -162,7 +161,7 @@ export function Generate({ session }: { session: Workflow }) {
                 meta={<Verification checks={result} question={result.question} />} />
               <p className="wf-meta">这道题已保留。继续生成只会补齐其余题目。</p>
             </> : <>
-              {current && <SlotHeading slot={current} slots={todo} index={slots.indexOf(current)} session={session} choose={choose} />}
+              {current && <SlotHeading slot={current} slots={todo} index={slots.indexOf(current)} plan={plan} choose={choose} />}
               {result?.error && <p role="alert" className="text-destructive">{result.error}</p>}
               <PromptPane slot={current} value={value} original={originals[key]} citation={citation}
                 disabled={!!busy && busy !== "autosave"} remember={tpl => mark(prev => ({ ...prev, [key]: tpl }))}

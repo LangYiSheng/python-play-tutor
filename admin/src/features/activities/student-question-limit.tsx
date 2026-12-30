@@ -15,13 +15,14 @@ export function StudentQuestionLimit({ value = 40, goals, onChange }: Props) {
   const cap = Math.floor(total * value / 100);
   return (
     <label
-      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border/80 bg-background px-2.5 text-xs font-medium"
+      className="inline-flex h-8 shrink-0 items-center gap-2 text-sm"
       title={total ? `每轮 ${total} 道基础题，学生题最多 ${cap} 道` : "按每轮基础题总数向下取整"}
     >
       学生题上限
+      <span className="relative flex items-center">
       <Input
         aria-label="学生题占比上限"
-        className="h-5 w-16 rounded-sm border-transparent bg-muted/60 px-1 text-right text-xs tabular-nums shadow-none md:text-xs"
+        className="h-8 w-17 appearance-none bg-muted/50 pr-6 pl-1.5 text-center tabular-nums shadow-none [&::-webkit-inner-spin-button]:appearance-none"
         type="number"
         min={0}
         max={100}
@@ -33,7 +34,8 @@ export function StudentQuestionLimit({ value = 40, goals, onChange }: Props) {
         }}
         onBlur={() => setEmpty(false)}
       />
-      %
+        <span className="pointer-events-none absolute right-2 text-xs text-muted-foreground">%</span>
+      </span>
     </label>
   );
 }

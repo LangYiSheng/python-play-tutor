@@ -93,6 +93,16 @@ def test_knowledge_extraction_and_exports() -> None:
     assert "word/document.xml" in _zip_names(knowledge.export_knowledge_docx("课程", chapters_payload))
 
 
+def test_outline_quoted_section_and_pdf_radicals() -> None:
+    sections = knowledge.sections_from_pages([{"text": text} for text in (
+        "3.1、认识数字", "3.2、“0”和“1”的思维", "内容", "3.3、⽂本与分⽀", "示例",
+    )])
+    assert [(s["title"], s["pages"]) for s in sections] == [
+        ("认识数字", [1]), ("“0”和“1”的思维", [2, 3]), ("文本与分支", [4, 5])
+    ]
+    assert knowledge.headings('• 3.2 "a"') == []
+
+
 def test_bullet_float_literal_and_stray_section_number_are_ignored() -> None:
     float_slide = (
         "数字类型\n"
@@ -176,6 +186,27 @@ def test_chapter_toc_ignores_nested_subnumbering_and_strips_point_prefixes() -> 
     )
     sec82_pts = next(s["points"] for s in parsed if s["number"] == "8.2")
     assert [p["title"] for p in sec82_pts] == ["标签控件用法", "0和1的思维"]
+
+
+def test_knowledge_sections_follow_unambiguous_pages_after_merging() -> None:
+    outline = [
+        {"number": "8.1", "title": "图形化用户界面介绍", "pages": [3, 4, 5, 6]},
+        {"number": "8.2", "title": "主窗体和控件设计", "pages": [7, 8, 9, 10]},
+    ]
+    parsed = knowledge.parse_points([
+        {"section": "8.1", "points": [
+            {"name": "图形化编程步骤", "pages": [8]},
+            {"name": "界面设计", "pages": [8]},
+            {"name": "目录提及", "pages": []},
+            {"name": "跨节示例", "pages": [8, 2]},
+        ]},
+        {"section": "未知分组", "points": [{"name": "主窗体布局", "pages": [9, 10]}]},
+        {"section": "8.2", "points": [{"name": "界面设计", "pages": [5]}]},
+    ], outline, set(range(1, 11)))
+    assert [(p["title"], p["pages"]) for p in parsed[0]["points"]] == [
+        ("界面设计", [5, 8]), ("目录提及", []), ("跨节示例", [2, 8]),
+    ]
+    assert [p["title"] for p in parsed[1]["points"]] == ["图形化编程步骤", "主窗体布局"]
 
 
 def test_exercises_single_blank_and_xuexitong_exports() -> None:

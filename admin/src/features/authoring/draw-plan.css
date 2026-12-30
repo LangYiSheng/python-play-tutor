@@ -148,6 +148,72 @@
 .dp-matrix tr {
   border: 0;
 }
+.dp-ratio {
+  margin: -5px 3px 20px;
+}
+.dp-ratio > div {
+  display: flex;
+  height: 8px;
+  gap: 2px;
+  overflow: hidden;
+  border-radius: 5px;
+}
+.dp-ratio > div span { flex-basis: 0; }
+.dp-ratio figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 17px;
+  padding-top: 10px;
+  font-size: 12px;
+}
+.dp-ratio figcaption span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.dp-ratio figcaption small {
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.dp-plan .dp-matrix tr.dp-section > :is(th, td) {
+  background: color-mix(in srgb, var(--muted) 76%, var(--background));
+  color: var(--muted-foreground);
+  height: 38px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  border-block: 3px solid var(--background);
+}
+.dp-plan .dp-matrix tr.dp-section > th {
+  border-radius: 10px 0 0 10px;
+  color: var(--foreground);
+  padding-left: 7px;
+}
+.dp-plan .dp-matrix tr.dp-section > td:last-child { border-radius: 0 10px 10px 0; }
+.dp-plan .dp-matrix tr.dp-section:hover > :is(th, td) {
+  background: color-mix(in srgb, var(--foreground) 7%, var(--background));
+}
+.dp-section th button {
+  display: flex;
+  text-align: left;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: normal;
+}
+.dp-section th button small, .dp-section th button svg {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-weight: 400;
+}
+.dp-section th button[aria-expanded="true"] svg { transform: rotate(90deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .dp-ratio > div span { transition: flex-grow .22s ease; }
+  .dp-section th button svg { transition: transform .16s ease; }
+}
 .dp-value,
 .dp-empty {
   display: flex;

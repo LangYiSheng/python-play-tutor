@@ -120,9 +120,14 @@ export function SlideCard({ page, body, error, citation }: {
           aria-label={original ? "翻回课件" : "翻到原文"} title={original ? "翻回课件" : "翻到原文"}
           onClick={() => flip(!original)}><FlipHorizontal2 /></Button>}
       </div>
+      {page.origin && <span className="wf-card-origin" data-suggestion={page.origin === "建议出处"}>
+        <svg aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 110 28">
+          <path d="M0 0H110V2C98 2 95 6 93 14C91 23 87 27 77 27H33C23 27 19 23 17 14C15 6 12 2 0 2Z" fill="currentColor" />
+        </svg>
+        <span>{page.origin}</span>
+      </span>}
     </div>
     <footer><span>{label}</span>
-      {page.origin && <span className="wf-card-origin" data-suggestion={page.origin === "建议出处"}>{page.origin}</span>}
       {special && !page.reason.endsWith("出处") && <span className="wf-card-reason">{page.reason}</span>}
       {page.excerpt && <span>命题仅使用部分原文</span>}
       {!body?.text.trim() && <span>{error || "暂无原文"}</span>}

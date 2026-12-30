@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -833,7 +834,8 @@ def test_replace_is_an_explicit_preview_and_starts_a_new_conversation(kit):
     replacement = kit.run(job["id"])
     task = kit.seen[-1][0][0]
     assert task["replace"] and task["note"] == "新题补充。" and "question" not in task
-    assert original["question"]["prompt"] in kit.seen[-1][-1]
+    assert original["question"]["prompt"] not in kit.seen[-1][-1]
+    assert "原有建议" not in json.dumps(task, ensure_ascii=False)
     row = replacement["slots"][0]
     assert row["has_held_draft"] and row["replacement"] and row["question"] == original["question"]
     assert row["suggestion"] and row["angle"] != original["angle"] and row["note"] == "新题补充。"

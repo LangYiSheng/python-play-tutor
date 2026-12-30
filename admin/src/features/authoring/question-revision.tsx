@@ -167,29 +167,26 @@ function History({ slot, omitted = [], toggle }: {
   </details>;
 }
 
-export function AIEdit({ slot, number, session, close, prompt, setPrompt, citation, replace }: RevisionProps & {
-  prompt: Prompt; setPrompt: (prompt: Prompt) => void; citation: PageCitation; replace?: boolean;
+export function AIEdit({ slot, number, session, close, prompt, setPrompt, citation }: RevisionProps & {
+  prompt: Prompt; setPrompt: (prompt: Prompt) => void; citation: PageCitation;
 }) {
   const disabled = !!session.busy;
   const [omitted, omit] = useState<number[]>([]);
-  const draft = !replace && slot.suggestion;
+  const draft = slot.suggestion;
   const question = draft || slot.question!;
   const checks = draft ? slot.suggestion_checks : slot;
   async function revise(value: Prompt) {
-    if (disabled || hasMissing(value) || (!replace && !value.text.trim() && !value.refs.length)) return;
+    if (disabled || hasMissing(value) || (!value.text.trim() && !value.refs.length)) return;
     const details = { note: value.text, refs: value.refs, ...(omitted.length ? { omit_rounds: omitted } : {}) };
-    if (await session.action(replace ? "replace" : "revise", [slot], details)) close();
+    if (await session.action("revise", [slot], details)) close();
   }
   return <>
     <div className="wf-scroll">
       <div className="wf-editor qr-original">
         <div className="wf-line flex-wrap">
-          <h3>第 {number} 题 · {replace ? "换一道" : draft ? "接着上一稿修改" : "原题"}</h3>
-          {!replace && !!slot.revision_round && <span className="wf-meta">已改 {slot.revision_round} 轮</span>}
+          <h3>第 {number} 题 · {draft ? "接着上一稿修改" : "原题"}</h3>
+          {!!slot.revision_round && <span className="wf-meta">已改 {slot.revision_round} 轮</span>}
         </div>
-        {replace && <p className="text-sm text-muted-foreground">
-          保留题型、知识点、难度和整批要求。可调整下方的本题补充和引用，确认替换前会保留{slot.suggestion ? "当前修改稿和原题" : "原题"}。
-        </p>}
         {checks && <QuestionNotices slot={checks} />}
         <QuestionView question={question} blocked={!!checks?.blocked_reason} disputed={checks?.ai_review?.status === "attention" && !slot.checked}
           meta={<>{[question.source?.difficulty, slot.topic].filter(Boolean).join(" · ")}<SlideLink question={question} />
@@ -198,16 +195,16 @@ export function AIEdit({ slot, number, session, close, prompt, setPrompt, citati
     </div>
     <div className="qr-request">
       <div className="wf-editor">
-        {!replace && <History slot={slot} omitted={omitted} toggle={round => {
+        <History slot={slot} omitted={omitted} toggle={round => {
           if (!disabled) omit(current => current.includes(round) ? current.filter(n => n !== round) : [...current, round]);
-        }} />}
+        }} />
         <div className="relative">
           <PencilLine className="qr-pen" aria-hidden />
-          <Composer label={replace ? "换题要求" : "修改要求"}
-            hint={replace ? "本题补充，可留空。按 @ 引用资料" : draft ? "继续修改这一稿，按 @ 引用资料" : "想怎么改这道题？按 @ 引用资料"}
-            value={prompt} change={setPrompt} limit={replace ? 500 : 1500} compact disabled={disabled} slot={slot}
-            citation={citation} onCancel={close} onSend={revise} allowEmpty={replace}
-            sendLabel={replace ? "生成新题" : "生成修改建议"} extra={!replace && <>
+          <Composer label="修改要求"
+            hint={draft ? "继续修改这一稿，按 @ 引用资料" : "想怎么改这道题？按 @ 引用资料"}
+            value={prompt} change={setPrompt} compact disabled={disabled} slot={slot}
+            citation={citation} onCancel={close} onSend={revise}
+            sendLabel="生成修改建议" extra={<>
               {shortcuts(prompt.text).map(({ label, pressed, text }) =>
                 <Button key={label} size="sm" variant="ghost" aria-pressed={pressed}
                   disabled={disabled || text.length > 1500} onClick={() => setPrompt({ ...prompt, text })}>
@@ -244,7 +241,7 @@ export function CompareSuggestion({ session, slot, number, edit }: {
   const panel = useRef<HTMLElement>(null);
   const id = useId();
   const { suggestion } = slot;
-  const question = (!original && slot.previous_suggestion) || slot.question;
+  const question = (!original && slot.previous_suggestion) || (slot.replacement ? null : slot.question);
   const fields = useMemo(() => question && suggestion ? questionDiff(question, suggestion) : [], [question, suggestion]);
   if (!suggestion) return null;
   const comparing = !!question && !result;
@@ -260,7 +257,7 @@ export function CompareSuggestion({ session, slot, number, edit }: {
           <h3>第 {number} 题 · {slot.replacement ? "新题" : "修改建议"}</h3>
           {!!slot.revision_round && <span className="wf-meta">第 {slot.revision_round} 轮</span>}
           <div className="wf-line ml-auto flex-wrap">
-            {comparing && slot.previous_suggestion && <Button size="sm" variant="ghost" aria-controls={id}
+            {comparing && !slot.replacement && slot.previous_suggestion && <Button size="sm" variant="ghost" aria-controls={id}
               onClick={() => { compareOriginal(!original); if (panel.current) panel.current.scrollTop = 0; }}>
               {original ? "对比上一稿" : "对比原题"}
             </Button>}
@@ -274,7 +271,7 @@ export function CompareSuggestion({ session, slot, number, edit }: {
         </div>
         <ErrorNotice message={slot.error} />
         <History slot={slot} />
-        <div id={id} role="region" aria-label={comparing ? "题目修改差异" : "修改后的题目"} className="qr-content">
+        <div id={id} role="region" aria-label={comparing ? "题目修改差异" : slot.replacement ? "新题预览" : "修改后的题目"} className="qr-content">
           {slot.suggestion_checks && <QuestionNotices slot={slot.suggestion_checks} />}
           {comparing ? <div className="qr-diff">
             <div className="wf-line qr-overview">

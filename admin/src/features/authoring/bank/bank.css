@@ -273,6 +273,30 @@
 .qb-tree [aria-pressed='true'] small {
   color: inherit;
 }
+.qb-topic-section {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+.qb-topic-section > button:not([role='checkbox']) {
+  min-width: 0;
+  flex: 1;
+  padding: 6px 9px 6px 2px;
+  font-weight: 550;
+  color: var(--foreground);
+}
+.qb-topic-section > button[aria-expanded='true'] svg { transform: rotate(90deg); }
+.qb-topic-section[data-current='true'] > button { color: var(--ink); }
+.qb-topic-section small { font-size: 11px; }
+.qb-topic-items {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding-left: 9px;
+  gap: 2px;
+}
+.qb-topic-items > button { width: 100%; }
+.qb-topic-items > button > span { min-width: 0; }
 .qb-context,
 .qb-section header,
 .qb-heat header,
