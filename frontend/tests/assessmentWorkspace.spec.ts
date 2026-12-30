@@ -502,9 +502,11 @@ describe("assessment and practice presentation", () => {
         code: "",
       });
 
-      const reviewBtn = consolidation.get(".submission-review-btn");
-      expect(reviewBtn.text()).toContain("回看第 9 页课件");
-      await reviewBtn.trigger("click");
+      const actions = consolidation.findAll(".submission-review-actions button");
+      expect(actions.map((action) => action.text())).toEqual(
+        expect.arrayContaining(["再问问 AI 助教", "回看第 9 页课件"]),
+      );
+      await actions.find((action) => action.text() === "回看第 9 页课件")!.trigger("click");
       expect(navigateSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           kind: "material",
