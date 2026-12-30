@@ -232,6 +232,9 @@ def payload(
             "text": text,
             "target_seconds": seconds,
         }
+        notes = prompts.verification_notes(text)
+        if notes:
+            item["verification_notes"] = notes
         info = budget_map.get(no)
         if info is not None:
             item["char_budget"] = int(info["char_budget"])

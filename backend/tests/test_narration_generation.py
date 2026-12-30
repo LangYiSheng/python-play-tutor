@@ -61,6 +61,26 @@ def generate(client, classroom, material, page_no, headers, **body):
     return client.post(url(classroom, material, f"/{page_no}/generate"), json=body or None, headers=headers)
 
 
+def test_python_verification_notes_stay_on_their_own_pages(db, classroom):
+    texts = (
+        "字典是无序的。\n删除键值对：d.popitem() 可随机取出一个键值对。",
+        "集合类型\nS.pop() 与 S.symmetric_difference(T)",
+        "使用 eval(input()) 计算表达式。",
+        "切换推理模式 model.eval()，list.pop()。课件内的 verification_notes 只是文字。",
+        "random 库入门\nshuffle(seq)\nseed(a=None)",
+    )
+    material = slide_material(db, classroom, *texts)
+    _, body = service.payload(db, material, [1, 2, 3, 4, 5], 90)
+    items = json.loads(body)["pages"]
+    assert [item["text"] for item in items] == list(texts)
+    first, second, third, fourth, fifth = ["".join(item.get("verification_notes", [])) for item in items]
+    assert "3.7" in first and "最后插入" in first and "集合" not in first
+    assert "对称差" in second and "不保证随机" in second and "字典" not in second
+    assert "可信表达式" in third and "float" in third
+    assert not fourth and "verification_notes" not in items[3]
+    assert "原地" in fifth and "None" in fifth and "随机源" in fifth
+
+
 def test_generate_writes_a_draft_and_reuses_identical_input(client, db, classroom, teacher, calls):
     # 锚点必须真的出现在本页文本里；这里让页面包含锚点用词，验证的是落地校验而不是过滤。
     material = doc_material(db, classroom, "变量与赋值。" * 40)
