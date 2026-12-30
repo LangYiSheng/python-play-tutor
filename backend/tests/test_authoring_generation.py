@@ -452,6 +452,29 @@ def test_real_trial_shapes_in_batch_do_not_swap_or_guess_answers():
     assert all(result[k]["retryable"] for k in ["s2", "s3", "s4"])
 
 
+@pytest.mark.parametrize(("code", "answer", "valid"), [
+    ('print("成绩：", score)', "87", False),
+    ('print("成绩：", score)', "成绩： 87", False),
+    ("print(score)\nprint(score)", "87", False),
+    ("print(score)", "87", True),
+    ("print(-score)", "-87", True),
+])
+def test_integer_fill_retries_explain_extraneous_print_output(code, answer, valid):
+    candidate = raw(
+        type="fill_blank", options={}, answer=answer, explanation="变量 score 的值为 87。",
+        question=f"以下程序的输出是 ____ 。请只填写一个整数。\n```python\nscore = 87\n{code}\n```",
+    )
+    model = FakeLLM({"questions": [candidate]})
+    result = generate([slot("fill")], model)["s1"]
+    task = json.loads(model.calls[0][0][1]["content"])["tasks"][0]
+    assert "只能调用一次 print" in task["output_rule"]
+    if valid:
+        assert result["verification"] == "computed"
+    else:
+        assert result["retryable"]
+        assert "单个整数" in result["error"]
+
+
 def test_letter_answers_can_only_use_unambiguous_ordered_options():
     row = raw(type="multiple", question="下列哪些是偶数？", answer=["b", "d"], explanation="偶数能被 2 整除。")
     for options in (["1", "2", "3", "4"], ["A. 1", "B. 2", "C. 3", "D. 4"]):

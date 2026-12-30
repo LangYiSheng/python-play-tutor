@@ -42,7 +42,8 @@ single：先把算出的实际结果原样放入四项中的一项，再写三�
 区分交互窗口执行与显示结果。讨论是否回显时给出具体表达式或语句，不能假定每行都会显示值。
 四个选项都放在 options 对象 {"a":"…","b":"…","c":"…","d":"…"}，answer 为唯一正确项的小写字母。
 输出前发现结果不在选项中、多个选项成立或解析与选项不一致，应重新设计完整题目，不输出错题或纠错过程。
-multiple：只给一个共同条件或一小段程序，问“下列哪些说法成立？”。options 必须是四条可独立判定的完整陈述，
+multiple：题干要说明考查对象、共同条件或给出一小段程序，再问哪些说法成立。概念题直接点出对象，如“关于 Python 的整数和浮点数，哪些说法正确？”，不要只写“下列哪些说法成立？”。
+options 必须是四条可独立判定的完整陈述，
 不能出四个程序相互比较，不能把选项写入题干，不能把 A、B、C、D 本身当作选项。除非明确考查异常，题干程序须能完整运行，不得使用未赋值的变量或不兼容的运算。
 解析用实际值解释题目，说明误区，不写选项编号和修改过程。
 普通多选用 a 至 d 四个键，answer 填全部成立陈述的键，如 ["b","d"]。通常设置两条成立、两条不成立。
@@ -244,6 +245,11 @@ def _task(slot: _Row, valid: set[int]) -> _Row:
         task["angle"] = "根据给定输出构造合法输入"
     if slot.get("require_snippet") and slot["kind"] in CORE_OBJECTIVE_KINDS:
         task["require_snippet"] = True
+    if task["type"] == "fill_blank" and not slot.get("question"):
+        task["output_rule"] = (
+            "若考查程序输出，先用变量保存一个整数结果，再以 print(结果变量) 结束。"
+            "整个程序只能调用一次 print，括号内只写一个变量名，不能有逗号、标签或单位。"
+        )
     if slot.get("example_terms"):
         task["example_terms"] = slot["example_terms"]
     if len(valid) == 1:
@@ -605,6 +611,8 @@ def _assemble(slot: _Row, task: _Row, raw: _Row, llm: LLMClient, runner: CodingR
         normalized, issue = exercises.normalize_question(raw, canon, set(task["evidence"]))
         if not normalized or issue or not normalized.get("explanation"):
             if kind in CORE_OBJECTIVE_KINDS:
+                if issue == exercises.INTEGER_OUTPUT_ISSUE:
+                    raise _InvalidCandidate(issue)
                 if issue.endswith("没有选项与程序的实际输出相符"):
                     raise _InvalidCandidate("没有选项与程序的实际输出相符。")
                 if issue.startswith(("代码实际运行", "各选项表达式")):

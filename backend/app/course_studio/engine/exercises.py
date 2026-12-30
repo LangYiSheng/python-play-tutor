@@ -148,6 +148,10 @@ _OUTPUT_QUESTION_RE = re.compile(
     r"输出的?结果|运行结果|执行结果|打印结果|显示结果|输出(?:为|是)|的值(?:为|是|等于)|计算结果(?:为|是|等于)"
     rf"|{_EXPR_RESULT_RE.pattern}"
 )
+_INTEGER_OUTPUT_RE = re.compile(
+    r"(?:程序|代码)的?输出(?:的?结果)?\s*[是为：:]?\s*_{2,}\s*[。.]?\s*请?[只仅]填写一个整数"
+)
+INTEGER_OUTPUT_ISSUE = "题干只允许填一个整数，但程序输出并非单个整数。请用一次 print 输出一个整数，去掉多余参数、文字和单位。"
 _TRUE_FALSE_CLAIM_RE = re.compile(
     r"(?:输出结果|运行结果|打印结果|显示结果|的值|的结果)\s*(?<!不)(?:是|为|等于)\s*([^\s，,。？?\n]+(?:\s+[^\s，,。？?\n]+){0,3}?)\s*[。？?]?$"
 )
@@ -1486,6 +1490,11 @@ def verify_python_objective_question(
     if not code:
         return None
     ok, actual = _run_pure_python(code)
+    if (
+        ok and canon_type == "fill_blank" and _INTEGER_OUTPUT_RE.search(stem)
+        and not re.fullmatch(r"-?[0-9]+", actual)
+    ):
+        return INTEGER_OUTPUT_ISSUE
     if not ok or not actual or "\n" in actual:
         return None
 
