@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import io
+import warnings
 import zipfile
 from typing import Any
 
 import pytest
 from fastapi import HTTPException
+from openpyxl import load_workbook
 
 from app import course_studio
 from app.auth import hash_password, issue
@@ -29,6 +31,12 @@ def test_ooxml_text_utils_and_export() -> None:
 
     xlsx_bytes = ooxml.build_xlsx([["列A", "列B"], ["值1", "值2"]], sheet_name="测试", header_fill="D9EAD3")
     assert {"[Content_Types].xml", "xl/workbook.xml", "xl/worksheets/sheet1.xml"} <= _zip_names(xlsx_bytes)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        book = load_workbook(io.BytesIO(xlsx_bytes))
+        assert "Normal" in book.named_styles
+        assert book["测试"]["A2"].value == "值1"
+        book.close()
 
     assert text_utils.format_page_ranges([1, 2, 3, 5]) == "1-3, 5"
     assert text_utils.clean_script("[Slide 2 - 标题]\n大家好，今天我们开始。\n这里[pause]讲循环。") == "这里[停顿]讲循环。"
