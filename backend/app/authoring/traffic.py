@@ -7,16 +7,20 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
+from .. import assistant_limits
 from ..auth import require_admin
 from ..db import get_db
 from ..integration_models import AssistantModelSettings
 from ..model_catalog import GROUPS, provider_for, provider_names
 from ..models import now
+from . import usage
 from .limits import SETTINGS_ID, Limits, aware, fence, lane_for
 from .models import AuthoringCall as Call
 from .models import AuthoringItem as Item
 
 router = APIRouter(prefix="/teacher/authoring-limits", tags=["service-settings"], dependencies=[Depends(require_admin)])
+router.include_router(assistant_limits.router)
+router.include_router(usage.router)
 Database = Annotated[Session, Depends(get_db)]
 
 

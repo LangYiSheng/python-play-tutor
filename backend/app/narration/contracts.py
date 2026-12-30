@@ -14,6 +14,7 @@ class AuthoringSettings(TypedDict):
     model: str
     vision_model: str
     visual: NotRequired[dict[str, str]]
+    visual_disabled: NotRequired[bool]
     effort: str
     task_efforts: NotRequired[dict[str, str]]
     max_tokens: int

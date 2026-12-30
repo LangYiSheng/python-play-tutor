@@ -21,6 +21,7 @@ CATALOG_ID = 4
 ASR_MODEL = "qwen-audio-3.1-asr-flash"
 ASR_MODELS = (ASR_MODEL, ASR_MODEL + "-message", ASR_MODEL + "-streaming")
 LEGACY = {"student": "学生助教", "legacy": "讲稿与出题", "speech": "语音服务"}
+CONNECTION_IDS = {"student": 1, "legacy": service_connections.IDS["authoring"], "speech": service_connections.IDS["speech"]}
 
 # A group default can be replaced independently of any of its children.
 GROUPS = {
@@ -59,17 +60,40 @@ def legacy_config(db: Session, pid: str, *, include_key: bool) -> dict:
     return dict(service_connections.configuration(service, db, include_key=include_key))
 
 
+def supported_defaults(data: dict, pid: str, config: dict) -> dict:
+    """Respect declared capabilities without overwriting existing account settings."""
+    extra = data.get("extensions", {}).get(pid)
+    if not extra or extra["base_url"] != config.get("base_url", "").rstrip("/"):
+        return config
+    models = {m["id"]: m for m in extra["models"] if m["kind"] == "chat"}
+    result = dict(config)
+    levels = models.get(config.get("model"), {}).get("efforts")
+    if levels is not None:
+        key = "reasoning_effort" if pid == "student" else "effort"
+        if config.get(key) not in levels:
+            result[key] = ""
+        if "task_efforts" in config:
+            result["task_efforts"] = {task: v for task, v in config["task_efforts"].items() if v in levels}
+    if models.get(config.get("vision_model"), {}).get("vision") is False:
+        result["visual_disabled"] = True
+    return result
+
+
 def legacy_providers(db: Session) -> dict[str, dict]:
     result = {}
-    extensions = catalog(db).get("extensions", {})
+    data = catalog(db)
+    extensions = data.get("extensions", {})
     for pid, name in LEGACY.items():
         value = legacy_config(db, pid, include_key=False)
         service: service_connections.Service = "speech" if pid == "speech" else "authoring"
-        row = db.get(AssistantModelSettings, 1 if pid == "student" else service_connections.IDS[service])
+        row = db.get(AssistantModelSettings, CONNECTION_IDS[pid])
         configured = bool(row.encrypted_key if row else os.getenv("REBORN_AI_API_KEY") if pid == "student"
                           else service_connections.environment(service)["api_key"])
-        base = value["base_url"]
+        base = value["base_url"].rstrip("/")
         protocol = value.get("protocol", "openai")
+        extra = extensions.get(pid)
+        if extra and extra["base_url"] == base and pid != "speech" and extra["protocol"] in ("openai", "deepseek"):
+            protocol = extra["protocol"]
         models = []
         if value["model"]:
             models.append({"id": value["model"], "kind": "tts" if pid == "speech" else "chat",
@@ -77,21 +101,26 @@ def legacy_providers(db: Session) -> dict[str, dict]:
         if (vision := value.get("vision_model")) and vision != value["model"]:
             models.append({"id": vision, "kind": "chat", "vision": True, "efforts": None})
         if pid == "speech" and protocol == "dashscope" and beijing(base):
-            models.extend({"id": model, "kind": "asr"} for model in ASR_MODELS)
-        extra = extensions.get(pid)
+            active = data.get("bindings", {}).get("asr", {})
+            models.extend({"id": model, "kind": "asr"} for model in ASR_MODELS if
+                          model == ASR_MODEL or (active.get("provider") == pid and active.get("model") == model))
         if extra and (extra["base_url"], extra["protocol"]) == (base, protocol):
+            name = extra.get("name") or name
             # Keep the base connection usable even when the list is edited.
             by_id = {m["id"]: m for m in models}
             by_id.update({m["id"]: m for m in extra["models"] if m["id"] not in by_id or
-                          by_id[m["id"]]["kind"] == m["kind"] == "chat"})
+                          by_id[m["id"]]["kind"] == m["kind"]})
             models = list(by_id.values())
         result[pid] = {"id": pid, "name": name, "builtin": True, "key_configured": configured,
+                       "connection_revision": row.revision if row else 0, "default_model": value["model"],
                        "protocol": protocol, "base_url": base, "models": models}
     return result
 
 
 def provider_names(db: Session) -> dict[str, str]:
-    return {**LEGACY, **{pid: p["name"] for pid, p in catalog(db).get("providers", {}).items()}}
+    data = catalog(db)
+    return {**LEGACY, **{pid: p["name"] for group in ("extensions", "providers")
+                         for pid, p in data.get(group, {}).items() if p.get("name")}}
 
 
 def fallback(task: str) -> str:
@@ -214,29 +243,41 @@ def asr_connection(db: Session) -> tuple[str, str, str]:
 
 def authoring_config(db: Session | None, config: dict, group: str = "authoring") -> dict:
     routes = Routes(db)
+    config = supported_defaults(routes.data, "legacy", config)
+    base = config
     if target := routes.resolve(group):
         config = {**config, **target, "task_efforts": {}}
     tasks = GROUPS["moderation"][1] if group == "moderation" else AUTHORING_TASKS
     overrides = {task: route for task in tasks if (route := routes.resolve(task))}
+    if group == "authoring" and target and "knowledge" not in overrides:
+        # Knowledge extraction belongs to courseware even though it shares this client.
+        overrides["knowledge"] = {
+            **{k: base.get(k, "") for k in ("base_url", "api_key", "model")},
+            "provider_id": "legacy", "effort": base.get("task_efforts", {}).get("knowledge", base.get("effort", "")),
+        }
     return {**config, "routes": overrides} if overrides else config
 
 
 def assistant_config(db: Session, config: dict, task: str = "assistant") -> dict:
     routes = Routes(db)
+    config = supported_defaults(routes.data, "student", config)
+    base = config
     if target := routes.resolve(task):
         config = {**config, **target, "reasoning_effort": target["effort"]}
     if task == "assistant" and (summary := routes.resolve("summary")):
         config["summary"] = {**summary, "reasoning_effort": summary["effort"]}
+    elif task == "assistant" and target:
+        config["summary"] = {key: base.get(key, "") for key in ("model", "base_url", "api_key", "reasoning_effort")}
     return config
 
 
 def narration_config(db: Session | None, config: dict, task: str) -> dict:
     routes = Routes(db)
-    result = dict(config)
+    result = dict(supported_defaults(routes.data, "legacy", config))
     if target := routes.resolve(task):
         result.update(target, task_efforts={})
     if vision := routes.resolve("vision"):
-        result.update(vision_model=vision["model"], visual=vision)
+        result.update(vision_model=vision["model"], visual=vision, visual_disabled=False)
     elif target:
         # The old vision model must never be sent with a different provider's credentials.
         result["visual"] = {key: config[key] for key in ("api_key", "base_url", "effort")}

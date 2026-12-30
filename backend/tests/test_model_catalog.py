@@ -184,3 +184,102 @@ def test_register_extra_models_on_existing_connection_without_retyping_key(clien
     assert cfg["routes"]["revise"]["model"] == "writer"
     assert cfg["routes"]["revise"]["effort"] == "low"
     assert cfg["model"] != "writer"
+
+
+def test_edit_existing_provider_and_bind_selected_capabilities(client, db, headers, monkeypatch):
+    monkeypatch.setenv("REBORN_AUTHORING_AI_DAILY_PAGES", "415")
+    monkeypatch.setenv("REBORN_AUTHORING_AI_API_KEY", "original-secret")
+    monkeypatch.setenv("REBORN_AUTHORING_AI_MODEL", "writer")
+    monkeypatch.setenv("REBORN_AUTHORING_AI_VISION_MODEL", "writer")
+    body = {**provider("教师专用"), "id": "legacy", "connection_revision": 0, "default_model": "writer"}
+    response = client.put(ROOT + "/provider", headers=headers, json=body)
+    assert response.status_code == 200 and KEY not in response.text and "original-secret" not in response.text
+    current = next(p for p in response.json()["providers"] if p["id"] == "legacy")
+    assert current["connection_revision"] == 1 and current["name"] == "教师专用"
+    assert current["models"][0]["efforts"] == ["low", "high"]
+    db.expire_all()
+    assert KEY not in json.dumps(db.get(AssistantModelSettings, 2).configuration)
+    assert registry.legacy_config(db, "legacy", include_key=True)["daily_pages"] == 415
+    assert registry.provider_names(db)["legacy"] == "教师专用"
+    assert client.put(ROOT + "/provider", headers=headers, json={**body, "expected_revision": 1}).status_code == 409
+    bindings = {"plan": {"provider": "legacy", "model": "writer", "effort": "high"},
+                "vision": {"provider": "legacy", "model": "viewer"}}
+    assert client.put(ROOT + "/bindings", headers=headers, json={
+        "expected_revision": 1, "bindings": bindings}).status_code == 200
+    db.expire_all()
+    assert registry.Routes(db).resolve("plan")["api_key"] == KEY
+    assert registry.Routes(db).resolve("plan")["effort"] == "high"
+    next_save = {**body, "expected_revision": 2, "api_key": "", "connection_revision": 1}
+    for edit in [{"clear_key": True}, {"models": body["models"][:1]}, {"base_url": "https://other.invalid"}]:
+        assert client.put(ROOT + "/provider", headers=headers, json={**next_save, **edit}).status_code == 422
+    db.expire_all()
+    assert registry.Routes(db).resolve("plan")["api_key"] == KEY
+    assert client.put(ROOT + "/provider", headers=headers, json=next_save).status_code == 200
+
+
+def test_group_and_single_task_assignments_do_not_bind_unrelated_calls(client, headers, db, monkeypatch):
+    monkeypatch.setenv("REBORN_AUTHORING_AI_MODEL", "old-teacher")
+    monkeypatch.setenv("REBORN_AUTHORING_AI_API_KEY", "original-key")
+    saved = client.put(ROOT + "/provider", headers=headers, json=provider()).json()
+    target = {"provider": saved["providers"][-1]["id"], "model": "writer", "effort": "low"}
+    assert client.put(ROOT + "/bindings", headers=headers, json={
+        "expected_revision": 1, "bindings": {"authoring": target, "assistant": target},
+    }).status_code == 200
+    db.expire_all()
+    student = registry.assistant_config(db, {"model": "old-student", "api_key": "original-student-key"})
+    assert student["model"] == "writer" and student["api_key"] == KEY
+    assert student["summary"]["model"] == "old-student" and student["summary"]["api_key"] == "original-student-key"
+    teacher = authoring_settings(db)
+    assert teacher["model"] == "writer" and teacher["api_key"] == KEY
+    assert teacher["routes"]["knowledge"]["model"] == "old-teacher"
+    assert teacher["routes"]["knowledge"]["api_key"] == "original-key"
+
+
+def test_text_only_model_blocks_image_requests_and_filters_inherited_effort(client, headers, db, monkeypatch):
+    from app.narration.client import ModelUnavailable, chat
+    monkeypatch.setenv("REBORN_AUTHORING_AI_MODEL", "writer")
+    monkeypatch.setenv("REBORN_AUTHORING_AI_VISION_MODEL", "writer")
+    body = {**provider(), "id": "legacy", "connection_revision": 0, "default_model": "writer"}
+    body["models"][0]["vision"] = False
+    response = client.put(ROOT + "/provider", headers=headers, json=body)
+    assert response.status_code == 200
+    assert not response.json()["defaults"]["vision"]["ready"]
+    assert response.json()["defaults"]["authoring"]["effort"] == ""
+    db.expire_all()
+    settings = config.settings(db)
+    assert settings["effort"] == ""
+    with pytest.raises(ModelUnavailable, match="仅支持文字"):
+        chat([{"role": "user", "content": [{"type": "image_url"}]}], settings=settings, model="writer")
+    assert client.put(ROOT + "/bindings", headers=headers, json={
+        "expected_revision": 1, "bindings": {"vision": {"provider": "legacy", "model": "viewer"}},
+    }).status_code == 200
+    db.expire_all()
+    assert not config.settings(db).get("visual_disabled")
+
+
+def test_discovery_never_reuses_saved_key_on_a_different_endpoint(client, headers, monkeypatch):
+    monkeypatch.setenv("REBORN_AI_API_KEY", KEY)
+    monkeypatch.setenv("REBORN_AI_BASE_URL", "https://registered.invalid/v1")
+    monkeypatch.setattr(httpx, "stream", lambda *a, **kw: pytest.fail("unexpected request"))
+    for address, protocol in [("https://unrelated.invalid", "openai"), ("https://registered.invalid/v1", "deepseek")]:
+        response = client.post(ROOT + "/discover", headers=headers,
+                               json={"id": "student", "base_url": address, "protocol": protocol})
+        assert response.status_code == 422 and KEY not in response.text
+
+
+def test_existing_speech_voice_and_key_are_updated_together(client, db, headers, monkeypatch):
+    monkeypatch.setenv("REBORN_TTS_PROTOCOL", "dashscope")
+    model = "qwen-audio-3.1-tts-flash"
+    body = dict(expected_revision=0, connection_revision=0, name="配音", id="speech", api_key=KEY,
+                protocol="dashscope", base_url=CLOUD, default_model=model,
+                models=[{"id": model, "kind": "tts", "voice": "zh-voice"}])
+    response = client.put(ROOT + "/provider", headers=headers, json=body)
+    assert response.status_code == 200 and KEY not in response.text
+    db.expire_all()
+    assert registry.legacy_config(db, "speech", include_key=True)["voice"] == "zh-voice"
+    assert registry.asr_connection(db) == (CLOUD, registry.ASR_MODEL, KEY)
+    assert client.put(ROOT + "/provider", headers=headers, json={
+        **body, "expected_revision": 1, "connection_revision": 1, "api_key": "", "clear_key": True,
+    }).status_code == 200
+    db.expire_all()
+    assert not registry.legacy_config(db, "speech", include_key=True)["api_key"]

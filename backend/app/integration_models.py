@@ -53,6 +53,7 @@ class AssistantCall(Base):
         UniqueConstraint("session_id", "client_request_id", name="uq_assistant_request"),
         Index("ix_assistant_calls_user_created", "user_id", "created_at"),
         Index("ix_assistant_calls_classroom_created", "classroom_id", "created_at"),
+        Index("ix_assistant_calls_created", "created_at"),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
@@ -61,6 +62,11 @@ class AssistantCall(Base):
     status: Mapped[str] = mapped_column(String(24), default="running")
     model_calls: Mapped[int] = mapped_column(Integer, default=0)
     tokens: Mapped[int] = mapped_column(Integer, default=0)
+    # 'tokens' is the budget debit. Never infer actual usage from it.
+    reported_tokens: Mapped[int | None] = mapped_column(Integer)
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    measured_calls: Mapped[int | None] = mapped_column(Integer)
     elapsed_ms: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     client_request_id: Mapped[str | None] = mapped_column(String(100), nullable=True)

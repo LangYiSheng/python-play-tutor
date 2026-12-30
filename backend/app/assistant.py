@@ -30,8 +30,9 @@ from .course_assistant import ensure_enabled
 from .integration_models import AssistantCall, AssistantSession
 from .models import Classroom, TownPreviewStudent, User
 from .assistant_context import MessageInput, LocalTextRetrieval, build_context, state_text, system_prompt, TEMPLATE_VERSION  # noqa: F401
-from .assistant_runtime import AgentFactory, serialise, restore_messages, complete_history, count_tokens
+from .assistant_runtime import AgentFactory, serialise, restore_messages, complete_history, count_tokens, record_usage
 from .assistant_settings import configuration, model_kwargs
+from .assistant_limits import daily_caps
 
 router = APIRouter(prefix="/assistant", tags=["assistant"])
 CANCEL_POLL_INTERVAL = 1.0
@@ -342,9 +343,10 @@ def reserve_call(
             raise HTTPException(429, "今日教师体验助教演示额度已用尽")
     else:
         preview_user_ids = select(TownPreviewStudent.student_user_id)
+        daily = daily_caps(db)
         for field, value, requests, tokens, exclude_preview in [
-            (AssistantCall.user_id, user.id, config["user_daily_requests"], int(os.getenv("REBORN_AI_USER_DAILY_TOKENS", "120000")), False),
-            (AssistantCall.classroom_id, session.classroom_id, int(os.getenv("REBORN_AI_CLASS_DAILY_REQUESTS", "100")), int(os.getenv("REBORN_AI_CLASS_DAILY_TOKENS", "1200000")), True),
+            (AssistantCall.user_id, user.id, config["user_daily_requests"], daily["user_daily_tokens"], False),
+            (AssistantCall.classroom_id, session.classroom_id, daily["class_daily_requests"], daily["class_daily_tokens"], True),
         ]:
             stmt = select(
                 func.count(AssistantCall.id),
@@ -484,6 +486,13 @@ def _settle_assistant_call(
         log.tokens = stats.get("accounted_tokens", tokens)
         log.elapsed_ms = round((time.monotonic() - started) * 1000)
         log.model_calls = (stats["model_calls"] or len(stats.get("message_ids", []))) + stats.get("summary_calls", 0)
+        # A streaming chunk and the agent middleware describe the same call.
+        # Prefer the assembled response (includes summary and tool rounds).
+        usage = stats if stats.get("measured_calls") else stats.get("stream_usage", {})
+        log.reported_tokens = usage.get("reported_tokens")
+        log.input_tokens = usage.get("input_tokens")
+        log.output_tokens = usage.get("output_tokens")
+        log.measured_calls = usage.get("measured_calls", 0)
         log.error = (
             None
             if effective_status == "cancelled"
@@ -789,7 +798,7 @@ def message(session_id: str, body: MessageInput, request: Request, user: Annotat
                         continue
                     if getattr(chunk, "id", None):
                         stats.setdefault("message_ids", set()).add(chunk.id)
-                    tokens += int((getattr(chunk, "usage_metadata", None) or {}).get("total_tokens", 0))
+                    tokens += record_usage(stats.setdefault("stream_usage", {}), getattr(chunk, "usage_metadata", None))
                     content = chunk.content
                     fragment = content if isinstance(content, str) else "".join(x.get("text", "") for x in content if isinstance(x, dict) and x.get("type") == "text")
                     if fragment:

@@ -1,8 +1,26 @@
 """One create_agent implementation, durable messages and bounded summarization."""
 import json
+from urllib.parse import urlparse
 
 from .assistant_context import build_tools, state_text, system_prompt
 from .assistant_settings import DEFAULTS, CAPS, configuration, model_kwargs
+
+
+def record_usage(stats: dict, usage: dict | None) -> int:
+    """Only count explicit provider measurements, never prompt estimates."""
+    if not usage:
+        return 0
+    incoming, outgoing = usage.get("input_tokens"), usage.get("output_tokens")
+    split = all(type(n) is int and 0 <= n < 100_000_000 for n in (incoming, outgoing))
+    total = usage.get("total_tokens") or (incoming + outgoing if split else 0)
+    if type(total) is not int or not 0 < total < 100_000_000:
+        return 0
+    stats["measured_calls"] = stats.get("measured_calls", 0) + 1
+    stats["reported_tokens"] = stats.get("reported_tokens", 0) + total
+    if split and incoming + outgoing == total:
+        stats["input_tokens"] = stats.get("input_tokens", 0) + incoming
+        stats["output_tokens"] = stats.get("output_tokens", 0) + outgoing
+    return total
 
 
 def count_tokens(messages, tools=(), model=""):
@@ -69,14 +87,20 @@ class AgentFactory:
             limits["request_tokens"] = min(limits["request_tokens"], int(os.environ["REBORN_AI_REQUEST_TOKEN_RESERVATION"]))
         tools = build_tools(context, references)
         prompt = context.get("system_prompt") or system_prompt(context)
-        model = ChatOpenAI(**model_kwargs(config, limits["output_tokens"]), timeout=min(60, limits["timeout_seconds"]), max_retries=0)
+        options = model_kwargs(config, limits["output_tokens"])
+        # Some compatible gateways reject stream_options. Opt in only on
+        # established endpoints; still accept spontaneous reports elsewhere.
+        host = urlparse(config.get("base_url") or "").hostname
+        if host in ("api.deepseek.com", "api.openai.com", "dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com"):
+            options["stream_usage"] = True
+        model = ChatOpenAI(**options, timeout=min(60, limits["timeout_seconds"]), max_retries=0)
 
         def size(messages):
             return count_tokens([SystemMessage(content=prompt), *messages], tools, config["model"]) + limits["output_tokens"]
 
         def charge(amount):
             if stats.get("token_bound", 0) + amount > limits["request_tokens"]:
-                raise RuntimeError("本次助教 token 预算不足，历史已保留")
+                raise RuntimeError("本次助教 Token 预算不足，历史已保留")
             stats["token_bound"] = stats.get("token_bound", 0) + amount
 
         @before_model
@@ -119,6 +143,10 @@ class AgentFactory:
                 HumanMessage(content=json.dumps(serialise(old), ensure_ascii=False)),
             ]
             summary_config = config.get("summary", config)
+            if not summary_config.get("model") or not summary_config.get("api_key"):
+                if bound <= config["context_window"]:
+                    return None
+                raise RuntimeError("未配置摘要模型，对话过长，请开启新对话")
             summary_bound = count_tokens(summary_prompt, model=summary_config["model"]) + 2000
             if summary_bound > config["context_window"]:
                 if bound <= config["context_window"]:
@@ -129,7 +157,7 @@ class AgentFactory:
                 stats["accounted_tokens"] = stats.get("accounted_tokens", 0) + summary_bound
                 stats["summary_calls"] = 1
                 summary = await ChatOpenAI(**model_kwargs(summary_config, 2000), timeout=min(45, limits["timeout_seconds"]), max_retries=0).ainvoke(summary_prompt)
-                stats["summary_tokens"] = (summary.usage_metadata or {}).get("total_tokens", summary_bound)
+                stats["summary_tokens"] = record_usage(stats, summary.usage_metadata) or summary_bound
                 stats["accounted_tokens"] += stats["summary_tokens"] - summary_bound
                 content = summary.content if isinstance(summary.content, str) else ""
                 if not content.strip():
@@ -162,7 +190,7 @@ class AgentFactory:
             stats["last_input"] = serialise(request.messages)
             response = await handler(request)
             stats.setdefault("steps", []).append(serialise(response.result))
-            actual = sum((m.usage_metadata or {}).get("total_tokens", 0) for m in response.result if hasattr(m, "usage_metadata"))
+            actual = sum(record_usage(stats, m.usage_metadata) for m in response.result if hasattr(m, "usage_metadata"))
             if actual:
                 stats["accounted_tokens"] += actual - bound
             return response

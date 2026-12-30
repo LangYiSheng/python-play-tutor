@@ -1,211 +1,234 @@
 import { useState } from "react";
-import { Check, CloudDownload, LoaderCircle, Plus, Trash2 } from "lucide-react";
+import { ChevronDown, CirclePlus, CloudDownload, KeyRound, LoaderCircle, Search, Settings2, Trash2 } from "lucide-react";
 import { ErrorNotice } from "@/components/common";
 import { SelectField } from "@/components/select-field";
-import { SettingsField } from "@/components/settings-layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
 import { api, errorMessage } from "@/lib/api";
 import { useDraft } from "@/lib/drafts";
-import type { Catalog, Model, Provider } from "./model-center";
+import { Capabilities } from "./model-capabilities";
+import { endpoint, kinds, matches, protocols, type Catalog, type Model, type Provider } from "./models";
 
-export const protocols = { openai: "OpenAI 兼容", deepseek: "DeepSeek", dashscope: "阿里云百炼 · 北京" };
-export const kinds = { chat: "大语言模型", tts: "语音合成", asr: "语音识别" };
-export const efforts: Record<string, string> = {
-  none: "关闭", minimal: "最少", low: "低", medium: "中", high: "高", max: "最大", xhigh: "超高",
-};
-const defaults = { openai: "https://api.openai.com/v1", deepseek: "https://api.deepseek.com", dashscope: "https://dashscope.aliyuncs.com" };
-const fresh = (): Model => ({ id: "", kind: "chat", efforts: null, context: null, vision: null });
+const presets = { openai: "https://api.openai.com/v1", deepseek: "https://api.deepseek.com", dashscope: "https://dashscope.aliyuncs.com" };
+export type Editor = { provider?: Provider; id?: string; settings?: boolean };
 
-function CapabilityEditor({ model, update, provider, data }: {
-  model: Model; update: (m: Model) => void; provider: Provider; data: Catalog;
-}) {
-  return <div className="space-y-3">
-    <div className="grid gap-3 sm:grid-cols-[150px_minmax(0,1fr)]">
-      <SettingsField id="entry-kind" label="模型类型">
-        <SelectField id="entry-kind" value={model.kind} onValueChange={kind => update({
-          ...fresh(), kind: kind as Model["kind"], id: kind === "asr" ? data.asr_models[0] : model.id,
-        })}>
-          <option value="chat">大语言模型</option>{!provider.builtin && <option value="tts">语音合成</option>}
-          {provider.protocol === "dashscope" && <option value="asr">语音识别</option>}
-        </SelectField>
-      </SettingsField>
-      <SettingsField id="entry-id" label="模型 ID">
-        {model.kind === "asr"
-          ? <SelectField id="entry-id" value={model.id} onValueChange={id => update({ ...model, id })}>
-              {data.asr_models.map(id => <option key={id} value={id}>{id}</option>)}
-            </SelectField>
-          : <Input id="entry-id" value={model.id} placeholder="填写服务商提供的模型名称"
-              onChange={e => update({ ...model, id: e.target.value })} />}
-      </SettingsField>
-    </div>
-    {model.kind === "asr" && model.id !== data.asr_models[0] &&
-      <p className="text-xs text-amber-700">实时型号需要在百炼单独开通权限。未开通时请选择短语音型号。</p>}
-    {model.kind === "tts" && <SettingsField id="entry-voice" label="默认音色 ID">
-      <Input id="entry-voice" value={model.voice || ""} onChange={e => update({ ...model, voice: e.target.value })} />
-    </SettingsField>}
-    {model.kind === "chat" && <>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <SettingsField id="entry-context" label="上下文长度（tokens）">
-          <Input id="entry-context" type="number" min={1} max={100000000} placeholder="未确认" value={model.context ?? ""}
-            onChange={e => update({ ...model, context: e.target.value ? e.target.valueAsNumber : null })} />
-        </SettingsField>
-        <SettingsField id="entry-vision" label="图片输入">
-          <SelectField id="entry-vision" value={String(model.vision ?? "unknown")}
-            onValueChange={v => update({ ...model, vision: v === "unknown" ? null : v === "true" })}>
-            <option value="unknown">未确认</option><option value="true">支持</option><option value="false">不支持</option>
-          </SelectField>
-        </SettingsField>
-      </div>
-      <div>
-        <p className="mb-2 text-sm font-medium">支持的思考等级</p>
-        <div className="flex flex-wrap gap-1">
-          {data.efforts.map(e => {
-            const active = model.efforts?.includes(e) ?? false;
-            return <Button key={e} size="sm" variant={active ? "default" : "outline"} aria-pressed={active} title={e}
-              onClick={() => update({ ...model, efforts: active ? model.efforts!.filter(k => k !== e) : [...(model.efforts || []), e] })}>
-              {active && <Check />}{efforts[e]}
-            </Button>;
-          })}
-        </div>
-        <p className="mt-2 text-xs text-muted-foreground">仅勾选服务商明确支持的等级。留空时使用模型默认设置。</p>
-      </div>
-    </>}
-  </div>;
+function candidate(item: Model, data: Catalog, protocol: Provider["protocol"]): Model {
+  if (protocol === "dashscope" && data.asr_models.includes(item.id)) return { id: item.id, kind: "asr" };
+  if (/^(?:cosyvoice|tts-)|-tts(?:-|$)/i.test(item.id)) return {...item, kind:"tts"};
+  return item;
 }
 
-export function ProviderDialog({ value, data, close, saved }: {
-  value: Provider | null; data: Catalog; close: () => void; saved: () => void;
+function mergeEntries(selected: Model[], results: Model[], data: Catalog, protocol: Provider["protocol"]) {
+  const entries = new Map(selected.map(m => [m.id, m]));
+  for (const m of results) if (!entries.has(m.id)) entries.set(m.id, candidate(m, data, protocol));
+  return [...entries.values()];
+}
+
+export function ProviderDialog({ editor, data, close, saved }: {
+  editor: Editor; data: Catalog; close: () => void; saved: (id: string) => void;
 }) {
+  const value = editor.provider;
   const [draft, setDraft] = useState<Provider>(value || {
-    id: "", name: "", protocol: "openai", base_url: "", models: [fresh()],
+    id: "", name: "", protocol: "openai", base_url: "", models: [],
   });
-  const [selected, setSelected] = useState(0);
+  const [settings, expand] = useState(!!editor.settings || !value?.key_configured);
+  const [selected, select] = useState(editor.id || draft.models[0]?.id || "");
   const [found, setFound] = useState<Model[]>([]);
   const [filter, setFilter] = useState("");
   const [secret, setSecret] = useState("");
+  const [clearKey, clear] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
-  const [deleting, setDeleting] = useState(false);
+  const [confirm, confirmAction] = useState<"delete" | "clear" | "discard">();
   const [changed, setChanged] = useState(false);
   useDraft(changed);
-  const model = draft.models[selected];
-  const preserve = !!value && value.protocol === draft.protocol && value.base_url === draft.base_url.trim();
-  const connection = { id: draft.id, base_url: draft.base_url.trim(), protocol: draft.protocol, api_key: secret.trim() };
+  const model = draft.models.find(m => m.id === selected);
+  const url = draft.base_url.trim().replace(/\/+$/, "");
+  const preserve = !!value?.key_configured && value.protocol === draft.protocol && value.base_url === url;
+  const connection = { id: draft.id, base_url: url, protocol: draft.protocol, api_key: secret.trim() };
+  const available = !!url && !!(secret.trim() || preserve) && !clearKey;
+  const candidates = mergeEntries(draft.models, found, data, draft.protocol);
+  const filtered = candidates.filter(m => matches(filter, m.id));
+  const defaultKind = draft.id === "speech" ? "tts" : "chat";
+  const defaults = draft.models.filter(m => m.kind === defaultKind);
+  const primary = defaults.find(m => m.id === draft.default_model)?.id || defaults[0]?.id;
+  const pinned = new Set(Object.values(data.bindings).filter(b => b.provider === draft.id).map(b => b.model));
+  if (draft.builtin && draft.protocol === "dashscope" && draft.id === "speech") pinned.add(data.asr_models[0]);
+  const vision = data.defaults.vision;
+  if (vision?.provider === draft.id && vision.model !== value?.default_model) pinned.add(vision.model);
   function edit(change: Partial<Provider>) {
-    setDraft({ ...draft, ...change }); setChanged(true);
-    if (change.base_url !== undefined || change.protocol) setFound([]);
+    setDraft({ ...draft, ...change }); setChanged(true); setError("");
+    if (change.base_url !== undefined || change.protocol) {
+      setFound([]); setSecret(""); clear(false);
+    }
   }
-  function add(entry: Model) {
-    const list = draft.models.filter(m => m.id.trim());
-    const present = list.findIndex(m => m.id === entry.id);
-    if (present >= 0) { setSelected(draft.models.indexOf(list[present])); return; }
-    edit({ models: [...list, entry] }); setSelected(list.length);
+  function setProtocol(next: string) {
+    const protocol = next as Provider["protocol"];
+    const host = !url || Object.values(presets).includes(url) ? presets[protocol] : draft.base_url;
+    edit({protocol, base_url: host});
+  }
+  function toggle(entry: Model, checked: boolean) {
+    const models = checked ? [...draft.models,entry] : draft.models.filter(m => m.id !== entry.id);
+    edit({models});
+    if (checked || selected === entry.id) select(checked ? entry.id : models[0]?.id || "");
+    if (!checked && !found.some(m => m.id === entry.id)) setFound([...found,entry]);
+  }
+  function add(id: string) {
+    if (!id || /\s/.test(id)) return;
+    if (!draft.models.some(m => m.id === id)) toggle(candidates.find(m => m.id === id) || candidate({id,kind:"chat"}, data, draft.protocol), true);
+    else select(id);
+    setFilter("");
   }
   async function submit(action: "list" | "save" | "delete") {
     if (busy) return;
-    setError(""); setBusy(action);
-    try {
-      if (action === "list") {
-        const result = await api.post<{models: Model[]}>("/admin/model-catalog/discover", connection);
-        setFound(result.models); setFilter("");
+    setError(""); confirmAction(undefined);
+    if (action === "save") {
+      const missing = draft.models.find(m => (m.kind === "tts" && !m.voice?.trim()) ||
+        (m.context != null && (!Number.isInteger(m.context) || m.context < 1 || m.context > 100000000)));
+      if (!draft.name.trim()) { expand(true); setError("请给连接起一个名称"); return; }
+      if (missing) {
+        select(missing.id); setError(missing.kind === "tts" ? "请选择或填写默认音色" : "上下文长度需为 1 到 100,000,000 之间的整数");
         return;
       }
-      if (action === "delete") {
-        await api.delete("/admin/model-catalog/provider/" + draft.id + "?expected_revision=" + data.revision);
-      } else {
-        await api.put("/admin/model-catalog/provider", {
-          ...connection, expected_revision: data.revision, name: draft.name.trim(), models: draft.models,
+      if (draft.builtin && !primary) { setError("此连接需保留一个" + kinds[defaultKind]); return; }
+    }
+    setBusy(action);
+    try {
+      if (action === "list") {
+        const result = await api.post<{models: Model[]}>(endpoint + "/discover", connection);
+        setFound(result.models); setFilter(""); if (draft.name.trim()) expand(false);
+        const models = draft.models.map(m => {
+          const remote = result.models.find(r => r.id === m.id);
+          if (!remote || m.kind !== "chat") return m;
+          return {...m, vision: m.vision ?? remote.vision, context: m.context ?? remote.context, efforts: m.efforts ?? remote.efforts};
         });
+        if (JSON.stringify(models) !== JSON.stringify(draft.models)) edit({models});
+        return;
       }
-      setSecret("");
+      let id = "";
+      if (action === "delete") {
+        await api.delete(endpoint + "/provider/" + draft.id + "?expected_revision=" + data.revision);
+      } else {
+        const result = await api.put<Catalog>(endpoint + "/provider", {
+          ...connection, expected_revision: data.revision, name: draft.name.trim(), models: draft.models,
+          ...(draft.builtin ? {connection_revision: draft.connection_revision, default_model: primary, clear_key: clearKey} : {}),
+        });
+        id = draft.id || result.providers.find(p => p.name === draft.name.trim())?.id || "";
+      }
+      setSecret(""); setChanged(false);
       toast.add({ title: action === "delete" ? "已移除连接" : "模型库已更新", type: "success" });
-      saved();
+      saved(id);
     } catch (e) { setError(errorMessage(e)); } finally { setBusy(""); }
   }
-  const complete = draft.base_url.trim() && (secret.trim() || preserve);
-  return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
-    <DialogContent className="max-h-[92dvh] grid-rows-[auto_minmax(0,1fr)_auto_auto] sm:max-w-3xl">
+  function dismiss() { if (!busy) { if (changed) confirmAction("discard"); else close(); } }
+  const manual = filter.trim();
+  const canAdd = !!manual && !/\s/.test(manual) && !candidates.some(m => m.id === manual);
+  return <Dialog open onOpenChange={open => { if (!open) dismiss(); }}>
+    <DialogContent className="mc-dialog max-h-[92dvh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-4xl">
       <DialogHeader>
-        <DialogTitle>{value?.builtin ? value.name + " · 管理模型" : value ? "管理连接与模型" : "添加服务商"}</DialogTitle>
-        <DialogDescription>同一连接可登记多个模型。保存后在「功能用模」指定用途。</DialogDescription>
+        <DialogTitle>{value ? value.name + " · 管理模型" : "添加服务商"}</DialogTitle>
+        <DialogDescription className="sr-only">填写连接信息，选择需要使用的模型并确认能力。</DialogDescription>
       </DialogHeader>
-      <fieldset disabled={!!busy} className="min-w-0 space-y-4 overflow-y-auto px-1 pb-2">
-        {value?.builtin ? <p className="text-xs text-muted-foreground">{value.base_url} · 使用已保存的基础连接</p>
-          : <div className="grid gap-3 sm:grid-cols-2">
-          <SettingsField id="entry-provider" label="连接名称">
-            <Input id="entry-provider" placeholder="例如 百炼 · 教师端" value={draft.name} onChange={e => edit({name: e.target.value})} />
-          </SettingsField>
-          <SettingsField id="entry-protocol" label="接口协议">
-            <SelectField id="entry-protocol" value={draft.protocol} onValueChange={v => {
-              const protocol = v as Provider["protocol"];
-              const auto = !draft.base_url || Object.values(defaults).includes(draft.base_url);
-              edit({ protocol, base_url: auto ? defaults[protocol] : draft.base_url });
-              setSecret("");
-            }}>
-              {Object.entries(protocols).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-            </SelectField>
-          </SettingsField>
-          <SettingsField id="entry-url" label="API 地址">
-            <Input id="entry-url" value={draft.base_url} placeholder={defaults[draft.protocol]} onChange={e => {
-              edit({base_url: e.target.value}); setSecret("");
-            }} />
-          </SettingsField>
-          <SettingsField id="entry-secret" label="API Key">
-            <Input id="entry-secret" type="password" autoComplete="new-password" value={secret}
-              placeholder={preserve ? "已保存，留空保持不变" : "请输入密钥"} onChange={e => {
-                setSecret(e.target.value); setChanged(true); setFound([]);
-              }} />
-          </SettingsField>
-        </div>}
-        <div className="flex flex-wrap items-center gap-2 border-t pt-4">
-          <strong className="mr-auto">模型</strong>
-          {draft.protocol === "dashscope" && <Button variant="outline" size="sm" onClick={() => add({id:data.asr_models[0],kind:"asr"})}>
-            <Plus/>千问语音识别
-          </Button>}
-          <Button variant="outline" size="sm" disabled={!complete} onClick={() => void submit("list")}>
-            {busy === "list" ? <LoaderCircle className="animate-spin" /> : <CloudDownload />}获取模型列表
+      <div className="min-h-0 overflow-y-auto">
+        <div className="mc-discover">
+          <Button disabled={!!busy} variant="ghost" size="sm" aria-expanded={settings} onClick={() => expand(!settings)}>
+            <KeyRound/><span className="truncate">{draft.name || "连接设置"}</span>
+            <ChevronDown className={settings ? "rotate-180" : ""}/>
           </Button>
-          <Button variant="outline" size="sm" onClick={() => add(fresh())}><Plus/>手动添加</Button>
+          <small className="min-w-0 flex-1 truncate">{!settings && url}</small>
+          <Button size="sm" variant="outline" disabled={!!busy || !available} onClick={() => void submit("list")}>
+            {busy === "list" ? <LoaderCircle className="animate-spin"/> : <CloudDownload/>}获取模型列表
+          </Button>
         </div>
-        {found.length > 0 && <div className="rounded-lg border p-2">
-          <Input aria-label="搜索获取的模型" value={filter} onChange={e => setFilter(e.target.value)} placeholder={"搜索 " + found.length + " 个模型"} />
-          <div className="mt-2 flex max-h-36 flex-wrap gap-1 overflow-y-auto">
-            {found.filter(m => m.id.toLowerCase().includes(filter.toLowerCase())).map(m => {
-              const exists = draft.models.some(x => m.id === x.id);
-              return <Button key={m.id} size="sm" variant="ghost" onClick={() => add(m)}>
-                {exists ? <Check/> : <Plus/>}{m.id}
-              </Button>;
-            })}
+        {settings && <fieldset className="mc-fields tab-panel-enter" disabled={!!busy}>
+          <label className="mc-field"><span>连接名称</span>
+            <Input aria-label="连接名称" placeholder="例如 DeepSeek 教学" value={draft.name} maxLength={64}
+              onChange={e => edit({ name: e.target.value })}/>
+          </label>
+          <div className="mc-field"><span>协议</span>
+            <SelectField className="w-full" aria-label="协议" disabled={!!busy} value={draft.protocol} onValueChange={setProtocol}>
+              {Object.entries(protocols).map(([id, title]) => <option value={id} key={id}
+                disabled={id === "dashscope" && draft.builtin && draft.id !== "speech"}>{title}</option>)}
+            </SelectField>
           </div>
-        </div>}
-        <div className="grid gap-4 sm:grid-cols-[180px_minmax(0,1fr)]">
-          <div className="max-h-64 space-y-1 overflow-y-auto">
-            {draft.models.map((m, i) => <div className="flex gap-1" key={i}>
-              <Button size="sm" variant={selected === i ? "secondary" : "ghost"} aria-pressed={selected === i}
-                className="min-w-0 flex-1 justify-start" onClick={() => setSelected(i)}>
-                <span className="truncate">{m.id || "新模型"}</span>
-              </Button>
-              <Button variant="ghost" size="icon-sm" aria-label={"移除模型 " + m.id} disabled={draft.models.length === 1}
-                onClick={() => { edit({ models: draft.models.filter((_, index) => index !== i) }); setSelected(Math.max(0, selected - Number(i <= selected))); }}>
-                <Trash2 />
-              </Button>
-            </div>)}
+          <label className="mc-field"><span>API 地址</span>
+            <Input aria-label="API 地址" type="url" value={draft.base_url} maxLength={500} autoComplete="off" placeholder={presets[draft.protocol]}
+              onChange={e => edit({ base_url: e.target.value })}/>
+          </label>
+          <div className="mc-field">
+            <span>API Key{value?.builtin && preserve && <label className="ml-auto flex items-center gap-1 text-xs">
+              <Checkbox disabled={!!busy} checked={clearKey} onCheckedChange={checked => { setSecret(""); clear(checked); setChanged(true); }}/>清除密钥
+            </label>}</span>
+            <Input aria-label="API Key" type="password" maxLength={4096} autoComplete="new-password" value={secret} disabled={clearKey}
+              placeholder={preserve ? "已保存，留空保持不变" : value?.key_configured ? "地址或协议已变更，请重新输入" : "输入密钥"}
+              onChange={e => { setSecret(e.target.value); setFound([]); setChanged(true); }}/>
           </div>
-          <CapabilityEditor model={model} data={data} provider={draft}
-            update={next => edit({models: draft.models.map((m, i) => i === selected ? next : m)})} />
+          {draft.builtin && defaults.length > 1 && <div className="mc-field">
+            <span>连接默认模型</span>
+            <SelectField aria-label="连接默认模型" className="w-full" value={primary || ""} onValueChange={id => edit({default_model:id})}>
+              {defaults.map(m => <option key={m.id} value={m.id}>{m.id}</option>)}
+            </SelectField>
+          </div>}
+        </fieldset>}
+        <div className="mc-chooser" inert={!!busy}>
+          <section className="min-w-0">
+            <div className="mc-search">
+              <Search/><Input value={filter} onChange={e => setFilter(e.target.value)} aria-label="搜索或添加模型"
+                maxLength={200} placeholder="搜索模型或输入完整 ID" type="search"
+                onKeyDown={e => { if (!e.nativeEvent.isComposing && e.key === "Enter" && canAdd) add(manual); }}/>
+            </div>
+            <div className="mc-list" aria-label="可选模型">
+              {filtered.map(entry => {
+                const checked = draft.models.some(m => m.id === entry.id);
+                const locked = checked && (pinned.has(entry.id) || (draft.builtin && entry.id === primary && !!value?.key_configured && entry.id === value.default_model));
+                return <div key={entry.id} className="mc-choice" data-active={selected === entry.id}>
+                  <Checkbox aria-label={"启用 " + entry.id} checked={checked} disabled={locked}
+                    onCheckedChange={v => toggle(entry,v)}/>
+                  <button onClick={() => checked ? select(entry.id) : toggle(entry,true)} title={entry.id}>
+                    <span>{entry.id}</span>
+                    {locked ? <small>{entry.id === primary ? "默认" : "使用中"}</small> : checked ? <Settings2/> : null}
+                  </button>
+                </div>;
+              })}
+              {canAdd && <button className="mc-add" onClick={() => add(manual)}><CirclePlus/>添加「{manual}」</button>}
+              {!filtered.length && !manual && <div className="mc-empty"><CloudDownload/>获取模型列表或手动输入 ID</div>}
+              {draft.protocol === "dashscope" && !manual && data.asr_models.some(id => !candidates.some(m => m.id === id)) &&
+                <div className="pt-2"><small>千问语音识别</small>
+                  {data.asr_models.filter(id => !candidates.some(m => m.id === id)).map(id =>
+                    <button className="mc-add" key={id} onClick={() => add(id)}><CirclePlus/>{id}</button>)}
+                </div>}
+            </div>
+          </section>
+          {model ? <Capabilities model={model} data={data} provider={draft} locked={pinned.has(model.id) || (!!draft.builtin && model.id === primary)}
+            update={patch => edit({ models: draft.models.map(m => m.id === selected ? {...m,...patch} : m) })}/> :
+            <div className="mc-empty"><Settings2/>选择模型后设置能力</div>}
         </div>
-      </fieldset>
-      <ErrorNotice message={error} />
-      <DialogFooter>
-        {value && !value.builtin && <Button variant="ghost" className="mr-auto text-destructive" disabled={!!busy}
-          onClick={() => deleting ? void submit("delete") : setDeleting(true)}>{deleting ? "确认移除此连接及密钥" : "移除连接"}</Button>}
-        <Button variant="outline" disabled={!!busy} onClick={() => deleting ? setDeleting(false) : close()}>取消</Button>
-        <Button disabled={!!busy || deleting || !complete || !draft.name.trim() || draft.models.some(m => !m.id.trim() || (m.kind === "tts" && !m.voice?.trim()))}
-          onClick={() => void submit("save")}>{value?.builtin ? "保存模型" : "保存连接"}</Button>
-      </DialogFooter>
+      </div>
+      <div className="space-y-3">
+        <ErrorNotice message={error}/>
+        <DialogFooter>
+          {value && !value.builtin && <Button className="mr-auto" variant="ghost" disabled={!!busy} onClick={() => confirmAction("delete")}><Trash2/>移除连接</Button>}
+          <span className="mr-auto self-center text-xs text-muted-foreground" aria-live="polite">已选 {draft.models.length} / {candidates.length} 个模型</span>
+          <Button variant="outline" disabled={!!busy} onClick={dismiss}>取消</Button>
+          <Button disabled={!!busy || !draft.models.length || !(available || clearKey)} onClick={() => clearKey ? confirmAction("clear") : void submit("save")}>
+            {busy === "save" && <LoaderCircle className="animate-spin"/>}保存连接
+          </Button>
+        </DialogFooter>
+      </div>
+      <Dialog open={!!confirm} onOpenChange={v => {if (!v) confirmAction(undefined);}}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>{confirm === "delete" ? "移除此连接？" : confirm === "clear" ? "清除已保存的密钥？" : "放弃未保存的修改？"}</DialogTitle>
+            <DialogDescription>{confirm === "discard" ? "本次修改的连接和模型设置会丢失。" : "使用此连接的功能将无法继续调用模型。"}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => confirmAction(undefined)}>取消</Button>
+            <Button variant="destructive" onClick={() => confirm === "discard" ? close() : void submit(confirm === "delete" ? "delete" : "save")}>确认</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </DialogContent>
   </Dialog>;
 }

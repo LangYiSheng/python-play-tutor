@@ -16,6 +16,7 @@ from .auth import require_admin
 from .db import get_db
 from .integration_models import AssistantModelSettings
 from .models import User
+from .narration.tts_catalog import VOICE_CATALOG
 
 router = APIRouter(prefix="/admin/model-catalog", tags=["model-catalog"], dependencies=[Depends(require_admin)])
 DB = Annotated[Session, Depends(get_db)]
@@ -69,11 +70,16 @@ class Connection(Payload):
 
 class Provider(Connection):
     expected_revision: int = Field(ge=0)
+    connection_revision: int | None = Field(default=None, ge=0)
+    default_model: ModelID | None = None
+    clear_key: bool = False
     name: str = Field(min_length=1, max_length=64)
     models: list[Model] = Field(min_length=1, max_length=500)
 
     @model_validator(mode="after")
     def check_models(self) -> Self:
+        if self.clear_key and (self.api_key or self.id not in registry.LEGACY):
+            raise ValueError("无法同时清除和更换密钥")
         if len({m.id for m in self.models}) != len(self.models):
             raise ValueError("同一连接的模型名称不能重复")
         for model in self.models:
@@ -119,16 +125,20 @@ def read_catalog(db: DB) -> dict:
     private = dict(data.get("providers", {}))
     providers = [*legacy.values(), *({**p, "key_configured": True} for p in private.values())]
     defaults = {}
+    connections = {pid: registry.supported_defaults(data, pid, registry.legacy_config(db, pid, include_key=False))
+                   for pid in legacy}
     for task in registry.TASKS:
         pid = registry.fallback(task)
-        raw = registry.legacy_config(db, pid, include_key=False)
+        raw = connections[pid]
         effort = raw.get("task_efforts", {}).get(task, raw.get("effort", raw.get("reasoning_effort", "")))
         model = raw.get("vision_model") if task == "vision" else raw["model"]
         if task == "asr":
             model = registry.ASR_MODEL if any(m["kind"] == "asr" for m in legacy[pid]["models"]) else ""
+        capable = not (task == "vision" and raw.get("visual_disabled"))
         defaults[task] = {"provider": pid, "model": model, "effort": effort,
-                          "ready": bool(model and legacy[pid]["base_url"] and legacy[pid]["key_configured"])}
+                          "ready": bool(capable and model and legacy[pid]["base_url"] and legacy[pid]["key_configured"])}
     return {"revision": row.revision if row else 0, "providers": providers, "bindings": data.get("bindings", {}),
+            "voices": VOICE_CATALOG,
             "groups": [{"id": key, "title": title, "tasks": tasks} for key, (title, tasks) in registry.GROUPS.items()],
             "special": registry.SPECIAL, "defaults": defaults, "efforts": EFFORTS, "asr_models": registry.ASR_MODELS}
 
@@ -170,32 +180,87 @@ def connection_key(request: Connection, existing: dict | None, keys: dict[str, s
     if request.api_key:
         return request.api_key
     if existing and existing["base_url"] == request.base_url and existing["protocol"] == request.protocol:
-        return keys[request.id]
+        if keys.get(request.id):
+            return keys[request.id]
+        raise HTTPException(422, "请输入 API Key")
     raise HTTPException(422, "新连接或修改地址、协议后请重新输入密钥")
+
+
+def update_connection(db: Session, body: Provider) -> None:
+    """Edit a pre-existing connection without replacing limits, voice settings or other credentials."""
+    pid = body.id
+    current = registry.legacy_providers(db)[pid]
+    if body.connection_revision is None:
+        # Older clients can only extend a model list, never update credentials or routing.
+        if (body.base_url != current["base_url"] or body.protocol != current["protocol"]
+                or body.api_key or body.clear_key or body.default_model):
+            raise HTTPException(409, "连接已变化，请刷新后再保存")
+        return
+    connection = db.get(AssistantModelSettings, registry.CONNECTION_IDS[pid], with_for_update=True)
+    if body.connection_revision != (connection.revision if connection else 0):
+        raise HTTPException(409, "连接已被修改，请刷新后再保存")
+    if pid != "speech" and body.protocol == "dashscope":
+        raise HTTPException(422, "该连接请使用 OpenAI 兼容协议与兼容地址")
+    raw = registry.legacy_config(db, pid, include_key=False)
+    raw.pop("api_key", None)
+    models = {m.id: m for m in body.models}
+    primary = models.get(body.default_model or raw["model"])
+    if not primary or primary.kind != ("tts" if pid == "speech" else "chat"):
+        raise HTTPException(422, "请选择连接的默认模型")
+    updated = {**raw, "base_url": body.base_url, "model": primary.id}
+    if pid == "speech":
+        updated.update(voice=primary.voice, protocol=body.protocol)
+        if body.protocol == "deepseek":
+            updated.update(format="wav", speed=1)
+        elif body.protocol == "dashscope":
+            if updated["format"] not in ("mp3", "wav", "pcm", "opus"):
+                updated["format"] = "mp3"
+            updated["speed"] = min(2, max(0.5, updated["speed"]))
+    if pid == "legacy":
+        vision = models.get(raw.get("vision_model", ""))
+        if not vision or vision.kind != "chat":
+            if raw.get("vision_model") not in (None, "", raw["model"]):
+                raise HTTPException(422, "请保留课件图像识别使用的模型")
+            updated["vision_model"] = primary.id
+    if not body.api_key and not body.clear_key and updated == raw and body.protocol == current["protocol"]:
+        return
+    registry.guard_provider(db, pid)
+    key = ""
+    if not body.clear_key:
+        previous = "" if body.api_key else registry.legacy_config(db, pid, include_key=True)["api_key"]
+        key = connection_key(body, current, {pid: previous})
+    if connection is None:
+        connection = AssistantModelSettings(id=registry.CONNECTION_IDS[pid], revision=0)
+        db.add(connection)
+    connection.configuration = updated
+    connection.encrypted_key = cipher(create=True).encrypt(key.encode()).decode() if key else ""
+    connection.revision += 1
+    db.flush()
 
 
 @router.put("/provider")
 def save_provider(body: Provider, db: DB) -> dict:
     row = editing(db, body.expected_revision)
+    if any(name == body.name and pid != body.id for pid, name in registry.provider_names(db).items()):
+        raise HTTPException(422, "请使用不同的连接名称")
     if body.id in registry.LEGACY:
-        current = registry.legacy_providers(db)[body.id]
-        if (body.base_url, body.protocol) != (current["base_url"], current["protocol"]) or body.api_key:
-            raise HTTPException(409, "请在基础连接中单独修改地址、协议或密钥")
+        linked = {k: v for k, v in row.configuration.get("bindings", {}).items() if v["provider"] == body.id}
+        if body.connection_revision is not None:
+            validate(linked, {body.id: {"base_url": body.base_url, "key_configured": not body.clear_key,
+                                       "models": body.model_dump()["models"]}})
+        update_connection(db, body)
         extensions = dict(row.configuration.get("extensions", {}))
-        extensions[body.id] = body.model_dump(include={"base_url", "protocol", "models"})
+        extensions[body.id] = body.model_dump(include={"base_url", "protocol", "models", "name"})
         row.configuration = {**row.configuration, "extensions": extensions}
-        validate({k: v for k, v in row.configuration.get("bindings", {}).items() if v["provider"] == body.id},
-                 registry.legacy_providers(db))
+        validate(linked, registry.legacy_providers(db))
         return write(db, row)
     providers = dict(row.configuration.get("providers", {}))
-    if any(p["name"] == body.name and p["id"] != body.id for p in providers.values()):
-        raise HTTPException(422, "请使用不同的连接名称")
     pid = body.id or uuid4().hex
     keys = registry.secrets_for(row)
     keys[pid] = connection_key(body, providers.get(pid), keys)
     if body.id:
         registry.guard_provider(db, pid)
-    providers[pid] = {**body.model_dump(exclude={"expected_revision", "api_key"}), "id": pid}
+    providers[pid] = {**body.model_dump(include={"base_url", "protocol", "models", "name"}), "id": pid}
     validate({k: v for k, v in row.configuration.get("bindings", {}).items() if v["provider"] == pid}, providers)
     return write(db, row, keys=keys, providers=providers)
 
@@ -205,7 +270,7 @@ def remove_provider(pid: str, expected_revision: int, db: DB) -> dict:
     row = editing(db, expected_revision)
     providers = dict(row.configuration.get("providers", {}))
     if pid not in providers:
-        raise HTTPException(404, "该连接不存在或属于基础连接")
+        raise HTTPException(404, "该连接不存在或有默认功能依赖")
     if any(t["provider"] == pid for t in row.configuration.get("bindings", {}).values()):
         raise HTTPException(409, "该连接仍有功能在用，请先更换对应功能的模型")
     del providers[pid]
@@ -234,11 +299,8 @@ def discover(body: Connection, db: DB) -> dict:
     row = db.get(AssistantModelSettings, registry.CATALOG_ID)
     if body.id in registry.LEGACY:
         current = registry.legacy_providers(db)[body.id]
-        if (body.base_url, body.protocol) != (current["base_url"], current["protocol"]) or body.api_key:
-            raise HTTPException(409, "连接已变化，请刷新后重试")
-        key = registry.legacy_config(db, body.id, include_key=True)["api_key"]
-        if not key:
-            raise HTTPException(422, "请先配置基础连接")
+        previous = "" if body.api_key else registry.legacy_config(db, body.id, include_key=True)["api_key"]
+        key = connection_key(body, current, {body.id: previous})
     else:
         existing = row.configuration.get("providers", {}).get(body.id) if row else None
         key = connection_key(body, existing, registry.secrets_for(row))
@@ -248,15 +310,15 @@ def discover(body: Connection, db: DB) -> dict:
                           headers={"Authorization": f"Bearer {key}"}, follow_redirects=False,
                           timeout=12) as response:
             if response.status_code != 200:
-                raise HTTPException(502, f"获取模型失败（HTTP {response.status_code}），请检查地址或手动登记模型")
+                raise HTTPException(502, f"获取模型失败（HTTP {response.status_code}），请检查地址或手动添加模型")
             raw = bytearray()
             for chunk in response.iter_bytes():
                 raw.extend(chunk)
                 if len(raw) > 4_000_000:
-                    raise HTTPException(502, "模型清单过大，请手动登记")
+                    raise HTTPException(502, "模型清单过大，请手动添加模型")
         data = json.loads(raw)
     except (httpx.HTTPError, httpx.InvalidURL, ValueError, RecursionError):
-        raise HTTPException(502, "无法获取模型清单，请检查连接或手动登记模型") from None
+        raise HTTPException(502, "无法获取模型清单，请检查连接或手动添加模型") from None
     models = {}
     entries = data.get("data") if isinstance(data, dict) else None
     for value in entries if isinstance(entries, list) else ():
@@ -270,5 +332,5 @@ def discover(body: Connection, db: DB) -> dict:
         if len(models) >= 500:
             break
     if not models:
-        raise HTTPException(502, "服务未返回可用的模型清单，请手动登记")
+        raise HTTPException(502, "服务未返回可用的模型清单，请手动添加模型")
     return {"models": list(models.values())}

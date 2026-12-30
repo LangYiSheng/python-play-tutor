@@ -265,8 +265,8 @@ docker compose --env-file deploy/.env -p pythontopia-reborn -f deploy/compose.ym
 | `REBORN_AUTHORING_PARALLEL` | 10 | 所有命题相关请求并发上限 |
 | `REBORN_AUTHORING_TEACHER_PARALLEL` | 10 | 单个教师并发上限 |
 | `REBORN_AUTHORING_JOB_PARALLEL` | 8 | 单项任务并发上限 |
-| `REBORN_AUTHORING_RPM` / `REBORN_AUTHORING_TPM` | 60 / 400000 | 滚动一分钟的请求和令牌上限 |
-| `REBORN_AUTHORING_TEACHER_DAILY_TOKENS` / `REBORN_AUTHORING_COURSE_DAILY_TOKENS` | 1000000 / 3000000 | 教师和课程日预算，UTC 零点刷新 |
+| `REBORN_AUTHORING_RPM` / `REBORN_AUTHORING_TPM` | 60 / 2000000 | 滚动一分钟的请求和 Token 上限 |
+| `REBORN_AUTHORING_TEACHER_DAILY_TOKENS` / `REBORN_AUTHORING_COURSE_DAILY_TOKENS` | 10000000 / 30000000 | 教师和课程日预算，UTC 零点刷新 |
 
 PostgreSQL 在短事务内仲裁领取和额度预留，网络请求不占用课程写锁。未报告用量的请求保留预扣额。供应商限流时按连接冷却，智能配题出现短暂排队时允许取消或手动配题。已获调用许可但结果未知的中断请求须教师核对后重试。并发回归见 `backend/tests/test_authoring_postgres.py`，必须使用独立的 `REBORN_TEST_DATABASE_URL` 测试库，不能指向课程库。
 

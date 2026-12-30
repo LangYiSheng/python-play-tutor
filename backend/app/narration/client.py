@@ -110,10 +110,13 @@ def _usage(data: dict[str, Any]) -> dict[str, Any]:
 def chat(messages: list[dict[str, Any]], *, settings: AuthoringSettings, model: str,
          max_tokens: int | None = None, effort: str | None = None,
          require_text: bool = True) -> ChatReply:
-    if (visual := settings.get("visual")) and any(
+    images = any(
         isinstance(m.get("content"), list) and any(isinstance(part, dict) and part.get("type") == "image_url"
                                                   for part in m["content"]) for m in messages
-    ):
+    )
+    if images and settings.get("visual_disabled"):
+        raise ModelUnavailable("当前模型仅支持文字，请在功能用模中为课件图像识别选择支持识图的模型")
+    if images and (visual := settings.get("visual")):
         settings = {**settings, "base_url": visual["base_url"], "api_key": visual["api_key"]}
         effort = visual["effort"]
     if not settings["api_key"]:

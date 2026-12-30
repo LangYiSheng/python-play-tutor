@@ -42,7 +42,7 @@ class ProviderCap(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     parallel: int = Field(default=10, ge=1, le=32)
     rpm: int = Field(default=60, ge=1, le=10000)
-    tpm: int = Field(default=400000, ge=1, le=100000000)
+    tpm: int = Field(default=2000000, ge=1, le=100000000)
 
 
 class Limits(ProviderCap):
@@ -53,8 +53,8 @@ class Limits(ProviderCap):
     plan: int = Field(default=2, ge=1, le=32)
     review: int = Field(default=3, ge=1, le=32)
     interactive_reserve: int = Field(default=2, ge=0, le=31)
-    teacher_day: int = Field(default=1000000, ge=1, le=100000000)
-    course_day: int = Field(default=3000000, ge=1, le=500000000)
+    teacher_day: int = Field(default=10000000, ge=1, le=100000000)
+    course_day: int = Field(default=30000000, ge=1, le=500000000)
     providers: dict[str, ProviderCap] = Field(default_factory=dict, max_length=100)
 
     def lane_cap(self, lane: str) -> int:
@@ -71,9 +71,9 @@ class Limits(ProviderCap):
             teacher=setting("TEACHER_PARALLEL", 10, 32),
             job=setting("JOB_PARALLEL", 8, 32),
             rpm=setting("RPM", 60, 10000),
-            tpm=setting("TPM", 400000, 100000000),
-            teacher_day=setting("TEACHER_DAILY_TOKENS", 1000000, 100000000),
-            course_day=setting("COURSE_DAILY_TOKENS", 3000000, 500000000),
+            tpm=setting("TPM", 2000000, 100000000),
+            teacher_day=setting("TEACHER_DAILY_TOKENS", 10000000, 100000000),
+            course_day=setting("COURSE_DAILY_TOKENS", 30000000, 500000000),
         )
 
 
@@ -177,7 +177,7 @@ def _allow(db: Session, work: Work, limits: Limits, cost: int, at: datetime, lan
     if (teacher or 0) + cost > limits.teacher_day or (course or 0) + cost > limits.course_day:
         raise BudgetExceeded("今日出题额度不足，请明日重试或联系管理员")
     if cost > min(limits.tpm, provider.tpm):
-        raise BudgetExceeded("本次资料超过每分钟令牌预算，请减少引用")
+        raise BudgetExceeded("本次资料超过每分钟 Token 预算，请减少引用")
     if count >= limits.rpm or (used or 0) + cost > limits.tpm:
         raise Defer(aware(oldest) + timedelta(seconds=61))
     if provider_count >= provider.rpm or (provider_used or 0) + cost > provider.tpm:
