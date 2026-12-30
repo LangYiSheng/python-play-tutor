@@ -19,6 +19,26 @@ from app.models import (
 from app.practice_rules import allocate_initial
 
 
+@pytest.mark.parametrize("minimum", [{}, {"single_choice": 2}])
+def test_first_group_prefers_varied_questions_but_fills_teacher_quota(minimum):
+    rules = {"goals": [{"knowledge_point_id": 1, "total": 2, "by_kind": minimum}]}
+    twins = {"a": "single_choice", "b": "single_choice"}
+
+    def choose(candidates, seen=None):
+        return allocate_initial(
+            rules, {1: candidates}, shuffle=False, is_similar=lambda x, y: {x, y} <= twins.keys(), seen=seen,
+        )[1]
+
+    assert choose({**twins, "c": "single_choice"}) == ["a", "c"]
+    assert choose({**twins, "c": "single_choice"}, {"c"}) == ["a", "b"]
+    assert choose({**twins, "c": "single_choice"}, {"b", "c"}) == ["a", "c"]
+    assert choose(twins) == ["a", "b"]
+    assert choose({**twins, "c": "boolean"}) == (["a", "b"] if minimum else ["a", "c"])
+    assert allocate_initial(
+        rules, {1: {**twins, "c": "single_choice"}}, shuffle=False, is_similar=lambda x, y: True,
+    )[1] == ["a", "b"]
+
+
 def test_matching_can_reassign_shared_questions_and_overlap_minima_with_total():
     rules = {"goals": [{"knowledge_point_id": i, "total": n, "by_kind": minima}
                        for i, n, minima in [(1, 2, {"python": 1}), (2, 1, {}), (3, 1, {})]]}

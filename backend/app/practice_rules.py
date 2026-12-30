@@ -1,7 +1,8 @@
 """Knowledge-point practice quotas shared by authoring, package import and learner draws."""
 from collections import deque
+from collections.abc import Callable, Mapping
 from random import SystemRandom
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
@@ -169,12 +170,41 @@ def _limit_student_items(assigned, candidates, student_ids, percent, is_similar)
     raise ValueError("常规题不足，无法在学生题占比上限内满足本轮知识点和题型要求")
 
 
-def allocate_initial(rules, pool, *, shuffle=True, point_titles=None, exact_kinds=False, is_similar=None,
-                     student_ids=None):
+def _fill_group(
+    group: tuple[int, str | None], candidates: list[str], needed: int,
+    assigned: dict[str, tuple[int, str | None]], is_similar: Callable[[str, str], bool] | None,
+) -> int:
+    # Compare within the first group as well. Defer similar questions only
+    # when there are alternatives, never at the expense of the minimum.
+    deferred: list[str] = []
+    compare = is_similar if len(candidates) > needed else None
+    for question in candidates:
+        if question in assigned:
+            continue
+        if compare and any(compare(question, q) for q in assigned):
+            deferred.append(question)
+            continue
+        assigned[question] = group
+        needed -= 1
+        if not needed:
+            return 0
+    fallback = deferred[:needed]
+    for question in fallback:
+        assigned[question] = group
+    return needed - len(fallback)
+
+
+def allocate_initial(
+    rules: Mapping[str, Any], pool: Mapping[int, Mapping[str, str]], *, shuffle: bool = True,
+    point_titles: Mapping[int, str] | None = None, exact_kinds: bool = False,
+    is_similar: Callable[[str, str], bool] | None = None,
+    student_ids: set[str] | None = None, seen: set[str] | None = None,
+) -> dict[int, list[str]]:
     """Match distinct questions across goals; fixed papers can reserve exact kind counts."""
-    quotas, candidates = {}, {}
+    quotas: dict[tuple[int, str | None], int] = {}
+    candidates: dict[tuple[int, str | None], list[str]] = {}
     rng = SystemRandom()
-    result = {}
+    result: dict[int, list[str]] = {}
     for goal in rules["goals"]:
         point = goal["knowledge_point_id"]
         result[point] = []
@@ -192,35 +222,26 @@ def allocate_initial(rules, pool, *, shuffle=True, point_titles=None, exact_kind
                 if shuffle:
                     rng.shuffle(candidates[group])
 
-    assigned = {}
+    assigned: dict[str, tuple[int, str | None]] = {}
     shortages = []
     for group in sorted(quotas, key=lambda g: len(candidates[g]) - quotas[g]):
         needed = quotas[group]
-        # Pass 1: prefer candidates that are not near-duplicates of already-assigned questions.
-        if is_similar is not None and assigned:
-            for question in candidates[group]:
-                if question in assigned:
-                    continue
-                if any(is_similar(question, picked) for picked in assigned):
-                    continue
-                assigned[question] = group
-                needed -= 1
-                if needed == 0:
-                    break
-        # Pass 2: fill any remaining need from remaining distinct question IDs.
-        if needed > 0:
-            for question in candidates[group]:
-                if question not in assigned:
-                    assigned[question] = group
-                    needed -= 1
-                    if needed == 0:
-                        break
+        ids = candidates[group]
+        if seen:
+            # A different-looking question the student already did should not
+            # displace a new one. Apply the variety preference within each tier.
+            needed = _fill_group(group, [q for q in ids if q not in seen], needed, assigned, is_similar)
+            if needed:
+                needed = _fill_group(group, [q for q in ids if q in seen], needed, assigned, is_similar)
+        else:
+            needed = _fill_group(group, ids, needed, assigned, is_similar)
         for remaining in range(needed, 0, -1):
             if not _augment(group, candidates, assigned):
                 point, kind = group
                 title = (point_titles or {}).get(point, str(point))
                 has_typed_quota = any(goal["knowledge_point_id"] == point and goal.get("by_kind") for goal in rules["goals"])
-                label = KIND_LABELS.get(kind, "其余题型" if exact_kinds and has_typed_quota else "任意题型")
+                default_label = "其余题型" if exact_kinds and has_typed_quota else "任意题型"
+                label = KIND_LABELS.get(kind, default_label) if kind else default_label
                 message = f"知识点「{title}」的{label}目标缺少 {remaining} 道可分配题目（已按各知识点去重）"
                 if not exact_kinds:
                     raise ValueError(message)

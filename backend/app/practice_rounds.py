@@ -12,7 +12,7 @@ from sqlalchemy import select
 from app.chapter_tasks.stars import objective_stars, save_best, sync_chapter_progress_state
 from app.course_content.learning import learning_questions
 from app.course_content.page_references import source_pages_batch
-from app.question_similarity import is_near_duplicate_question, question_fingerprint
+from app.question_similarity import is_repetitive_pair, question_fingerprint
 from app.public_questions import public_question
 from app.question_domain import decode_response, is_envelope
 from app.question_history import issued_grading_pair, issued_questions, load_versions, require_version, statement
@@ -334,7 +334,7 @@ def alternative(db, course_id, item, pool, excluded, goal, *, allowed_material_i
 
     def priority(q):
         q_fp = fps.get(q.id)
-        is_dup = 1 if (q_fp is not None and any(is_near_duplicate_question(q_fp, ex_fp) for ex_fp in excluded_fps)) else 0
+        is_dup = 1 if (q_fp is not None and any(is_repetitive_pair(q_fp, ex_fp) for ex_fp in excluded_fps)) else 0
         return (is_dup, *_page_priority(item, locations[q.id]), -goal.get(q.kind, 0))
 
     question = min(choices, key=priority)
@@ -503,7 +503,7 @@ def draw_pool_round(rules, pool, seconds, seen, wrong, is_similar=None, *, stude
                 priority = ranks[kind].pop() if ranks[kind] else len(tickets)
                 rank[qid] = (qid in seen, bool(mix) and not mix.get(kind), priority)
             ordered[pid] = {qid: choices[qid] for qid in sorted(ids, key=rank.__getitem__)}
-        selection = allocate_initial(rules, ordered, shuffle=False, is_similar=similar, student_ids=student_ids)
+        selection = allocate_initial(rules, ordered, shuffle=False, is_similar=similar, student_ids=student_ids, seen=seen)
         repeats = outside = duplicates = elapsed = 0
         missing = practical.copy()
         for pid, ids in selection.items():
@@ -522,6 +522,8 @@ def draw_pool_round(rules, pool, seconds, seen, wrong, is_similar=None, *, stude
             best = (score, selection)
         if score == (0, 0, 0):
             break
+    # The attempt budget always includes at least one draw, even for a large pool.
+    assert best is not None
     return best[1]
 
 
@@ -564,7 +566,7 @@ def start(db, user, room, activity, mode):
 
         def _is_similar_qid(qid_a: str, qid_b: str) -> bool:
             fp_a, fp_b = pool_fps.get(qid_a), pool_fps.get(qid_b)
-            return bool(fp_a is not None and fp_b is not None and is_near_duplicate_question(fp_a, fp_b))
+            return bool(fp_a is not None and fp_b is not None and is_repetitive_pair(fp_a, fp_b))
 
         try:
             if any(g.get("pool_by_kind") for g in rules["goals"]):
@@ -578,7 +580,7 @@ def start(db, user, room, activity, mode):
                                              student_ids=student_ids)
             else:
                 selections = allocate_initial(rules, pool, shuffle=False, is_similar=_is_similar_qid,
-                                              student_ids=student_ids)
+                                              student_ids=student_ids, seen=seen)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
         draws = [(db.get(Question, qid), point, None) for point, ids in selections.items() for qid in ids]

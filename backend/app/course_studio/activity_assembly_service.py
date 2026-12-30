@@ -27,6 +27,7 @@ from ..models import (
     User,
 )
 from ..practice_rules import allocate_initial
+from ..question_similarity import is_repetitive_pair
 from ..question_types import ASSESSMENT_KINDS, CORE_OBJECTIVE_KINDS, OBJECTIVE_KINDS
 from ..question_usages import chapter_question_bindings, question_usages
 from ..teacher_scope import own_course
@@ -496,7 +497,7 @@ def _pick_balanced_for_slot(
             while items:
                 candidate = items.pop()
                 if avoid_dup_stems and any(
-                    exercises_engine.is_near_duplicate_question(candidate.fingerprint, used_fp)
+                    is_repetitive_pair(candidate.fingerprint, used_fp)
                     for used_fp in used_fps
                 ):
                     continue
@@ -1126,7 +1127,7 @@ def _preview_goals(
         return bool(
             rec_a is not None
             and rec_b is not None
-            and exercises_engine.is_near_duplicate_question(rec_a.fingerprint, rec_b.fingerprint)
+            and is_repetitive_pair(rec_a.fingerprint, rec_b.fingerprint)
         )
 
     try:
@@ -1313,7 +1314,7 @@ def list_replacement_candidates(
         key=lambda rec: (
             1
             if exclude_fps
-            and any(exercises_engine.is_near_duplicate_question(rec.fingerprint, ex_fp) for ex_fp in exclude_fps)
+            and any(is_repetitive_pair(rec.fingerprint, ex_fp) for ex_fp in exclude_fps)
             else 0,
             0 if (prefer_kp_set and any(kid in prefer_kp_set for kid in rec.kp_ids)) else 1,
             rec.title,

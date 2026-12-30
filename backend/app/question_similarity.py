@@ -511,6 +511,34 @@ def is_near_duplicate_question(fp1: QuestionFingerprint, fp2: QuestionFingerprin
     return False
 
 
+def is_repetitive_pair(a: QuestionFingerprint, b: QuestionFingerprint) -> bool:
+    """Soft warning for review and draws, never grounds for discarding a question."""
+    if is_near_duplicate_question(a, b):
+        return True
+    # A conceptual multiple-choice pair can repeat a misconception verbatim
+    # while asking for *different* correct answers. Keep the hard duplicate
+    # rules unchanged for authors, imports and learner submissions.
+    if (a.kind != b.kind or a.kind not in {"single", "multiple"}
+            or a.has_code_block or b.has_code_block or a.has_negation != b.has_negation
+            or a.all_code_tokens != b.all_code_tokens
+            or min(len(a.option_items), len(b.option_items)) < 3
+            or _bigram_overlap(a.stem_cn_bigrams, b.stem_cn_bigrams) < 0.5
+            or len(_dedup_bigrams(a.stem) & _dedup_bigrams(b.stem)) < 2):
+        return False
+    left = {_cn_bigrams(o) for o in a.option_items}
+    right = {_cn_bigrams(o) for o in b.option_items}
+    # Require both a repeated long option (ignoring punctuation) and
+    # substantial reuse in the remaining options. A shared topic alone,
+    # a long repeated distractor or short generic choices are insufficient.
+    common = {text for text in left & right if len(text) >= 8}
+    if not common:
+        return False
+    return len(common) >= 2 or any(
+        len(x & y) >= 8 and _bigram_overlap(x, y) >= 0.6 and _bigram_jaccard(x, y) >= 0.4
+        for x in left - common for y in right - common
+    )
+
+
 def format_avoid_entry(entry: dict[str, Any]) -> str:
     """Include only public question content in model-facing avoid lists."""
     stem = str(entry.get("stem") or "").strip()

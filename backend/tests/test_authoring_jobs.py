@@ -564,6 +564,53 @@ def test_small_model_budget_and_trial_plan_are_stable(kit, monkeypatch):
     assert [i["status"] for i in kit.request("/jobs/" + initial["id"])["slots"]] == ["review"] * 2 + ["queued"] * 5
 
 
+def test_avoid_list_prioritizes_related_visible_stems_without_answers(kit, db):
+    from app.models import QuestionKnowledgePoint
+    from conftest import make_question
+
+    a, b, _ = kit.points
+    for i in range(16):
+        key = f"example-{i:02}"
+        question = make_question(
+            db, id=key, stable_id=key, course_instance_id=kit.course, chapter_ids=[a.chapter_id],
+            kind="single_choice", title=key, prompt=f"题干{i}", options=["私有选项"],
+            origin="student" if i == 15 else "imported",
+        )
+        db.add(QuestionKnowledgePoint(question_id=question.id, knowledge_point_id=a.id if i >= 14 else b.id))
+    db.commit()
+    kit.run(kit.request("/jobs", kit.plan(), 202)["id"])
+    avoid = kit.seen[0][3]
+    assert avoid[0] == "题干14" and len(avoid) == 10
+    assert "题干15" not in avoid and "私有选项" not in str(avoid)
+
+
+def test_teacher_can_review_recycled_distractors_without_treating_them_as_identical(kit, db):
+    from app.authoring.review import Inventory
+    from app.question_similarity import is_near_duplicate_question, is_repetitive_pair, question_fingerprint
+
+    draft = kit.request("/jobs", kit.plan(generate_ids=[]), 202)
+    inv = Inventory(db, db.get(AuthoringJob, draft["id"]), db.get(User, kit.teacher["id"]))
+    first = dict(
+        title="程序翻译", kind="single_choice",
+        prompt="关于高级语言转换成机器语言的编译和解释，下列说法正确的是哪一项？",
+        options=["编译方式便于维护源代码，并具有良好的跨平台可移植性", "解释方式产生的目标代码执行速度更快",
+                 "编译方式的目标代码执行速度更快，且在相同操作系统上使用灵活", "解释方式必须先生成完整的目标代码，再统一执行"],
+    )
+    other = dict(
+        first, prompt="关于编译和解释两种翻译方式，下列说法正确的是？",
+        options=["解释方式会先完整生成目标代码，再执行目标代码。", first["options"][0] + "。",
+                 "解释方式通常不预先完整生成目标代码，而是边翻译边执行。", "编译方式的目标代码执行速度通常比解释方式慢。"],
+    )
+    inv.add(first, 3, None, True)
+    hit = inv.match(other, 4)
+    assert hit and not hit["exact"] and hit["prompt"] == first["prompt"]
+    a, b = [question_fingerprint(q["prompt"], q["kind"], options=q["options"]) for q in (first, other)]
+    assert not is_near_duplicate_question(a, b)
+    assert is_repetitive_pair(a, b) and is_repetitive_pair(b, a)
+    assert not inv.match(dict(other, prompt=other["prompt"].replace("正确", "错误")), 4)
+    assert not inv.match(dict(other, options=[other["options"][1], "字节码", "编辑器", "调试器"]), 4)
+
+
 def test_new_question_rejects_exact_twins_but_preserves_operators(kit, db):
     from app.authoring.review import Inventory
 

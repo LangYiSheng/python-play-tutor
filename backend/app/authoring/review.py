@@ -14,8 +14,8 @@ from ..case_evidence import mark_verified
 from ..course_content.question_contracts import QuestionInput
 from ..course_content.questions import stage_question
 from ..course_studio import adapter
-from ..models import CourseInstance, Question, QuestionChapter, User, now
-from ..question_similarity import QuestionFingerprint, is_near_duplicate_question, question_fingerprint
+from ..models import CourseInstance, Question, QuestionChapter, QuestionKnowledgePoint, User, now
+from ..question_similarity import QuestionFingerprint, is_repetitive_pair, question_fingerprint
 from ..question_types import CORE_OBJECTIVE_KINDS, STRUCTURED_KINDS
 from ..teacher_scope import scoped_key
 from .contracts import Edit
@@ -39,19 +39,25 @@ class Duplicate(ValueError):
 def avoid_stems(db: Session, job: AuthoringJob, user: User, items: list[AuthoringItem]) -> list[str]:
     # Avoid topics outside a lesson's cutoff. Never include answers or solutions.
     first = items[0]
-    if job.origin == "lesson":
-        candidates = []
-    else:
-        candidates = list(
-            db.scalars(
-                adapter.visible_query(Question, job.course_instance_id, user)
-                .join(QuestionChapter, QuestionChapter.question_id == Question.id)
-                .where(QuestionChapter.chapter_id == first.plan["chapter_id"], Question.kind.in_({item.plan["kind"] for item in items}))
-                .with_only_columns(Question.prompt)
-                .order_by(Question.id)
-                .limit(10)
-            )
+    points = {item.plan["point_id"] for item in items if item.plan.get("point_id")}
+    kinds = {item.plan["kind"] for item in items}
+    relevant: list[str] = []
+    other: list[str] = []
+    if job.origin != "lesson":
+        same_point = select(QuestionKnowledgePoint.question_id).where(
+            QuestionKnowledgePoint.question_id == Question.id,
+            QuestionKnowledgePoint.knowledge_point_id.in_(points),
+        ).exists()
+        bank = (
+            adapter.visible_query(Question, job.course_instance_id, user)
+            .join(QuestionChapter, QuestionChapter.question_id == Question.id)
+            .where(QuestionChapter.chapter_id == first.plan["chapter_id"], Question.kind.in_(kinds))
+            .with_only_columns(Question.prompt, same_point.label("same_point"))
+            .order_by(same_point.desc(), Question.id)
+            .limit(10)
         )
+        for stem, related in db.execute(bank):
+            (relevant if related else other).append(stem)
     results = db.scalars(
         select(AuthoringItem)
         .where(AuthoringItem.job_id == job.id, AuthoringItem.status.in_(("approved", "review", "running")))
@@ -65,8 +71,12 @@ def avoid_stems(db: Session, job: AuthoringJob, user: User, items: list[Authorin
             continue
         prompt = (row.result.get("question") or {}).get("prompt")
         if prompt:
-            candidates.append(prompt)
-    return [str(prompt)[:150] for prompt in candidates[-12:]]
+            related = row.plan.get("point_id") in points and row.plan["kind"] in kinds
+            (relevant if related else other).append(prompt)
+    # A large batch should not push every relevant stem out of the model's
+    # bounded avoid list. Approved questions can already occur in both lists.
+    candidates = dict.fromkeys(str(s)[:150] for s in [*reversed(relevant), *reversed(other)] if s)
+    return list(candidates)[:12]
 
 
 def _fp(q: dict) -> QuestionFingerprint:
@@ -117,7 +127,7 @@ class Inventory:
         found = None
         for item_id, qid, visible, prompt, fp, identity in self.rows:
             exact = key == identity
-            if item_id == exclude or (not exact and not is_near_duplicate_question(candidate, fp)):
+            if item_id == exclude or (not exact and not is_repetitive_pair(candidate, fp)):
                 continue
             hit = {
                 "prompt": prompt[:1600] if visible else "同一课程的另一份出题任务有相似题目",
