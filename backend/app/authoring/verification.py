@@ -16,7 +16,7 @@ from ..code_compare import validate_comparison_input
 from ..course_studio.engine import exercises
 from ..course_studio.exercise_store import REBORN_TO_STUDIO
 from ..question_types import CORE_OBJECTIVE_KINDS, answer_value, boolean_key
-from .literal_checks import literal_choices
+from .literal_checks import literal_choices, variable_name_choices, variable_name_statement
 
 _INT = r"-?(?:0|[1-9]\d{0,7})"
 _RANGE = rf"range\(\s*{_INT}(?:\s*,\s*{_INT}){{0,2}}\s*\)"
@@ -28,7 +28,7 @@ _UPDATE = (
     r"(?:[ \t]+print\(\s*(?P=x)\s*\)\s*\n)?[ \t]+_{3,}"
 )
 _OUTPUT = re.compile(
-    r"输出|打印(?:出|了)?(?:的)?(?:结果|内容|数字|数值|整数|列表|值|是什么|什么|哪个数|多少)|运行结果|执行结果|显示结果"
+    r"输出|打印(?:出|了)?(?:的)?(?:结果|内容|数字|数值|整数|列表|值|是什么|什么|哪个数|多少)|运行结果|执行结果|显示结果|屏幕上?显示的结果"
     rf"|{exercises._EXPR_RESULT_RE.pattern}"
 )
 _VALUE = re.compile(r"(?:变量\s*)?`?([a-zA-Z_]\w*?)`?\s*的(?:最终)?值(?:是|为|等于)")
@@ -760,12 +760,23 @@ def verify_objective_question(question: dict[str, Any]) -> str:
     if fault_verdict:
         return fault_verdict
     choices = kind in ("single_choice", "multiple_choice")
+    if kind == "boolean" and (claim_valid := variable_name_statement(stem)) is not None:
+        if marked != ({"正确"} if claim_valid else {"错误"}):
+            raise VerificationProblem("变量名的合法性或大小写判断与标注答案不一致")
+        return "computed"
     fact = _simple_loop_fact(stem, kind)
     if fact is not None:
         if marked != fact:
             raise VerificationProblem("循环边界或次数与答案不一致")
         return "computed"
     if choices:
+        possible = variable_name_choices(stem, options)
+        if possible is not None:
+            if possible != marked:
+                if kind == "single_choice" and len(possible) > 1:
+                    raise VerificationProblem("单选题存在多解，至少两个变量名符合题意")
+                raise VerificationProblem("变量名逐项验算与标注答案不符，请核对命名规则、关键字和题干是否在问不合法的名称")
+            return "computed"
         possible = literal_choices(stem, options) if kind == "single_choice" else None
         if possible is None:
             possible = _range_choices(stem, options, marked)
@@ -801,6 +812,8 @@ def verify_objective_question(question: dict[str, Any]) -> str:
             return "manual"
     if _OTHER.search(lead):
         return "manual"
+    if kind == "fill" and exercises.conflicts_with_integer_output(lead, facts.output):
+        raise VerificationProblem(exercises.INTEGER_OUTPUT_ISSUE)
     if not facts.output or not (_OUTPUT.search(lead) or _VALUE.search(lead)):
         return "manual"
     actual = facts.output
@@ -832,5 +845,7 @@ def verify_objective_question(question: dict[str, Any]) -> str:
         if not expected:
             raise VerificationProblem("没有选项与程序的实际输出相符")
     if expected != marked:
+        if kind == "fill":
+            raise VerificationProblem("填空答案与程序实际输出不一致，请核对运算结果和填写格式")
         raise VerificationProblem("实际输出与标注答案不一致或有多个成立选项")
     return "computed"

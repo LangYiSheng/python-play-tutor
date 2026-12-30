@@ -1471,6 +1471,10 @@ def prune_monotonous_questions(
     return kept, overflow
 
 
+def conflicts_with_integer_output(stem: str, output: str) -> bool:
+    return bool(_INTEGER_OUTPUT_RE.search(stem)) and not re.fullmatch(r"-?[0-9]+", output)
+
+
 def verify_python_objective_question(
     stem: str,
     canon_type: str,
@@ -1490,10 +1494,7 @@ def verify_python_objective_question(
     if not code:
         return None
     ok, actual = _run_pure_python(code)
-    if (
-        ok and canon_type == "fill_blank" and _INTEGER_OUTPUT_RE.search(stem)
-        and not re.fullmatch(r"-?[0-9]+", actual)
-    ):
+    if ok and canon_type == "fill_blank" and conflicts_with_integer_output(stem, actual):
         return INTEGER_OUTPUT_ISSUE
     if not ok or not actual or "\n" in actual:
         return None

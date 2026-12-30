@@ -9,6 +9,58 @@ def single(stem, options, index):
     return {"kind": "single_choice", "prompt": stem, "options": options, "answer": options[index]}
 
 
+def test_complete_screen_output_ignores_comments_but_not_code():
+    stem = "下面这段 Python 程序运行后，屏幕上显示的结果是什么？\n```python\nprint(3 + 4)  # print(3 * 4)\n```"
+    opts = ["7", "12", "7 12", "程序报错"]
+    assert check(single(stem, opts, 0)) == "computed"
+    with pytest.raises(ValueError, match="输出"):
+        check(single(stem, opts, 1))
+    assert check(single(stem.replace("屏幕上", "最后一行在屏幕上"), opts, 0)) == "manual"
+
+
+def test_variable_names_check_each_choice_and_respect_negative_questions():
+    stem = "在 Python 中，下列变量名中能够被正确使用的是哪一个？"
+    options = ["2score", "my_score", "my score", "for"]
+    assert check(single(stem, options, 1)) == "computed"
+    assert check(single("在 Python 中，下列哪个变量名是合法的？", options, 1)) == "computed"
+    assert check(single("下列哪个名字在 Python 中不能用作变量名？", ["name", "_", "name2", "for"], 3)) == "computed"
+    with pytest.raises(ValueError, match="逐项验算"):
+        check(single(stem, options, 3))
+    with pytest.raises(ValueError, match="单选题存在多解"):
+        check(single(stem, [*options[:3], "_total"], 1))
+    prompt = "根据 Python 的变量命名规则，下面哪些名字不能作为 Python 变量名使用？"
+    row = {"kind": "multiple_choice", "prompt": prompt, "options": ["1total", "total_1", "total count", "`_total`"]}
+    assert check({**row, "answer": ["1total", "total count"]}) == "computed"
+    with pytest.raises(ValueError, match="逐项验算"):
+        check({**row, "answer": ["total_1", "`_total`"]})
+    assert check(single("下列哪个名字更符合 Python 命名规范？", options, 1)) == "manual"
+    for unknown in ("__debug__", "student = 1", "中文", "全都可以"):
+        assert check(single(stem, [*options[:3], unknown], 1)) == "manual"
+
+
+@pytest.mark.parametrize(("stem", "value"), [
+    ("在 Python 中，变量名 2score 和 score2 都是合法的。", False),
+    ("在 Python 中，变量名 Score 和 score 表示同一个变量。", False),
+    ("变量名 Score 和 score 是同一个变量名，给 Score 赋值会同时改变 score 的值。", False),
+    ("在 Python 中，变量名 Total 和 total 是两个不同的变量，给 Total 赋值不会改变 total 的值。", True),
+    ("变量名 _x 和 MyVar2 都是合法的。", True),
+])
+def test_variable_pair_statement_checks_both_names(stem, value):
+    row = {"kind": "boolean", "prompt": stem}
+    assert check({**row, "answer": value}) == "computed"
+    with pytest.raises(ValueError, match="变量名"):
+        check({**row, "answer": not value})
+    assert check({**row, "prompt": "变量名 if 和 IF 表示同一个变量。", "answer": False}) == "manual"
+
+
+def test_manual_integer_fill_checks_prompt_even_when_the_key_matches_the_extra_label():
+    stem = '以下程序的输出是 ____ 。请只填写一个整数。\nscore = 87\nprint("成绩：", score)'
+    with pytest.raises(ValueError, match="单个整数"):
+        check({"kind": "fill", "prompt": stem, "answer": ["成绩： 87"]})
+    with pytest.raises(ValueError, match="填空答案与程序实际输出不一致"):
+        check({"kind": "fill", "prompt": stem.replace('"成绩：", ', ''), "answer": ["88"]})
+
+
 def test_a_program_reading_input_cannot_just_hardcode_the_value():
     stem = "下列哪段程序能正确完成输入半径、计算并输出圆面积？"
     options = ["radius = 10\nprint(3.1415 * radius ** 2)", "radius = float(input())\nprint(3.1415 * radius ** 2)",

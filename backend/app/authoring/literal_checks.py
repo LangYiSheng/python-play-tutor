@@ -5,6 +5,7 @@ opened and a partial match never constitutes evidence.
 """
 from __future__ import annotations
 
+import keyword
 import re
 
 _NAME = r"[a-zA-Z_]\w{0,24}"
@@ -25,6 +26,55 @@ _BAG = re.compile(
     r"(?:下列|下面)哪一组(?:词频)?向量分别对应(?P=label)\s*1\s*(?:和|与)\s*(?P=label)\s*2[？?]"
 )
 _VECTOR = r"\[(\d{1,3}(?:\s*[,，]\s*\d{1,3}){0,15})\]"
+_VARIABLE_NAMES = re.compile(
+    r"(?:(?:在\s*Python\s*中|根据\s*Python\s*的?变量命名规则)[，,]\s*)?(?:下列|下面|以下)"
+    r"(?:变量名中能够被正确使用的是哪一个|哪(?:一?个|些)变量名是合法的|"
+    r"哪(?:一?个|些)(?:名字|名称|选项|标识符)?(?:在\s*Python\s*中)?(?P<negative>不)?"
+    r"(?:能|可以)(?:作为|用作)\s*(?:Python\s*)?变量名(?:使用)?)"
+    r"[？?]"
+)
+_VARIABLE_PAIR = re.compile(
+    r"(?:在\s*Python\s*中[，,]\s*)?变量名\s*(?P<x>[A-Za-z_0-9]+)\s*(?:和|与)\s*(?P<y>[A-Za-z_0-9]+)\s*"
+    r"(?:(?P<legal>都是合法的)|(?:表示|是)同一个变量名?"
+    r"(?:[，,]给\s*(?P=x)\s*赋值会同时改变\s*(?P=y)\s*的值)?"
+    r"|(?P<distinct>是两个不同的变量名?)(?:[，,]给\s*(?P=x)\s*赋值不会改变\s*(?P=y)\s*的值)?)[。.]?"
+)
+
+
+def _valid_name(name: str) -> bool:
+    return name.isidentifier() and not keyword.iskeyword(name)
+
+
+def variable_name_statement(stem: str) -> bool | None:
+    match = _VARIABLE_PAIR.fullmatch(stem)
+    if not match or "__debug__" in (match["x"], match["y"]):
+        return None
+    legal = _valid_name(match["x"]) and _valid_name(match["y"])
+    if match["legal"]:
+        return legal
+    if not legal:
+        return None
+    if match["distinct"]:
+        return match["x"] != match["y"]
+    return match["x"] == match["y"]
+
+
+def variable_name_choices(stem: str, options: list[str]) -> set[str] | None:
+    """Only decide syntax questions with bare names, never naming conventions or code fragments."""
+    match = _VARIABLE_NAMES.fullmatch(stem)
+    if not match:
+        return None
+    negative = bool(match["negative"])
+    result = set()
+    for option in options:
+        word = option.strip()
+        if word.startswith("`") and word.endswith("`"):
+            word = word[1:-1]
+        if word == "__debug__" or not re.fullmatch(r"[A-Za-z_0-9]+(?:[ -][A-Za-z_0-9]+)*", word):
+            return None
+        if _valid_name(word) != negative:
+            result.add(option)
+    return result
 
 
 def literal_choices(stem: str, options: list[str]) -> set[str] | None:
