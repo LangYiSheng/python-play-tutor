@@ -9,6 +9,36 @@ from app.course_studio.activity_plan import _CODES, _evidence, _materials, _vali
 from app.course_studio.contracts import ActivityPlanRequest
 
 
+def test_planning_uses_the_routed_models_token_parameter_and_original_budget(monkeypatch):
+    import httpx
+    import pytest
+    from app.course_studio.engine.llm import LLMClient, ModelRejected
+
+    events = []
+    bodies = []
+    observer = SimpleNamespace(before=lambda *args: events.append(args), after=lambda *args: events.append(args))
+    config = dict(base_url="https://example.invalid", api_key="test", model="deepseek-flash",
+                  routes={"plan": dict(base_url="https://api.openai.com/v1", model="gpt-6.3-astra",
+                                       provider_id="second", api_key="test", effort="low")})
+    llm = LLMClient(config, on_request=observer)
+    async def respond(self, body, headers):
+        bodies.append(body)
+        if len(bodies) == 3:
+            return httpx.Response(400, json={"error": {"message": "private request details"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+    monkeypatch.setattr(LLMClient, "_metered_post", respond)
+    for task in ("plan", "basic"):
+        llm.chat_json([{"role":"user","content":"JSON"}], task=task, temperature=0.35, max_tokens=6000)
+    assert events[0] == ("gpt-6.3-astra", 6000, 4) and events[1][0] == 200
+    assert bodies[0]["max_completion_tokens"] == 6000 and bodies[0]["reasoning_effort"] == "low"
+    assert "temperature" not in bodies[0] and "max_tokens" not in bodies[0]
+    assert bodies[1]["max_tokens"] == 6000 and bodies[1]["temperature"] == 0.35
+    with pytest.raises(ModelRejected, match="HTTP 400") as error:
+        llm.chat_json([], task="plan")
+    assert "private" not in str(error.value) and len(events) == 6
+
+
 def test_budget_uses_the_whole_chapter_and_prefers_practical_tasks() -> None:
     body = ActivityPlanRequest(chapter_id=60, category="objective_practice", mode="fixed", minutes=10)
     sections = {i: "序列" if i < 7 else "集合" if i < 11 else "字典" for i in range(16)}

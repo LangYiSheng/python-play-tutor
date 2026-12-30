@@ -22,7 +22,7 @@ from .activity_assembly_service import CATEGORY_SLOTS, CODING_SUBTYPE_SLOTS, SLO
 from .contracts import ActivityPlanRequest, ActivityPlanResponse, ActivityPlanRow
 from .engine import knowledge
 from .engine.coding_exercises import MAX_PER_CODING_TYPE, MAX_TOTAL_CODING_PER_JOB
-from .engine.llm import LLMFailed, LLMUnavailable
+from .engine.llm import LLMFailed, LLMUnavailable, ModelRejected
 
 
 class _Suggestion(BaseModel):
@@ -428,7 +428,11 @@ def plan_activity(db: Session, user: User, course_id: int, body: ActivityPlanReq
         raise HTTPException(429, str(exc)) from exc
     except LLMUnavailable as exc:
         raise HTTPException(409, "配题模型暂不可用，请检查模型配置或手动配置") from exc
+    except ModelRejected as exc:
+        raise HTTPException(502, f"配题{exc}。已保留原方案。") from exc
     except (LLMFailed, ValidationError, ValueError) as exc:
         if isinstance(exc, LLMFailed) and (wait := observer.retry_after):
             raise HTTPException(429, f"配题模型暂时限流，预计 {wait} 秒后可重试", headers={"Retry-After": str(wait)}) from exc
-        raise HTTPException(502, "未获得有效的配题方案，请重新分配或手动配置") from exc
+        if isinstance(exc, LLMFailed):
+            raise HTTPException(502, f"配题失败，{exc}。已保留原方案。") from exc
+        raise HTTPException(502, "模型返回的题量、题型或知识点与本章不符。已保留原方案，请重新分配。") from exc
