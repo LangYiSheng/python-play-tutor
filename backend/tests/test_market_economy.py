@@ -23,7 +23,8 @@ from app.market.catalog import CATALOG
 from app.market.models import CottageLayout, CurrencyLedger, PlayerMarketAnchor, UserMarketItem, UserMarketProfile
 from app.market.pet_name import clear_moderation_cache, parse_pet_name
 from app.models import (
-    Activity, AssessmentAttempt, Chapter, ChapterProgressState, ChapterRelease, Classroom, Membership, PlayerPosition, Question,
+    Activity, AssessmentAttempt, Chapter, ChapterProgressState, ChapterRelease, Classroom, CourseInstance, Membership,
+    PlayerPosition, Question,
     Submission, TaskStarBest, User, now,
 )
 from app.progress_reset import reset_students_progress
@@ -446,21 +447,22 @@ def test_market_relocates_for_pending_amendment(client: TestClient, db: Session,
 
 
 def test_market_upgrade_and_concurrent_spending(tmp_path: Path, db: Session, student: dict, classroom: dict) -> None:
-    # Recreate the pre-market schema before replaying all later migrations.
-    _, url, engine = _clone_fixture_sqlite(tmp_path, db, "pre-market.sqlite")
+    # Start at the real pre-market schema. A stamped copy of today's schema already
+    # contains the later question versions, authoring tables and assistant usage columns.
+    path = tmp_path / "pre-market.sqlite"
+    url = "sqlite:///" + path.as_posix()
+    migrate(url, "upgrade", "fd261205aa01")
+    engine = sqlite_engine(path)
     uid, cid = student["id"], classroom["id"]
     with engine.begin() as conn:
-        for table in ("student_preferences", "currency_ledger", "user_market_profiles", "user_market_items",
-                      "player_market_anchors", "cottage_code_frames", "cottage_placements", "cottage_layouts", "course_studio_papers"):
-            conn.exec_driver_sql(f"DROP TABLE IF EXISTS {table}")
-        conn.exec_driver_sql("CREATE TABLE alembic_version (version_num VARCHAR(32) PRIMARY KEY)")
-        conn.exec_driver_sql("INSERT INTO alembic_version VALUES ('fd261205aa01')")
+        for record in (User, CourseInstance, Classroom, Membership, Chapter, ChapterRelease):
+            table = record.__table__
+            rows = db.execute(select(table)).mappings().all()
+            if rows:
+                conn.execute(table.insert(), [dict(row) for row in rows])
     with Session(engine) as session:
         mark_first_chapter_cleared(session, uid, cid)
         add_stars(session, uid, cid, tasks=1)
-    with engine.begin() as conn:
-        conn.exec_driver_sql("ALTER TABLE questions DROP COLUMN structure")
-        conn.exec_driver_sql("ALTER TABLE questions ADD COLUMN interactive JSON")
     migrate(url, "upgrade", "head")
     with Session(engine) as session:
         # Verify the migration itself backfilled ledger rows before calling ledger.wallet/sync.
