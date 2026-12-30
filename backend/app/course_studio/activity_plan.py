@@ -409,7 +409,8 @@ def plan_activity(db: Session, user: User, course_id: int, body: ActivityPlanReq
     messages = _messages(body, inventory, _materials(pages), sources, codes)
     client = adapter.build_llm_client(db)
     revision = course.revision
-    client.on_request = AllocationObserver(db, user.id, course_id, revision, getattr(client, "timeout", 120))
+    observer = AllocationObserver(db, user.id, course_id, revision, getattr(client, "timeout", 120))
+    client.on_request = observer
     # Inventory was read under a shared course lock. Release it before the
     # network call, then refuse a plan that targets an outdated inventory.
     db.rollback()
@@ -422,10 +423,12 @@ def plan_activity(db: Session, user: User, course_id: int, body: ActivityPlanReq
         raise HTTPException(409, "课程内容已更新，请刷新后重新配题") from exc
     except Defer as exc:
         seconds = max(1, int((exc.until - now()).total_seconds()) + 1)
-        raise HTTPException(429, "出题服务正忙，请稍后重新分配或手动配置", headers={"Retry-After": str(seconds)}) from exc
+        raise HTTPException(429, f"配题正在排队，预计 {seconds} 秒后可重试", headers={"Retry-After": str(seconds)}) from exc
     except BudgetExceeded as exc:
         raise HTTPException(429, str(exc)) from exc
     except LLMUnavailable as exc:
         raise HTTPException(409, "配题模型暂不可用，请检查模型配置或手动配置") from exc
     except (LLMFailed, ValidationError, ValueError) as exc:
+        if isinstance(exc, LLMFailed) and (wait := observer.retry_after):
+            raise HTTPException(429, f"配题模型暂时限流，预计 {wait} 秒后可重试", headers={"Retry-After": str(wait)}) from exc
         raise HTTPException(502, "未获得有效的配题方案，请重新分配或手动配置") from exc

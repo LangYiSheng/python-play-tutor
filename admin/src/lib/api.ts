@@ -10,6 +10,7 @@ export class ApiError extends Error {
     public status: number,
     message: string,
     public detail?: unknown,
+    public retryAfter?: number,
   ) {
     super(message);
   }
@@ -58,7 +59,10 @@ export async function request<T>(
   if (!response.ok) {
     const data = await response.json().catch(() => null);
     if (init.signal?.aborted) throw toAbortError(init.signal);
-    throw responseError(response.status, data, captured);
+    const error = responseError(response.status, data, captured);
+    const seconds = Number(response.headers.get("Retry-After"));
+    if (response.status === 429 && Number.isInteger(seconds) && seconds > 0 && seconds <= 120) error.retryAfter = seconds;
+    throw error;
   }
   const method = (init.method ?? "GET").toUpperCase();
   const isStatusLookup = method === "POST" &&

@@ -199,6 +199,19 @@ function Setup({ courseId, materialId, pageNo, draft, busy, initial, data, chapt
     }
     setRows(next);
   }
+  function selectUnconfigured() {
+    setPrevious({ rows, message: "已跳过配置过随堂的知识点" });
+    let next = rows;
+    const keep = new Set(selected.filter(r => !r.page.targetId).map(r => r.page.after_page_no));
+    for (const {page} of possible) {
+      if (page.enabled && page.targetId) next = switchPage(next, keyFor(page), false);
+      if (!page.targetId && !keep.has(page.after_page_no)) {
+        next = switchPage(next, keyFor(page), true);
+        keep.add(page.after_page_no);
+      }
+    }
+    setRows(next);
+  }
   function add(kind: ObjectiveQuestionKind) {
     const result = addToSelected(rows, kind);
     setPrevious({
@@ -248,6 +261,8 @@ function Setup({ courseId, materialId, pageNo, draft, busy, initial, data, chapt
                 {!draft && (
                   <div className="lp-bulk">
                     <span>已选 <b>{selected.length}</b> 个知识点</span>
+                    {possible.some(row => row.page.targetId) &&
+                      <Button size="sm" variant="ghost" disabled={busy} onClick={selectUnconfigured}>只选未配置</Button>}
                     <DropdownMenu>
                       <DropdownMenuTrigger disabled={!!busy || !selected.length}
                         render={<Button size="sm" variant="outline" />}>

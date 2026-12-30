@@ -139,11 +139,14 @@ def create_app() -> FastAPI:
     app.include_router(narration_voices.router, prefix="/api")
     from .course_studio.router import router as course_studio_router
     from .authoring.router import router as authoring_router
+    from .authoring.traffic import router as authoring_traffic_router
     from .material_blocks.router import router as material_blocks_router
 
     app.include_router(material_blocks_router, prefix="/api")
     app.include_router(course_studio_router, prefix="/api")
     app.include_router(authoring_router, prefix="/api")
+    from .dictation import router as dictation_router
+    app.include_router(dictation_router, prefix="/api")
     app.include_router(synthesis_management.router, prefix="/api")
     app.include_router(synthesis_management.global_router, prefix="/api")
     app.include_router(course_exchange.shared_router, prefix="/api")
@@ -158,8 +161,11 @@ def create_app() -> FastAPI:
     app.include_router(creation_inbox.router, prefix="/api")
     app.include_router(judge_management.router, prefix="/api")
     app.include_router(content_deletions.router, prefix="/api")
+    from . import model_management
+    app.include_router(model_management.router, prefix="/api")
     app.include_router(assistant_settings.router, prefix="/api")
     app.include_router(service_settings.router, prefix="/api")
+    app.include_router(authoring_traffic_router, prefix="/api")
     if dev_tools_enabled():
         app.include_router(dev_tools.router, prefix="/api")
         app.include_router(experience_router, prefix="/api/dev")

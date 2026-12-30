@@ -13,6 +13,7 @@ class AuthoringSettings(TypedDict):
     base_url: str
     model: str
     vision_model: str
+    visual: NotRequired[dict[str, str]]
     effort: str
     task_efforts: NotRequired[dict[str, str]]
     max_tokens: int

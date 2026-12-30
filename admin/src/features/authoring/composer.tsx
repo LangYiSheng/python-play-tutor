@@ -5,6 +5,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import type { AuthoringRef, AuthoringSlotInput } from "@/lib/authoring-api";
 import { useSources } from "./sources";
 import { ReferencePicker } from "./reference-picker";
+import { DictationControls, Transcript, useDictation } from "../dictation/dictation";
 import "./composer.css";
 
 export interface Prompt { text: string; refs: AuthoringRef[] }
@@ -66,9 +67,11 @@ export function SourceText({ text, refs = [] }: { text: string; refs?: Authoring
   })}</>;
 }
 
-export function Composer({ label, hint, value, change, limit = 1500, compact, extra, slot, disabled, citation }: {
+export function Composer({ label, hint, value, change, limit = 1500, compact, extra, slot, disabled, citation,
+  onSend, onCancel, sendLabel, allowEmpty }: {
   label: string; hint: string; value: Prompt; change: (prompt: Prompt) => void; limit?: number;
   compact?: boolean; extra?: ReactNode; slot?: AuthoringSlotInput; disabled?: boolean; citation?: PageCitation;
+  onSend?: (prompt: Prompt) => void; sendLabel?: string; onCancel?: () => void; allowEmpty?: boolean;
 }) {
   const sources = useSources();
   const root = useRef<HTMLDivElement>(null);
@@ -77,6 +80,13 @@ export function Composer({ label, hint, value, change, limit = 1500, compact, ex
   const selection = useRef<Range | null>(null);
   const [picker, show] = useState<{ replace?: HTMLElement } | null>(null);
   const [warning, warn] = useState("");
+  const voice = useDictation(result => {
+    const full = value.text + result.text;
+    const next = { ...value, text: full.slice(0, limit).replace(/[\uD800-\uDBFF]$/, "") };
+    if (result.text) change(next);
+    warn(result.error || (full.length > limit ? "已达上限，超出的文字未插入。请检查后再发送。" : ""));
+    if (result.send && full.length <= limit && !hasMissing(next)) onSend?.(next);
+  }, disabled);
 
   function render(prompt: Prompt) {
     const box = root.current!;
@@ -152,7 +162,7 @@ export function Composer({ label, hint, value, change, limit = 1500, compact, ex
     focus(range());
   }
   function insert(item: string | AuthoringRef, fromRail = false) {
-    if (disabled) return;
+    if (disabled || voice.phase) return;
     const r = range();
     if (fromRail) {
       // A click in the reader must not replace a teacher's selected text.
@@ -233,7 +243,8 @@ export function Composer({ label, hint, value, change, limit = 1500, compact, ex
 
   return <div className="wf-compose-wrap">
     <div ref={anchor} className={"wf-compose" + (compact ? " is-short" : "")}>
-      <div ref={root} className="wf-write" contentEditable={!disabled} role="textbox" aria-label={label}
+      {voice.phase && <div className="wf-write"><SourceText {...value} /><Transcript text={voice.text} /></div>}
+      <div ref={root} hidden={!!voice.phase} className="wf-write" contentEditable={!disabled && !voice.phase} role="textbox" aria-label={label}
         aria-multiline="true" aria-readonly={!!disabled} data-placeholder={hint} suppressContentEditableWarning
         spellCheck="false" onKeyDown={keyboard} onClick={clickRef}
         onCompositionStart={() => { composing.current = true; }}
@@ -243,6 +254,7 @@ export function Composer({ label, hint, value, change, limit = 1500, compact, ex
         onPaste={e => { e.preventDefault(); saveCaret(); insert(e.clipboardData.getData("text/plain")); }}
         onDrop={e => e.preventDefault()} onDragStart={e => e.preventDefault()} />
       <div className="wf-line flex-wrap">
+        {!voice.phase && <>
         <Popover open={!!picker} onOpenChange={open => open ? start() : show(null)}>
           <PopoverTrigger render={<Button variant="ghost" size="sm" disabled={disabled} />}
             onMouseDown={e => e.preventDefault()}><AtSign />引用资料</PopoverTrigger>
@@ -256,9 +268,14 @@ export function Composer({ label, hint, value, change, limit = 1500, compact, ex
           </PopoverContent>
         </Popover>
         {extra}
+        {onCancel && <Button variant="ghost" size="sm" className="ml-auto" disabled={disabled} onClick={onCancel}>取消</Button>}
+        </>}
+        <DictationControls voice={voice} disabled={disabled} sendLabel={sendLabel}
+          canSend={!hasMissing(value) && (!!allowEmpty || !!value.text.trim())}
+          send={onSend ? () => onSend(value) : undefined} />
       </div>
     </div>
     {hasMissing(value) && <p className="wf-reminder">点击橙色标签，选择本次要引用的资料。</p>}
-    {warning && <p role="alert" className="text-destructive text-xs mt-1">{warning}</p>}
+    {warning && !voice.phase && <p role="alert" className="text-destructive text-xs mt-1">{warning}</p>}
   </div>;
 }

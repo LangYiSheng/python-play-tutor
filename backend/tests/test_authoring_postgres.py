@@ -102,6 +102,41 @@ def _teacher(db, index):
     return teacher.id, course.id, mat.id, plan
 
 
+def test_burst_admits_eight_generation_and_two_interactive_calls(postgres):
+    factory = postgres
+    limits = Limits()
+    with factory() as db:
+        teacher, course, _, plan = _teacher(db, 1)
+        user = db.get(User, teacher)
+        service.create(db, user, course, plan)
+        rewrite = plan.model_copy(update={"request_id": uid(), "slots": plan.slots[:1]})
+        job = service.create(db, user, course, rewrite)
+        service.items_for(db, job["id"])[0].operation = "revise"
+        db.commit()
+        revision = db.get(CourseInstance, course).revision
+        planning = [AllocationObserver(db, teacher, course, revision, 120) for _ in range(3)]
+        for observer in planning:
+            observer.limits = limits
+    claims = [w for w in _race(12, lambda i: claim(factory, limits)) if w]
+    assert Counter(w.lane for w in claims) == {"generate": 8, "revise": 1}
+    guards = [Observer(factory, w, limits, 180) for w in claims]
+    _race(9, lambda i: guards[i].before("local", 300, 50))
+
+    def competing_plans(i):
+        try:
+            planning[i].before("local", 300, 50)
+        except Defer:
+            return False
+        return True
+
+    assert sum(_race(3, competing_plans)) == 1
+    with factory() as db:
+        assert Counter(db.scalars(select(AuthoringCall.lane))) == {"generate": 8, "revise": 1, "plan": 1}
+    for observer in [*guards, *planning]:
+        if observer.sent:
+            observer.after(200, {}, 0.1, None)
+
+
 def test_idempotency_fair_claims_cancellation_and_review(postgres):
     factory = postgres
     with factory() as db:
@@ -117,11 +152,12 @@ def test_idempotency_fair_claims_cancellation_and_review(postgres):
     with factory() as db:
         assert db.scalar(select(func.count()).select_from(AuthoringJob)) == 3
         assert db.scalar(select(func.count()).select_from(AuthoringItem)) == 144
-    claims = [w for w in _race(12, lambda i: claim(factory)) if w]
+    limits = Limits(parallel=4, generate=4, interactive_reserve=0)
+    claims = [w for w in _race(12, lambda i: claim(factory, limits)) if w]
     assert len(claims) == 4 and len({w.lease for w in claims}) == 4
     assert sorted(Counter(w.teacher_id for w in claims).values()) == [1, 1, 2]
     assert len({(w.job_id, k) for w in claims for k in w.keys}) == 16
-    observers = [Observer(factory, w, Limits(), 180) for w in claims]
+    observers = [Observer(factory, w, limits, 180) for w in claims]
     _race(4, lambda i: observers[i].before("local", 300, 50))
     # A cancelled request still occupies a real HTTP permit until it returns.
     stopped = claims[0]
@@ -129,6 +165,7 @@ def test_idempotency_fair_claims_cancellation_and_review(postgres):
         teacher = db.get(User, stopped.teacher_id)
         service.act(db, teacher, stopped.course_id, stopped.job_id, Action(action="stop", request_id=uid(), slots=[]))
         observer = AllocationObserver(db, teacher.id, stopped.course_id, db.get(CourseInstance, stopped.course_id).revision, 120)
+        observer.limits = limits
     with pytest.raises(Defer):
         observer.before("local", 300, 50)
     with pytest.raises(LostLease):

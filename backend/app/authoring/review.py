@@ -66,6 +66,8 @@ def avoid_stems(db: Session, job: AuthoringJob, user: User, items: list[Authorin
         prompt = (row.result.get("question") or {}).get("prompt")
         if prompt:
             candidates.append(prompt)
+    if first.operation == "replace":
+        candidates.append(first.result["question"]["prompt"])
     return [str(prompt)[:150] for prompt in candidates[-12:]]
 
 
@@ -160,7 +162,8 @@ def candidate(job: AuthoringJob, item: AuthoringItem, out: dict, locations: dict
     if q["kind"] in STRUCTURED_KINDS and is_v2(q["structure"]):
         payload["answer"] = mark_verified(q["kind"], q["structure"], q["answer"], job.course_instance_id)
     QuestionInput.model_validate({**payload, "status": "ready"}, strict=True)
-    previous = item.result.get("question")
+    base = item.result.get("suggestion") or item.result
+    previous = base.get("question")
     if (previous and item.operation == "revise" and q["kind"] == "python"
             and source.get("difficulty") != previous["source"].get("difficulty")
             and same_steps(previous["answer"]["reference_solution"], payload["answer"]["reference_solution"])):
@@ -181,7 +184,7 @@ def candidate(job: AuthoringJob, item: AuthoringItem, out: dict, locations: dict
         raise Duplicate("题目已存在，请换一种考法")
     intro = out.get("scene_intro")
     if item.operation == "revise" and previous and previous["prompt"] == payload["prompt"]:
-        intro = item.result.get("scene_intro")
+        intro = base.get("scene_intro")
     return {
         "question": payload, "validator": _VALIDATOR, "verification": verify, "duplicate": hit,
         "scene_intro": intro,
@@ -309,6 +312,7 @@ def public_result(result: dict[str, Any], *, recheck: bool = False) -> dict:
     return {
         "question": render(result.get("question")),
         "suggestion": render((suggestion or {}).get("question")),
+        "previous_suggestion": render(result.get("previous")),
         "suggestion_checks": _public_checks(suggestion, recheck) if suggestion else None,
         **_public_checks(result, recheck),
         "error": result.get("error", ""),

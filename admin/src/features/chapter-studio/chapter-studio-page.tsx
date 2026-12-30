@@ -1,4 +1,5 @@
 import { useAuthoringFlow } from "@/features/assessments/authoring-flow";
+import { ChapterJobs } from "./chapter-jobs";
 import {
   Suspense,
   useCallback,
@@ -3296,6 +3297,10 @@ function ChapterStudioInner({
     [course.data?.activities, activeChapter],
   );
 
+  const chapterJobs = flow?.queue.jobs?.filter(job => job.chapter_id === activeChapter?.id && job.total &&
+    job.status !== "draft" && job.status !== "cancelled") ?? [];
+  const practiceJobs = chapterJobs.filter(job => ["goals", "objective", "programming"].includes(job.origin));
+  const examJobs = chapterJobs.filter(job => job.origin === "assessment");
   const chapterPractices = useMemo(
     () => chapterActivities.filter((a) => a.kind === "practice"),
     [chapterActivities],
@@ -4852,6 +4857,7 @@ function ChapterStudioInner({
                       </div>
 
                       <div className="space-y-2.5">
+                        <ChapterJobs jobs={chapterJobs.filter(job => job.origin === "lesson")} resume={flow?.resumeJob} />
                         <div
                           className={cn(
                             "overflow-hidden rounded-xl border bg-card",
@@ -5108,7 +5114,8 @@ function ChapterStudioInner({
                       </div>
 
 
-                      {!practiceCounts.all ? (
+                      <ChapterJobs jobs={practiceJobs} resume={flow?.resumeJob} />
+                      {!practiceCounts.all ? practiceJobs.length ? null : (
                         <div className="rounded-xl border border-dashed bg-card px-4 py-5 text-center text-xs text-muted-foreground">
                           还没有练习。客观练习可按知识点自动抽题，编程练习在浏览器评测公开样例。
                         </div>
@@ -5249,7 +5256,8 @@ function ChapterStudioInner({
                       </div>
 
 
-                      {chapterAssessments.length === 0 ? (
+                      <ChapterJobs jobs={examJobs} resume={flow?.resumeJob} />
+                      {chapterAssessments.length === 0 ? examJobs.length ? null : (
                         <div className="rounded-xl border border-dashed bg-card px-4 py-5 text-center text-xs text-muted-foreground">
                           还没有章末测验。学生完成一定量的练习和阅读后即可直接通关本章。
                         </div>

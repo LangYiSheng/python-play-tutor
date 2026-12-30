@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "cn";
+import { DictatedInput } from "@/features/dictation/dictation";
 import {
   Check,
   CheckCircle2,
@@ -742,14 +743,8 @@ export function NarrationWorkbench({
           <option value="conversational">启发互动</option>
         </SelectField>
       </div>
-      <Input
-        aria-label="补充风格要求"
-        placeholder="可选：补充口吻或举例要求"
-        className="h-7 w-44 text-xs"
-        value={customStyle}
-        maxLength={300}
-        onChange={(e) => setCustomStyle(e.target.value)}
-      />
+      <DictatedInput label="补充风格要求" placeholder="可选：补充口吻或举例要求"
+        value={customStyle} limit={300} change={setCustomStyle} />
       <label className="flex cursor-pointer items-center gap-1.5">
         <Checkbox checked={usePacing} onCheckedChange={setUsePacing} />
         <span>按节节奏控制</span>
@@ -1395,9 +1390,9 @@ export function NarrationWorkbench({
                     title={
                       insertedActionDisabled
                         ? "课件页面就绪后即可配置随堂小测"
-                        : `已配置 ${insertedCount} 处随堂（共 ${insertedQuestionCount} 题），点击管理`
+                        : `已配置 ${insertedCount} 处随堂（共 ${insertedQuestionCount} 题），继续按知识点配题`
                     }
-                    onClick={() => focusContext.onPanelChange("inserted")}
+                    onClick={() => handleTriggerRecommendInserted()}
                     className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted/75 hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
                   >
                     <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-muted text-foreground/70">
@@ -1405,12 +1400,9 @@ export function NarrationWorkbench({
                     </span>
                     <span className="font-medium text-foreground/80">随堂</span>
                     <span className="tabular-nums">{insertedCount} 处</span>
-                    <Badge
-                      variant="secondary"
-                      className="h-4 border-border/75 bg-muted/60 px-1.5 text-[10px] font-normal text-muted-foreground"
-                    >
-                      已配置
-                    </Badge>
+                    <span className="inline-flex h-6 items-center gap-1 rounded-md border bg-background px-2 text-[11px] font-medium text-foreground shadow-xs">
+                      <Wand2 className="size-3" />继续配置
+                    </span>
                   </button>
                 ) : (
                   <div className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-amber-300/85 bg-amber-50/80 py-0.5 pr-1 pl-2 text-xs text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-100">
@@ -1890,7 +1882,7 @@ export function NarrationWorkbench({
               }}
             >
               <Wand2 />
-              <span>{insertedConfigured ? "管理 / 推荐" : "去配置"}</span>
+              <span>{insertedConfigured ? "继续配置" : "去配置"}</span>
             </Button>
           </div>
           <p className="truncate text-[11px] text-muted-foreground tabular-nums">

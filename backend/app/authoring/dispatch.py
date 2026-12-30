@@ -15,7 +15,7 @@ from ..service_connections import configuration
 from . import service
 from .contracts import MAX_BASIC_BATCH, basic_budget
 from .evidence import MAX_BATCH_CHARS, page_lengths
-from .limits import Factory, Limits, Work, aware, capacity, cooldown, fence
+from .limits import Factory, Limits, Work, aware, fence, lane_for
 from .models import AuthoringCall as Call
 from .models import AuthoringItem as Item
 from .models import AuthoringJob as Job
@@ -32,8 +32,9 @@ def fail(item: Item, reason: str) -> None:
         reason = f"首次未通过：{first} 重试未通过：{reason}"
     if item.status == "review":
         label = {"ai_review": "AI 复审", "revise": "AI 改题"}.get(operation, "换题")
-        reason = f"{label}未完成，已保留原题。{reason}"
-    item.result = {**{k: v for k, v in item.result.items() if k != "retry_reason"}, "error": reason}
+        kept = "上一稿" if item.result.get("suggestion") else "原题"
+        reason = f"{label}未完成，已保留{kept}。{reason}"
+    item.result = {**{k: v for k, v in item.result.items() if k not in ("retry_reason", "_resume")}, "error": reason}
     item.version += 1
     item.expires = item.lease = None
 
@@ -68,6 +69,8 @@ def _fit(first: Item, other: Item) -> bool:
         or first.plan["kind"] not in CORE_OBJECTIVE_KINDS
         or other.operation != "generate"
         or first.operation != "generate"
+        or "_resume" in first.result
+        or "_resume" in other.result
     ):
         return False
     return (
@@ -95,39 +98,47 @@ def pack(items: list[Item], max_tokens: int) -> list[Item]:
     return batch
 
 
-def _choose(db: Session, at: datetime, limits: Limits) -> str | None:
-    active = db.execute(select(Item.lease, Job.id, Job.teacher_id).join(Job).where(Item.status == "running").distinct()).all()
-    if cooldown(db, at) or len(active) >= capacity(db, limits, at):
+def _choose(db: Session, at: datetime, limits: Limits) -> tuple[str, str] | None:
+    active = db.execute(select(Item.lease, Job.id, Job.teacher_id, Item.operation).join(Job).where(Item.status == "running").distinct()).all()
+    if len(active) >= limits.parallel:
         return None
-    busy_teacher = Counter(t for _, _, t in active)
-    busy_job = Counter(j for _, j, _ in active)
+    busy_teacher = Counter(row.teacher_id for row in active)
+    busy_job = Counter(row.id for row in active)
+    busy_lane = Counter(lane_for(row.operation) for row in active)
     # Teacher round robin (including a teacher with many small jobs). Within a
     # teacher, let a trial/judgment jump a bounded distance ahead of a large batch.
     last = dict(db.execute(select(Job.teacher_id, func.max(Job.dispatched_at)).where(Job.status.in_(service.ACTIVE)).group_by(Job.teacher_id)).all())
     due = db.execute(
-        select(Job.id, Job.teacher_id, Job.dispatched_at, func.min(Item.due), func.count())
+        select(Job.id, Job.teacher_id, Job.dispatched_at, func.min(Item.due), func.count(), Item.operation)
         .join(Item)
         .where(Job.status.in_(service.ACTIVE), Item.status == "queued", Item.due <= at)
-        .group_by(Job.id, Job.teacher_id, Job.dispatched_at)
+        .group_by(Job.id, Job.teacher_id, Job.dispatched_at, Item.operation)
     ).all()
     never = datetime.min.replace(tzinfo=UTC)
 
     def score(row: Row) -> tuple[int, datetime, datetime, str]:
-        job, teacher, dispatched, wait, size = row
+        job, teacher, dispatched, wait, size, operation = row
         recent = last.get(teacher)
         return (
             busy_teacher[teacher],
             aware(recent) if recent else never,
-            max(aware(wait), aware(dispatched) if dispatched else never) - timedelta(seconds=10 if size == 1 else 0),
+            max(aware(wait), aware(dispatched) if dispatched else never) - timedelta(seconds=15 if operation != "generate" else 10 if size == 1 else 0),
             job,
         )
 
-    eligible = [row for row in due if busy_teacher[row[1]] < limits.teacher and busy_job[row[0]] < limits.job]
-    return min(eligible, key=score)[0] if eligible else None
+    eligible = [
+        row for row in due
+        if busy_teacher[row.teacher_id] < limits.teacher
+        and busy_job[row.id] < limits.job
+        and busy_lane[lane_for(row.operation)] < limits.lane_cap(lane_for(row.operation))
+    ]
+    if not eligible:
+        return None
+    chosen = min(eligible, key=score)
+    return chosen.id, chosen.operation
 
 
 def claim(factory: Factory = SessionLocal, limits: Limits | None = None) -> Work | None:
-    limits = limits or Limits.configured()
     with factory() as db:
         # Fast path while idle. No advisory locks and no SQLite write in this case.
         at = now()
@@ -138,22 +149,23 @@ def claim(factory: Factory = SessionLocal, limits: Limits | None = None) -> Work
         fence(db)
         at = now()
         _recover(db, at)
-        key = _choose(db, at, limits)
-        if not key:
+        choice = _choose(db, at, limits or Limits.configured(db))
+        if not choice:
             db.commit()
             return None
+        key, operation = choice
         job = db.scalar(select(Job).where(Job.id == key).with_for_update())
         if not job or job.status not in service.ACTIVE:
             db.commit()
             return None
         items = service.items_for(db, key)
-        waiting = [it for it in items if it.status == "queued" and aware(it.due) <= at]
+        waiting = [it for it in items if it.status == "queued" and it.operation == operation and aware(it.due) <= at]
         if not waiting:
             db.commit()
             return None
         settings = configuration("authoring", db, include_key=False)
         batch = pack(waiting, int(settings.get("max_tokens") or 8000))
-        work = Work(job.id, job.teacher_id, job.course_instance_id, uid(), tuple(it.key for it in batch))
+        work = Work(job.id, job.teacher_id, job.course_instance_id, uid(), tuple(it.key for it in batch), lane_for(operation), batch[0].attempts + 1)
         for it in batch:
             it.status = "running"
             it.attempts += 1

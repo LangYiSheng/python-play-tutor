@@ -48,6 +48,7 @@ interface PlanRailProps {
   reserve: number;
   blocked: boolean;
   pending: boolean;
+  queued?: boolean;
   reviewing: number;
   gap: number;
   onOnly: (checked: boolean) => void;
@@ -61,7 +62,7 @@ interface PlanRailProps {
 }
 
 export function ActivityPlanSidebar({
-  inventory, goals, compact = false, minutes, level, only, plan, advice, showSummary, estimate, reserve, blocked, pending,
+  inventory, goals, compact = false, minutes, level, only, plan, advice, showSummary, estimate, reserve, blocked, pending, queued,
   reviewing, gap, onOnly, onMinutes, onLevel, onPlan, onFill, onReview, onTune, onMode,
 }: PlanRailProps) {
   const plannedPool = goals && Object.keys(estimate.poolCounts).length > 0;
@@ -98,9 +99,9 @@ export function ActivityPlanSidebar({
       {inventory.category === "assessment" && !compact && !showSummary && <label className="flex items-center gap-2 text-xs">
         <Switch size="sm" checked={only} onCheckedChange={onOnly} disabled={blocked} />仅用测验专用题
       </label>}
-      <Button className="w-full" variant={plan ? "outline" : "default"} disabled={blocked || !canPlan || (reviewing > 0 && inventory.category !== "programming_practice")} onClick={onPlan}>
+      <Button className="w-full" variant={plan ? "outline" : "default"} disabled={blocked || queued || !canPlan || (reviewing > 0 && inventory.category !== "programming_practice")} onClick={onPlan}>
         {pending ? <LoaderCircle className="animate-spin" /> : <Sparkles />}
-        {pending ? "正在分析课件…" : plan || advice ? "重新分配" : "AI 智能分配"}
+        {queued ? "等待分配…" : pending ? "正在分析课件…" : plan || advice ? "重新分配" : "AI 智能分配"}
       </Button>
     </fieldset>
     {!canPlan && <p className="text-xs text-muted-foreground">智能配题支持 1 至 65 个知识点。</p>}

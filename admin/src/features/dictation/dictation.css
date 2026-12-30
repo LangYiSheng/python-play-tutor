@@ -1,0 +1,58 @@
+.dictate, .dictate-inline, .dictate-meter {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+}
+.dictate-inline { flex-wrap: wrap; max-width: 100%; }
+.dictate-inline input, .dictate-draft {
+  font-size: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--input);
+  width: 176px;
+  min-height: 30px;
+  padding: 5px 9px;
+}
+.dictate-inline small { color: var(--destructive); }
+.dictate-draft { max-height: 70px; overflow-y: auto; overflow-wrap: anywhere; }
+.dictate { margin-left: auto; }
+.dictate.is-live { flex: 1; min-width: min(196px,100%); }
+.dictate-meter { gap: 4px; flex: 1; overflow: hidden; color: var(--muted-foreground); font-size: 12px; justify-content: center; }
+.dictate-meter i {
+  flex: 1 1 2px;
+  max-width: 4px;
+  background: color-mix(in srgb,var(--foreground) 65%, transparent);
+  border-radius: 12px;
+  transition: height 90ms linear;
+}
+.dictate button {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  transition: opacity 120ms, background 120ms;
+}
+.dictate button:disabled { opacity: .48; }
+.dictate button:enabled { cursor: pointer; }
+.dictate button:hover { background: var(--muted); }
+.dictate button svg { width: 16px; height: 16px; }
+.dictate button.dictate-send, .wf-compose .wf-line .dictate button.dictate-send {
+  background: var(--foreground);
+  color: var(--background);
+  border: 0;
+}
+.dictate .dictate-send:hover:enabled { opacity: .8; }
+.dictate-send svg { stroke-width: 2.5px; }
+.dictated span { display: inline-block; white-space: pre-wrap; animation: dictate-rise .72s cubic-bezier(.23,.79,.29,1) backwards; }
+@keyframes dictate-rise {
+  0% { opacity: 0; color: #2386fc; transform: translateY(5px); }
+  30% { opacity: 1; color: #2386fc; }
+  100% { opacity: 1; color: var(--foreground); transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dictated span { animation: none; }
+  .dictate-meter i { transition: none; }
+}

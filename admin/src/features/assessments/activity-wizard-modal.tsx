@@ -1,6 +1,7 @@
 import { fixedPracticeQuotas, type FixedTarget } from "@/features/activities/practice-quotas";
 import { StudentQuestionLimit } from "@/features/activities/student-question-limit";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { queuedAllocation } from "./allocation-queue";
 import { AlertTriangle, Check, Info, Loader2, LoaderCircle, Sparkles } from "lucide-react";
 import { ErrorNotice } from "@/components/common";
 import { DialogSkeleton } from "@/components/skeletons";
@@ -222,6 +223,7 @@ function ActivityWizardBody({
   const [planAdvice, setPlanAdvice] = useState("");
   const [allocation, setAllocation] = useState<ActivityPlan | null>(null);
   const [planning, setPlanning] = useState(false);
+  const [waiting, setWaiting] = useState<number | null>(null);
   const planRequest = useRef<AbortController | null>(null);
   useEffect(() => () => planRequest.current?.abort(), []);
   const [candidates, setCandidates] = useState<QuestionCandidate[]>([]);
@@ -1181,6 +1183,19 @@ function ActivityWizardBody({
     setError("");
   }
 
+  function cancelAllocation() {
+    planRequest.current?.abort();
+    planRequest.current = null;
+    setPlanning(false);
+    setWaiting(null);
+  }
+  // Opening manual mode or editing a cell supersedes a delayed allocation.
+  const planSignature = JSON.stringify([chapterId, category, mode, minutes, settings, selectedQuestionIds,
+    positions, freshOnly, customizing, manual, sourceLocked, isChapterFillRunning, saving, fillSubmitting]);
+  useLayoutEffect(() => {
+    if (planRequest.current) cancelAllocation();
+  }, [planSignature]);
+
   async function allocateActivity() {
     if (planRequest.current || work.drafts.length || isChapterFillRunning || paperBlocked || sourceLocked) return;
     const request = new AbortController();
@@ -1188,9 +1203,12 @@ function ActivityWizardBody({
     setPlanning(true);
     setError("");
     try {
-      const result = await courseStudioApi.planActivity(courseId, {
+      const result = await queuedAllocation(() => courseStudioApi.planActivity(courseId, {
         chapter_id: chapterId, category, mode, minutes, difficulty: fillDiff, assessment_only: assessmentOnly,
-      }, request.signal);
+      }, request.signal), request.signal, seconds => {
+        setWaiting(seconds);
+        setPlanning(false);
+      });
       if (request.signal.aborted) return;
       if (category === "programming_practice" && result.rows.length === 0 && result.estimated_seconds === 0) {
         setPlanAdvice(result.strategy);
@@ -1242,8 +1260,11 @@ function ActivityWizardBody({
     } catch (cause) {
       if (!request.signal.aborted) setError(errorMessage(cause));
     } finally {
-      planRequest.current = null;
-      if (!request.signal.aborted) setPlanning(false);
+      if (planRequest.current === request) {
+        planRequest.current = null;
+        setPlanning(false);
+        setWaiting(null);
+      }
     }
   }
 
@@ -1934,6 +1955,11 @@ function ActivityWizardBody({
         questions: isGoals ? eligibleScoped : selectedQuestionIds.flatMap(id => candidateById.get(id) ?? []),
         prepare: replace => isGoals ? void submitGoalFill() : void handleSubmitFixedAiFill(replace),
       } : null}>
+      {waiting !== null && <div className="flex flex-wrap items-center gap-2 border-b px-5 py-2 text-xs">
+        <span role="status">{waiting ? "配题已排队，" + waiting + " 秒后自动重试" : "正在重新分配…"}</span>
+        <span className="text-muted-foreground">手动调整后会取消本次分配</span>
+        <Button className="ml-auto" size="sm" variant="ghost" onClick={cancelAllocation}>取消排队</Button>
+      </div>}
       {!work.loadError && work.error && (
         <div className="flex items-center gap-2 px-5 py-2">
           <ErrorNotice message={work.error} />
@@ -2014,7 +2040,7 @@ function ActivityWizardBody({
                 compact={!!flow} inventory={inventory} goals={isGoals} minutes={minutes} level={fillDiff}
                 only={assessmentOnly} advice={planAdvice} plan={allocation} estimate={estimate} showSummary={!choosingPlan}
                 reserve={isGoals ? goalsList.reduce((n,g) => n + (g.reserve ?? 0), 0) : 0}
-                blocked={planBusy || sourceLocked} pending={planning} reviewing={flow ? 0 : reviewCount}
+                blocked={planBusy || sourceLocked} pending={planning} queued={waiting !== null} reviewing={flow ? 0 : reviewCount}
                 gap={flow || !quotaModeActive ? 0 : fillCount}
                 onOnly={setAssessmentOnly} onMinutes={setMinutes} onLevel={setFillDiff}
                 onPlan={() => void allocateActivity()}

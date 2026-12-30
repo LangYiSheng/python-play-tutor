@@ -92,13 +92,14 @@ export function AuthoringProvider({ courseId, viewerId, queue, children }: {
       start({ type: "activity", kind, chapterId, editing, newId: editing ? undefined : newId("activity") });
     },
     launch: (_, pointId, options) => start({ type: "bank", pointId, ...options }),
-    queue: { count: queue.count, total: queue.total, running: queue.running, decks: [] },
+    queue: { count: queue.count, total: queue.total, running: queue.running, decks: [], jobs: queue.jobs },
+    resumeJob: resume,
     // Standalone activity editors are kept in their original provider. Only the
     // modal mounted by this provider installs a working assembly frame.
     requestDeck() {}, requestedDeck: null,
     instanceKey: "", Tools: () => null, DrawQuestion: () => null,
     Frame: ({ children }) => children, switchMode() {}, prepare() {},
-  }), [start, revision, lessonResult, launchLesson, queue.count, queue.running, queue.total]);
+  }), [start, resume, revision, lessonResult, launchLesson, queue.count, queue.running, queue.total, queue.jobs]);
 
   if (!courseId) return children;
   return <AuthoringContext.Provider value={value}>

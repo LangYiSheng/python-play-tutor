@@ -51,6 +51,12 @@ def ballot(*keys):
     ]}
 
 
+def test_single_replacement_uses_the_rewrite_route():
+    model = FakeLLM({"questions": [raw()]})
+    assert generate([slot(replace=True)], model)["s1"]["verification"] == "computed"
+    assert model.calls[0][1]["task"] == "revise:basic"
+
+
 def test_level_change_is_more_than_a_hint_scene_or_reshuffle():
     debug = {"kind": "python", "source": {"coding_type": "debug"}, "prompt": "改正程序", "starter_code": "print(1)"}
     assert _unchanged_task(_public_question(debug), {**debug, "prompt": "改正程序，只需改一处"})

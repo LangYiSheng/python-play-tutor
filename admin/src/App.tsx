@@ -12,6 +12,7 @@ import {
   ExternalLink,
   FileQuestionMark,
   FolderKanban,
+  Gauge,
   Home,
   KeyRound,
   Layers,
@@ -26,9 +27,11 @@ import {
   Plus,
   School,
   Settings,
+  SlidersHorizontal,
   ShieldCheck,
   TriangleAlert,
   Users,
+  UsersRound,
   X,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -156,10 +159,14 @@ const GlobalOverview = lazyRoute(() =>
     default: m.GlobalOverview,
   })),
 );
-const GlobalSettings = lazyRoute(() =>
-  import("@/features/management/settings").then((m) => ({
-    default: m.GlobalSettings,
-  })),
+const ModelCenter = lazyRoute(() =>
+  import("@/features/management/model-center").then((m) => ({ default: m.ModelCenter })),
+);
+const UsageSettings = lazyRoute(() =>
+  import("@/features/management/usage-settings").then((m) => ({ default: m.UsageSettings })),
+);
+const TeachingRoles = lazyRoute(() =>
+  import("@/features/management/platform-roles").then((m) => ({ default: m.TeachingRoles })),
 );
 const AdminCoursesHub = lazyRoute(() =>
   import("@/features/management/admin-hubs").then((m) => ({
@@ -177,12 +184,14 @@ const AdminOpsHub = lazyRoute(() =>
   })),
 );
 
-// 5 primary Platform Admin sidebar entries (Demo H3), supporting all 9 underlying route keys
 const adminPrimaryNav = [
   { key: "overview", title: "全站运行概览", icon: ChartNoAxesCombined },
   { key: "global-courses", title: "课程与班级", icon: BookOpen },
   { key: "teachers", title: "用户账号", icon: Users },
-  { key: "system", title: "服务与角色设置", icon: Settings },
+  { key: "system", title: "模型库", icon: Settings },
+  { key: "model-assignments", title: "功能用模", icon: SlidersHorizontal },
+  { key: "model-usage", title: "用量与并发", icon: Gauge },
+  { key: "teaching-roles", title: "教学角色", icon: UsersRound },
   { key: "global-synthesis", title: "任务与判题运维", icon: ListTodo },
 ] as const;
 
@@ -196,6 +205,9 @@ const adminAllKeys = [
   "global-synthesis",
   "global-judge",
   "system",
+  "model-assignments",
+  "model-usage",
+  "teaching-roles",
 ] as const;
 
 const adminKeySet = new Set<string>(adminAllKeys);
@@ -251,7 +263,10 @@ const ADMIN_PAGE_TITLES: Record<(typeof adminAllKeys)[number], string> = {
   accounts: "学生账号",
   "global-synthesis": "后台任务队列",
   "global-judge": "判题服务与提交",
-  system: "服务与角色设置",
+  system: "模型库",
+  "model-assignments": "功能用模",
+  "model-usage": "用量与并发",
+  "teaching-roles": "教学角色",
 };
 
 const HUB_PAGE_TITLES: Record<(typeof hubNav)[number]["key"], string> = {
@@ -415,7 +430,7 @@ function pageFallback(target: Page) {
   ) {
     return <DashboardSkeleton />;
   }
-  if (target === "system") return <SettingsSkeleton />;
+  if (["system", "model-assignments", "model-usage", "teaching-roles"].includes(target)) return <SettingsSkeleton />;
   if (target === "guide") return <GuideSkeleton />;
   return <TableSkeleton />;
 }
@@ -1614,7 +1629,13 @@ function Workbench() {
           />
         );
       case "system":
-        return <GlobalSettings />;
+      case "model-assignments":
+        return <ModelCenter key={page} assignment={page === "model-assignments"}
+          onSwitch={() => navigate(page === "system" ? "model-assignments" : "system")} />;
+      case "model-usage":
+        return <UsageSettings />;
+      case "teaching-roles":
+        return <TeachingRoles />;
     }
 
     if (!course) {
@@ -1912,7 +1933,7 @@ function Workbench() {
       );
     }
     if (key === "teachers") return page === "teachers" || page === "accounts";
-    if (key === "system") return page === "system";
+    if (key === "system" || key === "model-assignments" || key === "model-usage" || key === "teaching-roles") return page === key;
     if (key === "global-synthesis") {
       return page === "global-synthesis" || page === "global-judge";
     }

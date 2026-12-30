@@ -96,6 +96,25 @@ def test_plan_boundaries_and_budgets(client: Any, db: Any, teacher: Any, monkeyp
         assert client.post(url, headers=headers, json=payload).status_code == 502
     assert len(requests) == 9
 
+    # A wait is safe to retry. A daily budget stop must never start a retry loop.
+    from datetime import timedelta
+
+    from app.authoring.limits import BudgetExceeded, Defer
+    from app.models import now
+
+    def congested(*args: Any, **kwargs: Any) -> None:
+        raise Defer(now() + timedelta(seconds=10))
+
+    def exhausted(*args: Any, **kwargs: Any) -> None:
+        raise BudgetExceeded("今日命题额度不足")
+
+    monkeypatch.setattr(adapter, "build_llm_client", lambda db: SimpleNamespace(chat_json=congested))
+    waiting = client.post(url, headers=headers, json=payload)
+    assert waiting.status_code == 429 and "排队" in waiting.json()["detail"] and int(waiting.headers["Retry-After"]) > 0
+    monkeypatch.setattr(adapter, "build_llm_client", lambda db: SimpleNamespace(chat_json=exhausted))
+    blocked = client.post(url, headers=headers, json=payload)
+    assert blocked.status_code == 429 and "额度" in blocked.json()["detail"] and "Retry-After" not in blocked.headers
+
 def test_pool_plan_and_draw_keep_manual_constraints():
     import pytest
     from app.practice_rounds import draw_pool_round

@@ -13,13 +13,14 @@ from ..case_verification import CaseVerificationUnavailable, verify_cases
 from ..course_content.question_contracts import QuestionInput
 from ..course_studio.engine import exercises
 from ..course_studio.engine.coding_exercises import CodingRunner
-from ..course_studio.engine.llm import LLMClient
+from ..course_studio.engine.llm import LLMClient, LLMFailed
 from ..course_studio.exercise_store import REBORN_TO_STUDIO, convert_generated_to_reborn
 from ..question_types import CORE_OBJECTIVE_KINDS, STRUCTURED_KINDS
-from .blind_review import review_answers
+from .blind_review import pending_check, review_answers
 from .contracts import MAX_BASIC_BATCH, basic_budget
 from .generation_coding import CodingCheckFailed, coding_system, isolated_runner, make_coding_question, recheck_coding_question
 from .intent import same_steps
+from .limits import Defer
 from .verification import VerificationProblem, example_issue, verify_objective_question
 
 _BASIC = """你为初学 Python 的大学生设计中文练习。只输出一个 JSON 对象，首个且唯一的顶层键为 questions。
@@ -661,10 +662,15 @@ def generate_batch(
         raise CaseVerificationUnavailable("未配置隔离验题服务，无法生成多用例练习。")
     task = "coding" if kind == "python" else exercises._generation_task(kind)
     budget = 4608 if not basic else basic_budget(len(tasks))
-    data, _ = llm.chat_json(
-        _messages(list(tasks.values()), texts, requirements, avoid), task=task,
-        max_tokens=budget, temperature=0.55, allow_partial=basic,
-    )
+    if len(slots) == 1 and "_resume_raw" in slots[0]:
+        data = {"questions": [slots[0]["_resume_raw"]]}
+    else:
+        editing = len(slots) == 1 and (isinstance(slots[0].get("question"), dict) or slots[0].get("replace"))
+        data, _ = llm.chat_json(
+            _messages(list(tasks.values()), texts, requirements, avoid),
+            task="revise:" + task if editing else task,
+            max_tokens=budget, temperature=0.55, allow_partial=basic,
+        )
     rows = data.get("questions") if isinstance(data, dict) else None
     if not basic and isinstance(data, dict) and rows is None:
         rows = [data]
@@ -680,20 +686,25 @@ def generate_batch(
             if isinstance(r, dict) and r.get("slot_id", None if basic else uid) == uid
         ]
         if len(matches) != 1 or (not basic and len(rows) != 1):
-            results[uid] = _failure("模型漏题或重复返回同一题号。", basic)
+            results[uid] = _failure("模型漏题或重复返回同一题号。", True)
             continue
         try:
             results[uid] = _assemble(slot, tasks[uid], matches[0], llm, runner)
+        except (Defer, LLMFailed) as exc:
+            # The programming task has already been generated. Retry only the
+            # independent solution, never send a private reference program.
+            results[uid] = pending_check(llm, exc, {"raw": matches[0]})
         except CodingCheckFailed as exc:
             results[uid] = _failure(f"{exc}。", True)
         except _InvalidCandidate as exc:
-            results[uid] = _failure(str(exc), basic or kind == "python")
+            valid_page = matches[0].get("page_number") in tasks[uid]["evidence"]
+            results[uid] = _failure(str(exc), basic or kind == "python" or valid_page)
         except (ValueError, TypeError, IndexError, KeyError, OverflowError, RecursionError):
             # No untrusted text, private answers, hidden input or runner stderr in retry/log paths.
             message = {
                 "coding": "编程题未通过格式、样例、参考解或独立求解检查。",
                 "basic": "题型、依据页、选项、答案或解析未通过检查。",
             }.get(task, "代码题未通过结构或隔离用例检查。")
-            results[uid] = _failure(message, basic or kind == "python")
+            results[uid] = _failure(message, True)
     review_answers(results, llm)
     return results

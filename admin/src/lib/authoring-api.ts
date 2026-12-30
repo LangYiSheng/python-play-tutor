@@ -48,6 +48,14 @@ export interface AuthoringSlot extends AuthoringSlotInput, AuthoringChecks {
   evidence_pages?: { material_id: number; page_no: number; excerpt?: boolean; focus?: boolean }[];
   reviewing?: boolean;
   revising?: boolean;
+  retrying?: boolean;
+  attempts?: number;
+  replacement?: boolean;
+  has_held_draft?: boolean;
+  revision_refs?: AuthoringRef[];
+  revision_round?: number;
+  revision_history?: { round: number; note: string }[];
+  previous_suggestion?: AuthoringQuestion | null;
   suggestion_checks?: AuthoringChecks | null;
   angle: string;
   version: number;
@@ -61,12 +69,14 @@ export interface AuthoringSlot extends AuthoringSlotInput, AuthoringChecks {
   error: string;
 }
 export interface AuthoringSummary {
+  chapter_id?: number | null;
   id: string;
   title: string;
   origin: AuthoringOrigin;
   status: "draft" | "queued" | "running" | "review" | "failed" | "done" | "cancelled";
   total: number;
   completed: number;
+  retrying?: number;
   failed: number;
   approved: number;
   review: number;
@@ -84,7 +94,7 @@ export interface AuthoringPage { material_id:number; page_no:number; text:string
 export interface AuthoringAction {
   expected_revision?: number;
   action: "generate" | "retry" | "regenerate" | "cancel" | "stop" | "check" | "uncheck" |
-    "skip" | "unskip" | "keep" | "revise" | "accept" | "discard" | "edit" | "approve" | "save" | "ai_review";
+    "skip" | "unskip" | "keep" | "revise" | "replace" | "accept" | "discard" | "edit" | "approve" | "save" | "ai_review";
   // Always send the versions displayed to the teacher. Only selected slots are affected.
   slots: { id:string; version:number }[];
   request_id: string;
@@ -94,6 +104,7 @@ export interface AuthoringAction {
   note?: string;
   refs?: AuthoringRef[];
   edit?: AuthoringEdit;
+  omit_rounds?: number[];
 }
 
 const base = (course: number) => `/teacher/courses/${course}/authoring`;

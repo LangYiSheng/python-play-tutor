@@ -109,7 +109,8 @@ def authorize_library_assistant(db, user, classroom_id, material_id):
 
 @router.get("/status")
 def status(user: Annotated[User, Depends(current_user)], db: Annotated[Session, Depends(get_db)]):
-    config = configuration(db)
+    from .model_catalog import assistant_config
+    config = assistant_config(db, configuration(db))
     available = bool(config["enabled"] and config["api_key"] and config["model"])
     count = db.scalar(select(func.coalesce(func.sum(AssistantCall.model_calls), 0)).where(AssistantCall.user_id == user.id))
     return {"available": available, "reason": None if available else ("平台暂未开放答疑" if not config["enabled"] else "助教未配置模型凭据，其他学习功能可继续使用"), "model_calls": count}
@@ -625,7 +626,8 @@ def message(session_id: str, body: MessageInput, request: Request, user: Annotat
         raise HTTPException(409, "对话已在其他页面更新，请重新加载；问题已保留")
     if not body.message.strip():
         raise HTTPException(422, "消息不能为空")
-    config = configuration(db)
+    from .model_catalog import assistant_config
+    config = assistant_config(db, configuration(db))
     if not config["api_key"] or not config["model"]:
         raise HTTPException(503, "助教未配置模型凭据，其他学习功能可继续使用")
     if body.retry_of:

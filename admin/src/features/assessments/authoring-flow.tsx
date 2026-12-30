@@ -1,6 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useRef, type ComponentType, type ReactNode } from "react";
 import type { Activity, QuestionCandidate } from "@/lib/types";
-import type { AuthoringSlotInput } from "@/lib/authoring-api";
+import type { AuthoringSlotInput, AuthoringSummary } from "@/lib/authoring-api";
 import type { ActivityAssemblyMode, ActivityPlan } from "@/lib/course-studio-api";
 import type { InsertedPageSnapshot } from "@/lib/material-blocks-api";
 import type { PaperSettings } from "./use-assessment-paper";
@@ -96,7 +96,9 @@ export interface AuthoringFlow {
   lessonResult?: { seq: number; pageId: number | null; ids: string[] };
   launchLesson: (pageNo: number, draft?: LessonDraft, materialId?: number) => void;
   InboxPane: ComponentType<{ tab: "review" | "jobs"; close: () => void }>;
-  queue: { count: number; running: unknown[]; total: number; decks: { id: number }[] };
+  queue: { count: number; running: unknown[]; total: number; decks: { id: number }[];
+    jobs?: AuthoringSummary[] };
+  resumeJob?: (id: string) => void;
   requestedDeck: number | null;
   requestDeck: (id: number | null) => void;
   instanceKey: string;

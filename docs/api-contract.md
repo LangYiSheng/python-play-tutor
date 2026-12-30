@@ -132,6 +132,10 @@ Pausing a chapter suspends learner access. Reopening it restores access to the c
 
 管理员 GET/PUT `/teacher/services/authoring` 与 `/teacher/services/speech`，普通教师/学生403。两者均含 expected_revision、base_url、api_key（空值保留）、clear_key、timeout；authoring 另含 model、vision_model、effort、task_efforts、max_tokens、daily_pages；speech 另含 protocol（openai/deepseek/dashscope）、model、voice、format、speed。DeepSeek 语音限制 wav/pcm 与合成速度1；DashScope 走原生 `/api/v1/services/audio/tts/SpeechSynthesizer`，只支持 mp3/wav/pcm/opus 与 0.5–2 语速，服务端从返回 JSON 的音频 URL 下载；原生地址含 `/compatible-mode` 时保存返回422，避免错误拼接兼容层。修订冲突409，验证失败422且不回显输入密钥。GET/PUT 响应含 revision、key_configured、source，无明文密钥。首次读取环境初始化，保存后独立覆盖；保存不产生外部调用，不影响学生模型与课程预算。
 
+管理员通过 `GET /admin/model-catalog` 查看连接、能力及功能分配。显式 `POST /admin/model-catalog/discover` 请求模型目录，未报告的能力保留未知。`PUT /admin/model-catalog/provider` 与 `DELETE /admin/model-catalog/provider/{pid}` 维护连接，`PUT /admin/model-catalog/bindings` 保存分配。写入须核对版本。管理员可通过 `GET/PUT /teacher/authoring-limits` 读取用量和设置并发、日额度及供应商限制。
+
+教师听写通过同源 WebSocket `/api/teacher/dictation` 连接，首条文本消息传递登录令牌。收到 `ready` 后发送单声道 16 kHz、16 位小端 PCM 二进制帧，单帧不超过 200 毫秒，单次至多两分钟。服务端的 `text` 事件替换本次临时文字。客户端发送 `stop` 后以 `done` 收尾，`error` 或断连不提交命题请求。
+
 - GET `/teacher/services/speech/catalog`：用已保存地址与密钥拉取 TTS 模型，实时列表与内置列表合并；音色返回内置常用中文列表（复刻/设计音色仍可手填）。返回 `models`、`voices`、`model_source`；拉取失败回退内置列表，不阻断设置页。
 - POST `/teacher/services/speech/test`：用已保存配置合成一句短文本，返回 `elapsed_ms`、`bytes`、`format`、`model`、`voice`，不保存音频。未保存配置409，未保存密钥503，语音配置不可用409，供应商失败502；仅管理员可调用。
 
@@ -183,10 +187,11 @@ Pausing a chapter suspends learner access. Reopening it restores access to the c
 
 前缀 `/api/teacher/courses/{course_id}/authoring`。要求教师身份、课程权限和任务归属。同一课程的个人任务、模板按教师隔离。
 
-- `GET /jobs` 列出尚待处理或回填的任务。后台的配题请求不作为命题草稿出现。`GET /jobs/{job_id}` 返回计划、各题状态与版本、实际取材位置 `evidence_pages`、结果、重复提示、失败原因和用量。每页的 `focus` 表示指定出题页，`excerpt` 表示正文有节选。`blocked_reason` 表示已发现无法通过的具体冲突。响应剔除隐藏用例和内部验题凭证。
+- `GET /jobs` 列出尚待处理或回填的任务，单章任务带 chapter_id。retrying 为重试中题数，旧任务可能没有此字段。后台的配题请求不作为命题草稿出现。`GET /jobs/{job_id}` 返回计划、各题状态与版本、实际取材位置 `evidence_pages`、结果、重复提示、失败原因和用量。每页的 `focus` 表示指定出题页，`excerpt` 表示正文有节选。`blocked_reason` 表示已发现无法通过的具体冲突。响应剔除隐藏用例和内部验题凭证。
   - `verification` 的 `computed` 表示直接算出答案，`sandbox` 表示通过对应题型的隔离验证，`manual` 表示未直接验算。`ai_review` 独立记录复审结论，`status=matched` 表示独立作答与标答一致，`status=attention` 时 `reason` 说明具体分歧。无记录时不可推断已经复审。原题和 `suggestion_checks` 分别返回验题结论、警告和阻止通过的原因。
 - `POST /jobs` 返回 202。提交 `request_id`、标题、入口 `origin`、来源 `source`、难度、整批要求与引用以及最多 120 个题位。每题有独立 `id`、章节、可空知识点、题型、补充要求和引用。按知识点抽题必须给出知识点。随堂还要有课件和各题的插入位置。`generate_ids` 为空数组时保存草稿，省略时生成全部，指定子集可试出并保留成功结果。
-- `POST /jobs/{job_id}/actions` 使用独立 `request_id` 和题位的 `id`、`version`。保存计划可用 `expected_revision` 保护整批版本。支持 `save`、`generate`、`retry`、`stop`、`cancel`、`regenerate`、`ai_review`、`revise`、`accept`、`discard`、`edit`、`check`、`uncheck`、`skip`、`unskip`、`keep`、`approve`。通过本题只记审核进度，明确执行 `approve` 才将所选题写入题库。相同请求可安全重放，相同编号的不同请求或版本冲突返回 409。停止生成保留已有结果，放弃整批保留已入库题目。
+- `POST /jobs/{job_id}/actions` 使用独立 `request_id` 和题位的 `id`、`version`。保存计划可用 `expected_revision` 保护整批版本。支持 `save`、`generate`、`retry`、`stop`、`cancel`、`regenerate`、`replace`、`ai_review`、`revise`、`accept`、`discard`、`edit`、`check`、`uncheck`、`skip`、`unskip`、`keep`、`approve`。通过本题只记审核进度，明确执行 `approve` 才将所选题写入题库。相同请求可安全重放，相同编号的不同请求或版本冲突返回 409。停止生成保留已有结果，放弃整批保留已入库题目。
+  - `revise` 可在上一稿上继续，`omit_rounds` 指定不再沿用的要求。`replace` 根据单题要求另出一道。两者都须确认采纳，放弃或失败保留原题。
   - `ai_review` 一次只接受一道待审的基础题（`manual`）或辨析题（`sandbox`）。已有修改建议时须先处理建议。复审期间 `reviewing=true`，保留原题。对有复审分歧的题执行 `approve` 前须先单独 `check`，明确被 `blocked_reason` 拦截的题须先修正。手工改题后原复审记录失效。
 - `GET /materials/{material_id}/pages` 返回授权课件页的正文与版本，用于定位和摘引。图片与单页 PDF 复用资料预览鉴权。`GET /templates` 与 `POST /templates` 读取和保存个人模板，修改已有模板须匹配版本。客户端草稿不能代替服务端校验课件、题目、章节或插页权限。
 
@@ -197,6 +202,7 @@ Pausing a chapter suspends learner access. Reopening it restores access to the c
 以下路径位于 `/api/teacher/courses/{course_id}/course-studio`，课程负责人及管理员可在未开班时使用（学生 403，未配置作者期模型触发 AI 任务返回 409）。
 
 - 教师主动调用 `POST /activity-assembly/plan`，提交 `chapter_id`、`category`、`mode`、`minutes`（10、20、30）、`difficulty`（易、中、难）和测验专用题开关 `assessment_only`。按本章可见课件、知识点和可用题型库存生成建议，返回 `strategy`、按教学顺序的 `rows`（知识点 ID、题型序列、备用数、课件上下文页码）、`estimated_seconds` 和因预算或编程批次上限裁去的题数 `trimmed`。仅客观练习支持 goals。该模式逐点返回每轮抽取数 `draw` 和目标题池 `pool_by_kind`，`slots` 为空，备用数为题池总数减抽取数。智能配题每点最多规划 20 道，按各知识点难度分别选择每轮抽取数的 3、4 或 5 倍作为该点题池目标（含本轮），按实际抽取数调整题型数量。每点上限为 20 道，必要时减少抽取数以保留至少三轮。估时按题池加权平均耗时乘每轮抽取数计算。练习规则可保存 `target_seconds` 为整轮时间目标，目标项 `total` 表示每轮抽取数，`by_kind` 只保存教师指定的每轮最低数，`pool_by_kind` 表示各题型题池目标。题池分布可随库存调整，固定题单、编程练习和测验的备用数为 0。库存接口的 `seconds_by_slot` 按易、中、难给出每题估时，备用题不计入每轮时长。无课件或模型不可用返回 409，知识点需 1 至 65 个，模型响应无效返回 502。配题不会生成题目、改写草稿或发布。
+  - 短暂排队或模型暂时限流时，429 带 `Retry-After` 秒数。配题页显示倒计时，最多自动重试三次。手动修改题单或关闭工作区即停止等待，迟到的结果不覆盖手动配置。日额度不足时不自动重试。
 
 - 讲稿节奏与导出：`GET /materials/{material_id}/pacing?section_minutes=10&chapter_minutes=90` 测算页级与小节口播字数/时长；`GET /materials/{material_id}/export?kind=source|script&fmt=docx|md` 导出整理稿或口播讲稿。
 - 知识点抽取与图谱导出：`GET /knowledge` 返回按章分组的课件与知识点结构（含课件来源页码）；`POST /chapters/{chapter_id}/knowledge/extract` 提交后台抽取任务（202 `JobSnapshot`）；`GET /knowledge/export?fmt=xmind|xlsx|docx&chapter_id?` 导出思维导图、Excel 清单或 Word 大纲。

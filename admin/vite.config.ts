@@ -104,7 +104,7 @@ export default defineConfig(({ mode }) => {
           ...(preview ? [fileURLToPath(new URL("../demos/question-studio", import.meta.url))] : []),
         ],
       },
-      proxy: preview ? undefined : { "/api": process.env.API_PROXY ?? "http://127.0.0.1:18081" },
+      proxy: preview ? undefined : { "/api": { target: process.env.API_PROXY ?? "http://127.0.0.1:18081", ws: true } },
     },
     test: {
       include: ["tests/**/*.test.{ts,tsx}", "question-demo/*.test.jsx"],

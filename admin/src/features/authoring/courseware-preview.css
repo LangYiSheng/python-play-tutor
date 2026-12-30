@@ -220,6 +220,21 @@
   color: var(--foreground);
   font-weight: 500;
 }
+.wf-card-origin {
+  color: #006a55;
+  background: #e4f5ef;
+  font-weight: 600;
+  border-radius: 6px;
+  padding: 2px 8px;
+}
+.wf-card-origin[data-suggestion="true"] {
+  color: #1748a2;
+  background: #e6efff;
+}
+.wf-slide-card:has(.wf-card-origin) footer > span:first-child {
+  color: var(--foreground);
+  font-weight: 600;
+}
 .wf-card-sheet {
   position: relative;
   width: 100%;

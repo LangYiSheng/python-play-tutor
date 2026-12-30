@@ -118,7 +118,8 @@ class AgentFactory:
                 ),
                 HumanMessage(content=json.dumps(serialise(old), ensure_ascii=False)),
             ]
-            summary_bound = count_tokens(summary_prompt, model=config["model"]) + 2000
+            summary_config = config.get("summary", config)
+            summary_bound = count_tokens(summary_prompt, model=summary_config["model"]) + 2000
             if summary_bound > config["context_window"]:
                 if bound <= config["context_window"]:
                     return None
@@ -127,7 +128,7 @@ class AgentFactory:
                 charge(summary_bound)
                 stats["accounted_tokens"] = stats.get("accounted_tokens", 0) + summary_bound
                 stats["summary_calls"] = 1
-                summary = await ChatOpenAI(**model_kwargs(config, 2000), timeout=min(45, limits["timeout_seconds"]), max_retries=0).ainvoke(summary_prompt)
+                summary = await ChatOpenAI(**model_kwargs(summary_config, 2000), timeout=min(45, limits["timeout_seconds"]), max_retries=0).ainvoke(summary_prompt)
                 stats["summary_tokens"] = (summary.usage_metadata or {}).get("total_tokens", summary_bound)
                 stats["accounted_tokens"] += stats["summary_tokens"] - summary_bound
                 content = summary.content if isinstance(summary.content, str) else ""

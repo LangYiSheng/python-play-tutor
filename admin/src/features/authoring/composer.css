@@ -47,6 +47,9 @@
 .wf-compose > .wf-line button:hover {
   color: var(--foreground);
 }
+.wf-compose .wf-line > button.ml-auto + .dictate { margin-left: 4px; }
+.wf-compose.is-short .wf-line { row-gap: 6px; align-items: center; }
+.wf-compose.is-short .wf-line > button { height: 32px; padding-inline: 6px; }
 .wf-ref {
   --t: #1764b4;
   display: inline-flex;
@@ -199,10 +202,6 @@ body:has(.wf-template-dialog:not([data-closed])) [data-authoring='steps'] {
 .wf-slot-topic {
   font-size: 14px;
   font-weight: 500;
-}
-.wf-batch-prompt {
-  border-left: 2px solid var(--border);
-  padding-left: 14px;
 }
 .wf-batch-prompt p {
   margin-top: 5px;

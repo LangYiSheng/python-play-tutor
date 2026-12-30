@@ -73,6 +73,10 @@ def token_hash(token: str) -> str:
 
 
 def current_user(request: Request, credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)], db: Annotated[Session, Depends(get_db)]) -> User:
+    return session_user(request.url.path, credentials, db)
+
+
+def session_user(path: str, credentials: HTTPAuthorizationCredentials | None, db: Session) -> User:
     if credentials is None:
         raise HTTPException(401, "请先登录")
     now = datetime.now(UTC)
@@ -103,7 +107,7 @@ def current_user(request: Request, credentials: Annotated[HTTPAuthorizationCrede
     else:
         user._preview_classroom_id = None
         user._preview_teacher_token_hash = None
-    if user.must_change_password and request.url.path not in {"/api/auth/me", "/api/auth/password", "/api/auth/logout"}:
+    if user.must_change_password and path not in {"/api/auth/me", "/api/auth/password", "/api/auth/logout"}:
         raise HTTPException(403, "请先修改初始密码")
     return user
 

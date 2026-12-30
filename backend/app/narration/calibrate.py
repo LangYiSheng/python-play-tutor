@@ -182,7 +182,7 @@ def latest_complete(db: Session, material_id: int, limit: int = 50) -> Narration
 
 
 def reserve(db: Session, material: Material, items: list[PageContent]) -> tuple[NarrationCalibration, bool, bool]:
-    settings = config.settings(db)
+    settings = config.settings(db, "review")
     fingerprint = deck_fingerprint(material, items, settings)
     finished = latest_complete(db, material.id)
     if finished is not None and (finished.report or {}).get("deck_fingerprint") == fingerprint:
@@ -407,7 +407,7 @@ def _call_with_output_retry(
 def advance(db: Session, material: Material, row: NarrationCalibration, items: list[PageContent]) -> NarrationCalibration:
     groups = windows(items)
     state = dict(row.report or {})
-    settings = config.settings(db)
+    settings = config.settings(db, "review")
     deadline = time.monotonic() + SLICE_SECONDS
     index = int(state.get("next_index") or 0)
     if state.get("windows") != len(groups) or index > len(groups):

@@ -110,9 +110,15 @@ def _usage(data: dict[str, Any]) -> dict[str, Any]:
 def chat(messages: list[dict[str, Any]], *, settings: AuthoringSettings, model: str,
          max_tokens: int | None = None, effort: str | None = None,
          require_text: bool = True) -> ChatReply:
+    if (visual := settings.get("visual")) and any(
+        isinstance(m.get("content"), list) and any(isinstance(part, dict) and part.get("type") == "image_url"
+                                                  for part in m["content"]) for m in messages
+    ):
+        settings = {**settings, "base_url": visual["base_url"], "api_key": visual["api_key"]}
+        effort = visual["effort"]
     if not settings["api_key"]:
         raise ModelUnavailable("未配置作者期模型凭据")
-    current_effort = effort or settings["effort"]
+    current_effort = settings["effort"] if effort is None else effort
     current_max_tokens = max_tokens or settings["max_tokens"]
     transient_attempts = 0
     timeout_attempts = 0
@@ -123,8 +129,9 @@ def chat(messages: list[dict[str, Any]], *, settings: AuthoringSettings, model: 
             "messages": messages,
             "max_tokens": current_max_tokens,
             "response_format": {"type": "json_object"},
-            "reasoning_effort": current_effort,
         }
+        if current_effort:
+            body["reasoning_effort"] = current_effort
         try:
             with httpx.Client(base_url=settings["base_url"], timeout=settings["timeout"]) as client:
                 response = client.post("/chat/completions",

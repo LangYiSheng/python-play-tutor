@@ -317,6 +317,10 @@ class Sources:
         for item in items:
             plan = item.plan
             notes = [plan.get("note", "")]
+            if item.operation == "revise" and plan.get("revision_history"):
+                notes.append("正在连续改题，原题字段是最近一稿。以下是已经执行过的要求，仅保留兼容的约束，不要重复执行。冲突时以本次修改为准。")
+                for turn in plan["revision_history"]:
+                    notes.append(f"第{turn['round']}轮 {turn['note']}")
             if reason := item.result.get("retry_reason"):
                 retry = "请基于原题重新修改" if item.operation == "revise" else "请换一道"
                 notes.append(f"上一版未通过校验（{reason}）。{retry}，先求解再确定选项及解析，核对最终答案后只返回定稿。")
@@ -347,8 +351,13 @@ class Sources:
                 evidence=[numbers[tuple(loc)] for loc in item.evidence.get("focus", item.evidence["primary"])],
                 context_pages=[numbers[m, n] for m, n, _, _ in item.evidence["pages"]],
             )
+            if item.operation == "replace":
+                slot["replace"] = True
+                level = item.result["question"].get("source", {}).get("difficulty", "")
+                slot["difficulty"] = revision_difficulty("", level, settings["difficulty"])
             if item.operation == "revise":
-                original = item.result["question"]
+                base = item.result.get("suggestion") or item.result
+                original = base["question"]
                 note = plan.get("revision_note", "")
                 previous = original.get("source", {}).get("difficulty", "")
                 slot["difficulty"] = revision_difficulty(note, previous, settings["difficulty"])
@@ -377,7 +386,7 @@ class Sources:
                 slot["frame_original"] = bool(slot["keep_answer"] and item.result.get("retry_reason") and examples)
                 # Replace only an introduction added by this workflow. Never
                 # guess whether a teacher's own opening sentence is removable.
-                intro = item.result.get("scene_intro")
+                intro = base.get("scene_intro")
                 if (slot.get("edit_scope") == "scene" and intro
                         and original["prompt"].startswith(intro + "\n\n")):
                     original = {**original, "prompt": original["prompt"][len(intro) + 2:]}

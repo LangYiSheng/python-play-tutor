@@ -407,8 +407,6 @@ body:has(.wf-publish) [data-authoring='steps'] {
 .wf-program-rule {
   font-size: 14px;
   line-height: 1.75;
-  border-left: 2px solid var(--border);
-  padding-left: 12px;
 }
 .wf-program-rule span {
   margin-bottom: 0;
@@ -416,8 +414,7 @@ body:has(.wf-publish) [data-authoring='steps'] {
 .wf-program-fields {
   display: grid;
   gap: 6px;
-  padding: 2px 0 2px 12px;
-  border-left: 2px solid var(--border);
+  padding-block: 2px;
 }
 .wf-program-fields > div {
   display: grid;
@@ -533,9 +530,10 @@ button.wf-proof:is(:hover, :focus-visible, [aria-expanded="true"]) {
   background: color-mix(in srgb, currentColor 9%, transparent);
 }
 .wf-disagreement {
-  border-inline-start: 2px solid #db8b29;
   color: var(--wf-attention);
-  padding-inline-start: 12px;
+  background: color-mix(in srgb, var(--wf-attention) 7%, var(--background));
+  border-radius: 8px;
+  padding: 10px 12px;
   font-size: 13px;
   line-height: 1.7;
   overflow-wrap: anywhere;

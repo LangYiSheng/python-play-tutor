@@ -59,8 +59,14 @@ def test_alembic_high_concurrency_indexes_and_check(tmp_path):
             ).scalar_one()
             assert "status = 'prepared'" in ddl
 
-        assert "请从迁移前备份恢复旧版章节数据" in migrate(url, "downgrade", "fa261202aa01", check=False).stderr
+        attribution = {"provider_id", "lane", "attempt"}
+        assert attribution <= {column["name"] for column in inspector.get_columns("authoring_calls")}
+        migrate(url, "downgrade", "ab261229ae01")
+        assert not attribution.intersection(column["name"] for column in inspect(engine).get_columns("authoring_calls"))
+        # fa261217aa03 now stops a deep downgrade before the older chapter reset.
+        assert "已移除对照输入，回退请恢复升级前备份" in migrate(url, "downgrade", "fa261202aa01", check=False).stderr
         migrate(url, "upgrade", "head")
+        assert attribution <= {column["name"] for column in inspect(engine).get_columns("authoring_calls")}
         migrate(url, "check")
     finally:
         engine.dispose()

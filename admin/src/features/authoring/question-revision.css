@@ -76,28 +76,98 @@
 .qr-request .wf-compose > .wf-line > button:hover {
   background: color-mix(in srgb, var(--foreground) 6%, transparent);
 }
-.qr-request .qr-actions {
-  order: 1;
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-  margin-left: 10px;
-}
-.qr-request .wf-compose .qr-actions button {
-  color: var(--foreground);
-  font-size: 13px;
-}
-.qr-request .wf-compose .qr-actions button:last-child {
-  color: var(--primary-foreground);
-}
 @container (width < 660px) {
-  .qr-request .qr-actions {
-    flex: 1 0 100%;
-    margin: 2px 0 0;
-  }
   .qr-request .wf-compose > .wf-line > button {
     padding-inline: 6px;
   }
+}
+.qr-slide-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--wf-verified);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.qr-slide-link:hover, .qr-slide-link:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.qr-summary {
+  display: grid;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.qr-summary .wf-line {
+  min-width: 0;
+}
+.qr-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.qr-filters button {
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.qr-filters [data-warning="true"] {
+  background: color-mix(in srgb, #f59e0b 11%, var(--background));
+  color: #984209;
+}
+.dark .qr-filters [data-warning="true"] {
+  color: #ffcc82;
+}
+.qr-filters button:hover:not(:disabled), .qr-filters [aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.qr-filters button:disabled {
+  opacity: .55;
+}
+.qr-history {
+  font-size: 13px;
+  line-height: 1.6;
+}
+.qr-history summary {
+  cursor: pointer;
+  width: fit-content;
+  color: var(--muted-foreground);
+}
+.qr-history ol {
+  margin-top: 6px;
+  max-height: 20dvh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.qr-history li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding-block: 4px;
+}
+.qr-history li span {
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.qr-history li p {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  flex: 1;
+  min-width: 0;
+}
+.qr-history li[data-omitted="true"] p {
+  text-decoration: line-through;
+  color: var(--muted-foreground);
+}
+div.wf-footer.qr-footer {
+  gap: 6px;
+  padding-inline: 14px;
+}
+.qr-footer button {
+  padding-inline: 9px;
 }
 .qr-results .qr-head {
   position: sticky;
@@ -207,7 +277,6 @@
 }
 .qr-line:is(ins, del) {
   background: color-mix(in srgb, var(--qr-fill) 10%, var(--background));
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--qr-fill) 52%, var(--background));
 }
 .qr-sign,
 .qr-label {

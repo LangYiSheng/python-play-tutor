@@ -35,7 +35,8 @@ function assistantStatus(value: ModelSettings): SettingsStatus {
   return value.key_configured && value.base_url.trim() && value.model.trim() ? { tone: 'ok', text: '已就绪' } : { tone: 'warn', text: '待完善' };
 }
 
-export function AssistantModelSettings({ onSaved, onStatus, active }: SettingsActionPlacement & {
+export function AssistantModelSettings({ onSaved, onStatus, active, limitsOnly }: SettingsActionPlacement & {
+  limitsOnly?: boolean;
   onSaved?: (limits: Record<string, number>) => void; onStatus?: SettingsStatusReporter;
 }) {
   const [saved, setSaved] = useState<ModelSettings>(), [draft, setDraft] = useState<ModelSettingsDraft>();
@@ -78,21 +79,21 @@ export function AssistantModelSettings({ onSaved, onStatus, active }: SettingsAc
   return <section className="settings-panel">
     <ErrorNotice message={error} />
     {!draft ? (!error && <SettingsSkeleton />) : <fieldset disabled={busy} className="settings-stack">
-      <SettingsGroup title="基础配置" headerAction={
+      <SettingsGroup title={limitsOnly ? "学生答疑" : "基础配置"} headerAction={!limitsOnly &&
         <Button type="button" variant="outline" size="sm" disabled={busy || dirty || !saved?.key_configured} onClick={() => void test()}>
           <PlugZap />测试已保存连接
         </Button>
       }>
         <Label className="settings-switch gap-2"><Checkbox checked={draft.enabled} onCheckedChange={v => setDraft({ ...draft, enabled: Boolean(v) })} />开放全平台学生答疑</Label>
         <div className="settings-grid">
-          <SettingsField id="model-url" label="API 地址">
+          {!limitsOnly && <><SettingsField id="model-url" label="API 地址">
             <Input id="model-url" placeholder="https://api.deepseek.com" value={draft.base_url} onChange={e => setDraft({ ...draft, base_url: e.target.value })} />
           </SettingsField>
           <SettingsField id="model-name" label="模型名称">
             <Input id="model-name" placeholder="deepseek-flash" value={draft.model} onChange={e => setDraft({ ...draft, model: e.target.value })} />
           </SettingsField>
           <ApiKeyField id="model-key" configured={!!saved?.key_configured} value={key} clear={clearKey}
-            onValueChange={setKey} onClearChange={value => { setClearKey(value); setKey(''); }} />
+            onValueChange={setKey} onClearChange={value => { setClearKey(value); setKey(''); }} /></>}
           <SettingsField id="model-user-daily-requests" label="每名学生每日提问上限"
             hint="跨班共用，每天 08:00 重置，0 为禁止提问" error={dailyInvalid ? '请输入大于或等于 0 的整数' : ''}>
             <Input id="model-user-daily-requests" type="number" min={0} max={Number.MAX_SAFE_INTEGER} step={1}
@@ -103,11 +104,11 @@ export function AssistantModelSettings({ onSaved, onStatus, active }: SettingsAc
       </SettingsGroup>
       <SettingsGroup title="高级设置" collapsible forceOpen={advancedInvalid}>
         <div className="settings-grid">
-          <SettingsField id="model-reasoning" label="思考模式">
+          {!limitsOnly && <SettingsField id="model-reasoning" label="思考模式">
             <SelectField id="model-reasoning" value={draft.reasoning_effort || 'default'} onValueChange={value => setDraft({ ...draft, reasoning_effort: value === 'default' ? '' : value })}>
               <option value="default">供应商默认</option><option value="none">关闭</option><option value="minimal">最少</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option>
             </SelectField>
-          </SettingsField>
+          </SettingsField>}
           {numbers.map(({ key: name, label, min, max, recommended }) => <SettingsField key={name} id={`model-${name}`} label={label}
             hint={`推荐 ${recommended} · 范围 ${min}–${max}`} error={issues[name]}>
             <Input id={`model-${name}`} type="number" min={min} max={max} step={1} aria-invalid={!!issues[name]} aria-describedby={`model-${name}-hint`}

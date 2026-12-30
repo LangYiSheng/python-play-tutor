@@ -157,11 +157,26 @@ export function CoursewareRail({ slot, materialId, batch, writing, citation }: {
   const links = relatedPages(chapters, slot, material, batch, writing);
   const books = chapters.find(ch => ch.id === slot.chapter_id)?.materials
     .filter(m => m.pages > 0 && (!material || m.id === material)) ?? [];
-  if (!links.length && !books.length) return null;
   const inline = desktop && !collapsed;
   const key = slot.id + ":" + slot.chapter_id + ":" + (slot.point_id ?? "") + ":" + (material ?? "");
+  const [jump, setJump] = useState(0);
+  useLayoutEffect(() => {
+    const locate = (e: Event) => {
+      const detail = (e as CustomEvent<{ page: number; materialId?: number }>).detail;
+      const matches = links.filter(p => p.page_no === detail.page && (!detail.materialId || p.material_id === detail.materialId));
+      const page = matches.find(p => p.origin === "本题出处") ?? matches[0];
+      if (!page) return;
+      remember({ key, cursor: pageKey(page), book: page.material_id });
+      setJump(n => n + 1);
+      if (desktop) collapse(false);
+      else open(true);
+    };
+    window.addEventListener("authoring-locate-slide", locate);
+    return () => window.removeEventListener("authoring-locate-slide", locate);
+  }, [desktop, key, links]);
+  if (!links.length && !books.length) return null;
   const current = reading?.key === key ? reading : undefined;
-  const reader = <DocumentReader key={key} topic={topic(slot)}
+  const reader = <DocumentReader key={key + ":" + jump} topic={topic(slot)}
     links={links} books={books} end={slot.after_page_no ?? Infinity}
     citation={citation} chapter={!slot.point_id && !slot.after_page_no && !slot.evidence_pages?.length && !slot.question}
     cursor={current?.cursor} documentId={current?.book}

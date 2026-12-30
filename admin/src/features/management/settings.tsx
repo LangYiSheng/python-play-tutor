@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bot, FileText, UsersRound, Volume2, type LucideIcon } from "lucide-react";
-import { PlatformRoles } from "./platform-roles";
+import { ArrowLeft, Bot, FileText, Volume2, type LucideIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { AssistantModelSettings } from "@/components/assistant-model-settings";
 import { PageHeader } from "@/components/common";
 import { ServiceSettings } from "@/components/service-settings";
@@ -8,12 +8,11 @@ import type { SettingsStatus, SettingsStatusReporter } from "@/components/settin
 import "@/components/settings-layout.css";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
-type SectionKey = "student" | "authoring" | "speech" | "roles";
+type SectionKey = "student" | "authoring" | "speech";
 const sections: { key: SectionKey; label: string; icon: LucideIcon }[] = [
   { key: "student", label: "学生助教", icon: Bot },
   { key: "authoring", label: "讲稿与出题", icon: FileText },
   { key: "speech", label: "语音合成", icon: Volume2 },
-  { key: "roles", label: "教学角色", icon: UsersRound },
 ];
 
 const UNIFIED_SAVED_KEY_PLACEHOLDER = "已保存，留空保持不变";
@@ -37,8 +36,8 @@ function normalizeApiKeyPlaceholders(root: HTMLElement | null) {
   }
 }
 
-export function GlobalSettings() {
-  const [service, setService] = useState<SectionKey>("student");
+export function GlobalSettings({initial = "student", onBack}: {initial?: SectionKey; onBack?: () => void} = {}) {
+  const [service, setService] = useState<SectionKey>(initial);
   const [statuses, setStatuses] = useState<Partial<Record<SectionKey, SettingsStatus>>>({});
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -85,14 +84,17 @@ export function GlobalSettings() {
       case "student": return <AssistantModelSettings {...props("student")} />;
       case "authoring": return <ServiceSettings service="authoring" {...props("authoring")} />;
       case "speech": return <ServiceSettings service="speech" {...props("speech")} />;
-      case "roles": return <PlatformRoles />;
     }
   };
   return <div ref={containerRef} className="space-y-4">
     <PageHeader
-      title="服务与角色设置"
-      description="配置全站学生助教、讲稿与出题、语音合成模型与平台教学角色。"
-    />
+      title="基础连接"
+      description="未单独分配模型的功能沿用这里的设置。"
+    >
+      {onBack && <Button variant="outline" onClick={() => {
+        if (!Object.values(statuses).some(s => s.dirty) || window.confirm("放弃未保存的更改并返回模型库？")) onBack();
+      }}><ArrowLeft />返回模型库</Button>}
+    </PageHeader>
     <Tabs className="settings-layout items-start" orientation="vertical" value={service} onValueChange={value => setService(value as SectionKey)}>
       <nav className="settings-nav-wrap self-start" aria-label="设置分类">
         <TabsList variant="default" className="settings-nav" aria-label="全站设置分类">
@@ -108,8 +110,8 @@ export function GlobalSettings() {
           })}
         </TabsList>
       </nav>
-      {sections.map(({ key }) => <TabsContent key={key} value={key} keepMounted={key !== "roles"} hidden={service !== key}>
-        {(key !== "roles" || service === key) && panel(key)}
+      {sections.map(({ key }) => <TabsContent key={key} value={key} keepMounted hidden={service !== key}>
+        {panel(key)}
       </TabsContent>)}
     </Tabs>
   </div>;

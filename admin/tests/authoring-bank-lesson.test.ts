@@ -148,7 +148,7 @@ describe("随堂出题与回填", () => {
     expect(blocked.page.enabled).toBe(false);
   });
 
-  it("每处默认只加一道单选，批量加题跳过已满和未选项，保留已有题与手动选择", () => {
+  it("默认跳过已配置的随堂，手动选回后批量加题跳过已满和未选项", () => {
     const saved = item("甲", "乙", "丙", "丁");
     const rows = buildRows(chapter(2, 21, 22, 23), {
       ...resources, items: [saved], recommendations: [
@@ -157,11 +157,13 @@ describe("随堂出题与回填", () => {
       ],
     });
     expect(rows.map((r) => r.page.slots.map((s) => s.kind)))
-      .toEqual([["single_choice"], ["single_choice"], ["single_choice"]]);
-    const active = switchPage(rows, keyFor(rows[2].page), false);
+      .toEqual([[], ["single_choice"], ["single_choice"]]);
+    expect(rows[0].page.enabled).toBe(false);
+    const includeSaved = switchPage(rows, keyFor(rows[0].page), true);
+    const active = switchPage(includeSaved, keyFor(rows[2].page), false);
     const next = addToSelected(active, "boolean");
     expect([next.added, next.full]).toEqual([1, 1]);
-    expect(next.rows[0]).toBe(rows[0]);
+    expect(next.rows[0]).toBe(includeSaved[0]);
     expect(next.rows[0].page.question_ids).toEqual(saved.config.question_ids);
     expect(next.rows[1].page.slots.map((s) => s.kind)).toEqual(["single_choice", "boolean"]);
     expect(next.rows[2].page.slots).toHaveLength(0);

@@ -122,7 +122,8 @@ export function SlideCard({ page, body, error, citation }: {
       </div>
     </div>
     <footer><span>{label}</span>
-      {special && <span className="wf-card-reason">{page.reason}</span>}
+      {page.origin && <span className="wf-card-origin" data-suggestion={page.origin === "建议出处"}>{page.origin}</span>}
+      {special && !page.reason.endsWith("出处") && <span className="wf-card-reason">{page.reason}</span>}
       {page.excerpt && <span>命题仅使用部分原文</span>}
       {!body?.text.trim() && <span>{error || "暂无原文"}</span>}
     </footer>

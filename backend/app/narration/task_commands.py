@@ -183,7 +183,7 @@ def digest_deck(course_id: int, material_id: int, db: Session, user: User) -> Na
 def run_digest(db: Session, material: Material, request: dict[str, Any], *,
                chained: bool = False, extra: dict[str, Any] | None = None) -> bool:
     """Worker side: 整理还没整理或原文已变的页；每窗落库，失败保留已完成部分。"""
-    settings = config.settings(db)
+    settings = config.settings(db, "digest")
     effort = settings["effort"] or "none"
     groups = digest.pending_windows(db, material, settings, effort)
     total = len(groups)
@@ -439,7 +439,7 @@ def _extract_knowledge(db: Session, material: Material, extra: dict[str, Any] | 
     instance_id = material.course_instance_id
     repository.ensure_lease(db, material_id)
     before_fp = _knowledge_source_fingerprint(material, adapter.material_pages(db, material))
-    settings = dict(config.settings(db))
+    settings = dict(config.settings(db, "knowledge"))
     repository.beat(
         db,
         material_id,

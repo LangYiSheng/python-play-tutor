@@ -118,6 +118,8 @@ def save(service, body, db, user):
     row = db.get(AssistantModelSettings, IDS[service], with_for_update=True)
     if body.expected_revision != (row.revision if row else 0):
         raise HTTPException(409, "服务设置已修改，请重新加载；未保存草稿已保留")
+    from .model_catalog import protect_base
+    protect_base(db, "legacy" if service == "authoring" else "speech", body.model_dump(), body.api_key, body.clear_key)
     key = "" if body.clear_key else (body.api_key or configuration(service, db)["api_key"])
     if row is None:
         row = AssistantModelSettings(id=IDS[service], revision=0)

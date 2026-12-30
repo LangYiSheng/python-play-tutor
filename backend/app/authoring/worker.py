@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+from copy import deepcopy
 from datetime import datetime, timedelta
 
 from fastapi import HTTPException
@@ -16,7 +17,6 @@ from ..course_studio import adapter
 from ..course_studio.engine.llm import InvalidModelJSON, LLMClient, LLMFailed, LLMUnavailable
 from ..db import SessionLocal
 from ..models import now
-from ..question_types import STRUCTURED_KINDS
 from . import generation, review, service
 from .blind_review import review_answers
 from .dispatch import LEASE_SECONDS, claim, fail
@@ -27,7 +27,7 @@ from .models import AuthoringItem as Item
 from .models import AuthoringJob as Job
 
 log = logging.getLogger(__name__)
-MAX_ATTEMPTS = 2
+MAX_ATTEMPTS = 3
 
 
 def _leased(items: list[Item], work: Work) -> list[Item]:
@@ -56,19 +56,42 @@ def _load(factory: Factory, work: Work) -> tuple[list[dict], list[dict], dict[in
             fields = ("kind", "prompt", "options", "answer", "structure")
             return [{"id": item.key, "blind_check": {k: q.get(k) for k in fields}}], [], {}, "", [], configuration
         slots, pages, locations, requirements = sources.prepare(batch)
+        if len(batch) == 1 and (resume := deepcopy(batch[0].result.get("_resume"))):
+            # The original batch may have cited multiple materials. Restore its
+            # real source to the page number used by this single-slot retry.
+            number = next((n for n, loc in locations.items() if list(loc) == resume["location"]), None)
+            if number is None:
+                raise HTTPException(409, "关联课件已变化")
+            if "draft" in resume:
+                resume["draft"]["question"]["source"]["page_number"] = number
+                slots[0]["_resume_draft"] = resume["draft"]
+            else:
+                resume["raw"]["page_number"] = number
+                slots[0]["_resume_raw"] = resume["raw"]
         avoid = review.avoid_stems(db, job, user, batch)
         return slots, pages, locations, requirements, avoid, configuration
 
 
-def _retry(item: Item, reason: str, retryable: bool) -> None:
-    if retryable and item.attempts < MAX_ATTEMPTS and item.operation != "ai_review" and item.plan["kind"] not in STRUCTURED_KINDS:
-        item.status = "queued"
-        item.result = {**item.result, "retry_reason": reason}
-        item.due = now() + timedelta(seconds=2**item.attempts + random.uniform(0, 1))
-        item.version += 1
-        item.lease = item.expires = None
-    else:
+def _requeue(item: Item, due: datetime, *, deferred: bool = False) -> None:
+    if deferred:
+        item.attempts = max(0, item.attempts - 1)
+    item.status = "queued"
+    item.due = due
+    item.version += 1
+    item.lease = item.expires = None
+
+
+def _retry(item: Item, reason: str, retryable: bool, *, resume: dict | None = None, until: datetime | None = None) -> None:
+    if until is None and (not retryable or item.attempts >= MAX_ATTEMPTS):
         fail(item, reason)
+        return
+    result = {k: v for k, v in item.result.items() if k != "_resume"}
+    if resume:
+        result["_resume"] = resume
+    if until is None:
+        result["retry_reason"] = reason
+    item.result = result
+    _requeue(item, until or now() + timedelta(seconds=2**item.attempts + random.uniform(0, 1)), deferred=until is not None)
 
 
 def _settle(
@@ -102,11 +125,7 @@ def _settle(
                 error = "课程权限已变化，结果未保存"
         for item in selected:
             if until:
-                item.status = "queued"
-                item.attempts = max(0, item.attempts - 1)
-                item.due = until
-                item.lease = item.expires = None
-                item.version += 1
+                _requeue(item, until, deferred=True)
                 continue
             if outputs is None:
                 _retry(item, error, retryable)
@@ -116,7 +135,15 @@ def _settle(
                 _retry(item, "模型漏题，请重试", True)
                 continue
             if out.get("error"):
-                _retry(item, out["error"], out.get("retryable", False))
+                resume = out.get("_resume")
+                if resume:
+                    source = resume["draft"]["question"]["source"] if "draft" in resume else resume["raw"]
+                    loc = (locations or {}).get(source.get("page_number"))
+                    if not loc:
+                        fail(item, "题目的依据页不在本题可用范围内。")
+                        continue
+                    resume = {**resume, "location": list(loc)}
+                _retry(item, out["error"], out.get("retryable", False), resume=resume, until=out.get("until"))
                 continue
             try:
                 sources.validate(item)
@@ -148,8 +175,8 @@ def _settle(
                 message = "生成的题目与已有题目重复，请换一种考法" if isinstance(exc, review.Duplicate) else "题目未通过资料或格式检查，请重新生成"
                 _retry(item, message, True)
                 continue
-            if item.operation == "revise":
-                item.result = {**{k: v for k, v in item.result.items() if k != "retry_reason"}, "suggestion": result}
+            if item.operation in {"revise", "replace"}:
+                service.suggest(item, result)
             else:
                 item.result = result
             inventory.add(result["question"], item.id, None, True)
@@ -161,7 +188,7 @@ def _settle(
 
 
 def execute(work: Work, factory: Factory = SessionLocal, limits: Limits | None = None) -> None:
-    observer = Observer(factory, work, limits or Limits.configured(), LEASE_SECONDS)
+    observer = Observer(factory, work, limits, LEASE_SECONDS)
     try:
         slots, pages, locations, requirements, avoid, config = _load(factory, work)
         llm = LLMClient(config, check_cancel=observer.check, on_request=observer)
@@ -169,6 +196,9 @@ def execute(work: Work, factory: Factory = SessionLocal, limits: Limits | None =
             q = slots[0]["blind_check"]
             result = {slots[0]["id"]: {"question": q, "verification": "sandbox" if q["kind"] == "code_compare" else "manual"}}
             review_answers(result, llm, existing=True)
+        elif len(slots) == 1 and "_resume_draft" in slots[0]:
+            result = {slots[0]["id"]: slots[0]["_resume_draft"]}
+            review_answers(result, llm)
         else:
             result = generation.generate_batch(slots, pages=pages, requirements=requirements, avoid=avoid, llm=llm)
     except LostLease:
@@ -187,7 +217,7 @@ def execute(work: Work, factory: Factory = SessionLocal, limits: Limits | None =
     except HTTPException:
         _settle(factory, work, error="访问权限或引用资料已变化，请核对出题范围")
     except CaseVerificationUnavailable:
-        _settle(factory, work, error="隔离验题服务不可用，请稍后重试")
+        _settle(factory, work, error="隔离验题服务不可用，请稍后重试", retryable=observer.sent > 0)
     except LLMUnavailable:
         _settle(factory, work, error="模型凭据或配置不可用，请联系管理员")
     except LLMFailed as exc:
@@ -228,7 +258,7 @@ def renew(factory: Factory, work: Work) -> None:
         db.commit()
 
 
-async def _run(factory: Factory, limits: Limits, work: Work) -> None:
+async def _run(factory: Factory, limits: Limits | None, work: Work) -> None:
     task = asyncio.create_task(asyncio.to_thread(execute, work, factory, limits))
     try:
         while not task.done():
@@ -245,13 +275,14 @@ async def _run(factory: Factory, limits: Limits, work: Work) -> None:
 
 
 async def worker(factory: Factory = SessionLocal, limits: Limits | None = None) -> None:
-    limits = limits or Limits.configured()
     running: set[asyncio.Task[None]] = set()
     try:
         while True:
             running = {t for t in running if not t.done()}
             try:
-                while len(running) < limits.parallel:
+                # The database controls admission across processes. Read the live
+                # policy in claim and before each call, including follow-ups.
+                while len(running) < (limits.parallel if limits else 32):
                     work = await asyncio.to_thread(claim, factory, limits)
                     if not work:
                         break

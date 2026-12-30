@@ -18,7 +18,7 @@ export interface WorkProps {
   changed: (lesson?: { pageId: number | null; ids: string[] }) => void;
   refresh: () => void;
 }
-export type ActionDetails = Pick<AuthoringAction, "refs" | "note" | "edit">;
+export type ActionDetails = Pick<AuthoringAction, "refs" | "note" | "edit" | "omit_rounds">;
 export type Workflow = ReturnType<typeof useWorkflow>;
 
 function initialSheet(sheet: Sheet, job?: AuthoringJob) {

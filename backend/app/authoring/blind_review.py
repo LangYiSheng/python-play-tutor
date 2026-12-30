@@ -104,7 +104,7 @@ def _audit_note(checks: list[Any], index: int, question: dict, reason: str) -> s
     if question["kind"] in ("single_choice", "multiple_choice"):
         key = answer_value(question["answer"])
         expected = [key] if question["kind"] == "single_choice" else key
-        for i, (option, answer) in enumerate(zip(question["options"], row.get("choices", []))):
+        for i, (option, answer) in enumerate(zip(question["options"], row.get("choices", []), strict=False)):
             if isinstance(answer, dict) and answer.get("selected") != (option in expected):
                 fact = answer.get("fact")
                 if isinstance(fact, str) and fact.strip():
@@ -115,6 +115,28 @@ def _audit_note(checks: list[Any], index: int, question: dict, reason: str) -> s
         if fact.isprintable() and 2 <= len(fact) <= 100:
             return f"{reason} AI 的依据是「{fact.rstrip('。')}」。"
     return reason
+
+
+def pending_check(llm: LLMClient, exc: Exception, state: dict) -> dict[str, Any]:
+    """Keep an already generated candidate private while waiting for its independent check."""
+    if isinstance(exc, BudgetExceeded):
+        return {"error": str(exc), "retryable": False}
+    if isinstance(exc, LLMUnavailable):
+        return {"error": "尚未配置可用的复审模型，请联系管理员。", "retryable": False}
+    if isinstance(exc, Defer):
+        return {"error": "等待独立验题", "until": exc.until, "_resume": state}
+    status = getattr(getattr(llm, "on_request", None), "last_status", None)
+    if isinstance(exc, InvalidModelJSON) or status == 200:
+        reason = "AI 复审返回格式不完整，请重试。"
+    elif status == 429:
+        reason = "AI 复审服务限流，尚未得出结论，请稍后重试。"
+    elif status is None:
+        reason = "AI 复审服务连接失败或超时，尚未得出结论，请稍后重试。"
+    else:
+        reason = f"AI 复审服务请求失败（HTTP {status}），尚未得出结论，请稍后重试。"
+        if status != 408 and status < 500:
+            return {"error": reason, "retryable": False}
+    return {"error": reason, "retryable": True, "_resume": state}
 
 
 def review_answers(results: dict[str, dict[str, Any]], llm: LLMClient, *, existing: bool = False) -> None:
@@ -155,25 +177,10 @@ def review_answers(results: dict[str, dict[str, Any]], llm: LLMClient, *, existi
     # A limit on this follow-up must not lose or resubmit other questions.
     # LostLease and access failures still abort the work through the normal worker path.
     try:
-        data, _ = llm.chat_json(messages, task="basic", temperature=0.1, max_tokens=256 + 512 * len(keys))
+        data, _ = llm.chat_json(messages, task="blind_review", temperature=0.1, max_tokens=256 + 512 * len(keys))
     except (Defer, BudgetExceeded, LLMUnavailable, LLMFailed) as exc:
-        reason = "AI 复审服务未返回结果，请稍后重试。"
-        if isinstance(exc, BudgetExceeded):
-            reason = str(exc)
-        elif isinstance(exc, Defer):
-            reason = "AI 复审请求过多，请稍后重试。"
-        elif isinstance(exc, InvalidModelJSON):
-            reason = "AI 复审返回格式不完整，请重试。"
-        elif isinstance(exc, LLMUnavailable):
-            reason = "尚未配置可用的复审模型，请联系管理员。"
-        elif (status := getattr(getattr(llm, "on_request", None), "last_status", None)) == 429:
-            reason = "AI 复审服务限流，尚未得出结论，请稍后重试。"
-        elif status and status >= 400:
-            reason = f"AI 复审服务请求失败（HTTP {status}），尚未得出结论，请稍后重试。"
-        elif status is None:
-            reason = "AI 复审服务连接失败或超时，尚未得出结论，请稍后重试。"
         for key in keys:
-            results[key] = {"error": reason, "retryable": isinstance(exc, InvalidModelJSON)}
+            results[key] = pending_check(llm, exc, {} if existing else {"draft": results[key]})
         return
     checks = data.get("checks") if isinstance(data, dict) else None
     for index, key in enumerate(keys, 1):
@@ -183,5 +190,7 @@ def review_answers(results: dict[str, dict[str, Any]], llm: LLMClient, *, existi
             results[key]["ai_review"] = {"status": "matched"}
         elif existing and disagreement != _INCOMPLETE and isinstance(checks, list):
             results[key]["ai_review"] = {"status": "attention", "reason": _audit_note(checks, index, q, disagreement)}
+        elif not existing and disagreement == _INCOMPLETE:
+            results[key] = {"error": disagreement, "retryable": True, "_resume": {"draft": results[key]}}
         else:
             results[key] = {"error": disagreement, "retryable": True}

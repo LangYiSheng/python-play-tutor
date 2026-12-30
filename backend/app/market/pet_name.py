@@ -145,7 +145,8 @@ def moderate_pet_name(name: str, config: Mapping[str, Any]) -> None:
     if not (base_url and api_key and model):
         raise HTTPException(503, "伴宠昵称审核服务未配置，暂不可修改昵称")
 
-    cache_key = (base_url, model, unicodedata.normalize("NFKC", name).casefold())
+    effort = str(config.get("effort") or "")
+    cache_key = (base_url, model + "/" + effort, unicodedata.normalize("NFKC", name).casefold())
     cached = _cache_get(cache_key)
     if cached is not None:
         if not cached:
@@ -161,6 +162,8 @@ def moderate_pet_name(name: str, config: Mapping[str, Any]) -> None:
             {"role": "user", "content": json.dumps({"pet_name": name}, ensure_ascii=False)},
         ],
     }
+    if effort:
+        payload["reasoning_effort"] = effort
     try:
         with httpx.Client(timeout=MODERATION_TIMEOUT, follow_redirects=False) as client:
             response = client.post(

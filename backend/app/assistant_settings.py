@@ -120,6 +120,8 @@ def save_model(body: ModelInput, db: Annotated[Session, Depends(get_db)], user: 
     row = db.get(AssistantModelSettings, 1, with_for_update=True)
     if body.expected_revision != (row.revision if row else 0):
         raise HTTPException(409, "模型设置已修改，请重新加载，草稿已保留")
+    from .model_catalog import protect_base
+    protect_base(db, "student", body.model_dump(), body.api_key, body.clear_key)
     key = "" if body.clear_key else (body.api_key or configuration(db)["api_key"])
     if row is None:
         row = AssistantModelSettings(id=1, revision=0)

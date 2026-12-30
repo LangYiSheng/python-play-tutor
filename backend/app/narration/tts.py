@@ -69,7 +69,8 @@ class SpeechFailed(RuntimeError):
 
 def settings(db: Session | None = None) -> SpeechSettings:
     from ..service_connections import configuration
-    return cast(SpeechSettings, configuration("speech", db))
+    from ..model_catalog import speech_config
+    return cast(SpeechSettings, speech_config(db, configuration("speech", db)))
 
 
 def protocol(db: Session | None = None) -> str:

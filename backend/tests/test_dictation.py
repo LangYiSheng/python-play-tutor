@@ -1,0 +1,86 @@
+import base64
+import io
+import json
+import wave
+
+import httpx
+import pytest
+from sqlalchemy.orm import sessionmaker
+
+from app import dictation
+
+
+@pytest.fixture
+def connect(monkeypatch, db, client):
+    monkeypatch.setattr(dictation, "SessionLocal", sessionmaker(db.get_bind()))
+    monkeypatch.setattr(dictation, "asr_connection", lambda db: ("https://dashscope.aliyuncs.com", dictation.ASR_MODEL, "secret"))
+    return lambda: client.websocket_connect("/api/teacher/dictation", headers={"Origin": "http://testserver"})
+
+
+def test_teacher_dictation_preserves_tail_and_replaces_partial(connect, teacher, monkeypatch):
+    calls = []
+    async def recognize(client, model, pcm):
+        calls.append(len(pcm))
+        return ["请改", "请改成单选。", "难度低一点。"][len(calls) - 1]
+
+    monkeypatch.setattr(dictation, "recognize", recognize)
+    token = teacher["headers"]["Authorization"].split()[1]
+    with connect() as ws:
+        ws.send_text(token)
+        assert ws.receive_json()["type"] == "ready"
+        with connect() as second:
+            second.send_text(token)
+            assert "录音" in second.receive_json()["message"]
+        for _ in range(19):
+            ws.send_bytes(b"\x30\x04" * 1600)
+        assert ws.receive_json()["text"] == "请改"
+        for _ in range(4):
+            ws.send_bytes(bytes(3200))
+        assert ws.receive_json()["text"] == "请改成单选。"
+        ws.send_bytes(b"\x30\x04" * 1192)
+        ws.send_text("stop")
+        assert ws.receive_json()["text"] == "请改成单选。难度低一点。"
+        assert ws.receive_json() == {"type": "done", "text": "请改成单选。难度低一点。"}
+    assert calls == [18 * 3200, 23 * 3200, 2384]
+    assert not dictation._active
+
+
+def test_dictation_no_student_or_invalid_session(connect, student):
+    for key in [student["headers"]["Authorization"].split()[1], "unknown"]:
+        with connect() as ws:
+            ws.send_text(key)
+            assert ws.receive_json()["type"] == "error"
+
+
+def test_dictation_no_speech_and_error_dont_leak_secrets(connect, teacher, monkeypatch):
+    async def fail(*args):
+        raise RuntimeError("secret")
+
+    monkeypatch.setattr(dictation, "recognize", fail)
+    for sample in [bytes(3200), b"\x30\x04" * 1600]:
+        with connect() as ws:
+            ws.send_text(teacher["headers"]["Authorization"].split()[1])
+            assert ws.receive_json()["type"] == "ready"
+            ws.send_bytes(sample)
+            ws.send_text("stop")
+            result = ws.receive_json()
+            if any(sample):
+                assert result["type"] == "error" and "secret" not in result["message"]
+            else:
+                assert result == {"type": "done", "text": ""}
+
+
+def test_bailian_wav_format():
+    import asyncio
+
+    def reply(request):
+        body = json.loads(request.content)
+        audio = body["input"]["messages"][0]["content"][0]["input_audio"]["data"]
+        with wave.open(io.BytesIO(base64.b64decode(audio.split(",")[1])), "rb") as wav:
+            assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (16000, 1, 2)
+        return httpx.Response(200, json={"output": {"sentence": {"text": "改写"}}})
+
+    async def check():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(reply), base_url="https://example.org") as client:
+            assert await dictation.recognize(client, dictation.ASR_MODEL, bytes(3200)) == "改写"
+    asyncio.run(check())

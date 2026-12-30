@@ -134,7 +134,7 @@ export function buildRows(
     else if (point && !byPoint.has(point)) issue = "知识点不属于本章";
     else if (rec && !rec.pages.some((n) => n <= after)) issue = "本页尚未讲到该知识点";
     else if (page.question_ids.some((id) => !questions.has(id))) issue = "有题目已不可用，请先调整本页题单";
-    if (!issue && !restored && !initial && page.question_ids.length < pageLimit &&
+    if (!issue && !restored && !initial && (draft || !existing) && page.question_ids.length < pageLimit &&
         !rows.some((r) => !r.issue && r.page.after_page_no === after)) {
       page = place(page, "single_choice");
     }

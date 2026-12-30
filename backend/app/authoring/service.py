@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import Select, func, select
@@ -18,7 +20,7 @@ from .evidence import Sources, digest, public_pages
 from .models import AuthoringAction, AuthoringCall, AuthoringItem, AuthoringJob, AuthoringTemplate
 
 ACTIVE = ("queued", "running")
-_MODEL_ACTIONS = {"generate", "retry", "regenerate", "revise", "ai_review"}
+_MODEL_ACTIONS = {"generate", "retry", "regenerate", "revise", "replace", "ai_review"}
 _ANGLES = {
     "single_choice": ("追踪执行结果", "区分易混规则", "判断边界条件", "选择正确的实现", "诊断常见错误"),
     "multiple_choice": ("辨析多种执行结果", "比较等价写法", "识别错误推断", "检查适用条件"),
@@ -76,8 +78,14 @@ def get_job(db: Session, user: User, course: int, key: str, *, lock: bool = Fals
 
 def list_jobs(db: Session, user: User, course: int) -> dict:
     own_course(db, user, course)
-    jobs = db.scalars(_inbox_query(user, course))
-    return {"jobs": [summary(job) for job in jobs]}
+    # One chapter per activity or lesson. Use the frozen plan even for jobs
+    # created before chapter progress was shown. Never trust client UI state.
+    chapter = (select(AuthoringItem.plan["chapter_id"].as_integer())
+               .where(AuthoringItem.job_id == AuthoringJob.id, AuthoringItem.ordinal == 0)
+               .limit(1).scalar_subquery())
+    jobs = db.execute(_inbox_query(user, course).add_columns(chapter))
+    return {"jobs": [{**summary(job), "chapter_id": chapter_id if job.origin != "bank" else None}
+                     for job, chapter_id in jobs]}
 
 
 def _inbox_query(user: User, course: int) -> Select[AuthoringJob]:
@@ -101,12 +109,16 @@ def detail(db: Session, job: AuthoringJob, items: list[AuthoringItem] | None = N
     slots = [
         {
             "point_id": it.plan.get("point_id"),
-            **{k: v for k, v in it.plan.items() if k not in {"revision_note", "revision_refs"}},
+            **{k: v for k, v in it.plan.items() if k != "revision_note"},
             "topic": it.evidence["topic"],
             "evidence_pages": public_pages(it.evidence),
             "status": it.status,
             "reviewing": it.operation == "ai_review" and it.status in ACTIVE,
-            "revising": it.operation == "revise" and it.status in ACTIVE,
+            "revising": it.operation in {"revise", "replace"} and it.status in ACTIVE,
+            "retrying": bool(it.status in ACTIVE and it.result.get("retry_reason")),
+            "attempts": it.attempts,
+            "replacement": it.operation == "replace" or bool(it.result.get("replacement")),
+            "has_held_draft": bool(it.result.get("held_draft")),
             "version": it.version,
             "question_id": it.question_id,
             "checked": it.checked,
@@ -139,6 +151,7 @@ def refresh(job: AuthoringJob, items: list[AuthoringItem], *, first: bool = Fals
     job.counts = {
         "total": len(items),
         "completed": counts["review"] + counts["approved"],
+        "retrying": sum(1 for s in items if s.status in ACTIVE and (s.result or {}).get("retry_reason")),
         "failed": counts["failed"],
         "approved": counts["approved"],
         "review": counts["review"],
@@ -245,44 +258,96 @@ def _queue(it: AuthoringItem, action: Action, sources: Sources, settings: dict) 
         "generate": {"pending", "cancelled", "failed"},
         "retry": {"failed", "cancelled"},
         "regenerate": {"review", "failed", "cancelled"},
+        "replace": {"review"},
         "revise": {"review"},
         "ai_review": {"review"},
     }
     if it.status not in allowed[name]:
         raise HTTPException(409, "该题不在可生成范围，请刷新任务")
-    if it.result.get("suggestion"):
+    draft = it.result.get("suggestion")
+    if draft and name != "revise" and not (name == "replace" and not it.result.get("replacement")):
         raise HTTPException(409, "请先采纳或放弃修改建议")
     if name == "ai_review":
         review.require_reviewable(it.result)
         sources.validate(it)
-    if it.result.get("question"):
+    if draft:
+        # A follow-up must be able to fall back to the last verified suggestion.
+        # Keep the accepted question pinned separately throughout the conversation.
+        prior: dict[str, Any] = {"plan": it.plan, "evidence": it.evidence, "operation": it.operation}
+        if name == "replace":
+            prior.update(suggestion=draft, previous=it.result.get("previous"))
+            it.result = {**it.result, "held_draft": prior, "suggestion": None, "previous": None}
+        else:
+            it.result = {**it.result, "prior": prior}
+    elif it.result.get("question"):
         it.result = {**it.result, "original": {"plan": it.plan, "evidence": it.evidence, "checked": it.checked, "skipped": it.skipped}}
-    plan = {k: v for k, v in it.plan.items() if k not in {"revision_note", "revision_refs"}}
+    plan = {k: v for k, v in it.plan.items() if not k.startswith("revision_")}
     if name == "revise":
-        plan.update(revision_note=action.note, revision_refs=[r.model_dump(exclude_none=True) for r in action.refs])
-    if name == "regenerate":
+        plan.update(
+            revision_note=action.note,
+            revision_refs=[r.model_dump(exclude_none=True) for r in action.refs]
+            if "refs" in action.model_fields_set else it.plan.get("revision_refs", []),
+            revision_history=[t for t in it.plan.get("revision_history", []) if t["round"] not in action.omit_rounds],
+            revision_round=it.plan.get("revision_round", 0),
+        )
+    if name == "replace":
+        plan.update(note=action.note, refs=[r.model_dump(exclude_none=True) for r in action.refs])
+    if name in {"regenerate", "replace"}:
         angles = _ANGLES[it.plan["kind"]]
         plan["angle"] = angles[(angles.index(plan["angle"]) + 1) % len(angles)] if plan["angle"] in angles else angles[0]
     if name != "ai_review":
         it.plan = plan
         it.evidence = sources.freeze(plan, settings)
-    it.operation = name if name in {"revise", "ai_review"} else "generate"
+    it.operation = name if name in {"revise", "replace", "ai_review"} else "generate"
     it.status = "queued"
-    it.result = {k: v for k, v in it.result.items() if k not in {"suggestion", "error", "retry_reason"}}
+    it.result = {k: v for k, v in it.result.items() if k not in {"error", "retry_reason", "_resume"}}
     it.attempts = 0
     it.checked = it.skipped = False
     it.due = now()
 
 
+def suggest(it: AuthoringItem, result: dict[str, Any]) -> None:
+    """Advance only after verification. Never nest a chain of private answers."""
+    state = {k: v for k, v in it.result.items() if k not in {"prior", "retry_reason", "_resume"}}
+    if it.operation == "revise":
+        number = it.plan.get("revision_round", 0) + 1
+        history = it.plan.get("revision_history", [])
+        # Citation ordinals are local to a single message. Never replay an old
+        # ordinal against another reference, or send a removed quote as history.
+        text = re.sub(r"\[引用\d+]", "", it.plan.get("revision_note", "")).strip()
+        if text:
+            history = [*history, {"round": number, "note": text}][-6:]
+        it.plan = {**it.plan, "revision_round": number, "revision_history": history}
+    else:
+        state["replacement"] = True
+    previous = (state.get("suggestion") or {}).get("question")
+    it.result = {**state, "previous": previous, "suggestion": result}
+
+
 def restore(it: AuthoringItem) -> None:
+    state = dict(it.result)
+    state.pop("_resume", None)
+    state.pop("error", None)
+    # Cancel/failure rolls back one in-flight request. Discard of a completed
+    # replacement restores any edit that was on screen before "换一道".
+    prior = state.pop("prior", None) or state.pop("held_draft", None)
+    if prior:
+        it.plan, it.evidence, it.operation = prior["plan"], prior["evidence"], prior["operation"]
+        if "suggestion" in prior:
+            state.update(suggestion=prior["suggestion"], previous=prior["previous"])
+            state.pop("replacement", None)
+        it.result = state
+        return
     previous = it.result.get("original")
     if previous:
         it.plan = previous["plan"]
         it.evidence = previous["evidence"]
         it.checked = previous["checked"]
         it.skipped = previous["skipped"]
-        it.result = {k: v for k, v in it.result.items() if k not in {"original", "suggestion"}}
+        for key in ("original", "suggestion", "previous", "replacement"):
+            state.pop(key, None)
         it.operation = "generate"
+    it.result = state
 
 
 def _review(it: AuthoringItem, action: Action, inventory: review.Inventory | None) -> None:
@@ -326,7 +391,12 @@ def act(db: Session, user: User, course_id: int, job_id: str, body: Action) -> d
     course = own_course(db, user, course_id, exclusive=True)
     job = get_job(db, user, course_id, job_id, lock=True)
     receipt = db.get(AuthoringAction, (job_id, body.request_id))
-    fingerprint = digest(body.model_dump())
+    # An absent refs field inherits the last turn. An explicit [] removes the
+    # references. Preserve existing receipts for actions without newer fields.
+    receipt_body = body.model_dump(exclude={"omit_rounds"} if not body.omit_rounds else set())
+    if body.action == "revise" and "refs" not in body.model_fields_set:
+        receipt_body.pop("refs")
+    fingerprint = digest(receipt_body)
     if receipt:
         if receipt.digest != fingerprint:
             raise HTTPException(409, "请求编号已使用，请重新发起操作")

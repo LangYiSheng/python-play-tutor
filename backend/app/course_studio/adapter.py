@@ -34,9 +34,10 @@ def authoring_chapter(db: Session, user: User, chapter_id: int, instance_id: int
     return chapter
 
 
-def authoring_settings(db: Session | None = None) -> dict[str, Any]:
+def authoring_settings(db: Session | None = None, *, group: str = "authoring") -> dict[str, Any]:
     """Read encrypted authoring AI settings from Reborn service_settings."""
-    return dict(service_connections.configuration("authoring", db))
+    from ..model_catalog import authoring_config
+    return authoring_config(db, dict(service_connections.configuration("authoring", db)), group)
 
 
 def authoring_unavailable_reason(db: Session | None = None) -> str | None:

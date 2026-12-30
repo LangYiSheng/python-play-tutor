@@ -1,11 +1,12 @@
 import { useId, useMemo, useRef, useState } from "react";
-import { Check, Diff, Eye, PencilLine, Sparkles, X } from "lucide-react";
+import { ArrowUpRight, Check, Diff, Eye, PencilLine, RotateCcw, Sparkles, X } from "lucide-react";
+import { ErrorNotice } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { QTypeTag } from "@/features/assessments/studio-v2-shared";
-import type { AuthoringEdit, AuthoringSlot } from "@/lib/authoring-api";
+import type { AuthoringEdit, AuthoringQuestion, AuthoringSlot } from "@/lib/authoring-api";
 import { Composer, hasMissing, type PageCitation, type Prompt } from "./composer";
 import { answerValues, explanationOf, QuestionNotices, QuestionView } from "./question";
 import { Verification } from "./verification";
@@ -136,42 +137,84 @@ function shortcuts(value: string) {
   });
 }
 
-export function AIEdit({ slot, number, session, close, prompt, setPrompt, citation }: RevisionProps & {
-  prompt: Prompt; setPrompt: (prompt: Prompt) => void; citation: PageCitation;
+export function SlideLink({ question }: { question: AuthoringQuestion }) {
+  const page = question.source?.page_no;
+  const materialId = question.source?.material_id;
+  if (typeof page !== "number" || typeof materialId !== "number") return null;
+  return <button type="button" className="qr-slide-link" title="在课件对照中定位本题出处"
+    onClick={() => window.dispatchEvent(new CustomEvent("authoring-locate-slide", { detail: { page, materialId } }))}>
+    课件第 {page} 页<ArrowUpRight size={13} />
+  </button>;
+}
+
+function History({ slot, omitted = [], toggle }: {
+  slot: AuthoringSlot; omitted?: number[]; toggle?: (round: number) => void;
+}) {
+  const history = slot.revision_history;
+  if (!history?.length) return null;
+  return <details className="qr-history">
+    <summary>{toggle ? "沿用要求" : "改题记录"} · {history.length - omitted.length} 条</summary>
+    <ol>
+      {history.map(({ round, note }) => <li key={round} data-omitted={omitted.includes(round)}>
+        <span>第 {round} 轮</span>
+        <p>{note}</p>
+        {toggle && <Button size="sm" variant="ghost" onClick={() => toggle(round)}
+          aria-label={(omitted.includes(round) ? "恢复" : "移除") + "第 " + round + " 轮要求"}>
+          {omitted.includes(round) ? "恢复" : "移除"}
+        </Button>}
+      </li>)}
+    </ol>
+  </details>;
+}
+
+export function AIEdit({ slot, number, session, close, prompt, setPrompt, citation, replace }: RevisionProps & {
+  prompt: Prompt; setPrompt: (prompt: Prompt) => void; citation: PageCitation; replace?: boolean;
 }) {
   const disabled = !!session.busy;
-  const valid = (prompt.text.trim() || prompt.refs.length) && !hasMissing(prompt);
-  async function revise() {
-    if (await session.action("revise", [slot], { note: prompt.text, refs: prompt.refs })) close();
+  const [omitted, omit] = useState<number[]>([]);
+  const draft = !replace && slot.suggestion;
+  const question = draft || slot.question!;
+  const checks = draft ? slot.suggestion_checks : slot;
+  async function revise(value: Prompt) {
+    if (disabled || hasMissing(value) || (!replace && !value.text.trim() && !value.refs.length)) return;
+    const details = { note: value.text, refs: value.refs, ...(omitted.length ? { omit_rounds: omitted } : {}) };
+    if (await session.action(replace ? "replace" : "revise", [slot], details)) close();
   }
   return <>
     <div className="wf-scroll">
       <div className="wf-editor qr-original">
-        <h3>第 {number} 题 · 原题</h3>
-        <QuestionNotices slot={slot} />
-        <QuestionView question={slot.question!} blocked={!!slot.blocked_reason} disputed={slot.ai_review?.status === "attention" && !slot.checked}
-          meta={<>{slot.topic}<Verification question={slot.question!} checks={slot} /></>} />
+        <div className="wf-line flex-wrap">
+          <h3>第 {number} 题 · {replace ? "换一道" : draft ? "接着上一稿修改" : "原题"}</h3>
+          {!replace && !!slot.revision_round && <span className="wf-meta">已改 {slot.revision_round} 轮</span>}
+        </div>
+        {replace && <p className="text-sm text-muted-foreground">
+          保留题型、知识点、难度和整批要求。可调整下方的本题补充和引用，确认替换前会保留{slot.suggestion ? "当前修改稿和原题" : "原题"}。
+        </p>}
+        {checks && <QuestionNotices slot={checks} />}
+        <QuestionView question={question} blocked={!!checks?.blocked_reason} disputed={checks?.ai_review?.status === "attention" && !slot.checked}
+          meta={<>{[question.source?.difficulty, slot.topic].filter(Boolean).join(" · ")}<SlideLink question={question} />
+            <Verification question={question} checks={checks} /></>} />
       </div>
     </div>
     <div className="qr-request">
       <div className="wf-editor">
-        <PencilLine className="qr-pen" aria-hidden />
-        <Composer label="修改要求" hint="想怎么改这道题？按 @ 引用资料" value={prompt} change={setPrompt}
-          compact disabled={disabled} slot={slot} citation={citation} extra={<>
-            {shortcuts(prompt.text).map(({ label, pressed, text }) => {
-              return <Button key={label} size="sm" variant="ghost" aria-pressed={pressed}
-                disabled={disabled || text.length > 1500}
-                onClick={() => setPrompt({ ...prompt, text })}>
-                {label}
-              </Button>;
-            })}
-            <div className="qr-actions">
-              <Button size="sm" variant="ghost" disabled={disabled} onClick={close}>取消</Button>
-              <Button size="sm" disabled={disabled || !valid} onClick={() => void revise()}>
-                <Sparkles />生成修改建议
-              </Button>
-            </div>
-          </>} />
+        {!replace && <History slot={slot} omitted={omitted} toggle={round => {
+          if (!disabled) omit(current => current.includes(round) ? current.filter(n => n !== round) : [...current, round]);
+        }} />}
+        <div className="relative">
+          <PencilLine className="qr-pen" aria-hidden />
+          <Composer label={replace ? "换题要求" : "修改要求"}
+            hint={replace ? "本题补充，可留空。按 @ 引用资料" : draft ? "继续修改这一稿，按 @ 引用资料" : "想怎么改这道题？按 @ 引用资料"}
+            value={prompt} change={setPrompt} limit={replace ? 500 : 1500} compact disabled={disabled} slot={slot}
+            citation={citation} onCancel={close} onSend={revise} allowEmpty={replace}
+            sendLabel={replace ? "生成新题" : "生成修改建议"} extra={!replace && <>
+              {shortcuts(prompt.text).map(({ label, pressed, text }) =>
+                <Button key={label} size="sm" variant="ghost" aria-pressed={pressed}
+                  disabled={disabled || text.length > 1500} onClick={() => setPrompt({ ...prompt, text })}>
+                  {label}
+                </Button>)}
+            </>} />
+        </div>
       </div>
     </div>
   </>;
@@ -191,14 +234,17 @@ function RevisionLine({ row }: { row: DiffLine }) {
   </Revision>;
 }
 
-export function CompareSuggestion({ session, slot, number }: {
-  session: Pick<Workflow, "busy" | "action">; slot: AuthoringSlot; number: number;
+export function CompareSuggestion({ session, slot, number, edit }: {
+  session: Pick<Workflow, "busy" | "action"> & Partial<Pick<Workflow, "suspend">>;
+  slot: AuthoringSlot; number: number; edit?: (mode: "ai" | "replace") => void;
 }) {
   const [result, showResult] = useState(false);
+  const [original, compareOriginal] = useState(false);
   const [allFields, showAll] = useState(false);
   const panel = useRef<HTMLElement>(null);
   const id = useId();
-  const { question, suggestion } = slot;
+  const { suggestion } = slot;
+  const question = (!original && slot.previous_suggestion) || slot.question;
   const fields = useMemo(() => question && suggestion ? questionDiff(question, suggestion) : [], [question, suggestion]);
   if (!suggestion) return null;
   const comparing = !!question && !result;
@@ -211,20 +257,30 @@ export function CompareSuggestion({ session, slot, number }: {
     <section className="wf-scroll" ref={panel}>
       <div className="wf-editor qr-results">
         <div className="wf-line qr-head">
-          <h3>第 {number} 题 · 修改建议</h3>
-          {question && <Button size="sm" variant="outline" className="ml-auto" aria-controls={id} onClick={() => {
-            showResult(!result);
-            if (panel.current) panel.current.scrollTop = 0;
-          }}>
-            {comparing ? <><Eye />显示结果</> : <><Diff />显示差异</>}
-          </Button>}
+          <h3>第 {number} 题 · {slot.replacement ? "新题" : "修改建议"}</h3>
+          {!!slot.revision_round && <span className="wf-meta">第 {slot.revision_round} 轮</span>}
+          <div className="wf-line ml-auto flex-wrap">
+            {comparing && slot.previous_suggestion && <Button size="sm" variant="ghost" aria-controls={id}
+              onClick={() => { compareOriginal(!original); if (panel.current) panel.current.scrollTop = 0; }}>
+              {original ? "对比上一稿" : "对比原题"}
+            </Button>}
+            {question && <Button size="sm" variant="outline" aria-controls={id} onClick={() => {
+              showResult(!result);
+              if (panel.current) panel.current.scrollTop = 0;
+            }}>
+              {comparing ? <><Eye />显示结果</> : <><Diff />显示差异</>}
+            </Button>}
+          </div>
         </div>
+        <ErrorNotice message={slot.error} />
+        <History slot={slot} />
         <div id={id} role="region" aria-label={comparing ? "题目修改差异" : "修改后的题目"} className="qr-content">
           {slot.suggestion_checks && <QuestionNotices slot={slot.suggestion_checks} />}
           {comparing ? <div className="qr-diff">
             <div className="wf-line qr-overview">
               <QTypeTag kind={suggestion.kind === "python" ? String(suggestion.source?.coding_type ?? "design") : suggestion.kind} />
               <span className="wf-meta truncate">{slot.topic}</span>
+              <SlideLink question={suggestion} />
               <Verification checks={slot.suggestion_checks} question={suggestion} />
               <span className="qr-legend">
                 {removed + added ? <>
@@ -248,17 +304,27 @@ export function CompareSuggestion({ session, slot, number }: {
               </div>
             </section>)}
           </div> : <QuestionView question={suggestion} blocked={!!slot.suggestion_checks?.blocked_reason}
+            disputed={slot.suggestion_checks?.ai_review?.status === "attention"}
             meta={<>{[suggestion.source?.difficulty, slot.topic].filter(Boolean).join(" · ")}
+              <SlideLink question={suggestion} />
               <Verification question={suggestion} checks={slot.suggestion_checks} /></>} />}
         </div>
       </div>
     </section>
-    <DialogFooter className="wf-footer">
+    <DialogFooter className="wf-footer qr-footer">
+      {session.suspend && <Button variant="ghost" disabled={!!session.busy} className="mr-auto"
+        onClick={() => session.suspend?.(true)}>暂存退出</Button>}
+      {edit && !slot.replacement && <Button variant="ghost" disabled={!!session.busy} onClick={() => edit("replace")}>
+        <RotateCcw />换一道
+      </Button>}
       <Button variant="outline" disabled={!!session.busy} onClick={() => void session.action("discard", [slot])}>
-        <X />保留原题
+        <X />{slot.has_held_draft ? "返回修改稿" : "保留原题"}
       </Button>
+      {edit && <Button variant="outline" disabled={!!session.busy} onClick={() => edit("ai")}>
+        <Sparkles />继续改题
+      </Button>}
       <Button disabled={!!session.busy || !!slot.suggestion_checks?.blocked_reason} onClick={() => void session.action("accept", [slot])}>
-        <Check />采用修改
+        <Check />{slot.replacement ? "确认替换" : "采用修改"}
       </Button>
     </DialogFooter>
   </>;

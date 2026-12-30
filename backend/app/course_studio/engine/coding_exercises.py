@@ -531,7 +531,7 @@ def _blind_solve(llm: llm_mod.LLMClient, item: dict[str, Any], *, max_tokens: in
             {"role": "system", "content": prompts.PROMPT_CODING_BLIND_SOLVE_SYSTEM},
             {"role": "user", "content": user_prompt},
         ],
-        task="coding", temperature=0.2, max_tokens=max_tokens,
+        task="solve", temperature=0.2, max_tokens=max_tokens,
     )
     if not isinstance(data, dict):
         return ""

@@ -147,6 +147,7 @@ class Action(Strict):
         "generate",
         "retry",
         "regenerate",
+        "replace",
         "cancel",
         "stop",
         "check",
@@ -167,6 +168,7 @@ class Action(Strict):
     plan: Plan | None = None
     note: str = Field(default="", max_length=1500)
     refs: Refs = Field(default_factory=list)
+    omit_rounds: list[PositiveInt] = Field(default_factory=list, max_length=6)
     edit: Edit | None = None
     _context = field_validator("context")(valid_context)
 
@@ -178,8 +180,12 @@ class Action(Strict):
             raise ValueError("请指定题目")
         if len({s.id for s in self.slots}) != len(self.slots):
             raise ValueError("同一题目不能重复操作")
-        if self.action in {"revise", "edit", "accept", "discard", "ai_review"} and len(self.slots) != 1:
+        if self.action in {"revise", "replace", "edit", "accept", "discard", "ai_review"} and len(self.slots) != 1:
             raise ValueError("请逐题操作")
+        if self.action == "replace" and len(self.note) > 500:
+            raise ValueError("本题补充最多 500 字")
+        if self.omit_rounds and self.action != "revise":
+            raise ValueError("仅改题时可以移除历史要求")
         if self.action == "revise" and not self.note.strip() and not self.refs:
             raise ValueError("请填写改题要求")
         if self.action == "edit" and (not self.edit or not self.edit.model_dump(exclude_none=True)):

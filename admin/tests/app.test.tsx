@@ -14,8 +14,8 @@ let shouldCrashSystemRoute = false;
 let shouldRejectVoicesChunk = false;
 let voicesMountedCount = 0;
 
-vi.mock("../src/features/management/settings", () => ({
-  GlobalSettings: () => {
+vi.mock("../src/features/management/model-center", () => ({
+  ModelCenter: () => {
     if (shouldCrashSystemRoute) throw new Error("全站设置渲染失败");
     return <h1>全站设置面板</h1>;
   },
@@ -127,7 +127,7 @@ it("opens the administrator workspace before any class exists", async () => {
   expect(screen.queryByRole("link", { name: "用户账号" })).toBeNull();
   await user.click(screen.getByRole("button", { name: /管理员/ }));
   await user.click(await screen.findByRole("menuitem", { name: /进入平台管理台/ }));
-  for (const name of ["全站运行概览", "课程与班级", "用户账号", "服务与角色设置", "任务与判题运维"]) {
+  for (const name of ["全站运行概览", "课程与班级", "用户账号", "模型库", "功能用模", "用量与并发", "教学角色", "任务与判题运维"]) {
     expect(screen.getByRole("link", { name })).toBeVisible();
   }
   expect(screen.queryByRole("link", { name: "课程包" })).not.toBeInTheDocument();
@@ -1246,7 +1246,7 @@ it("isolates route and floating MyVoicesDialog failures in App while keeping sid
   expect(location.pathname).toBe("/teacher/overview");
 
   // Navigating back to system and recovering via "重试"
-  await user.click(screen.getByRole("link", { name: "服务与角色设置" }));
+  await user.click(screen.getByRole("link", { name: "模型库" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("全站设置渲染失败");
   shouldCrashSystemRoute = false;
   await user.click(screen.getByRole("button", { name: "重试" }));

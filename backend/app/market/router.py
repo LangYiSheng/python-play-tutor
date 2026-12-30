@@ -135,7 +135,8 @@ def appearance(body: AppearanceInput, db: Database, user: Viewer) -> dict[str, A
             raise HTTPException(422, "请先选用已拥有的对应商品")
         if profile is None or profile.pet_name != parsed_name:
             # Release any read transaction before the outbound moderation request.
-            config = assistant_settings.configuration(db)
+            from ..model_catalog import assistant_config
+            config = assistant_config(db, assistant_settings.configuration(db), "pet")
             db.rollback()
             moderate_pet_name(parsed_name, config)
         fields.pop("pet_name_statement")

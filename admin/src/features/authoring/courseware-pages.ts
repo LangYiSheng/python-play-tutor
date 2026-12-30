@@ -6,6 +6,7 @@ export type Link = {
   page_no: number;
   title: string;
   reason: string;
+  origin?: "本题出处" | "建议出处";
   excerpt?: boolean;
   quote?: string;
 };
@@ -73,6 +74,8 @@ export function relatedPages(
     const source = q?.source;
     if (typeof source?.material_id === "number" && typeof source.page_no === "number") {
       add(source.material_id, source.page_no, q === slot.suggestion ? "建议出处" : "本题出处");
+      const page = pages.get(pageKey({ material_id: source.material_id, page_no: source.page_no }));
+      if (page) page.origin = q === slot.suggestion ? "建议出处" : "本题出处";
     }
   }
   for (const page of slot.evidence_pages ?? []) add(page.material_id, page.page_no, "命题依据", page);

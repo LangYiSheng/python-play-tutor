@@ -11,7 +11,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.authoring import generation, worker
 from app.authoring.dispatch import claim
-from app.authoring.limits import BudgetExceeded, Defer, Limits, LostLease, Observer, aware
+from app.authoring.limits import AllocationObserver, BudgetExceeded, Defer, Limits, LostLease, Observer, ProviderCap, aware
 from app.authoring.models import AuthoringCall, AuthoringItem, AuthoringJob
 from app.course_content.question_contracts import QuestionInput
 from app.course_studio import adapter
@@ -155,11 +155,14 @@ def test_explicit_second_answer_is_scoped_and_disagreement_blocks_bulk_approval(
     assert len(calls) == 1
 
 
-def test_ai_review_failure_restores_existing_draft_and_edit_invalidates_audit(kit, monkeypatch):
+def test_ai_review_failure_restores_existing_draft_and_edit_invalidates_audit(kit, db, monkeypatch):
     job = kit.run(kit.request("/jobs", kit.plan(1), 202)["id"])
     original = job["slots"][0]
     monkeypatch.setattr(worker.LLMClient, "chat_json", lambda *a, **kw: ({"checks": []}, {}))
     kit.act(job, "ai_review", ["1"])
+    for _ in range(2):
+        assert kit.run(job["id"])["slots"][0]["retrying"]
+        _ready(db)
     failure = kit.run(job["id"])
     slot = failure["slots"][0]
     assert not slot["ai_review"] and "完整判断" in slot["error"] and slot["question"] == original["question"]
@@ -326,8 +329,9 @@ def test_item_fallback_only_retries_gaps_and_unknown_fault_sanitized(kit, db, mo
 
     kit.act(current, "retry", ["3"])
     monkeypatch.setattr(generation, "generate_batch", outage)
-    kit.run(job["id"])
-    _ready(db)
+    for _ in range(2):
+        assert kit.run(job["id"])["slots"][2]["retrying"]
+        _ready(db)
     result = kit.run(job["id"])
     assert result["failed"] == 1 and not claim(kit.factory)
     assert "secrets" not in str(result)
@@ -336,12 +340,12 @@ def test_item_fallback_only_retries_gaps_and_unknown_fault_sanitized(kit, db, mo
 def test_dispatch_splits_caps_and_two_teachers(kit, db, admin_account):
     a = kit.request("/jobs", kit.plan(48), 202)
     b = kit.request("/jobs", kit.plan(8), 202, headers=admin_account["headers"])
-    claims = [claim(kit.factory) for _ in range(4)]
-    assert [len(work.keys) for work in claims] == [4] * 4
+    claims = [claim(kit.factory) for _ in range(8)]
+    assert [len(work.keys) for work in claims] == [4] * 8
     assert {claims[0].job_id, claims[1].job_id} == {a["id"], b["id"]}
-    assert sorted(work.job_id for work in claims) == sorted([a["id"], b["id"]] * 2)
+    assert sorted(work.job_id for work in claims) == sorted([a["id"]] * 6 + [b["id"]] * 2)
     assert not claim(kit.factory)
-    assert db.scalar(select(func.count(func.distinct(AuthoringItem.lease)))) == 4
+    assert db.scalar(select(func.count(func.distinct(AuthoringItem.lease)))) == 8
     assert not kit.seen
     kit.act(a, "stop")
     # Stopped jobs never recover their old lease, and the other teacher retains both.
@@ -352,6 +356,122 @@ def test_dispatch_splits_caps_and_two_teachers(kit, db, admin_account):
     assert not kit.seen
     current = kit.request("/jobs/" + a["id"])
     assert all(i["status"] == "cancelled" for i in current["slots"])
+
+
+def test_ten_permits_keep_planning_and_rewriting_available_during_generation(kit, db):
+    assert Limits().parallel == 10
+    job = kit.request("/jobs", kit.plan(48), 202)
+    revision = db.get(CourseInstance, kit.course).revision
+    db.rollback()
+    guards = []
+    for _ in range(8):
+        work = claim(kit.factory)
+        guard = Observer(kit.factory, work, None, 180)
+        guard.set_route("basic", "shared")
+        guard.before("m", 400, 100)
+        guards.append(guard)
+    assert not claim(kit.factory)
+    # Even with spare global capacity, more bulk calls must wait. Hold the
+    # eight generation calls while admitting an independent interactive batch.
+    for action in ("revise", "replace"):
+        task = kit.request("/jobs", kit.plan(1), 202)
+        db.execute(update(AuthoringItem).where(AuthoringItem.job_id == task["id"]).values(operation=action))
+        db.commit()
+        work = claim(kit.factory)
+        assert work.lane == "revise"
+        guard = Observer(kit.factory, work, None, 180)
+        guard.set_route("basic", "shared")
+        if action == "replace":
+            with pytest.raises(Defer):
+                guard.before("m", 400, 100)
+            break
+        guard.before("m", 400, 100)
+        guards.append(guard)
+    plan = AllocationObserver(db, kit.teacher["id"], kit.course, revision, 120)
+    plan.set_route("plan", "shared")
+    plan.before("m", 400, 100)
+    guards.append(plan)
+    assert db.scalar(select(func.count()).select_from(AuthoringCall)) == 10
+    db.rollback()
+    extra = AllocationObserver(db, kit.teacher["id"], kit.course, revision, 120)
+    with pytest.raises(Defer):
+        extra.before("m", 400, 100)
+    for guard in guards:
+        guard.after(200, {}, 0.1, None)
+    assert kit.request("/jobs/" + job["id"])["usage"]["requests"] == 8
+
+
+def test_provider_limits_and_cooldowns_do_not_block_another_provider(kit):
+    kit.request("/jobs", kit.plan(12), 202)
+    limits = Limits(providers={"a": ProviderCap(parallel=1), "b": ProviderCap(rpm=1)})
+    a, b, c = [Observer(kit.factory, claim(kit.factory), limits, 180) for _ in range(3)]
+    a.set_route("basic", "a")
+    b.set_route("basic", "a")
+    c.set_route("blind_review", "b")
+    a.before("m", 400, 100)
+    with pytest.raises(Defer):
+        b.before("m", 400, 100)
+    a.after(429, {}, 0.1, 20)
+    with pytest.raises(Defer):
+        b.before("m", 400, 100)
+    c.before("m", 400, 100)
+    c.after(200, {}, 0.1, None)
+    b.set_route("basic", "b")
+    with pytest.raises(Defer):
+        b.before("m", 400, 100)
+
+
+def test_live_limits_and_usage_are_admin_only(kit, db, client, admin_account):
+    path = "/api/teacher/authoring-limits"
+    admin = admin_account["headers"]
+    assert client.get(path, headers=kit.teacher["headers"]).status_code == 403
+    job = kit.request("/jobs", kit.plan(10), 202)
+    kit.run(job["id"])
+    original = client.get(path, headers=admin).json()
+    assert original["usage"][0]["tokens"] == 300 and original["usage"][0]["cached"] == 150
+    assert original["waiting"] == {"generate": 6}
+    assert original["usage"][0]["model"] == "test-model" and "dummy" not in str(original)
+    assert original["usage"][0]["elapsed_ms"] == 250 and original["usage"][0]["timed"] == 1
+    assert original["usage"][0]["reserved"] == original["usage"][0]["untracked"] == 0
+    db.execute(update(AuthoringCall).values(
+        lane="legacy", attempt=0, elapsed_ms=None, status_code=429, input_tokens=0, output_tokens=0,
+        cache_hits=None, cooldown=now() + timedelta(seconds=60),
+    ))
+    db.commit()
+    early = client.get(path, headers=admin).json()["usage"][0]
+    assert early["lane"] == "legacy" and early["untracked"] == 1 and early["timed"] == 0
+    assert early["cooldown"] and early["reserved"] == early["tokens"] > 0 and early["cached"] is None
+    assert early["failed"] == 1
+    body = {"revision": original["revision"], "limits": original["limits"] | {"generate": 1}}
+    assert client.put(path, json=body, headers=kit.teacher["headers"]).status_code == 403
+    assert client.put(path, json=body | {"limits": {"parallel": 0}}, headers=admin).status_code == 422
+    assert client.put(path, json=body, headers=admin).status_code == 200
+    assert client.put(path, json=body, headers=admin).status_code == 409
+    assert claim(kit.factory) and not claim(kit.factory)
+
+
+def test_deferred_review_resumes_only_the_private_unchecked_candidate(kit, db, monkeypatch):
+    job = kit.request("/jobs", kit.plan(2), 202)
+
+    def reviewed(slots, **kwargs):
+        result = kit.fake(slots, **kwargs)
+        result["2"] = {"error": "等待验题", "_resume": {"draft": result["2"]}, "until": now() + timedelta(minutes=1)}
+        return result
+
+    def blind(llm, messages, **kwargs):
+        assert "answer" not in messages[1]["content"]
+        assert kwargs["task"] == "blind_review"
+        return {"checks": [{"id": 1, "choices": [{"fact": "根据条件", "selected": i == 1} for i in range(4)]}]}, {}
+
+    monkeypatch.setattr(generation, "generate_batch", reviewed)
+    monkeypatch.setattr(worker.LLMClient, "chat_json", blind)
+    partial = kit.run(job["id"])
+    assert partial["review"] == 1 and "_resume" not in str(partial)
+    assert partial["slots"][1]["attempts"] == 0 and not partial["slots"][1]["question"]
+    _ready(db)
+    done = kit.run(job["id"])
+    assert done["review"] == 2 and len(kit.seen) == 1
+    assert done["slots"][0] == partial["slots"][0] and done["slots"][1]["ai_review"]["status"] == "matched"
 
 
 def test_crash_recovery_without_rebilling_and_quota_deferral(kit, db):
@@ -610,6 +730,127 @@ def test_open_legacy_draft_rechecks_fault_without_changing_original(kit, db):
     assert not fixed["slots"][0]["blocked_reason"] and not fixed["slots"][0]["warnings"]
     assert kit.act(fixed, "approve", ["1"])["approved"] == 1
     assert len(kit.seen) == 1
+
+
+def test_revision_thread_keeps_last_valid_draft_and_rechecks_each_round(kit, monkeypatch):
+    job = kit.run(kit.request("/jobs", kit.plan(2), 202)["id"])
+    job = kit.act(job, "check", ["1"])
+    original, sibling = job["slots"]
+    ref = {"kind": "page", "material_id": kit.mat, "page_no": 1, "quote": ""}
+    kit.act(job, "revise", ["1"], note="[引用1] 结合校园。", refs=[ref])
+    one = kit.run(job["id"])
+    first = one["slots"][0]
+    assert first["revision_round"] == 1 and first["revision_refs"] == [ref]
+    assert first["suggestion_checks"]["verification"] == "manual"
+    kit.act(one, "revise", ["1"], note="增加边界条件。")
+    two = kit.run(job["id"])
+    second = two["slots"][0]
+    task = kit.seen[-1][0][0]
+    assert task["question"]["prompt"] == first["suggestion"]["prompt"]
+    assert "结合校园" in task["note"] and "answer" not in task["question"]
+    assert second["previous_suggestion"] == first["suggestion"]
+    assert second["revision_round"] == 2 and second["revision_refs"] == [ref]
+    assert second["question"] == original["question"] and two["slots"][1] == sibling
+    kit.act(one, "revise", ["1"], 409, note="过期操作")
+    kit.act(two, "approve", ["1"], 409)
+    pending = kit.act(two, "revise", ["1"], note="重新措辞。", omit_rounds=[1], refs=[])
+    cancelled = kit.act(pending, "cancel", ["1"])
+    assert cancelled["slots"][0]["suggestion"] == second["suggestion"]
+    assert cancelled["slots"][0]["revision_history"] == second["revision_history"]
+    with monkeypatch.context() as changes:
+        changes.setattr(generation, "generate_batch", lambda *a, **k: {"1": {"error": "缺少依据"}})
+        kit.act(cancelled, "revise", ["1"], note="失败稿。")
+        failed = kit.run(job["id"])
+        assert failed["slots"][0]["suggestion"] == second["suggestion"]
+        assert failed["slots"][0]["revision_history"] == second["revision_history"]
+        assert "缺少依据" in failed["slots"][0]["error"]
+    kit.act(failed, "revise", ["1"], note="重新措辞。", omit_rounds=[1], refs=[])
+    three = kit.run(job["id"])
+    task = kit.seen[-1][0][0]
+    assert "结合校园" not in task["note"] and "增加边界条件" in task["note"] and "失败稿" not in task["note"]
+    assert task["question"]["prompt"] == second["suggestion"]["prompt"]
+    assert three["slots"][0]["revision_round"] == 3
+    assert three["slots"][0]["previous_suggestion"] == second["suggestion"]
+    assert three["slots"][0]["revision_refs"] == [] and three["slots"][1] == sibling
+    back = kit.act(three, "discard", ["1"])["slots"][0]
+    assert back["question"] == original["question"] and back["checked"] and not back["suggestion"]
+    assert "revision_history" not in back and not back["previous_suggestion"]
+
+
+def test_ten_question_types_use_only_latest_public_draft_for_three_rounds(kit, db):
+    """Exercise prompt assembly and rollback, with synthetic verified drafts."""
+    from app.authoring import service
+    from app.authoring.contracts import Action
+    from app.authoring.evidence import Sources
+
+    kinds = ("single_choice", "multiple_choice", "boolean", "fill", "code_order", "code_compare", "code_input")
+    plan = kit.plan(10, generate_ids=[])
+    for i, row in enumerate(plan["slots"]):
+        row["kind"] = kinds[i] if i < len(kinds) else "python"
+        if row["kind"] == "python":
+            row["coding_type"] = ("fill_code", "debug", "design")[i - len(kinds)]
+    job = kit.request("/jobs", plan, 202)
+    sources = Sources(db, db.get(User, kit.teacher["id"]), kit.course)
+    for item in service.items_for(db, job["id"]):
+        secret = "never-send-answers"
+        q = {
+            "kind": item.plan["kind"], "title": "循环", "prompt": f"{item.key} · 0",
+            "source": {"difficulty": "中", "explanation": secret},
+            "structure": {"goal": {"reference": secret}}, "answer": {"reference_solution": secret},
+            "hidden_cases": [secret], "samples": [{"input": "1", "output": "2"}],
+        }
+        item.result = {"question": q}
+        item.status = "review"
+        for n, note in enumerate(("更换场景，保留程序和答案。", "只补充解析。", "提高难度。"), 1):
+            action = Action.model_validate({
+                "request_id": uid(), "action": "revise", "slots": [{"id": item.key, "version": item.version}], "note": note,
+            })
+            service._queue(item, action, sources, item.evidence["rules"])
+            slots, pages, _, requirements = sources.prepare([item])
+            task = generation._task(slots[0], set(slots[0]["evidence"]))
+            messages = generation._messages([task], {p["page_no"]: p["text"] for p in pages}, requirements, [])
+            assert secret not in str(messages)
+            assert task["original"]["prompt"] == f"{item.key} · {n-1}"
+            if n == 3:
+                assert "更换场景" in task["note"] and "只补充解析" in task["note"]
+                assert task["difficulty"] == "难"
+            service.suggest(item, {"question": {**q, "prompt": f"{item.key} · {n}"}})
+            item.status = "review"
+        assert item.result["previous"]["prompt"] == f"{item.key} · 2"
+        service.restore(item)
+        assert item.result == {"question": q}
+
+
+def test_replace_is_an_explicit_preview_and_starts_a_new_conversation(kit):
+    job = kit.run(kit.request("/jobs", kit.plan(2), 202)["id"])
+    original = job["slots"][0]
+    kit.act(job, "replace", ["1", "2"], 422)
+    kit.act(job, "replace", ["1"], 422, note="a" * 501)
+    kit.act(job, "revise", ["1"], note="原有建议。")
+    first = kit.run(job["id"])
+    pending = kit.act(first, "replace", ["1"], note="新题补充。")
+    assert pending["slots"][0]["replacement"] and pending["slots"][0]["revising"]
+    replacement = kit.run(job["id"])
+    task = kit.seen[-1][0][0]
+    assert task["replace"] and task["note"] == "新题补充。" and "question" not in task
+    assert original["question"]["prompt"] in kit.seen[-1][-1]
+    row = replacement["slots"][0]
+    assert row["has_held_draft"] and row["replacement"] and row["question"] == original["question"]
+    assert row["suggestion"] and row["angle"] != original["angle"] and row["note"] == "新题补充。"
+    assert row["point_id"] == original["point_id"] and row["suggestion_checks"]["verification"]
+    kit.act(replacement, "approve", ["1"], 409)
+    restored = kit.act(replacement, "discard", ["1"])
+    assert restored["slots"][0]["suggestion"] == first["slots"][0]["suggestion"]
+    assert restored["slots"][0]["revision_history"] == first["slots"][0]["revision_history"]
+    kit.act(restored, "replace", ["1"], note="新题补充。")
+    success = kit.run(job["id"])
+    kept = kit.act(success, "accept", ["1"])
+    assert kept["slots"][0]["question"] == success["slots"][0]["suggestion"]
+    assert not kept["slots"][0]["replacement"] and not kept["slots"][0]["has_held_draft"]
+    kit.act(kept, "revise", ["1"], note="从这题开始改。")
+    another = kit.run(job["id"])
+    assert another["slots"][0]["revision_round"] == 1
+    assert "原有建议" not in kit.seen[-1][0][0]["note"] and "新题补充" in kit.seen[-1][0][0]["note"]
 
 
 def test_revise_preserving_answer_retries_only_the_changed_question(kit, db, monkeypatch):

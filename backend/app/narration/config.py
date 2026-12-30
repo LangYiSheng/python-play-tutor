@@ -9,9 +9,10 @@ from sqlalchemy.orm import Session
 
 from .contracts import AuthoringSettings
 
-def settings(db: Session | None = None) -> AuthoringSettings:
+def settings(db: Session | None = None, task: str = "lecture") -> AuthoringSettings:
     from ..service_connections import configuration
-    return cast(AuthoringSettings, configuration("authoring", db))
+    from ..model_catalog import narration_config
+    return cast(AuthoringSettings, narration_config(db, configuration("authoring", db), task))
 
 
 def unavailable_reason(db: Session | None = None) -> str | None:

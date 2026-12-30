@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from copy import copy
 import json
 import re
 import time
@@ -197,6 +198,8 @@ class LLMClient:
         self.max_tokens = max(128, int(settings.get("max_tokens") or 8000))
         self.effort = str(settings.get("effort") or "").strip()
         self.task_efforts = dict(settings.get("task_efforts") or {})
+        self.routes = dict(settings.get("routes") or {})
+        self.provider_id = str(settings.get("provider_id") or "legacy")
         self.check_cancel = check_cancel
         self.on_request = on_request
 
@@ -369,11 +372,23 @@ class LLMClient:
         allow_partial: bool = False,
     ) -> tuple[Any, dict[str, Any]]:
         """Execute a JSON-mode chat request and parse the returned payload."""
-        text, usage = self.chat_text(
+        task, _, fallback = task.partition(":")
+        fallback = fallback or {"solve": "coding", "blind_review": "basic"}.get(task, task)
+        client = self
+        if route := self.routes.get(task):
+            # A worker may share a client. Do not mutate its connection between requests.
+            client = copy(self)
+            client.base_url = route["base_url"]
+            client.api_key = route["api_key"]
+            client.provider_id = route["provider_id"]
+            model, effort = route["model"], route["effort"]
+        if callable(set_route := getattr(self.on_request, "set_route", None)):
+            set_route(task, client.provider_id)
+        text, usage = client.chat_text(
             messages,
             model=model,
             max_tokens=max_tokens,
-            effort=effort if effort is not None else self.task_efforts.get(task),
+            effort=effort if effort is not None else self.task_efforts.get(fallback),
             temperature=temperature,
             json_mode=True,
             allow_partial=allow_partial,

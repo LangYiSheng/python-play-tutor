@@ -76,6 +76,9 @@ class AuthoringCall(Base):
     job_id: Mapped[str] = mapped_column(ForeignKey("authoring_jobs.id", ondelete="CASCADE"), index=True)
     lease: Mapped[str] = mapped_column(String(36))
     slot_keys: Mapped[list[str]] = mapped_column(JSON)
+    provider_id: Mapped[str] = mapped_column(String(100), default="legacy", server_default="legacy")
+    lane: Mapped[str] = mapped_column(String(20), default="generate", server_default="generate")
+    attempt: Mapped[int] = mapped_column(default=1, server_default="1")
     model: Mapped[str] = mapped_column(String(200))
     reserved: Mapped[int]
     input_tokens: Mapped[int] = mapped_column(default=0)

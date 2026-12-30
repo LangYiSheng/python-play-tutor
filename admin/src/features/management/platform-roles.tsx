@@ -3,7 +3,7 @@ import { Check, ChevronDown, ChevronUp, Grid2x2, Upload } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { ErrorNotice } from "@/components/common";
+import { ErrorNotice, PageHeader } from "@/components/common";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -611,6 +611,13 @@ function EditRole({
       </DialogContent>
     </Dialog>
   );
+}
+
+export function TeachingRoles() {
+  return <div className="space-y-4">
+    <PageHeader title="教学角色" description="设置每个教学场景中的角色形象与对话风格。" />
+    <PlatformRoles />
+  </div>;
 }
 
 export function PlatformRoles() {

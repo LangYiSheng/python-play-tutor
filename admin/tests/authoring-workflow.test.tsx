@@ -291,6 +291,81 @@ describe("教师出题操作", () => {
     expect(send.mock.calls[0][2]).toMatchObject({ action: "approve", slots: [{ id: "b", version: 2 }] });
   });
 
+  it("换一道先展示原题和可编辑的要求，取消不调用模型，确认才发起单题替换", async () => {
+    const user = userEvent.setup();
+    const first = slot("a", { note: "保留校园场景" });
+    const initial = job({ slots: [first, slot("b")] });
+    const send = vi.spyOn(authoringApi, "act").mockResolvedValue(initial);
+    render(<ReviewSession initial={initial} cb={callbacks()} />);
+    await user.click(screen.getByRole("button", { name: "换一道" }));
+    expect(screen.getByRole("textbox", { name: "换题要求" })).toHaveTextContent("保留校园场景");
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(send).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "换一道" }));
+    await user.click(screen.getByRole("button", { name: "生成新题" }));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][2]).toMatchObject({
+      action: "replace", slots: [{ id: "a", version: 2 }], note: "保留校园场景", refs: [],
+    });
+  });
+
+  it("切题后回到上次修改稿，默认对比上一稿，再调整历史要求并继续修改", async () => {
+    const user = userEvent.setup();
+    const first = slot("a", {
+      revision_round: 2, revision_history: [{ round: 1, note: "去掉括号" }, { round: 2, note: "加一句说明" }],
+      revision_refs: [{ kind: "point", point_id: 72 }],
+      previous_suggestion: slot("上一稿").question, suggestion: slot("最新稿").question,
+      suggestion_checks: { verification: "computed", warnings: [] },
+    });
+    const initial = job({ slots: [slot("b"), first] });
+    const send = vi.spyOn(authoringApi, "act").mockResolvedValue(initial);
+    render(<ReviewSession initial={initial} cb={callbacks()} />);
+    expect(screen.getByRole("region", { name: "题目修改差异" })).toHaveTextContent("上一稿");
+    await user.click(screen.getByRole("button", { name: "对比原题" }));
+    expect(screen.getByRole("region", { name: "题目修改差异" })).toHaveTextContent("判断表达式 a");
+    await user.click(screen.getByRole("button", { name: /01.*判断/ }));
+    expect(screen.getByText("判断表达式 b")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /02.*判断/ }));
+    await user.click(screen.getByRole("button", { name: "继续改题" }));
+    expect(screen.getByText("判断表达式 最新稿")).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "修改要求" })).toHaveTextContent("知识点 72");
+    await user.click(screen.getByTitle("移除引用"));
+    await user.click(screen.getByText(/沿用要求/));
+    await user.click(screen.getByRole("button", { name: "移除第 1 轮要求" }));
+    await user.click(screen.getByRole("button", { name: "补充解析" }));
+    await user.click(screen.getByRole("button", { name: "生成修改建议" }));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][2]).toMatchObject({
+      action: "revise", slots: [{ id: "a", version: 2 }], note: expect.stringContaining("补充解析"), omit_rounds: [1], refs: [],
+    });
+  });
+
+  it("上百题时分开查看自动重试、未完成和需处理的题，标注题源可定位课件", async () => {
+    const user = userEvent.setup();
+    const slots = Array.from({ length: 102 }, (_, i) => slot(String(i + 1)));
+    slots[91] = slot("92", { status: "queued", retrying: true, attempts: 2, question: null });
+    slots[96] = slot("97", { status: "failed", error: "多次重试失败", question: null });
+    slots[100] = slot("101", { error: "AI 复审失败", question: {
+      ...slot("101").question!, source: { material_id: 18, page_no: 4, explanation: "循环" },
+    } });
+    const initial = job({ total: slots.length, review: 100, slots });
+    const locate = vi.fn();
+    window.addEventListener("authoring-locate-slide", locate);
+    try {
+      render(<ReviewSession initial={initial} cb={callbacks()} />);
+      expect(screen.getByText("102 题")).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "重试中 1" }));
+      expect(screen.getByText("等待第 2 次重试")).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "未完成 1" }));
+      expect(screen.getByText("第 97 题 · 生成失败")).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "需处理 1" }));
+      await user.click(screen.getByRole("button", { name: "课件第 4 页" }));
+      expect(locate.mock.calls[0][0].detail).toEqual({ materialId: 18, page: 4 });
+    } finally {
+      window.removeEventListener("authoring-locate-slide", locate);
+    }
+  });
+
   it("旧题的列表删除程序单独显示为代码，普通题干和原有代码块不重复转换", () => {
     const code = "ls = [1, 2, 3]\nls.pop(1)\ndel ls[0]\nprint(ls)";
     const q = slot("a").question!;
