@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from . import assistant_settings, service_connections
 from .integration_models import AssistantModelSettings
+from .model_capabilities import available_efforts
 
 CATALOG_ID = 4
 ASR_MODEL = "qwen-audio-3.1-asr-flash"
@@ -68,7 +69,8 @@ def supported_defaults(data: dict, pid: str, config: dict) -> dict:
         return config
     models = {m["id"]: m for m in extra["models"] if m["kind"] == "chat"}
     result = dict(config)
-    levels = models.get(config.get("model"), {}).get("efforts")
+    selected = models.get(config.get("model"))
+    levels = available_efforts(extra["base_url"], selected) if selected else None
     if levels is not None:
         key = "reasoning_effort" if pid == "student" else "effort"
         if config.get(key) not in levels:
@@ -276,6 +278,15 @@ def authoring_config(db: Session | None, config: dict, group: str = "authoring")
         config = {**config, **target, "task_efforts": {}}
     tasks = GROUPS["moderation"][1] if group == "moderation" else AUTHORING_TASKS
     overrides = {task: route for task in tasks if (route := routes.resolve(task))}
+    if group == "authoring":
+        # Set the level only on this operation. The older task_efforts fallbacks
+        # also affected blind review, independent solutions and revisions.
+        for task, level in routes.data.get("authoring_efforts", {}).items():
+            if task not in routes.data.get("bindings", {}):
+                route = overrides.setdefault(task, {
+                    **{k: base.get(k, "") for k in ("base_url", "api_key", "model")}, "provider_id": "legacy",
+                })
+                route["effort"] = level
     if group == "authoring" and target and "knowledge" not in overrides:
         # Knowledge extraction belongs to courseware even though it shares this client.
         overrides["knowledge"] = {

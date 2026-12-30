@@ -134,11 +134,11 @@ Pausing a chapter suspends learner access. Reopening it restores access to the c
 
 管理员通过 `GET /admin/model-catalog` 查看服务商、型号建议 `recommendations` 和功能分配。`POST /admin/model-catalog/discover` 获取模型列表，服务商报告的能力优先，已知型号补充缺项，无法确认的参数保留未知。`POST /admin/model-catalog/test` 仅接受 `provider`、`model`、`expected_revision`，向已登记的大语言模型发送固定测试内容，成功返回 `elapsed_ms`。读取和保存配置不会触发模型调用。
 
-`PUT /admin/model-catalog/provider` 与 `DELETE /admin/model-catalog/provider/{pid}` 维护服务商，`PUT /admin/model-catalog/bindings` 保存分配。写入须核对目录版本。编辑内置连接同时核对 `connection_revision`。原学生与教师连接的地址、协议、默认型号、密钥一致且一方完整包含另一方的模型信息时，目录只返回一项。客户端编辑此项时一并回传 `peer_revision`，服务端核对两份版本并在同一事务内更新，冲突返回 409。沿用加密密钥须保持原协议和地址。移除模型前应先切换使用该模型的功能。
+`PUT /admin/model-catalog/provider` 与 `DELETE /admin/model-catalog/provider/{pid}` 维护服务商，`PUT /admin/model-catalog/bindings` 保存分配。教师命题子项可传 `follow_model: true` 和 `effort`，仅覆盖思考等级，后续跟随命题组选择的模型。服务端按实际使用的模型校验等级。写入须核对目录版本。编辑内置连接同时核对 `connection_revision`。原学生与教师连接的地址、协议、默认型号、密钥一致且一方完整包含另一方的模型信息时，目录只返回一项。客户端编辑此项时一并回传 `peer_revision`，服务端核对两份版本并在同一事务内更新，冲突返回 409。沿用加密密钥须保持原协议和地址。移除模型前应先切换使用该模型的功能。
 
 管理员通过 `GET/PUT /teacher/authoring-limits` 读取与设置命题并发、日额度和各服务商限制。同路径下的 `/assistant` 管理学生个人和班级限额，`GET /report` 按北京时间自然日统计，起止日期均含当日，跨度最长 366 天。`view` 支持 `features`、`models`、`classes`、`students`。学生明细以提问当时所属班级为准，不含教师体验账号。历史记录未存模型实报值时，预算占用和实报用量分列。限额仍在北京时间 08:00 刷新。
 
-教师听写通过同源 WebSocket `/api/teacher/dictation` 连接，首条文本消息传递登录令牌。收到 `ready` 后发送单声道 16 kHz、16 位小端 PCM 二进制帧，单帧不超过 200 毫秒，单次至多两分钟。服务端的 `text` 事件替换本次临时文字。客户端发送 `stop` 后以 `done` 收尾，`error` 或断连不提交命题请求。
+教师听写通过同源 WebSocket `/api/teacher/dictation` 连接，首条文本消息传递登录令牌。收到 `ready` 后发送单声道 16 kHz、16 位小端 PCM 二进制帧，单帧不超过 200 毫秒，单次至多两分钟。服务端的 `text` 事件替换本次临时文字。短语音跳过没有词的环境声，已有预览但缺少最终文字时，保留预览并提示核对。客户端发送 `stop` 后以 `done` 收尾，`error` 或断连不提交命题请求。
 
 - GET `/teacher/services/speech/catalog`：用已保存地址与密钥拉取 TTS 模型，实时列表与内置列表合并；音色返回内置常用中文列表（复刻/设计音色仍可手填）。返回 `models`、`voices`、`model_source`；拉取失败回退内置列表，不阻断设置页。
 - POST `/teacher/services/speech/test`：用已保存配置合成一句短文本，返回 `elapsed_ms`、`bytes`、`format`、`model`、`voice`，不保存音频。未保存配置409，未保存密钥503，语音配置不可用409，供应商失败502；仅管理员可调用。
@@ -206,6 +206,7 @@ Pausing a chapter suspends learner access. Reopening it restores access to the c
 以下路径位于 `/api/teacher/courses/{course_id}/course-studio`，课程负责人及管理员可在未开班时使用（学生 403，未配置作者期模型触发 AI 任务返回 409）。
 
 - 教师主动调用 `POST /activity-assembly/plan`，提交 `chapter_id`、`category`、`mode`、`minutes`（10、20、30）、`difficulty`（易、中、难）和测验专用题开关 `assessment_only`。按本章可见课件、知识点和可用题型库存生成建议，返回 `strategy`、按教学顺序的 `rows`（知识点 ID、题型序列、备用数、课件上下文页码）、`estimated_seconds` 和因预算或编程批次上限裁去的题数 `trimmed`。仅客观练习支持 goals。该模式逐点返回每轮抽取数 `draw` 和目标题池 `pool_by_kind`，`slots` 为空，备用数为题池总数减抽取数。智能配题每点最多规划 20 道，按各知识点难度分别选择每轮抽取数的 3、4 或 5 倍作为该点题池目标（含本轮），按实际抽取数调整题型数量。每点上限为 20 道，必要时减少抽取数以保留至少三轮。估时按题池加权平均耗时乘每轮抽取数计算。练习规则可保存 `target_seconds` 为整轮时间目标，目标项 `total` 表示每轮抽取数，`by_kind` 只保存教师指定的每轮最低数，`pool_by_kind` 表示各题型题池目标。题池分布可随库存调整，固定题单、编程练习和测验的备用数为 0。库存接口的 `seconds_by_slot` 按易、中、难给出每题估时，备用题不计入每轮时长。无课件或模型不可用返回 409，知识点需 1 至 65 个，模型响应无效返回 502。配题不会生成题目、改写草稿或发布。
+  - 输出因长度截断时，服务端最多再请求一次完整方案。第二次在命题输出上限内扩大预算，对支持关闭思考的官方 DeepSeek 型号临时关闭思考。两次分别限流计量，不修改功能用模设置，不接收残缺方案。
   - 短暂排队或模型暂时限流时，429 带 `Retry-After` 秒数。配题页显示倒计时，最多自动重试三次。手动修改题单或关闭工作区即停止等待，迟到的结果不覆盖手动配置。日额度不足时不自动重试。
 
 - 讲稿节奏与导出：`GET /materials/{material_id}/pacing?section_minutes=10&chapter_minutes=90` 测算页级与小节口播字数/时长；`GET /materials/{material_id}/export?kind=source|script&fmt=docx|md` 导出整理稿或口播讲稿。

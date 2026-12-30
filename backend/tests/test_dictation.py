@@ -70,6 +70,66 @@ def test_dictation_no_speech_and_error_dont_leak_secrets(connect, teacher, monke
                 assert result == {"type": "done", "text": ""}
 
 
+def test_noise_is_not_a_failed_recording(connect, teacher, monkeypatch):
+    responses = [
+        httpx.Response(400, json={"code": "CLIENT_ERROR", "message": "ASR_RESPONSE_HAVE_NO_WORDS"}),
+        httpx.Response(200, json={"output": {"sentence": {"text": "改成基础题。"}}}),
+        httpx.Response(400, json={"code": "CLIENT_ERROR", "message": "ASR_RESPONSE_HAVE_NO_WORDS"}),
+    ]
+
+    async def reply(*args, **kwargs):
+        result = responses.pop(0)
+        result.request = httpx.Request("POST", "https://example.org")
+        return result
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", reply)
+    with connect() as ws:
+        ws.send_text(teacher["headers"]["Authorization"].split()[1])
+        assert ws.receive_json()["type"] == "ready"
+        for _ in range(3):
+            for _ in range(4):
+                ws.send_bytes(b"\x30\x04" * 1600)
+            for _ in range(4):
+                ws.send_bytes(bytes(3200))
+        ws.send_text("stop")
+        assert ws.receive_json() == {"type": "text", "text": "改成基础题。"}
+        assert ws.receive_json() == {"type": "done", "text": "改成基础题。"}
+    assert not responses
+
+
+def test_lost_final_keeps_preview_without_sending_it(connect, teacher, monkeypatch):
+    results = iter(["请补充", ""])
+
+    async def decode(*args):
+        return next(results)
+
+    monkeypatch.setattr(dictation, "recognize", decode)
+    with connect() as ws:
+        ws.send_text(teacher["headers"]["Authorization"].split()[1])
+        assert ws.receive_json()["type"] == "ready"
+        for _ in range(19):
+            ws.send_bytes(b"\x30\x04" * 1600)
+        ws.send_text("stop")
+        assert ws.receive_json()["text"] == "请补充"
+        msg = ws.receive_json()
+        assert msg["type"] == "error" and "核对" in msg["message"]
+
+
+def test_bad_request_does_not_hide_as_silence(connect, teacher, monkeypatch):
+    async def fail(*args, **kwargs):
+        return httpx.Response(400, json={"code": "CLIENT_ERROR", "message": "private"},
+                              request=httpx.Request("POST", "https://example.org"))
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fail)
+    with connect() as ws:
+        ws.send_text(teacher["headers"]["Authorization"].split()[1])
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_bytes(b"\x30\x04" * 1600)
+        ws.send_text("stop")
+        error = ws.receive_json()
+        assert error["type"] == "error" and "百炼" in error["message"] and "private" not in error["message"]
+
+
 def test_bailian_wav_format():
     import asyncio
 

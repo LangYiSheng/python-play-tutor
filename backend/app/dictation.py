@@ -4,6 +4,7 @@ import base64
 import contextlib
 import io
 import json
+import logging
 import uuid
 import wave
 from collections.abc import AsyncIterator
@@ -22,6 +23,7 @@ router = APIRouter()
 RATE = 16_000
 SECOND = RATE * 2
 _active: set[int] = set()
+logger = logging.getLogger(__name__)
 
 
 def connection(token: str) -> tuple[int, tuple[str, str, str]]:
@@ -35,14 +37,17 @@ async def frames(socket: WebSocket) -> AsyncIterator[bytes]:
     total = 0
     start = asyncio.get_running_loop().time()
     while True:
-        msg = await asyncio.wait_for(socket.receive(), 12)
+        try:
+            msg = await asyncio.wait_for(socket.receive(), 12)
+        except TimeoutError as exc:
+            raise HTTPException(408, "没有收到麦克风音频，请检查输入设备后重新录音。") from exc
         if msg["type"] == "websocket.disconnect":
             raise WebSocketDisconnect()
         if msg.get("text") == "stop":
             return
         data = msg.get("bytes")
         if not data or len(data) > SECOND // 5 or len(data) % 2:
-            raise ValueError("invalid PCM")
+            raise HTTPException(400, "录音格式不正确，请刷新页面后重试。")
         total += len(data)
         if total > SECOND * min(121, asyncio.get_running_loop().time() - start + 3):
             raise HTTPException(400, "录音超出限制，请分段输入。")
@@ -65,15 +70,31 @@ async def recognize(client: httpx.AsyncClient, model: str, pcm: bytes) -> str:
         "model": model, "input": {"messages": [{"role": "user", "content": [audio]}]},
         "parameters": {"format": "wav", "sample_rate": str(RATE)},
     })
+    if response.status_code == 400:
+        # Bailian also returns HTTP 400 for a perfectly valid WAV containing
+        # only room noise, an initial click or the tail of a previous phrase.
+        try:
+            error = response.json()
+        except ValueError:
+            error = None
+        if (isinstance(error, dict) and error.get("code") == "CLIENT_ERROR"
+                and error.get("message") == "ASR_RESPONSE_HAVE_NO_WORDS"):
+            return ""
     if response.status_code in (401, 403):
         raise HTTPException(503, "百炼拒绝了识别请求，请检查语音识别授权。")
     if response.status_code == 429:
         raise HTTPException(429, "语音识别已限流，请稍后再试。")
     response.raise_for_status()
-    output = response.json()["output"]
-    if output.get("sentences"):
-        return "".join(entry["text"] for entry in output["sentences"])
-    return output.get("sentence", {}).get("text") or output.get("text") or ""
+    try:
+        output = response.json()["output"]
+        if output.get("sentences"):
+            return "".join(entry["text"] for entry in output["sentences"])
+        text = (output.get("sentence") or {}).get("text") or output.get("text") or ""
+        if isinstance(text, str):
+            return text
+    except (AttributeError, ValueError, KeyError, TypeError):
+        pass
+    raise HTTPException(502, "百炼返回的转写结果格式异常，请核对已识别的文字。")
 
 
 async def utterances(source: AsyncIterator[bytes]) -> AsyncIterator[tuple[bytes, bool]]:
@@ -107,17 +128,36 @@ async def utterances(source: AsyncIterator[bytes]) -> AsyncIterator[tuple[bytes,
 
 async def short(socket: WebSocket, url: str, model: str, key: str) -> str:
     text = ""
+    preview = ""
+    incomplete = False
     async with httpx.AsyncClient(base_url=url, timeout=12, trust_env=False, headers={
         "Authorization": "Bearer " + key, "X-DashScope-SSE": "disable",
     }) as client:
         await socket.send_json({"type": "ready"})
         async for pcm, final in utterances(frames(socket)):
-            segment = await recognize(client, model, pcm)
-            if final and not segment.strip():
-                raise HTTPException(422, "有一段语音没有识别清楚，请核对后再发送。")
-            await socket.send_json({"type": "text", "text": text + segment})
+            try:
+                segment = await recognize(client, model, pcm)
+            except (httpx.TransportError, httpx.HTTPStatusError) as exc:
+                # A preview is optional. The whole phrase is still buffered.
+                if final or (isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code < 500):
+                    raise
+                continue
+            if segment.strip():
+                await socket.send_json({"type": "text", "text": text + segment})
+            elif not final or not preview:
+                continue
+            else:
+                # A previous preview contained words. Keep them, but never
+                # automatically send a provisional result as a complete prompt.
+                segment = preview
+                incomplete = True
             if final:
                 text += segment
+                preview = ""
+            else:
+                preview = segment
+    if incomplete:
+        raise HTTPException(422, "有一段语音只识别到部分内容，已保留文字，请核对后再发送。")
     return text
 
 
@@ -202,7 +242,19 @@ async def dictate(socket: WebSocket) -> None:
     except WebSocketDisconnect:
         return
     except Exception as exc:
-        detail = exc.detail if isinstance(exc, HTTPException) else "语音识别中断，请检查连接或模型配置。"
+        if isinstance(exc, HTTPException):
+            detail = exc.detail
+        else:
+            status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+            logger.warning("dictation failed: exception=%s status=%s", type(exc).__name__, status)
+            if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+                detail = "语音识别超时，已保留识别到的文字，请分段重试。"
+            elif status in (400, 404, 422):
+                detail = "百炼未接受录音，请管理员检查语音识别模型和地域。"
+            elif isinstance(exc, httpx.TransportError):
+                detail = "暂时无法连接语音识别服务，请稍后再试。"
+            else:
+                detail = "语音服务中断，已保留识别到的文字，请稍后重试。"
         with contextlib.suppress(WebSocketDisconnect, RuntimeError):
             await socket.send_json({"type": "error", "message": detail})
     finally:

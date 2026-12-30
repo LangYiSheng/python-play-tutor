@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from urllib.parse import urlsplit
 
 EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
@@ -26,8 +27,8 @@ _SPECS = [
     (("chat-latest",), 400_000, True, []),
     (("o3", "o4-mini"), 200_000, True, _NORMAL),
     # https://api-docs.deepseek.com/api/list-models
-    (("deepseek-flash",), 1_048_576, True, ["low", "high", "max"]),
-    (("deepseek-v4-pro",), 1_048_576, False, ["low", "high", "max"]),
+    (("deepseek-flash",), 1_048_576, True, ["none", "low", "high", "max"]),
+    (("deepseek-v4-pro",), 1_048_576, False, ["none", "low", "high", "max"]),
 ]
 RECOMMENDATIONS: dict[str, dict[str, Any]] = {
     name: {"context": context, "vision": image, "efforts": levels}
@@ -39,6 +40,21 @@ def _supported(value: Any) -> bool | None:
     if isinstance(value, dict):
         value = value.get("supported")
     return value if type(value) is bool else None
+
+
+def deepseek_thinking(base: str, name: str) -> bool:
+    return name in ("deepseek-flash", "deepseek-v4-pro") and urlsplit(base).hostname == "api.deepseek.com"
+
+
+def available_efforts(base: str, model: dict[str, Any]) -> list[str] | None:
+    """DeepSeek's supported_levels only lists levels with thinking enabled."""
+    levels: list[str] | None = model.get("efforts")
+    name = model["id"]
+    if model.get("kind") == "chat" and deepseek_thinking(base, name):
+        if levels is None:
+            return list(RECOMMENDATIONS[name]["efforts"])
+        return list(dict.fromkeys(["none", *levels]))
+    return levels
 
 
 def _obj(value: Any) -> dict[str, Any]:

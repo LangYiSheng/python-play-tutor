@@ -241,7 +241,7 @@ class Observer:
                 slot_keys=list(self.work.keys),
                 provider_id=self.provider_id,
                 lane=self.lane,
-                attempt=self.work.attempt,
+                attempt=self.work.attempt + (self.sent if self.work.lane == "plan" else 0),
                 model=model[:200],
                 reserved=cost,
                 created_at=at,

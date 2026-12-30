@@ -17,7 +17,10 @@ function record(listener: Listener) {
   let stopped = false, finishing = false, send = false, text = "";
   let mic: MediaStream | undefined, audio: AudioContext | undefined, processor: AudioWorkletNode | undefined;
   let ws: WebSocket | undefined, timer: number, lastUpdate = 0;
+  let source: MediaStreamAudioSourceNode | undefined;
   function release() {
+    source?.disconnect();
+    source = undefined;
     mic?.getTracks().forEach(track => track.stop());
     processor?.disconnect();
     if (audio && audio.state !== "closed") void audio.close();
@@ -44,6 +47,7 @@ function record(listener: Listener) {
     processor.port.postMessage("flush");
   }
   async function begin() {
+    if (stopped) return;
     if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext || !window.AudioWorkletNode)
       return end("请用支持麦克风的浏览器，通过 HTTPS 或 localhost 访问。");
     const session = token();
@@ -88,7 +92,9 @@ function record(listener: Listener) {
           listener.volume(Math.min(1, Math.sqrt(energy / data.length) / 4500));
           socket.send(data);
         };
-        audio.createMediaStreamSource(mic).connect(processor).connect(audio.destination);
+        processor.onprocessorerror = () => end("录音处理已中断，请刷新页面后重试。");
+        source = audio.createMediaStreamSource(mic);
+        source.connect(processor).connect(audio.destination);
         listener.phase("listening");
       }
       if (msg.type === "text" || msg.type === "done") {
@@ -105,7 +111,8 @@ function record(listener: Listener) {
       }
     };
   }
-  void begin().catch(e => end(e.name === "NotAllowedError" ? "未获得麦克风权限，请在浏览器中允许录音。" : "无法启用麦克风，请检查输入设备。"));
+  // Register the handle before a synchronous permission or session failure can clear it.
+  void Promise.resolve().then(begin).catch(e => end(e.name === "NotAllowedError" ? "未获得麦克风权限，请在浏览器中允许录音。" : "无法启用麦克风，请检查输入设备。"));
   return { stop, cancel };
 }
 

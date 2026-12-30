@@ -93,6 +93,46 @@ it("assigns a text model only to one feature and confirms before saving", async 
   }));
 });
 
+it("previews the six authoring levels, keeps custom models and leaves review alone", async () => {
+  const user = userEvent.setup();
+  const group = {provider:"old",model:"writer",effort:""};
+  const own = {provider:"old",model:"other",effort:"high"};
+  const tasks = { plan:"智能配题", basic:"基础客观题", code_order:"代码排序", code_compare:"代码辨析",
+    code_input:"输入构造", coding:"编程题", revise:"AI 改题与换题", blind_review:"独立复审", solve:"编程题独立求解" };
+  vi.mocked(api.get).mockResolvedValue({...data,
+    providers:[{...data.providers[0],models:["writer","other"].map(id=>({id,kind:"chat",efforts:["none","low","high"]}))}],
+    groups:[{...data.groups[0],tasks}],defaults:{...data.defaults,...Object.fromEntries(Object.keys(tasks).map(k=>[k,base]))},
+    bindings:{authoring:group,code_input:own,solve:own},
+  });
+  render(<ModelCenter assignment onSwitch={vi.fn()} />);
+  await user.click(await screen.findByRole("button",{name:"应用出题推荐"}));
+  expect(screen.getByLabelText("智能配题思考等级")).toHaveTextContent("关闭");
+  expect(screen.getByLabelText("编程题思考等级")).toHaveTextContent("低");
+  expect(screen.getByLabelText("编程题独立求解思考等级")).toHaveTextContent("高");
+  expect(screen.getByLabelText("独立复审思考等级")).toHaveTextContent("模型默认");
+  expect(screen.getByText("已改 6 项")).toBeVisible();
+  await user.click(screen.getByRole("button",{name:"取消编辑"}));
+  expect(screen.getByLabelText("智能配题思考等级")).toHaveTextContent("模型默认");
+  await user.click(screen.getByRole("button",{name:"应用出题推荐"}));
+  await user.click(screen.getByRole("button",{name:"保存设置"}));
+  expect(api.put).not.toHaveBeenCalled();
+  await user.click(await screen.findByRole("button",{name:"确认保存"}));
+  const off = {...group,effort:"none",follow_model:true}, low = {...off,effort:"low"};
+  expect(api.put).toHaveBeenCalledWith("/admin/model-catalog/bindings", {
+    expected_revision:4,bindings:{authoring:group,plan:off,basic:off,code_order:low,code_compare:low,
+      coding:low,code_input:{...own,effort:"low"},solve:own},
+  });
+});
+
+it("skips a recommendation that the selected model cannot use", async () => {
+  vi.mocked(api.get).mockResolvedValue({...data,bindings:{authoring:{...base,effort:"high"}}});
+  render(<ModelCenter assignment onSwitch={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button",{name:"应用出题推荐"}));
+  expect(screen.getByLabelText("智能配题思考等级")).toHaveTextContent("高");
+  expect(screen.queryByRole("button",{name:"保存设置"})).toBeNull();
+  expect(api.put).not.toHaveBeenCalled();
+});
+
 it("separates dictation from synthesis and identifies streaming permission requirements", async () => {
   const user = userEvent.setup();
   render(<ModelCenter assignment onSwitch={vi.fn()} />);

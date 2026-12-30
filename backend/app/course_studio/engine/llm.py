@@ -15,6 +15,7 @@ from typing import Any, Protocol
 import httpx
 
 from ...chat_parameters import chat_path, model_headers, model_payload, model_reply
+from ...model_capabilities import deepseek_thinking
 from .text_utils import extract_json_payload
 
 _MAX_TRANSIENT_RETRIES = 2
@@ -54,6 +55,10 @@ class InvalidModelJSON(LLMFailed):
 
 class ModelRejected(LLMFailed):
     """Safe error for a rejected request. Do not expose provider response text."""
+
+
+class ModelTruncated(LLMFailed):
+    """The provider stopped on its output budget. Never use an incomplete plan."""
 
 
 class RequestObserver(Protocol):
@@ -357,7 +362,7 @@ class LLMClient:
                 partial = _complete_questions(content) if allow_partial and isinstance(content, str) else None
                 if partial:
                     return partial, _normalize_usage(data)
-                raise LLMFailed("模型输出被截断，请重试或调高输出上限")
+                raise ModelTruncated("模型输出被截断，请重试或调高输出上限")
             if not isinstance(content, str) or not content.strip():
                 if content_attempts < content_limit:
                     _sleep(_RETRY_DELAYS[content_attempts])
@@ -393,15 +398,27 @@ class LLMClient:
             model, effort = route["model"], route["effort"]
         if callable(set_route := getattr(self.on_request, "set_route", None)):
             set_route(task, client.provider_id)
-        text, usage = client.chat_text(
-            messages,
-            model=model,
-            max_tokens=max_tokens,
-            effort=effort if effort is not None else self.task_efforts.get(fallback),
-            temperature=temperature,
-            json_mode=True,
-            allow_partial=allow_partial,
-        )
+        level = effort if effort is not None else self.task_efforts.get(fallback, client.effort)
+
+        def request(budget: int | None, thinking: str | None) -> tuple[str, dict[str, Any]]:
+            return client.chat_text(
+                messages, model=model, max_tokens=budget, effort=thinking,
+                temperature=temperature, json_mode=True, allow_partial=allow_partial,
+            )
+
+        try:
+            text, usage = request(max_tokens, level)
+        except ModelTruncated:
+            if task != "plan":
+                raise
+            # Interactive allocation has no queue retry. Re-enter the normal
+            # metering path once with a larger budget and the same model.
+            first = min(max_tokens or client.max_tokens, client.max_tokens)
+            expanded = max(first, min(first * 2, client.max_tokens, _MAX_TOKEN_CEILING))
+            retry_level = "none" if deepseek_thinking(client.base_url, model or client.model) else level
+            if expanded == first and retry_level == level:
+                raise
+            text, usage = request(expanded, retry_level)
         if self.on_request is not None or allow_partial:
             try:
                 return json.loads(_strip_json_fence(text), object_pairs_hook=_unique_fields), usage

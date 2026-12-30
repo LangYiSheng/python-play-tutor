@@ -39,6 +39,42 @@ def test_planning_uses_the_routed_models_token_parameter_and_original_budget(mon
     assert "private" not in str(error.value) and len(events) == 6
 
 
+def test_truncated_plan_retries_once_within_the_metered_budget(monkeypatch):
+    import httpx
+    import pytest
+    from app.course_studio.engine.llm import LLMClient, ModelTruncated
+
+    bodies, events = [], []
+    observer = SimpleNamespace(before=lambda *args: events.append(args), after=lambda *args: events.append(args))
+    config = dict(base_url="https://example.invalid", api_key="test", model="test", max_tokens=8700,
+                  routes={"plan": dict(base_url="https://api.deepseek.com", model="deepseek-flash",
+                                       provider_id="second", api_key="test", effort="")})
+    llm = LLMClient(config, on_request=observer)
+
+    async def respond(self, body, headers):
+        bodies.append(body)
+        ok = len(bodies) == 2
+        return httpx.Response(200, json={
+            "usage": {"completion_tokens": 12 if ok else body["max_tokens"]},
+            "choices": [{"finish_reason": "stop" if ok else "length",
+                         "message": {"content": '{"full":true}' if ok else '{"full":false}'}}],
+        })
+
+    monkeypatch.setattr(LLMClient, "_metered_post", respond)
+    assert llm.chat_json([], task="plan", max_tokens=6000)[0] == {"full": True}
+    assert len(events) == 4 and [x[1] for x in events[::2]] == [6000, 8700]
+    assert [x[1]["completion_tokens"] for x in events[1::2]] == [6000, 12]
+    assert "reasoning_effort" not in bodies[0] and bodies[1]["reasoning_effort"] == "none"
+    assert llm.routes["plan"]["effort"] == ""
+    llm.routes["plan"]["base_url"] = "https://example.invalid"
+    with pytest.raises(ModelTruncated):
+        llm.chat_json([], task="plan", max_tokens=6000)
+    assert len(bodies) == 4 and all("reasoning_effort" not in body for body in bodies[2:])
+    with pytest.raises(ModelTruncated):
+        llm.chat_json([], task="basic", max_tokens=6000)
+    assert len(bodies) == 5
+
+
 def test_budget_uses_the_whole_chapter_and_prefers_practical_tasks() -> None:
     body = ActivityPlanRequest(chapter_id=60, category="objective_practice", mode="fixed", minutes=10)
     sections = {i: "序列" if i < 7 else "集合" if i < 11 else "字典" for i in range(16)}

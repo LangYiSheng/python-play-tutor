@@ -17,7 +17,7 @@ from .auth import require_admin
 from .chat_parameters import ANTHROPIC_URL, chat_path, model_headers, model_payload, model_reply
 from .db import get_db
 from .integration_models import AssistantModelSettings
-from .model_capabilities import EFFORTS, RECOMMENDATIONS, capabilities
+from .model_capabilities import EFFORTS, RECOMMENDATIONS, available_efforts, capabilities
 from .models import User
 from .narration.tts_catalog import VOICE_CATALOG
 
@@ -100,6 +100,7 @@ class Target(Payload):
     provider: str = Field(min_length=1, max_length=100)
     model: ModelID
     effort: str = Field(default="", max_length=20)
+    follow_model: bool = False
 
 
 class Assignments(Payload):
@@ -121,7 +122,8 @@ def validate(bindings: dict, providers: dict) -> None:
             raise HTTPException(422, "该模型已移除或与功能不兼容，请先调整功能用模")
         if task == "vision" and not model.get("vision"):
             raise HTTPException(422, "课件图像识别需要已确认支持图片输入的模型")
-        if target.get("effort") and (kind != "chat" or target["effort"] not in (model.get("efforts") or ())):
+        levels = available_efforts(provider["base_url"], model) if kind == "chat" else None
+        if target.get("effort") and target["effort"] not in (levels or ()):
             raise HTTPException(422, "该模型未确认支持所选思考等级，请调整功能用模")
 
 
@@ -153,6 +155,13 @@ def read_catalog(db: DB) -> dict:
         for target in (*bindings.values(), *defaults.values()):
             if target["provider"] == peer:
                 target["provider"] = primary
+    for provider in providers:
+        provider["models"] = [{**m, "efforts": available_efforts(provider["base_url"], m)}
+                              if m["kind"] == "chat" else m for m in provider["models"]]
+    for task, level in data.get("authoring_efforts", {}).items():
+        group = bindings.get("authoring") or defaults["authoring"]
+        bindings[task] = {"provider": group["provider"], "model": group["model"], "effort": level,
+                          "follow_model": True}
     return {"revision": row.revision if row else 0, "providers": providers, "bindings": bindings,
             "voices": VOICE_CATALOG, "recommendations": RECOMMENDATIONS,
             "groups": [{"id": key, "title": title, "tasks": tasks} for key, (title, tasks) in registry.GROUPS.items()],
@@ -171,9 +180,16 @@ def editing(db: Session, revision: int) -> AssistantModelSettings:
 
 
 def write(db: Session, row: AssistantModelSettings, *, keys: dict[str, str] | None = None, **update: Any) -> dict:
+    configuration = {**row.configuration, **update}
+    if levels := configuration.get("authoring_efforts"):
+        providers = {**registry.legacy_providers(db), **configuration.get("providers", {})}
+        parent = configuration.get("bindings", {}).get("authoring") or {
+            "provider": "legacy", "model": providers["legacy"]["default_model"],
+        }
+        validate({task: {**parent, "effort": level} for task, level in levels.items()}, providers)
     if keys is not None:
         row.encrypted_key = cipher(create=True).encrypt(json.dumps(keys).encode()).decode() if keys else ""
-    row.configuration = {**row.configuration, **update}
+    row.configuration = configuration
     row.revision += 1
     db.commit()
     return read_catalog(db)
@@ -184,7 +200,15 @@ def assign(body: Assignments, db: DB) -> dict:
     row = editing(db, body.expected_revision)
     bindings = body.model_dump()["bindings"]
     legacy = registry.legacy_providers(db)
-    validate(bindings, {**legacy, **row.configuration.get("providers", {})})
+    levels = {}
+    for task, binding in list(bindings.items()):
+        if not binding.pop("follow_model"):
+            continue
+        if task not in registry.GROUPS["authoring"][1] or not binding["effort"]:
+            raise HTTPException(422, "仅命题子项可单独设置思考等级")
+        levels[task] = bindings.pop(task)["effort"]
+    providers = {**legacy, **row.configuration.get("providers", {})}
+    validate(bindings, providers)
     if pair := registry.shared_provider(db, legacy):
         primary, peer = pair
         # A change elsewhere must not move an existing job's billing or runtime route.
@@ -193,8 +217,10 @@ def assign(body: Assignments, db: DB) -> dict:
                 bindings[task] = old
     changed = {task for task in registry.TASKS - registry.GROUPS.keys()
                if registry.binding_for(row.configuration, task) != registry.binding_for({"bindings": bindings}, task)}
+    previous = row.configuration.get("authoring_efforts", {})
+    changed.update(task for task in previous.keys() | levels.keys() if previous.get(task) != levels.get(task))
     registry.guard_running(db, changed)
-    return write(db, row, bindings=bindings)
+    return write(db, row, bindings=bindings, authoring_efforts=levels)
 
 
 def connection_key(request: Connection, existing: dict | None, keys: dict[str, str]) -> str:
@@ -356,6 +382,7 @@ def discover(body: Connection, db: DB) -> dict:
             continue
         try:
             model = reported(value)
+            model.efforts = available_efforts(base, model.model_dump())
         except ValidationError:
             continue
         models[model.id] = model

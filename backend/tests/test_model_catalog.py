@@ -330,6 +330,36 @@ def test_shared_model_is_exposed_once_and_edits_are_atomic(client, headers, db, 
         assert registry.legacy_config(db, pid, include_key=True)["api_key"] == "new-sample-key"
 
 
+def test_effort_only_recommendations_follow_the_model_without_changing_review(client, headers, db, monkeypatch):
+    _shared_settings(monkeypatch)
+    page = client.get(ROOT, headers=headers).json()
+    assert {"none", "low"}.issubset(page["providers"][0]["models"][0]["efforts"])
+    group = {"provider": "student", "model": "deepseek-flash", "effort": ""}
+    expected = dict(plan="none", basic="none", code_order="low", code_compare="low", code_input="low", coding="low")
+    bindings = {"authoring": group, **{task: {**group, "effort": effort, "follow_model": True}
+                                      for task, effort in expected.items()}}
+    resp = client.put(ROOT + "/bindings", headers=headers, json={"expected_revision": 0, "bindings": bindings})
+    assert resp.status_code == 200 and resp.json()["bindings"] == bindings
+    db.expire_all()
+    client_config = authoring_settings(db)
+    for task, level in expected.items():
+        assert client_config["routes"][task]["effort"] == level
+    for task in ("revise", "blind_review", "solve"):
+        assert client_config["routes"][task]["effort"] == ""
+    assert registry.catalog(db)["bindings"] == {"authoring": group}
+    for task, level in [("student", "low"), ("coding", "minimal")]:
+        change = {**bindings, task: {**group, "effort": level, "follow_model": True}}
+        assert client.put(ROOT + "/bindings", headers=headers, json={
+            "expected_revision": 1, "bindings": change,
+        }).status_code == 422
+    assert client.get(ROOT, headers=headers).json()["bindings"] == bindings
+    assert client.put(ROOT + "/bindings", headers=headers, json={
+        "expected_revision": 1, "bindings": {"authoring": group},
+    }).status_code == 200
+    db.expire_all()
+    assert authoring_settings(db)["routes"]["plan"]["effort"] == ""
+
+
 def test_same_model_with_different_keys_must_not_merge(client, headers, db, monkeypatch):
     _shared_settings(monkeypatch, key="another-key")
     page = client.get(ROOT, headers=headers)

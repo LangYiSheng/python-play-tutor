@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowRight, BookOpen, Bot, Check, ChevronDown, Files, AudioLines, ListChecks, PencilRuler, Link2, Save, Search } from "lucide-react";
+import { ArrowRight, BookOpen, Bot, Check, ChevronDown, Files, AudioLines, ListChecks, PencilRuler, Link2, Save, Search, WandSparkles } from "lucide-react";
 import { ErrorNotice, PageHeader } from "@/components/common";
 import { SelectField } from "@/components/select-field";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,9 @@ import { ProviderMark } from "./provider-mark";
 import { efforts, endpoint, matches, providerLabel, recommended, vendor, type Bindings, type Catalog, type Target } from "./models";
 
 const icons: Record<string, typeof Bot> = { authoring:PencilRuler, courseware:BookOpen, student:Bot, moderation:ListChecks, special:AudioLines };
+const authoringLevels: Record<string, string> = {
+  plan: "none", basic: "none", code_order: "low", code_compare: "low", code_input: "low", coding: "low",
+};
 
 function assignmentKey(target: Target) { return target.provider + "/" + target.model; }
 function sameTarget(a: Target, b: Target) {
@@ -25,6 +28,13 @@ function availableModels(data: Catalog, id: string) {
       m.kind === (id === "asr" || id === "tts" ? id : "chat"))
       .map(m => ({ id: p.id + "/" + m.id, provider: p, model: m,
         name: [providerLabel(p), m.id].join(" · ") })));
+}
+
+function effortOptions(data: Catalog, selected?: ReturnType<typeof availableModels>[number]) {
+  if (!selected) return [];
+  // Imported settings can contain Responses-only levels unsupported by the chat endpoint.
+  const supported = vendor(selected.provider) === "OpenAI" ? recommended(data, selected.model.id)?.efforts : undefined;
+  return (selected.model.efforts || []).filter(level => !supported || supported.includes(level));
 }
 
 function AssignmentRow({ data, id, title, parent, draft, update }: {
@@ -40,11 +50,9 @@ function AssignmentRow({ data, id, title, parent, draft, update }: {
   const selected = available.find(o => o.id === assignmentKey(current));
   const visible = available.filter(o => matches(query, o.name));
   const model = selected?.model;
-  // Imported settings can contain Responses-only levels unsupported by the chat endpoint.
-  const supported = selected && vendor(selected.provider) === "OpenAI" ?
-    recommended(data, selected.model.id)?.efforts : undefined;
-  const levels = (model?.efforts || []).filter(level => !supported || supported.includes(level));
-  const status = group && groupSetting && !draft[id] && sameTarget(groupSetting, current) ? "跟随" + group.title : "";
+  const levels = effortOptions(data, selected);
+  const status = group && groupSetting && (current.follow_model || (!draft[id] && sameTarget(groupSetting, current))) ?
+    "跟随" + group.title : "";
   function choose(value?: Target) { update(id, value); show(false); }
   return <div className="mc-rule" data-follow={!!status}>
     <div className="mc-function">
@@ -89,7 +97,8 @@ function AssignmentRow({ data, id, title, parent, draft, update }: {
       current.model && current.model !== data.asr_models[0] ? "实时转写需另行开通权限" : "短语音识别"}</small>
       : <SelectField className="w-full" disabled={!selected || !levels.length} aria-label={title + "思考等级"}
         value={current.effort || "default"}
-        onValueChange={v => update(id, {provider:current.provider, model:current.model, effort: v === "default" ? "" : v})}>
+        onValueChange={v => update(id, {provider:current.provider, model:current.model, effort: v === "default" ? "" : v,
+          ...(status && parent === "authoring" && v !== "default" ? {follow_model:true} : {})})}>
         <option value="default">模型默认</option>
         {[...new Set([...levels, current.effort].filter(Boolean))].map(e =>
           <option key={e} value={e} disabled={!levels.includes(e)}>{efforts[e] || e}</option>)}
@@ -112,9 +121,45 @@ export function Assignment({ data, reload, onSwitch }: { data: Catalog; reload: 
   const changes = Object.keys(data.defaults).filter(id => JSON.stringify(saved[id]) !== JSON.stringify(draft[id]));
   const labels = Object.assign({}, ...groups.map(g => ({[g.id]:g.title + "默认", ...g.tasks})));
   useDraft(changes.length > 0);
+  function applyRecommended() {
+    const next = { ...draft };
+    const skipped: string[] = [];
+    const models = availableModels(data, "authoring");
+    let count = 0;
+    for (const [id, level] of Object.entries(authoringLevels)) {
+      if (!(id in group.tasks)) continue;
+      const current = draft[id] || draft.authoring || data.defaults[id];
+      if (current.effort === level) continue;
+      const selected = models.find(item => item.id === assignmentKey(current));
+      if (!effortOptions(data, selected).includes(level)) { skipped.push(group.tasks[id]); continue; }
+      next[id] = {provider:current.provider, model:current.model, effort:level,
+        ...(!draft[id] || draft[id].follow_model ? {follow_model:true} : {})};
+      count++;
+    }
+    setDraft(next); setError("");
+    toast.add({
+      title: count ? `已填入 ${count} 项推荐，保存后生效` : skipped.length ? "没有可调整的思考等级" : "已是推荐等级",
+      description: skipped.length ? `以下功能暂不能使用推荐等级，已保留原设置：${skipped.join("、")}` : undefined,
+      type: skipped.length ? "warning" : "success",
+    });
+  }
   function update(id: string, value?: Target) {
     const next = { ...draft };
-    if (value) next[id] = value;
+    if (value) {
+      next[id] = value;
+      if (id === "authoring") {
+        const selected = availableModels(data, id).find(item => item.id === assignmentKey(value));
+        const levels = effortOptions(data, selected);
+        const reset: string[] = [];
+        for (const [child, item] of Object.entries(next)) {
+          if (!item.follow_model) continue;
+          if (levels.includes(item.effort)) next[child] = {...item, provider:value.provider, model:value.model};
+          else { delete next[child]; reset.push(labels[child]); }
+        }
+        if (reset.length) toast.add({title:"新模型不支持部分等级", type:"warning",
+          description:reset.join("、") + "将改为跟随教师命题的思考等级。"});
+      }
+    }
     else {
       const parent = data.groups.find(g => id in g.tasks);
       if (parent && !next[parent.id] && !sameTarget(data.defaults[id],data.defaults[parent.id])) {
@@ -165,7 +210,13 @@ export function Assignment({ data, reload, onSwitch }: { data: Catalog; reload: 
         <div className="mc-heading">
           <h2>{group.title}</h2>
           {(active === "courseware" || active === "authoring" || special) &&
-            <ServiceOptions service={special ? "speech" : "authoring"} reload={reload}/>}
+            <div className="flex flex-wrap items-center gap-2">
+              {active === "authoring" && <Button size="sm" variant="outline" disabled={busy} onClick={applyRecommended}
+                title="关闭智能配题和基础客观题的思考，代码排序、代码辨析、输入构造和编程题使用低档">
+                <WandSparkles/>应用出题推荐
+              </Button>}
+              <ServiceOptions service={special ? "speech" : "authoring"} reload={reload}/>
+            </div>}
         </div>
         <div className="mc-rule mc-columns" aria-hidden="true">
           <span>功能</span><span>使用模型</span><span>{special ? "参数" : "思考等级"}</span>

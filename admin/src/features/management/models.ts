@@ -12,7 +12,7 @@ export type Provider = {
   id: string; name: string; base_url: string; protocol: keyof typeof protocols;
   models: Model[]; builtin?: boolean; key_configured?: boolean; connection_revision?: number; peer_revision?: number; default_model?: string;
 };
-export type Target = { provider: string; model: string; effort: string; ready?: boolean };
+export type Target = { provider: string; model: string; effort: string; ready?: boolean; follow_model?: boolean };
 export type Bindings = Record<string, Target>;
 export type Catalog = {
   revision: number; providers: Provider[]; bindings: Bindings; defaults: Bindings;
