@@ -9,6 +9,17 @@ def single(stem, options, index):
     return {"kind": "single_choice", "prompt": stem, "options": options, "answer": options[index]}
 
 
+def test_a_program_reading_input_cannot_just_hardcode_the_value():
+    stem = "下列哪段程序能正确完成输入半径、计算并输出圆面积？"
+    options = ["radius = 10\nprint(3.1415 * radius ** 2)", "radius = float(input())\nprint(3.1415 * radius ** 2)",
+               "radius = 10\nprint(3.1415 * radius)", "radius = 10"]
+    with pytest.raises(ValueError, match="标答直接赋了固定值"):
+        check(single(stem, options, 0))
+    check(single(stem, options, 1))
+    check(single("半径为 10，以下哪段程序计算并输出圆面积？", options, 0))
+    check(single("哪段程序不能完成输入半径的步骤？", options, 0))
+
+
 def test_examples_in_explanations_obey_the_public_input_contract():
     inputs = {"type": "integer_list", "min": 0, "max": 9, "min_length": 1, "max_length": 6}
     data = {"parameter": "nums", "input": inputs}
@@ -92,7 +103,7 @@ def test_only_traced_printed_list_claims_are_verified():
     with pytest.raises(ValueError, match="B 项"):
         check({**q, "answer": [choices[0], choices[2]]})
     assert check({**q, "prompt": q["prompt"] + "\nnums.clear()"}) == "manual"
-    assert check({**q, "options": choices[:3] + ["程序运行后，nums 的值变为 [1] * 4"]}) == "manual"
+    assert check({**q, "options": [*choices[:3], "程序运行后，nums 的值变为 [1] * 4"]}) == "manual"
 
 
 def test_literal_file_mode_without_disk_io_and_frequency_vectors():

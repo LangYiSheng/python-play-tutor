@@ -22,7 +22,11 @@ from .activity_assembly_service import CATEGORY_SLOTS, CODING_SUBTYPE_SLOTS, SLO
 from .contracts import ActivityPlanRequest, ActivityPlanResponse, ActivityPlanRow
 from .engine import knowledge
 from .engine.coding_exercises import MAX_PER_CODING_TYPE, MAX_TOTAL_CODING_PER_JOB
-from .engine.llm import LLMFailed, LLMUnavailable, ModelRejected, ModelTruncated
+from .engine.llm import InvalidModelJSON, LLMFailed, LLMUnavailable, ModelRejected, ModelTruncated
+
+
+class _InvalidPlan(ValueError):
+    """A fixed diagnostic safe to pass to the second allocation attempt."""
 
 
 class _Suggestion(BaseModel):
@@ -137,7 +141,7 @@ kinds 每个字母代表一道题，按优先顺序写，无空格，跳过填�
 {guidance}
 先通读全章，跨小节选核心内容，优先覆盖不同重点，不按页数平均分配。不是每个点都要出题。
 {rule}
-仅使用上面的题型代码。避免需要真实随机结果或未讲语法的任务。按教学顺序给出全部知识点，每个 id 恰好一次。
+仅使用上面的题型代码。避免需要真实随机结果或未讲语法的任务。rows 必须有 {len(points)} 行，按顺序使用这些整数 id 各一次 {json.dumps([p['id'] for p in points])}。不得用页码或章节号代替 id。
 priority 表示教学重要性，3 核心、2 常规、1 次要。
 {"至少安排一道符合要求的题。" if body.category != "programming_practice" else ""}strategy 只用一句自然的中文说明全章重点和取舍，不写时间、预算或逐点理由，最多60字。
 章节：{inventory['chapter_title']}
@@ -292,13 +296,13 @@ def _pool_plan(
 ) -> ActivityPlanResponse:
     reply = _PoolReply.model_validate(raw)
     if len(reply.rows) != len(ids) or {r.id for r in reply.rows} != ids:
-        raise ValueError("知识点缺失、重复或不属于本章")
+        raise _InvalidPlan("知识点缺失、重复或不属于本章")
     costs = {k: SLOT_SECONDS[s]["易中难".index(body.difficulty)] for k, s in codes.items()}
     for row in reply.rows:
         size = sum(row.pool.values())
         if (any(k not in codes or n < 0 for k, n in row.pool.items())
                 or size > 20 or bool(size) != bool(row.draw)):
-            raise ValueError("题池题型或抽题量不合法")
+            raise _InvalidPlan("题池题型或抽题量不合法")
         if _PRACTICAL.intersection(row.pool) and not _supported(row.example, evidence[row.id], structured=True):
             # Preserve the topic and pool size when the quoted example cannot be located.
             removed = sum(row.pool.pop(k) for k in _PRACTICAL.intersection(row.pool))
@@ -337,7 +341,7 @@ def _pool_plan(
         covered.add(sections.get(reply.rows[index].id, ""))
         elapsed = next_costs[index]
     if not any(counts):
-        raise ValueError("预算内没有可用题目")
+        raise _InvalidPlan("预算内没有可用题目")
     pools = [choices[i][n][0] for i, n in enumerate(counts)]
     rows = []
     for suggestion, draw, selected in zip(reply.rows, counts, pools, strict=True):
@@ -358,10 +362,10 @@ def _validate_plan(
         return _pool_plan(raw, body, ids, sources, codes, sections, evidence)
     reply = _Reply.model_validate(raw)
     if len(reply.rows) != len(ids) or {r.id for r in reply.rows} != ids:
-        raise ValueError("知识点缺失、重复或不属于本章")
+        raise _InvalidPlan("知识点缺失、重复或不属于本章")
     for row in reply.rows:
         if any(k not in codes for k in row.kinds):
-            raise ValueError("题型不适用于当前任务")
+            raise _InvalidPlan("题型不适用于当前任务")
         if _PRACTICAL.intersection(row.kinds) and not _supported(
             row.example, evidence[row.id], structured=body.category == "objective_practice",
         ):
@@ -383,7 +387,7 @@ def _validate_plan(
             pages=sources.get(row.id, []),
         ))
     if not elapsed:
-        raise ValueError("预算内没有可用题目")
+        raise _InvalidPlan("预算内没有可用题目")
     return ActivityPlanResponse(strategy=reply.strategy, rows=rows, estimated_seconds=elapsed, trimmed=trimmed)
 
 
@@ -415,10 +419,29 @@ def plan_activity(db: Session, user: User, course_id: int, body: ActivityPlanReq
     # network call, then refuse a plan that targets an outdated inventory.
     db.rollback()
     try:
-        raw, _ = client.chat_json(messages, task="plan", temperature=0.35, max_tokens=6000)
+        evidence = _evidence(inventory["points"], pages, sources)
+        try:
+            raw, _ = client.chat_json(messages, task="plan", temperature=0.35, max_tokens=6000)
+            plan = _validate_plan(raw, body, ids, sources, codes, sections, evidence)
+        except (InvalidModelJSON, ValidationError, _InvalidPlan) as invalid:
+            # Truncation recovery and invalid output share one metered retry.
+            # Never infer a missing point from its position or replay model text.
+            if observer.sent >= 2:
+                raise
+            reason = str(invalid) if isinstance(invalid, _InvalidPlan) else "JSON 结构或字段值不符合要求"
+            skipped = 'draw 为 0 且 pool 为空对象' if body.mode == "goals" else 'kinds 为空字符串'
+            correction = (
+                f"请重新生成完整 JSON。上次未通过校验，{reason}。"
+                f"rows 的 id 严格依次为 {json.dumps(list(sections))}，共 {len(ids)} 行。"
+                f"跳过的知识点也须保留该行，{skipped}。只允许题型代码 {','.join(codes)}。"
+            )
+            raw, _ = client.chat_json(
+                [*messages, {"role": "user", "content": correction}], task="plan", temperature=0.1, max_tokens=6000,
+            )
+            plan = _validate_plan(raw, body, ids, sources, codes, sections, evidence)
         if own_course(db, user, course_id).revision != revision:
             raise LostLease()
-        return _validate_plan(raw, body, ids, sources, codes, sections, _evidence(inventory["points"], pages, sources))
+        return plan
     except LostLease as exc:
         raise HTTPException(409, "课程内容已更新，请刷新后重新配题") from exc
     except Defer as exc:

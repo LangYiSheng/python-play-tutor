@@ -204,7 +204,7 @@ def prepare_page_tts(
 def synthesize_audio_bytes(text: str, engine: SpeechSettings) -> tuple[bytes, str, int]:
     """线程安全的纯 TTS 合成与可选转码；返回 (payload, format, seconds)。"""
     spoken = tts.synthesize(text, settings_override=engine)
-    seconds = _duration_seconds(text, spoken)
+    seconds = _duration_seconds(text, spoken, engine["format"])
     payload, stored_format = _stored_audio(spoken, engine["format"])
     return payload, stored_format, seconds
 
@@ -412,16 +412,36 @@ def _to_mp3(audio: bytes) -> bytes | None:
         return None
 
 
-def _duration_seconds(text: str, data: bytes | None = None) -> int:
-    """Prefer the real duration when the container carries it; otherwise estimate.
-
-    A wav header gives the exact length for free, which matters because the estimate is
-    only ~4.2 Chinese characters per second and drifts with pacing and punctuation.
-    """
+def _duration_seconds(text: str, data: bytes | None = None, audio_format: str = "") -> int:
+    """Prefer the actual duration. Keep estimation available on minimal installations."""
     exact = _wav_seconds(data)
+    if not exact and data and audio_format == "mp3":
+        exact = _mp3_seconds(data)
     if exact:
         return exact
     return max(1, round(len(text.strip()) / 4.2))
+
+
+def _mp3_seconds(data: bytes) -> int | None:
+    # Streaming TTS may concatenate variable-rate frames without a duration header.
+    # Decode only the in-memory audio stream, without granting access to files or URLs.
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return None
+    try:
+        result = subprocess.run(
+            [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror",
+             "-protocol_whitelist", "pipe", "-f", "mp3", "-i", "pipe:0", "-map", "0:a:0",
+             "-progress", "pipe:1", "-nostats", "-f", "null", "-"],
+            input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=12, check=True,
+        )
+        fields = dict(line.split(b"=", 1) for line in result.stdout.splitlines() if b"=" in line)
+        micros = int(fields.get(b"out_time_us", b"0"))
+        if fields.get(b"progress") == b"end" and micros > 0:
+            return max(1, round(micros / 1_000_000))
+    except (OSError, subprocess.SubprocessError, ValueError, OverflowError):
+        pass
+    return None
 
 
 def _wav_seconds(data: bytes | None) -> int | None:

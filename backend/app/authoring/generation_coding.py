@@ -27,6 +27,7 @@ input_domain、samples、starter_code、reference_solution、hints（字符串�
 禁止在题面使用与范围矛盾的限定词。若 n 是正整数，min 必须至少为 1，不能再讨论 n 小于 1 的输入。
 若需要除数非零，应选 min 为正数的范围。题干、样例和代码必须遵守同一输入约定。
 {"type":"integer","min":1,"max":100} 表示一行一个整数；
+{"type":"inline","count":2,"min":-10,"max":20} 表示一行固定 2 至 4 个整数，空格分隔。任务有 inline_count 时必须用 inline，count 与它一致，不能改成多行或任意长度列表；
 {"type":"lines","count":2,"min":-10,"max":20} 表示固定 2 至 4 行，每行一个独立整数，不能附加大小关系；
 {"type":"interval","min":-10,"max":20} 表示两行整数 start、end，满足 start <= end；
 {"type":"counted","min":-10,"max":20,"max_length":12} 表示第一行整数 n，再输入 n 行，每行一个整数；
@@ -72,6 +73,21 @@ class _BoundedRunner:
             # In particular, a transport failure cannot count as a failed starter program.
             raise CaseVerificationUnavailable("隔离验题服务不可用，未完成验题。")
         return result
+
+
+def requested_inline_count(note: str) -> int | None:
+    """Only a concrete request for one line with a fixed arity is binding."""
+    compact = re.sub(r"\s+", "", note)
+    requests = re.finditer(
+        r"(?:单行输入|同一行输入|(?<![第每前后])一行输入|输入一行[，,:：]?(?:包含|有)?|(?<![第每前后])一行给出)"
+        r"(?:恰好|共)?([2-4二两三四])个(?:用空格分隔的|空格分隔的)?(?:小|正|非负)?整数",
+        compact,
+    )
+    counts = [
+        match[1] for match in requests
+        if not re.search(r"(?:不|禁止|避免|取消|无需|别)[^，。；,;]{0,8}$", compact[:match.start()])
+    ]
+    return int(counts[-1].translate(str.maketrans("二两三四", "2234"))) if counts else None
 
 
 def _integer(domain: dict[str, Any], name: str, low: int, high: int) -> int:
@@ -151,13 +167,18 @@ def _private_inputs(domain: dict[str, Any], samples: list[str], *, prompt: str =
         values = ["a", "z" * length, "abba", "abca"]
         for _ in range(10):
             values.append("".join(rng.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(rng.randint(2, length))))
-    elif mode in ("integer", "lines", "list", "interval", "counted"):
+    elif mode in ("integer", "inline", "lines", "list", "interval", "counted"):
         lo = _integer(domain, "min", -10000, 10000)
         hi = _integer(domain, "max", lo + 9, 10000)
         description = _constraints(prompt, mode, lo, hi, length)
-        count = _integer(domain, "count", 2, 4) if mode == "lines" else 2 if mode == "interval" else 1
+        count = _integer(domain, "count", 2, 4) if mode in ("lines", "inline") else 2 if mode == "interval" else 1
+        if mode == "inline" and (
+            re.search(r"(?:输入|读入)(?:共|有|分为)?\s*[2-4二两三四]\s*行|每行(?:输入)?(?:恰好)?一个整数", prompt)
+            or requested_inline_count(prompt) not in (None, count)
+        ):
+            raise CodingCheckFailed("题面与单行整数的输入格式不一致")
         varied = mode in ("list", "counted")
-        separator = " " if mode == "list" else "\n"
+        separator = " " if mode in ("list", "inline") else "\n"
         for sample in samples:
             parts = sample.split(separator)
             if mode == "counted":

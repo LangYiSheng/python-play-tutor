@@ -9,7 +9,7 @@ from collections.abc import Callable
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -360,9 +360,19 @@ def run_next(db: Session | None = None) -> bool:
             return True
 
         started = now()
-        job.status = "running"
-        job.started_at = started
-        job.heartbeat_at = started
+        # SQLite ignores SELECT FOR UPDATE. Only the worker that actually
+        # transitions this row may send a request or start rendering a video.
+        job = session.scalar(
+            update(CourseStudioJob)
+            .where(CourseStudioJob.id == job.id, CourseStudioJob.status == "queued",
+                   CourseStudioJob.cancel_requested_at.is_(None))
+            .values(status="running", started_at=started, heartbeat_at=started)
+            .returning(CourseStudioJob)
+            .execution_options(populate_existing=True, synchronize_session=False)
+        )
+        if job is None:
+            session.rollback()
+            return False
         session.commit()
 
         handler = _HANDLERS.get(job.kind)

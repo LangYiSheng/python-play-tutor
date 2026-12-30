@@ -6,7 +6,7 @@ import pytest
 
 from app import case_verification
 from app.authoring.generation import _has_filler, _invalid_content, _public_question, _unchanged_task, generate_batch
-from app.authoring.generation_coding import _deduplicate_starter, _private_inputs, debug_input_problem
+from app.authoring.generation_coding import _deduplicate_starter, _private_inputs, debug_input_problem, requested_inline_count
 from app.authoring.intent import only_explanation, revision_difficulty, same_steps, wants_target_input
 from app.course_studio.engine import exercises
 from app.course_studio.engine.llm import LLMClient, LLMFailed, _complete_questions
@@ -656,12 +656,45 @@ def test_failed_judge_does_not_pass_or_publish_logs(monkeypatch):
     ({"type": "word", "max_length": 4}, ["a", "ab", "abc"]),
     ({"type": "list", "min": -1, "max": 8, "max_length": 4}, ["1", "2 3", "-1"]),
     ({"type": "lines", "count": 2, "min": 0, "max": 9}, ["1\n2", "3\n4", "4\n4"]),
+    ({"type": "inline", "count": 2, "min": 0, "max": 9}, ["1 2", "3 4", "4 4"]),
 ])
 def test_private_input_domains(domain, samples):
     _, hidden = _private_inputs(domain, samples)
     assert len(set(samples + hidden)) == 8
     with pytest.raises(ValueError):
         _private_inputs(domain, [*samples[:2], "!!!!"])
+
+
+@pytest.mark.parametrize(("note", "count"), [
+    ("单行输入两个小整数", 2),
+    ("输入一行，包含 4 个非负整数", 4),
+    ("第一行输入两个整数，下一行输入一个整数。", None),
+    ("每一行输入两个整数", None),
+    ("不要单行输入两个整数，请分两行输入。", None),
+    ("不要单行输入两个整数，改成同一行输入三个整数。", 3),
+])
+def test_single_line_input_only_binds_explicit_requests(note, count):
+    assert requested_inline_count(note) == count
+
+
+def test_coding_one_line_request_rejects_different_input_domain():
+    model = FakeLLM(coding_raw())
+    result = generate([slot("python", note="单行输入两个小整数")], model, JudgeDouble())["s1"]
+    assert "error" in result and len(model.calls) == 1
+    assert "inline_count" in str(model.calls)
+
+
+def test_inline_input_enforces_count_and_separator_in_prompt_and_samples():
+    samples = ["1 2 3", "0 1 0", "0 0 1"]
+    domain = {"type": "inline", "count": 3, "min": 0, "max": 9}
+    _, hidden = _private_inputs(domain, samples, prompt="同一行输入三个整数，输出它们的和。")
+    assert all(len(row.split(" ")) == 3 and "\n" not in row for row in hidden)
+    for wrong in ["1\n2\n3", "1 2", "1 2 3 4", "2 3 10"]:
+        with pytest.raises(ValueError):
+            _private_inputs(domain, [*samples[:2], wrong])
+    for prompt in ["输入三行，每行一个整数。", "一行输入两个整数。"]:
+        with pytest.raises(ValueError, match="单行整数"):
+            _private_inputs(domain, samples, prompt=prompt)
 
 
 @pytest.mark.parametrize("mode", ["lines", "interval"])

@@ -3,20 +3,24 @@
 Only teacher-approved wording may be spoken, and the audio is invalidated as soon as the
 wording changes — the voice must never say something the teacher did not review.
 
-Two request shapes are supported behind one seam, selected by `REBORN_TTS_PROTOCOL`:
+The request shape is selected by `REBORN_TTS_PROTOCOL`:
 
 - `openai` (default): `POST /v1/audio/speech` with `{model, input, voice, response_format, speed}`.
 - `deepseek`: `POST /v1/tools/tts` with `{text, voice_id, format, filter_markdown}`. DeepSeek
   has no speed control, only two voices (stella/tide) and returns wav (or raw pcm).
+- `dashscope`: native SpeechSynthesizer. Qwen Audio 3.1 sends sound in the response,
+  without needing a second connection to download a signed URL.
 
 Weights for a self-hosted engine are fetched outside the image; nothing is baked in.
 """
 
 import base64
 import ipaddress
+import json
 import random
 import socket
 import time
+from collections.abc import Iterator
 from typing import cast
 from urllib.parse import urljoin, urlsplit
 
@@ -61,10 +65,6 @@ class SpeechUnavailable(RuntimeError):
 
 class SpeechFailed(RuntimeError):
     """The engine answered but the audio cannot be used."""
-
-
-
-
 
 
 def settings(db: Session | None = None) -> SpeechSettings:
@@ -151,6 +151,55 @@ def _request(config: SpeechSettings, text: str) -> tuple[str, dict[str, object]]
     }
 
 
+def _qwen_chunks(response: httpx.Response) -> Iterator[bytes]:
+    """Limit the decoded wire body before buffering even a single event or JSON value."""
+    size = 0
+    for chunk in response.iter_bytes():
+        size += len(chunk)
+        if size > MAX_AUDIO_DOWNLOAD_BYTES * 2:
+            raise SpeechFailed("语音合成返回的音频体积过大")
+        yield chunk
+
+
+def _qwen_audio(response: httpx.Response) -> bytes:
+    """Each data event contains an independently encoded audio fragment or metadata."""
+    audio = bytearray()
+    stopped = False
+    for line in httpx.Response(200, content=_qwen_chunks(response)).iter_lines():
+        if line.startswith("event:") and line[6:].strip() == "error":
+            raise SpeechFailed("百炼未能完成本页语音合成，请重试")
+        if not line.startswith("data:"):
+            continue
+        raw = line[5:].strip()
+        if raw == "[DONE]":
+            break
+        try:
+            event = json.loads(raw)
+            if not isinstance(event, dict) or event.get("code") or not isinstance(event.get("output"), dict):
+                raise SpeechFailed("百炼未能完成本页语音合成，请重试")
+            output = event["output"]
+            fragment = output.get("audio", {})
+            if not isinstance(fragment, dict) or not isinstance(fragment.get("data", ""), str):
+                raise ValueError
+            encoded = fragment.get("data", "")
+            if encoded:
+                if stopped:
+                    raise SpeechFailed("语音合成返回了乱序音频，请重试")
+                audio.extend(base64.b64decode(encoded, validate=True))
+                if len(audio) > MAX_AUDIO_DOWNLOAD_BYTES:
+                    raise SpeechFailed("语音合成返回的音频体积过大")
+            reason = output.get("finish_reason")
+            if reason == "stop":
+                stopped = True
+            elif reason not in (None, "", "null"):
+                raise SpeechFailed("语音合成中途断开，音频不完整，请重试")
+        except (ValueError, RecursionError) as exc:
+            raise SpeechFailed("语音合成返回的音频数据无法解码") from exc
+    if not stopped:
+        raise SpeechFailed("语音合成中途断开，音频不完整，请重试")
+    return bytes(audio)
+
+
 def synthesize(text: str, *, settings_override: SpeechSettings | None = None) -> bytes:
     """Return audio bytes for one page; the caller decides where to store them."""
     config = settings_override or settings()
@@ -159,14 +208,29 @@ def synthesize(text: str, *, settings_override: SpeechSettings | None = None) ->
         raise SpeechUnavailable("未配置语音合成服务")
     path, body = _request(config, text)
     headers = {"Content-Type": "application/json"}
+    dashscope = config.get("protocol", environment_protocol()) == "dashscope"
+    streamed = dashscope and config["model"].strip().lower().startswith("qwen-audio-3.1-tts-")
+    if streamed:
+        headers["X-DashScope-SSE"] = "enable"
     api_key = (config["api_key"] or "").strip()
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     attempt = 0
     while True:
+        direct_audio = None
         try:
             with httpx.Client(timeout=config["timeout"]) as client:
-                response = client.post(endpoint(base_url, path), headers=headers, json=body)
+                url = endpoint(base_url, path)
+                if streamed:
+                    with client.stream("POST", url, headers=headers, json=body) as response:
+                        if response.status_code == 200:
+                            if response.headers.get("content-type", "").lower().startswith("text/event-stream"):
+                                direct_audio = _qwen_audio(response)
+                            else:
+                                # Some compatible gateways ignore the SSE header and return JSON.
+                                response = httpx.Response(200, content=b"".join(_qwen_chunks(response)))
+                else:
+                    response = client.post(url, headers=headers, json=body)
         except httpx.HTTPError as exc:
             if not isinstance(exc, NO_RETRY_TRANSPORT) and attempt < MAX_TTS_RETRIES:
                 _sleep(_retry_delay(None, attempt))
@@ -188,7 +252,9 @@ def synthesize(text: str, *, settings_override: SpeechSettings | None = None) ->
         if response.status_code != 200:
             raise SpeechFailed(f"语音合成服务返回 {response.status_code}")
         break
-    if config.get("protocol", environment_protocol()) == "dashscope":
+    if direct_audio is not None:
+        audio = direct_audio
+    elif dashscope:
         audio = _dashscope_audio(config, response)
     else:
         audio = response.content
@@ -259,14 +325,16 @@ def _dashscope_audio(config: SpeechSettings, response: httpx.Response) -> bytes:
     """阿里百炼非流式返回 JSON：优先 base64 数据，否则下载 24 小时有效的音频 URL。"""
     try:
         payload = response.json()
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise SpeechFailed("语音合成返回的不是有效 JSON") from exc
-    output = payload.get("output") or {}
-    audio_info = output.get("audio") or {}
-    data = str(audio_info.get("data") or "").strip()
+    output = payload.get("output") if isinstance(payload, dict) and not payload.get("code") else None
+    audio_info = output.get("audio") if isinstance(output, dict) else None
+    if not isinstance(audio_info, dict) or not isinstance(audio_info.get("data") or "", str):
+        raise SpeechFailed("语音合成没有返回有效音频")
+    data = (audio_info.get("data") or "").strip()
     if data:
         try:
-            audio = base64.b64decode(data)
+            audio = base64.b64decode(data, validate=True)
         except (ValueError, TypeError) as exc:
             raise SpeechFailed("语音合成返回的音频数据无法解码") from exc
         if len(audio) > MAX_AUDIO_DOWNLOAD_BYTES:

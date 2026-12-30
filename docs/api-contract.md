@@ -206,7 +206,7 @@ Pausing a chapter suspends learner access. Reopening it restores access to the c
 以下路径位于 `/api/teacher/courses/{course_id}/course-studio`，课程负责人及管理员可在未开班时使用（学生 403，未配置作者期模型触发 AI 任务返回 409）。
 
 - 教师主动调用 `POST /activity-assembly/plan`，提交 `chapter_id`、`category`、`mode`、`minutes`（10、20、30）、`difficulty`（易、中、难）和测验专用题开关 `assessment_only`。按本章可见课件、知识点和可用题型库存生成建议，返回 `strategy`、按教学顺序的 `rows`（知识点 ID、题型序列、备用数、课件上下文页码）、`estimated_seconds` 和因预算或编程批次上限裁去的题数 `trimmed`。仅客观练习支持 goals。该模式逐点返回每轮抽取数 `draw` 和目标题池 `pool_by_kind`，`slots` 为空，备用数为题池总数减抽取数。智能配题每点最多规划 20 道，按各知识点难度分别选择每轮抽取数的 3、4 或 5 倍作为该点题池目标（含本轮），按实际抽取数调整题型数量。每点上限为 20 道，必要时减少抽取数以保留至少三轮。估时按题池加权平均耗时乘每轮抽取数计算。练习规则可保存 `target_seconds` 为整轮时间目标，目标项 `total` 表示每轮抽取数，`by_kind` 只保存教师指定的每轮最低数，`pool_by_kind` 表示各题型题池目标。题池分布可随库存调整，固定题单、编程练习和测验的备用数为 0。库存接口的 `seconds_by_slot` 按易、中、难给出每题估时，备用题不计入每轮时长。无课件或模型不可用返回 409，知识点需 1 至 65 个，模型响应无效返回 502。配题不会生成题目、改写草稿或发布。
-  - 输出因长度截断时，服务端最多再请求一次完整方案。第二次在命题输出上限内扩大预算，对支持关闭思考的官方 DeepSeek 型号临时关闭思考。两次分别限流计量，不修改功能用模设置，不接收残缺方案。
+  - 输出被截断、JSON 格式错误或题量、题型、知识点校验失败时，共用一次重新生成完整方案的机会。截断后在命题输出上限内扩大预算，对支持关闭思考的官方 DeepSeek 型号临时关闭思考。格式或内容校验失败时只补充校验要求、本章 ID 和题型范围。两次分别限流计量，不修改功能用模设置。校验仍未通过时保留原方案。
   - 短暂排队或模型暂时限流时，429 带 `Retry-After` 秒数。配题页显示倒计时，最多自动重试三次。手动修改题单或关闭工作区即停止等待，迟到的结果不覆盖手动配置。日额度不足时不自动重试。
 
 - 讲稿节奏与导出：`GET /materials/{material_id}/pacing?section_minutes=10&chapter_minutes=90` 测算页级与小节口播字数/时长；`GET /materials/{material_id}/export?kind=source|script&fmt=docx|md` 导出整理稿或口播讲稿。

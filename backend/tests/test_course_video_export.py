@@ -7,7 +7,7 @@ import wave
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
+from PIL import Image, ImageChops
 from sqlalchemy import select
 
 from app.content_relations import set_material_chapters
@@ -116,6 +116,28 @@ def _seed_video_course_materials(db: Any, instance_id: int, chapter_id: int, tea
         )
     db.commit()
     return deck, uploaded_vid
+
+
+def test_subtitles_keep_bottom_of_slide_in_view(monkeypatch) -> None:
+    # Simulate code running down to the very last row of a slide.
+    image = Image.new("RGB", (ves.VIDEO_WIDTH, ves.VIDEO_HEIGHT), "white")
+    image.paste((0, 0, 0), (20, ves.VIDEO_HEIGHT - 18, ves.VIDEO_WIDTH - 20, ves.VIDEO_HEIGHT))
+    buf = io.BytesIO()
+    image.save(buf, format="PNG")
+    args = dict(title="demo", page_no=1)
+    plain = ves._prepare_slide_canvas(buf.getvalue(), **args)
+    assert plain.getpixel((640, 718)) == (0, 0, 0)
+    base = ves._prepare_slide_canvas(buf.getvalue(), with_captions=True, **args)
+    boundary = ves.VIDEO_HEIGHT - ves.CAPTION_HEIGHT
+    assert base.getpixel((640, boundary - 2)) == (0, 0, 0)
+    assert base.getpixel((640, boundary + 1)) == (255, 255, 255)
+    # Use a built-in font so this also runs in a minimal installation.
+    load = ves._load_thread_font
+    monkeypatch.setattr(ves, "_load_thread_font", lambda _path, size: load(None, size))
+    for text in ("one line", "two\nlines"):
+        rendered = ves._render_subtitle_on_canvas(base, text, font_path="default")
+        diff = ImageChops.difference(base, rendered).getbbox()
+        assert diff and diff[1] >= boundary and diff[3] < ves.VIDEO_HEIGHT
 
 
 def test_subtitle_cues_srt_and_frame_composition() -> None:

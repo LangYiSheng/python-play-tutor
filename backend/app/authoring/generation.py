@@ -18,7 +18,14 @@ from ..course_studio.exercise_store import REBORN_TO_STUDIO, convert_generated_t
 from ..question_types import CORE_OBJECTIVE_KINDS, STRUCTURED_KINDS
 from .blind_review import pending_check, review_answers
 from .contracts import MAX_BASIC_BATCH, basic_budget
-from .generation_coding import CodingCheckFailed, coding_system, isolated_runner, make_coding_question, recheck_coding_question
+from .generation_coding import (
+    CodingCheckFailed,
+    coding_system,
+    isolated_runner,
+    make_coding_question,
+    recheck_coding_question,
+    requested_inline_count,
+)
 from .intent import same_steps
 from .limits import Defer
 from .verification import VerificationProblem, example_issue, verify_objective_question
@@ -31,6 +38,8 @@ difficulty（易/中/难）、question（完整题干）、options、answer、ex
 先在内部逐步求解并核对结果，再写选项，不要先猜选项再决定答案。按题型使用以下格式。
 single：先把算出的实际结果原样放入四项中的一项，再写三个明确不成立的干扰项，最后核对答案字母。
 概念题也只能有一个符合题意的选项。不要把同一结论的两种正确解释分别放进选项中。示例调用须核对实参数量和类型。
+题干要求读入数据时，正确程序必须实际读取。若直接给变量赋固定值，应在题干写明给定值。
+区分交互窗口执行与显示结果。讨论是否回显时给出具体表达式或语句，不能假定每行都会显示值。
 四个选项都放在 options 对象 {"a":"…","b":"…","c":"…","d":"…"}，answer 为唯一正确项的小写字母。
 输出前发现结果不在选项中、多个选项成立或解析与选项不一致，应重新设计完整题目，不输出错题或纠错过程。
 multiple：只给一个共同条件或一小段程序，问“下列哪些说法成立？”。options 必须是四条可独立判定的完整陈述，
@@ -39,11 +48,13 @@ multiple：只给一个共同条件或一小段程序，问“下列哪些说法
 普通多选用 a 至 d 四个键，answer 填全部成立陈述的键，如 ["b","d"]。通常设置两条成立、两条不成立。
 true_false：题干只写一个明确断言。options 为 {}。先独立判断断言是否成立，成立填 "正确"，不成立填 "错误"。
 解析直接给出依据及实际结果。不要转述“题中判断”“答案为”等话术，不要补写相反结论。
-fill_blank：首行写“以下程序的输出是 ____ 。”，下一行开始写完整代码，代码只打印一个整数。
-或采用独立的知识点填空。全题仅出现一次 ____，不要留第二个空，不要使用选择题或多解的代码补全。
+fill_blank：有运算、代码、输入输出时，首行写“以下程序的输出是 ____ 。请只填写一个整数。”，下一行开始写完整代码，只打印一个整数。
+输入一律给出确定的值，不能要求答题人自行输入。概念填空明确限定填写的术语、语言和格式。只考函数名时注明小写、不带括号。
+全题仅出现一次 ____，不要留第二个空，不要使用选择题或多解的代码补全。
 options 为 {}，answer 只填该整数的十进制字符串或唯一短答案，如 "0"，不加单位、过程、换行和分号。
 易考查一步规则，中考查应用和边界，难需要综合判断但不引入课外语法。每题都应能脱离课件独立作答，
-不提页码、不说“上例”，需要的程序必须完整写在题干里，保留缩进与换行。小段代码优先围绕一个明确结果，
+不提页码、不说“上例”，不使用“课件中”“符合课件”等需要回看资料的说法，不考代码量比例等没有统一标准的估计。
+需要的程序必须完整写在题干里，保留缩进与换行。小段代码优先围绕一个明确结果，
 把问题写在前面，完整程序放在最后。输出题把 print 语句单独写在代码末尾，避免只写在问句中。输出题不含未给定的输入、文件、随机数或网络。逐项验算再提交：
 若考查 range，步长为正时仅保留小于 stop 的项，步长为负时仅保留大于 stop 的项。
 从 start 开始每次加上步长，先列出实际取值，再计算次数、累计值或输出。方向不符时序列为空。
@@ -225,6 +236,8 @@ def _task(slot: _Row, valid: set[int]) -> _Row:
     }
     if slot["kind"] == "python":
         task["coding_type"] = slot.get("coding_type") or "design"
+        if count := requested_inline_count(task["note"]):
+            task["inline_count"] = count
     if slot.get("target_input") and slot["kind"] == "code_input":
         task["mode"] = "target"
         task["angle"] = "根据给定输出构造合法输入"
@@ -539,6 +552,10 @@ def _assemble(slot: _Row, task: _Row, raw: _Row, llm: LLMClient, runner: CodingR
         assert runner is not None
         if raw.get("coding_type", task["coding_type"]) != task["coding_type"]:
             raise _InvalidCandidate("编程题型与出题计划不符。")
+        if count := task.get("inline_count"):
+            domain = raw.get("input_domain")
+            if not isinstance(domain, dict) or domain.get("type") != "inline" or domain.get("count") != count:
+                raise _InvalidCandidate(f"生成的题目没有按要求在一行输入 {count} 个整数。")
         source["coding_type"] = task["coding_type"]
         payload, warnings = make_coding_question(raw, source=source, llm=llm, runner=runner)
         payload.update(id=stable_id, chapter_ids=[slot["chapter_id"]], knowledge_point_ids=point_ids)

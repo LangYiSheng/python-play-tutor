@@ -467,6 +467,26 @@ def _check_numeric_conclusion(stem: str, explanation: str, options: list[str], m
             raise VerificationProblem("解析给出的数值与标注的正确选项不一致，请核对结果与选项位置")
 
 
+def _check_input_step(stem: str, answer: str) -> None:
+    """Catch a self-contained constant program offered as a complete input solution."""
+    if not re.search(r"哪(?:一)?(?:段|个|项)(?:完整)?(?:程序|代码).{0,16}(?:完成|实现|接收|读取)(?:用户|键盘)?输入", stem):
+        return
+    if re.search(r"不|未|无法|错误|模拟|假设|给定|输入法|输入框|输入提示|输入输出|输入的", stem):
+        return
+    fenced = _FENCE.fullmatch(answer.strip())
+    try:
+        tree = ast.parse((fenced[1] if fenced else answer).strip())
+    except (SyntaxError, ValueError, RecursionError):
+        return
+    if not any(isinstance(s, ast.Assign) and isinstance(s.value, ast.Constant) for s in tree.body):
+        return
+    if any(not isinstance(s, (ast.Assign, ast.Expr)) for s in tree.body):
+        return
+    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
+    if calls and all(isinstance(c.func, ast.Name) and c.func.id == "print" for c in calls):
+        raise VerificationProblem("题干要求程序接收输入，但标答直接赋了固定值。请明确给定的数据，或改为实际读取输入")
+
+
 def _check_draft(stem: str, explanation: str, marked: set[str], kind: str) -> None:
     compact = re.sub(r"[ \t`*]", "", explanation)
     if _BAD_DRAFT.search(compact):
@@ -735,6 +755,8 @@ def verify_objective_question(question: dict[str, Any]) -> str:
         raise VerificationProblem("解析不完整或与标注答案矛盾")
     if not supported_size:
         return "manual"
+    if kind == "single_choice":
+        _check_input_step(stem, next(iter(marked)))
     if fault_verdict:
         return fault_verdict
     choices = kind in ("single_choice", "multiple_choice")

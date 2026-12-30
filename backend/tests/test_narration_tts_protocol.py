@@ -1,10 +1,96 @@
 """TTS 协议适配：DeepSeek 的 /v1/tools/tts 与 OpenAI 的 /v1/audio/speech 请求形状不同。"""
+import base64
+from contextlib import contextmanager
 import io
+import json
 import wave
 
 import pytest
 
 from app.narration import tts
+
+
+class Gateway:
+    """A compatible endpoint may still send one JSON result, even with SSE requested."""
+
+    @contextmanager
+    def stream(self, method, url, **kwargs):
+        assert method == "POST" and kwargs["headers"]["X-DashScope-SSE"] == "enable"
+        result = self.post(url, **kwargs)
+        yield tts.httpx.Response(result.status_code, json=result.json())
+
+
+def _event(data=b"", reason="null", **kwargs):
+    audio = {"data": base64.b64encode(data).decode("ascii"), **kwargs}
+    return "event:result\ndata:" + json.dumps({"output": {"audio": audio, "finish_reason": reason}}) + "\n\n"
+
+
+def test_qwen_consumes_audio_events_without_fetching_the_result_link(monkeypatch):
+    expected = wav_bytes(0.3)
+    heard = []
+
+    def send(request):
+        assert request.method == "POST"
+        assert request.headers["X-DashScope-SSE"] == "enable"
+        heard.append(request.url.host)
+        if len(heard) == 1:
+            return tts.httpx.Response(429)
+        data = _event() + _event(expected[:202]) + _event(expected[202:]) + _event(reason="stop", url="http://localhost")
+        return tts.httpx.Response(200, headers={"Content-Type": "text/event-stream;charset=utf-8"}, text=data)
+
+    original = tts.httpx.Client
+    monkeypatch.setattr(tts.httpx, "Client", lambda **kw: original(transport=tts.httpx.MockTransport(send), **kw))
+    monkeypatch.setattr(tts, "_sleep", lambda _: None)
+    config = dict(protocol="dashscope", base_url="https://voice.invalid", format="wav", api_key="k",
+                  model="qwen-audio-3.1-tts-flash", voice="longanhuan_v3.1", speed=1, timeout=30)
+    assert tts.synthesize("请讲解切片。", settings_override=config) == expected
+    assert heard == ["voice.invalid", "voice.invalid"]
+
+
+@pytest.mark.parametrize("tail", [
+    "", "data: [DONE]\n", "data: bad json\n", "event:error\ndata: private\n", 'data: {"code":"Invalid"}\n',
+    'data: {"output":{"audio":{"data":"#"}}}\n', _event(reason="length"), _event(reason="stop") + _event(b"x"),
+])
+def test_qwen_rejects_partial_and_invalid_audio_events(tail):
+    response = tts.httpx.Response(200, text=_event(wav_bytes(0.1)) + tail)
+    with pytest.raises(tts.SpeechFailed) as error:
+        tts._qwen_audio(response)
+    assert "private" not in str(error.value)
+
+
+def test_qwen_limits_the_combined_audio_size(monkeypatch):
+    monkeypatch.setattr(tts, "MAX_AUDIO_DOWNLOAD_BYTES", 3000)
+    response = tts.httpx.Response(200, text=_event(b"x" * 2000) + _event(b"y" * 1001, "stop"))
+    with pytest.raises(tts.SpeechFailed, match="体积过大"):
+        tts._qwen_audio(response)
+
+
+@pytest.mark.parametrize("content_type", ["text/event-stream", "application/json"])
+def test_qwen_limits_an_unterminated_record_before_reading_all_chunks(monkeypatch, content_type):
+    def chunks():
+        yield b"data:" + b" " * 4096
+        yield b" " * 4096
+        pytest.fail("read past the body limit")
+
+    def send(request):
+        return tts.httpx.Response(200, headers={"Content-Type": content_type}, content=chunks())
+
+    original = tts.httpx.Client
+    monkeypatch.setattr(tts.httpx, "Client", lambda **kw: original(transport=tts.httpx.MockTransport(send), **kw))
+    monkeypatch.setattr(tts, "MAX_AUDIO_DOWNLOAD_BYTES", 4000)
+    config = dict(protocol="dashscope", base_url="https://voice.invalid", format="mp3", api_key="k",
+                  model="qwen-audio-3.1-tts-flash", voice="longanhuan_v3.1", speed=1, timeout=30)
+    with pytest.raises(tts.SpeechFailed, match="体积过大"):
+        tts.synthesize("请讲解切片。", settings_override=config)
+
+
+@pytest.mark.parametrize("payload", [
+    [], {"output": "text"}, {"output": {"audio": "bad"}}, {"output": {"audio": {"data": 123}}},
+    {"output": {"audio": {"data": base64.b64encode(b"a" * 600).decode() + "$"}}},
+])
+def test_malformed_dashscope_json_does_not_get_accepted_as_audio(payload):
+    with pytest.raises(tts.SpeechFailed):
+        tts._dashscope_audio({}, tts.httpx.Response(200, json=payload))
 
 
 def wav_bytes(seconds: float = 1.0, rate: int = 24000) -> bytes:
@@ -302,7 +388,7 @@ def test_dashscope_instruction_respects_model_support_and_cosyvoice_weight(monke
         def json(self):
             return self._json
 
-    class FakeClient:
+    class FakeClient(Gateway):
         def __init__(self, **kwargs):
             pass
 
@@ -387,7 +473,7 @@ def test_dashscope_audio_download_blocks_ssrf_urls(monkeypatch, bad_url):
         def json(self):
             return {"output": {"audio": {"data": "", "url": bad_url}}}
 
-    class FakeClient:
+    class FakeClient(Gateway):
         def __init__(self, **kwargs):
             pass
 
@@ -438,7 +524,7 @@ def test_dashscope_audio_download_blocks_unsafe_redirect(monkeypatch, public_dns
         def json(self):
             return self._json
 
-    class FakeClient:
+    class FakeClient(Gateway):
         def __init__(self, **kwargs):
             assert kwargs.get("follow_redirects") is False or kwargs == {"timeout": 30}
 

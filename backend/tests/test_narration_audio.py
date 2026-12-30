@@ -3,6 +3,7 @@
 The speech engine is a seam: no test talks to a real TTS service.
 """
 import io
+import subprocess
 import wave
 
 import pytest
@@ -168,6 +169,36 @@ def test_unknown_format_falls_back_to_mp3(monkeypatch):
 def test_wav_header_without_byte_rate_falls_back_to_estimate():
     assert audio._duration_seconds("一" * 42, b"RIFFxxxxWAVE") == 10
     assert audio._duration_seconds("一" * 42, None) == 10
+
+
+def test_streamed_mp3_uses_final_decoded_duration(monkeypatch):
+    monkeypatch.setattr(audio.shutil, "which", lambda name: "ffmpeg")
+    monkeypatch.setattr(tts, "synthesize", lambda *a, **kw: b"mp3 frames")
+
+    def decode(command, **kwargs):
+        assert command[command.index("-protocol_whitelist") + 1] == "pipe"
+        assert command[command.index("-i") + 1] == "pipe:0"
+        assert kwargs["input"] == b"mp3 frames" and kwargs["timeout"] > 0
+        return subprocess.CompletedProcess(
+            command, 0, stdout=b"out_time_us=10500\nprogress=continue\nout_time_us=3912100\nprogress=end\n"
+        )
+
+    monkeypatch.setattr(audio.subprocess, "run", decode)
+    assert audio.synthesize_audio_bytes("一" * 42, {"format": "mp3"}) == (b"mp3 frames", "mp3", 4)
+
+
+@pytest.mark.parametrize("output", [None, b"out_time_us=3000000\nprogress=continue", b"out_time_us=N/A\nprogress=end"])
+def test_unavailable_mp3_duration_preserves_estimate(monkeypatch, output):
+    def decode(command, **kwargs):
+        if output is None:
+            raise subprocess.TimeoutExpired(command, 12)
+        return subprocess.CompletedProcess(command, 0, stdout=output)
+
+    monkeypatch.setattr(audio.shutil, "which", lambda name: "ffmpeg")
+    monkeypatch.setattr(audio.subprocess, "run", decode)
+    assert audio._duration_seconds("一" * 42, b"frames", "mp3") == 10
+    monkeypatch.setattr(audio.shutil, "which", lambda name: None)
+    assert audio._duration_seconds("一" * 42, b"frames", "mp3") == 10
 
 
 def test_wav_is_transcoded_to_mp3_when_ffmpeg_exists(client, db, classroom, teacher, student, wav_engine, monkeypatch):

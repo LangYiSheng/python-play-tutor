@@ -262,6 +262,8 @@ docker compose --env-file deploy/.env -p pythontopia-reborn -f deploy/compose.ym
 
 命题相关调用受总上限、功能上限、服务商和日预算共同限制。默认生题 8、改题与换题 2、配题 2、复审与独立求解 3，总计不超过 10。预留 2 个位置给改题与配题。管理员保存的限额优先，初始配置见 `deploy/.env.example`。并发按实际模型请求计数，包含验证阶段的追加请求。任务内可并行处理不同题位，同章、同一插入边界且材料预算允许的基础题每次最多 4 道，重试最多 2 道，结构化代码题、编程题和改题逐题处理。系统提示和按页排序的课件在前，逐题要求和避重信息在后。缓存命中仅在提供方返回用量时统计。
 
+官方 DeepSeek 命题请求在启用思考或沿用模型默认值时，解题和编程题的输出预算至少按 12,288 Token 预留，其他生题、改题和复审请求至少按 8,192 Token 预留。管理员指定的输出上限优先。关闭思考时用各任务原预算。配题重试规则见 [API 契约](api-contract.md)。
+
 | 环境变量 | 默认值 | 作用 |
 | --- | --- | --- |
 | `REBORN_AUTHORING_PARALLEL` | 10 | 所有命题相关请求并发上限 |
@@ -507,7 +509,7 @@ python -m app.course_packages.manifest --check 'E:/course-exchange/my-course'
 
 ### 语音配置示例与任务排查
 
-管理员在全站设置的智能体设置的语音合成标签切换协议或填入示例，核对后保存。DeepSeek官方示例为基础地址 `https://api.deepseek.com`、音色 `stella` 或 `tide`、WAV/PCM，无模型字段和合成调速；依据[官方语音指南](https://api-docs.deepseek.com/zh-cn/guides/tts/)。接口路径由服务端统一拼接；已填写完整 `/v1/tools/tts`、`/v1/audio/speech`、`/api/v1/services/audio/tts/SpeechSynthesizer` 或 `/v1` 的地址不会再次重复拼接。阿里百炼原生接口示例：基础地址 `https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com`、模型 `qwen-audio-3.1-tts-flash` 或 `cosyvoice-v3-plus`、音色按控制台填写，格式 mp3/wav/pcm/opus，语速 0.5–2；接口返回 JSON 中的音频 URL，服务端会再下载。语音设置页会从兼容接口拉取 TTS 模型并合并内置列表，音色提供内置常用中文列表、也可直接填复刻音色 ID；保存后可点「测试已保存连接」发送一次短合成请求验证地址、密钥与音色。自定义服务地址及API Key不会因切换协议被自动覆盖，明确填入示例只更新非密钥字段；测试只发送一句短合成请求，不保存音频，也不会自动定时探测。
+管理员在语音服务的语音合成设置中切换协议或填入示例，核对后保存。DeepSeek官方示例为基础地址 `https://api.deepseek.com`、音色 `stella` 或 `tide`、WAV/PCM，无模型字段和合成调速；依据[官方语音指南](https://api-docs.deepseek.com/zh-cn/guides/tts/)。接口路径由服务端统一拼接；已填写完整 `/v1/tools/tts`、`/v1/audio/speech`、`/api/v1/services/audio/tts/SpeechSynthesizer` 或 `/v1` 的地址不会再次重复拼接。阿里百炼原生接口示例：基础地址 `https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com`、模型 `qwen-audio-3.1-tts-flash` 或 `cosyvoice-v3-plus`、音色按控制台填写，格式 mp3/wav/pcm/opus，语速 0.5–2。Qwen Audio 3.1 系列通过 SSE 直接返回音频，服务端收到完整结束标志才保存。其他百炼模型和仅返回 JSON 的兼容接口沿用受限的音频 URL 下载。新生成的 MP3 用 FFmpeg 解码取得播放时长，WAV 读取音频头，无法测量时按字数估算。语音设置页会从兼容接口拉取 TTS 模型并合并内置列表，音色提供内置常用中文列表、也可直接填复刻音色 ID；保存后可点「测试已保存连接」发送一次短合成请求验证地址、密钥与音色。自定义服务地址及API Key不会因切换协议被自动覆盖，明确填入示例只更新非密钥字段；测试只发送一句短合成请求，不保存音频，也不会自动定时探测。
 
 任务管理分正在执行与历史记录，按每次执行排查进度与失败页；仅最新且参数完整的明确失败可确认重试，旧次或中断结果先核查。b72c49e018a3新增narration_runs并回填narration_jobs中实际保留的非idle记录，之后每次执行、重试独立留存。升级前备份数据库并确认没有正在执行的任务；不自动派发、重置或伪造历史，继续复用现有请求及逐页提交机制。
 

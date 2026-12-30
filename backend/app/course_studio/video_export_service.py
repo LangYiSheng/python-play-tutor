@@ -41,6 +41,7 @@ log = logging.getLogger("course_studio.video_export")
 
 VIDEO_WIDTH = 1280
 VIDEO_HEIGHT = 720
+CAPTION_HEIGHT = 104
 VIDEO_FPS = 2
 VIDEO_GOP_SECONDS = 10
 PAGE_TAIL_PAUSE_SECONDS = 0.35
@@ -172,7 +173,7 @@ def compute_video_fingerprint(
 ) -> str:
     """Hash PDF source, subtitle mode, and ordered page audio identities to detect stale exports."""
     payload = {
-        "v": 3,
+        "v": 4 if include_subtitles else 3,
         "pdf_key": narration_render.source_key(material) or "",
         "include_subtitles": bool(include_subtitles),
         "pages": [
@@ -354,11 +355,13 @@ def _prepare_slide_canvas(
     title: str,
     page_no: int,
     font_path: str | None = None,
+    with_captions: bool = False,
 ) -> Any:
-    """Decode and fit a slide image onto a 1280x720 RGB canvas once per page."""
+    """Keep the entire slide visible, including code at the bottom of the page."""
     from PIL import Image, ImageDraw
 
     canvas = Image.new("RGB", (VIDEO_WIDTH, VIDEO_HEIGHT), (15, 23, 42))
+    height = VIDEO_HEIGHT - CAPTION_HEIGHT if with_captions else VIDEO_HEIGHT
     if slide_source:
         opened = Image.open(slide_source) if isinstance(slide_source, Path) else Image.open(io.BytesIO(slide_source))
         with opened as raw_img:
@@ -370,11 +373,14 @@ def _prepare_slide_canvas(
                 slide = raw_img.convert("RGB")
             sw, sh = slide.size
             if sw > 0 and sh > 0:
-                scale = min(VIDEO_WIDTH / sw, VIDEO_HEIGHT / sh)
+                corners = (slide.getpixel((x, y)) for x in (0, sw - 1) for y in (0, sh - 1))
+                if with_captions and all(isinstance(pixel, tuple) and min(pixel) >= 246 for pixel in corners):
+                    canvas.paste((255, 255, 255), (0, 0, VIDEO_WIDTH, VIDEO_HEIGHT))
+                scale = min(VIDEO_WIDTH / sw, height / sh)
                 nw = max(2, round(sw * scale))
                 nh = max(2, round(sh * scale))
                 resized = slide if (nw == sw and nh == sh) else slide.resize((nw, nh), Image.Resampling.LANCZOS)
-                canvas.paste(resized, ((VIDEO_WIDTH - nw) // 2, (VIDEO_HEIGHT - nh) // 2))
+                canvas.paste(resized, ((VIDEO_WIDTH - nw) // 2, (height - nh) // 2))
     else:
         draw = ImageDraw.Draw(canvas)
         fallback_font = _load_thread_font(font_path, 42)
@@ -382,7 +388,7 @@ def _prepare_slide_canvas(
         bbox = draw.textbbox((0, 0), label, font=fallback_font)
         tw = bbox[2] - bbox[0]
         th = bbox[3] - bbox[1]
-        draw.text(((VIDEO_WIDTH - tw) // 2, (VIDEO_HEIGHT - th) // 2 - 20), label, fill=(241, 245, 249), font=fallback_font)
+        draw.text(((VIDEO_WIDTH - tw) // 2, (height - th) // 2 - 20), label, fill=(241, 245, 249), font=fallback_font)
     return canvas
 
 
@@ -417,8 +423,7 @@ def _render_subtitle_on_canvas(
         max_w = max(max_w, w)
         total_h += h
     total_h += line_gap * (len(lines) - 1)
-    bottom_margin = 26
-    start_y: float = max(24, VIDEO_HEIGHT - bottom_margin - total_h)
+    start_y = VIDEO_HEIGHT - CAPTION_HEIGHT + max(0, (CAPTION_HEIGHT - total_h) // 2)
     sample_x0 = int(max(0, (VIDEO_WIDTH - max_w) // 2 - 16))
     sample_x1 = int(min(VIDEO_WIDTH, max(sample_x0 + 1, (VIDEO_WIDTH + max_w) // 2 + 16)))
     sample_y0 = int(max(0, start_y - 8))
@@ -457,7 +462,9 @@ def compose_slide_frame(
     font_path: str | None = None,
 ) -> bytes:
     """Compose a 1280x720 HD slide frame with clean backgroundless outlined bottom subtitles."""
-    base_canvas = _prepare_slide_canvas(slide_jpeg, title=title, page_no=page_no, font_path=font_path)
+    base_canvas = _prepare_slide_canvas(
+        slide_jpeg, title=title, page_no=page_no, font_path=font_path, with_captions=bool(subtitle.strip() and font_path),
+    )
     frame = _render_subtitle_on_canvas(base_canvas, subtitle, font_path=font_path)
     out = io.BytesIO()
     frame.save(out, format="JPEG", quality=85)
@@ -746,6 +753,7 @@ def synthesize_lecture_mp4(
                 title=page_title,
                 page_no=page_no,
                 font_path=font_path,
+                with_captions=bool(include_subtitles and font_path),
             )
             if include_subtitles and font_path and text:
                 cues = split_subtitle_cues(text, page_dur)

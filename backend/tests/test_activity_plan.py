@@ -73,6 +73,33 @@ def test_truncated_plan_retries_once_within_the_metered_budget(monkeypatch):
     with pytest.raises(ModelTruncated):
         llm.chat_json([], task="basic", max_tokens=6000)
     assert len(bodies) == 5
+    observer.sent = 2
+    with pytest.raises(ModelTruncated):
+        llm.chat_json([], task="plan", max_tokens=6000)
+    assert len(bodies) == 6
+
+
+def test_managed_generation_budgets_only_add_thinking_room_on_the_matching_route(monkeypatch):
+    import httpx
+    from app.course_studio.engine.llm import LLMClient
+
+    budgets = []
+    observer = SimpleNamespace(before=lambda model, limit, size: budgets.append(limit), after=lambda *args: None)
+    config = dict(base_url="https://api.deepseek.com", model="deepseek-flash", api_key="test",
+                  max_tokens=10400, task_efforts={"basic": "none", "coding": "low"})
+    llm = LLMClient(config, on_request=observer)
+
+    async def respond(self, body, headers):
+        assert body["max_tokens"] == budgets[-1]
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+    monkeypatch.setattr(LLMClient, "_metered_post", respond)
+    for task in ("basic", "coding", "revise:coding", "code_compare", "solve", "plan"):
+        llm.chat_json([], task=task, max_tokens=4608)
+    llm.routes["coding"] = dict(base_url="https://other.invalid", model="deepseek-flash", api_key="k",
+                                provider_id="other", effort="high")
+    llm.chat_json([], task="coding", max_tokens=4608)
+    assert budgets == [4608, 10400, 10400, 8192, 10400, 4608, 4608]
 
 
 def test_budget_uses_the_whole_chapter_and_prefers_practical_tasks() -> None:
@@ -158,9 +185,25 @@ def test_plan_boundaries_and_budgets(client: Any, db: Any, teacher: Any, monkeyp
     rows[1]["kinds"] = "D"
     assert client.post(url, headers=headers, json=payload).json()["estimated_seconds"] == 480
     for bad in [ws["kp_other_ch"], ws["kp1"], True]:
+        before = len(requests)
         rows[1]["id"] = bad
         assert client.post(url, headers=headers, json=payload).status_code == 502
-    assert len(requests) == 9
+        assert len(requests) == before + 2
+
+    first_request = len(requests)
+    def correct(messages: Any, **kwargs: Any) -> Any:
+        requests.append(str(messages))
+        first = len(requests) == first_request + 1
+        if not first:
+            assert "知识点缺失" in messages[-1]["content"] and "PRIVATE" not in str(messages)
+        return {"strategy": "PRIVATE", "rows": [
+            dict(id=ws["kp1"], kinds="P"), dict(id=ws["kp_other_ch"] if first else ws["kp2"], kinds="D"),
+        ]}, {}
+
+    monkeypatch.setattr(adapter, "build_llm_client", lambda db: SimpleNamespace(chat_json=correct))
+    corrected = client.post(url, headers=headers, json=payload)
+    assert corrected.status_code == 200 and len(requests) == first_request + 2
+    assert [row["knowledge_point_id"] for row in corrected.json()["rows"]] == [ws["kp1"], ws["kp2"]]
 
     # A wait is safe to retry. A daily budget stop must never start a retry loop.
     from datetime import timedelta

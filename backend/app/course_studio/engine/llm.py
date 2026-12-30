@@ -399,6 +399,14 @@ class LLMClient:
         if callable(set_route := getattr(self.on_request, "set_route", None)):
             set_route(task, client.provider_id)
         level = effort if effort is not None else self.task_efforts.get(fallback, client.effort)
+        # DeepSeek counts reasoning and JSON against a single completion limit.
+        # Reserve room for both on the selected route, including edits and checks.
+        # chat_text still applies the administrator's cap before reserving quota.
+        if (self.on_request is not None and level != "none" and max_tokens
+                and task in {"basic", "coding", "code_order", "code_compare", "code_input", "revise", "solve", "blind_review"}
+                and deepseek_thinking(client.base_url, model or client.model)):
+            minimum = 12288 if fallback == "coding" else 8192
+            max_tokens = max(max_tokens, minimum)
 
         def request(budget: int | None, thinking: str | None) -> tuple[str, dict[str, Any]]:
             return client.chat_text(
@@ -409,7 +417,7 @@ class LLMClient:
         try:
             text, usage = request(max_tokens, level)
         except ModelTruncated:
-            if task != "plan":
+            if task != "plan" or getattr(self.on_request, "sent", 0) >= 2:
                 raise
             # Interactive allocation has no queue retry. Re-enter the normal
             # metering path once with a larger budget and the same model.
