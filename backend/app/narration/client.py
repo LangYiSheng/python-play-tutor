@@ -1,4 +1,4 @@
-"""OpenAI-compatible chat call used only for course authoring.
+"""Chat call used only for course authoring.
 
 Validation is deliberately strict: a thinking-mode budget can burn `max_tokens`
 entirely on reasoning and still return an empty message, and a JSON-mode reply can be
@@ -12,6 +12,7 @@ from typing import Any
 
 import httpx
 
+from ..chat_parameters import chat_path, model_headers, model_payload, model_reply
 from .contracts import AuthoringSettings, ChatReply
 
 MAX_TRANSIENT_RETRIES = 2
@@ -136,9 +137,11 @@ def chat(messages: list[dict[str, Any]], *, settings: AuthoringSettings, model: 
         if current_effort:
             body["reasoning_effort"] = current_effort
         try:
-            with httpx.Client(base_url=settings["base_url"], timeout=settings["timeout"]) as client:
-                response = client.post("/chat/completions",
-                                       headers={"Authorization": f"Bearer {settings['api_key']}"}, json=body)
+            base = settings["base_url"]
+            with httpx.Client(base_url=base, timeout=settings["timeout"]) as client:
+                response = client.post(chat_path(base), headers=model_headers(base, settings["api_key"]),
+                                       json=model_payload(base, body))
+                response = model_reply(base, response)
         except httpx.HTTPError as exc:
             is_timeout = isinstance(exc, httpx.TimeoutException)
             if not isinstance(exc, NO_RETRY_TRANSPORT):

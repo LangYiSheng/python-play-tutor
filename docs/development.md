@@ -256,7 +256,9 @@ docker compose --env-file deploy/.env -p pythontopia-reborn -f deploy/compose.ym
 
 ### 资料讲解与语音合成
 
-讲解和教师命题默认使用作者期模型配置，与助教预算分开：`REBORN_AUTHORING_AI_API_KEY`、`REBORN_AUTHORING_AI_BASE_URL`、`REBORN_AUTHORING_AI_MODEL`、`REBORN_AUTHORING_AI_VISION_MODEL`，以及可选 `REBORN_AUTHORING_AI_EFFORT`、`REBORN_AUTHORING_AI_MAX_TOKENS`、`REBORN_AUTHORING_AI_TIMEOUT_SECONDS`、`REBORN_AUTHORING_AI_DAILY_PAGES`。接口为 OpenAI 兼容的 chat completions；上述变量统一放在 `deploy/.env`（模板 `deploy/.env.example`）。管理员可在模型库管理基础连接、登记更多服务商及模型。功能用模按单项指定、分组默认和原基础连接依次选择。每项服务未保存时读取环境初始化值；保存后以数据库配置为准，新请求生效，无需重启。未配置时审校界面显示真实不可用，不伪造讲解。
+讲解和教师命题初始使用 `REBORN_AUTHORING_AI_API_KEY`、`REBORN_AUTHORING_AI_BASE_URL`、`REBORN_AUTHORING_AI_MODEL`、`REBORN_AUTHORING_AI_VISION_MODEL`，以及可选的 `REBORN_AUTHORING_AI_EFFORT`、`REBORN_AUTHORING_AI_MAX_TOKENS`、`REBORN_AUTHORING_AI_TIMEOUT_SECONDS`、`REBORN_AUTHORING_AI_DAILY_PAGES`。变量统一放在 `deploy/.env`（模板 `deploy/.env.example`）。管理员可以在模型库登记多个服务商。运行时优先采用单项设置，其次使用分组默认值，最后沿用原有连接。未保存的连接读取环境初始化值，保存后以数据库配置为准。修改对新请求生效，教师与学生的预算仍分开计算。
+
+模型库支持 OpenAI 兼容地址、DeepSeek、百炼北京地域和 Anthropic 官方地址 `https://api.anthropic.com/v1`。百炼的语言模型使用兼容接口，语音使用原生接口。Anthropic 使用 Messages 和原生工具调用。OpenAI 推理型号按接口发送对应的输出预算参数，配题等任务不传不兼容的采样参数。服务未配置或调用失败时显示真实原因，不伪造生成结果。
 
 命题相关调用受总上限、功能上限、服务商和日预算共同限制。默认生题 8、改题与换题 2、配题 2、复审与独立求解 3，总计不超过 10。预留 2 个位置给改题与配题。管理员保存的限额优先，初始配置见 `deploy/.env.example`。并发按实际模型请求计数，包含验证阶段的追加请求。任务内可并行处理不同题位，同章、同一插入边界且材料预算允许的基础题每次最多 4 道，重试最多 2 道，结构化代码题、编程题和改题逐题处理。系统提示和按页排序的课件在前，逐题要求和避重信息在后。缓存命中仅在提供方返回用量时统计。
 

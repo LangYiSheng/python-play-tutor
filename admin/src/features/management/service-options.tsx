@@ -10,7 +10,7 @@ import { api, errorMessage } from "@/lib/api";
 import { useResource } from "@/lib/use-resource";
 import { useDraft } from "@/lib/drafts";
 import { SPEECH_INSTRUCTION_PRESETS } from "@/lib/voice-api";
-import type { Provider } from "./models";
+import { endpoint, type Provider, type Model } from "./models";
 
 type Service = "authoring" | "speech";
 type Options = {
@@ -19,19 +19,24 @@ type Options = {
   max_tokens: number; daily_pages: number; vision_model: string; effort: string; task_efforts: Record<string,string>;
 };
 
-export function ConnectionTest({provider}: {provider: Provider}) {
+export function ModelTest({provider, model, revision}: {provider: Provider; model: Model; revision:number}) {
   const [busy, setBusy] = useState(false);
-  if (provider.id !== "student" && provider.id !== "speech") return null;
+  const speech = model.kind === "tts" && provider.id === "speech" && model.id === provider.default_model;
+  if (!provider.key_configured || (!speech && model.kind !== "chat")) return null;
   async function test() {
     setBusy(true);
     try {
-      const path = provider.id === "speech" ? "/teacher/services/speech/test" : "/teacher/assistant/model/test";
-      const result = await api.post<{elapsed_ms:number}>(path, {});
-      toast.add({title:"连接正常", description: [provider.default_model, result.elapsed_ms + " ms"].filter(Boolean).join(" · "),type:"success"});
-    } catch (e) { toast.add({title:errorMessage(e),type:"error"}); } finally {setBusy(false);}
+      const result = speech
+        ? await api.post<{elapsed_ms:number}>("/teacher/services/speech/test", {})
+        : await api.post<{elapsed_ms:number}>(endpoint + "/test", {
+            provider:provider.id, model:model.id, expected_revision:revision,
+          });
+      toast.add({title:"测试成功", description:model.id + " · " + result.elapsed_ms + " ms", type:"success"});
+    } catch (e) { toast.add({title:errorMessage(e),description:model.id,type:"error"}); } finally {setBusy(false);}
   }
-  return <Button size="sm" variant="ghost" disabled={busy} onClick={() => void test()}>
-    {busy ? <LoaderCircle className="animate-spin"/> : <PlugZap/>}测试连接
+  return <Button size="sm" variant="ghost" aria-label={"测试 " + model.id} title="发送一次简短的测试请求"
+    disabled={busy} onClick={() => void test()}>
+    {busy ? <LoaderCircle className="animate-spin"/> : <PlugZap/>}<span className="mc-test-text">测试</span>
   </Button>;
 }
 

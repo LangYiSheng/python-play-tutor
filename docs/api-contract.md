@@ -132,7 +132,9 @@ Pausing a chapter suspends learner access. Reopening it restores access to the c
 
 管理员 GET/PUT `/teacher/services/authoring` 与 `/teacher/services/speech`，普通教师/学生403。两者均含 expected_revision、base_url、api_key（空值保留）、clear_key、timeout；authoring 另含 model、vision_model、effort、task_efforts、max_tokens、daily_pages；speech 另含 protocol（openai/deepseek/dashscope）、model、voice、format、speed。DeepSeek 语音限制 wav/pcm 与合成速度1；DashScope 走原生 `/api/v1/services/audio/tts/SpeechSynthesizer`，只支持 mp3/wav/pcm/opus 与 0.5–2 语速，服务端从返回 JSON 的音频 URL 下载；原生地址含 `/compatible-mode` 时保存返回422，避免错误拼接兼容层。修订冲突409，验证失败422且不回显输入密钥。GET/PUT 响应含 revision、key_configured、source，无明文密钥。首次读取环境初始化，保存后独立覆盖；保存不产生外部调用，不影响学生模型与课程预算。
 
-管理员通过 `GET /admin/model-catalog` 查看连接、能力及功能分配。显式 `POST /admin/model-catalog/discover` 请求模型目录，未报告的能力保留未知。`PUT /admin/model-catalog/provider` 与 `DELETE /admin/model-catalog/provider/{pid}` 维护连接，`PUT /admin/model-catalog/bindings` 保存分配。写入须核对目录版本。编辑内置连接时同时核对 `connection_revision`，保留已有加密密钥需保持原协议和地址。已分配模型须先解除对应分配再移除。
+管理员通过 `GET /admin/model-catalog` 查看服务商、型号建议 `recommendations` 和功能分配。`POST /admin/model-catalog/discover` 获取模型列表，服务商报告的能力优先，已知型号补充缺项，无法确认的参数保留未知。`POST /admin/model-catalog/test` 仅接受 `provider`、`model`、`expected_revision`，向已登记的大语言模型发送固定测试内容，成功返回 `elapsed_ms`。读取和保存配置不会触发模型调用。
+
+`PUT /admin/model-catalog/provider` 与 `DELETE /admin/model-catalog/provider/{pid}` 维护服务商，`PUT /admin/model-catalog/bindings` 保存分配。写入须核对目录版本。编辑内置连接同时核对 `connection_revision`。原学生与教师连接的地址、协议、默认型号、密钥一致且一方完整包含另一方的模型信息时，目录只返回一项。客户端编辑此项时一并回传 `peer_revision`，服务端核对两份版本并在同一事务内更新，冲突返回 409。沿用加密密钥须保持原协议和地址。移除模型前应先切换使用该模型的功能。
 
 管理员通过 `GET/PUT /teacher/authoring-limits` 读取与设置命题并发、日额度和各服务商限制。同路径下的 `/assistant` 管理学生个人和班级限额，`GET /report` 按北京时间自然日统计，起止日期均含当日，跨度最长 366 天。`view` 支持 `features`、`models`、`classes`、`students`。学生明细以提问当时所属班级为准，不含教师体验账号。历史记录未存模型实报值时，预算占用和实报用量分列。限额仍在北京时间 08:00 刷新。
 

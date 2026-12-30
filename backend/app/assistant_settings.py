@@ -2,7 +2,7 @@
 import os
 import time
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .auth import require_admin
+from .chat_parameters import anthropic, chat_parameters
 from .db import get_db
 from .integration_models import AssistantModelSettings
 from .models import User
@@ -92,14 +93,32 @@ def configuration(db=None, *, include_key=True):
 
 def model_kwargs(config, output_tokens):
     result = {"api_key": config["api_key"], "base_url": config["base_url"] or None, "model": config["model"]}
-    if config.get("reasoning_effort"):
-        result["reasoning_effort"] = config["reasoning_effort"]
+    if effort := config.get("reasoning_effort"):
+        result.update(chat_parameters({"model": config["model"], "reasoning_effort": effort}))
     if output_tokens is not None:
         if urlparse(config["base_url"] or "").hostname == "api.deepseek.com":
             result["extra_body"] = {"max_tokens": output_tokens}
         else:
             result["max_tokens"] = output_tokens
     return result
+
+
+def chat_model(config: dict[str, Any], output_tokens: int, timeout: int) -> Any:
+    """Use a native tool/streaming client for the selected endpoint."""
+    options = model_kwargs(config, output_tokens)
+    if anthropic(config["base_url"] or ""):
+        from langchain_anthropic import ChatAnthropic
+        # The SDK appends /v1/messages to the origin.
+        options["base_url"] = config["base_url"].rstrip("/").removesuffix("/v1")
+        return ChatAnthropic(**options, timeout=timeout, max_retries=0)
+    from langchain_openai import ChatOpenAI
+    # Some compatible gateways reject stream_options. Opt in on known endpoints.
+    host = urlparse(config.get("base_url") or "").hostname
+    if host == "api.openai.com" and config["model"].startswith("gpt-6"):
+        options.update(use_responses_api=True, store=False)
+    if host in ("api.deepseek.com", "api.openai.com", "dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com"):
+        options["stream_usage"] = True
+    return ChatOpenAI(**options, timeout=timeout, max_retries=0)
 
 
 @router.get("")
@@ -138,14 +157,13 @@ def save_model(body: ModelInput, db: Annotated[Session, Depends(get_db)], user: 
 
 @router.post("/test")
 async def test_model(db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_admin)]):
-    from langchain_openai import ChatOpenAI
     config = configuration(db)
     if not config["api_key"]:
         raise HTTPException(503, "请先保存模型密钥")
     db.rollback()
     started = time.monotonic()
     try:
-        result = await ChatOpenAI(**model_kwargs(config, 16), timeout=15, max_retries=0).ainvoke("请只回复 OK")
+        result = await chat_model(config, 16, 15).ainvoke("请只回复 OK")
     except Exception:
         raise HTTPException(502, "模型连接测试失败，请检查地址、模型和密钥") from None
     return {"ok": True, "elapsed_ms": round((time.monotonic() - started) * 1000),

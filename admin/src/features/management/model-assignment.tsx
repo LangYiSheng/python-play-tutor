@@ -1,8 +1,7 @@
 import { useState } from "react";
-import { ArrowRight, BookOpen, Bot, Check, ChevronDown, Files, Image, ListChecks, PencilRuler, RotateCcw, Search } from "lucide-react";
+import { ArrowRight, BookOpen, Bot, Check, ChevronDown, Files, AudioLines, ListChecks, PencilRuler, Link2, Save, Search } from "lucide-react";
 import { ErrorNotice, PageHeader } from "@/components/common";
 import { SelectField } from "@/components/select-field";
-import { SettingsActions } from "@/components/settings-actions";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -12,17 +11,20 @@ import { api, errorMessage } from "@/lib/api";
 import { useDraft } from "@/lib/drafts";
 import { ServiceOptions } from "./service-options";
 import { ProviderMark } from "./provider-mark";
-import { efforts, endpoint, matches, vendor, type Bindings, type Catalog, type Target } from "./models";
+import { efforts, endpoint, matches, providerLabel, recommended, vendor, type Bindings, type Catalog, type Target } from "./models";
 
-const icons: Record<string, typeof Bot> = { authoring:PencilRuler, courseware:BookOpen, student:Bot, moderation:ListChecks, special:Image };
+const icons: Record<string, typeof Bot> = { authoring:PencilRuler, courseware:BookOpen, student:Bot, moderation:ListChecks, special:AudioLines };
 
 function assignmentKey(target: Target) { return target.provider + "/" + target.model; }
+function sameTarget(a: Target, b: Target) {
+  return assignmentKey(a) === assignmentKey(b) && a.effort === b.effort;
+}
 function availableModels(data: Catalog, id: string) {
   return data.providers.filter(p => p.key_configured && p.base_url).flatMap(p =>
     p.models.filter(m => id === "vision" ? m.kind === "chat" && m.vision :
       m.kind === (id === "asr" || id === "tts" ? id : "chat"))
       .map(m => ({ id: p.id + "/" + m.id, provider: p, model: m,
-        name: [...new Set([vendor(p), p.name, m.id].filter(Boolean))].join(" · ") })));
+        name: [providerLabel(p), m.id].join(" · ") })));
 }
 
 function AssignmentRow({ data, id, title, parent, draft, update }: {
@@ -31,15 +33,18 @@ function AssignmentRow({ data, id, title, parent, draft, update }: {
 }) {
   const [open, show] = useState(false);
   const [query, search] = useState("");
-  const inherited = (parent && draft[parent]) || data.defaults[id];
-  const current = draft[id] || inherited;
+  const group = data.groups.find(g => g.id === parent);
+  const groupSetting = parent ? draft[parent] || data.defaults[parent] : undefined;
+  const current = draft[id] || (parent && draft[parent]) || data.defaults[id];
   const available = availableModels(data, id);
   const selected = available.find(o => o.id === assignmentKey(current));
   const visible = available.filter(o => matches(query, o.name));
   const model = selected?.model;
-  const levels = model?.efforts || [];
-  const status = !draft[id] && parent && (draft[parent] || (data.defaults[parent]?.model === current.model &&
-    data.defaults[parent]?.effort === current.effort)) ? "跟随组默认" : "";
+  // Imported settings can contain Responses-only levels unsupported by the chat endpoint.
+  const supported = selected && vendor(selected.provider) === "OpenAI" ?
+    recommended(data, selected.model.id)?.efforts : undefined;
+  const levels = (model?.efforts || []).filter(level => !supported || supported.includes(level));
+  const status = group && groupSetting && !draft[id] && sameTarget(groupSetting, current) ? "跟随" + group.title : "";
   function choose(value?: Target) { update(id, value); show(false); }
   return <div className="mc-rule" data-follow={!!status}>
     <div className="mc-function">
@@ -52,7 +57,7 @@ function AssignmentRow({ data, id, title, parent, draft, update }: {
         {selected && <ProviderMark provider={selected.provider}/>}
         <span className="mc-id">
           <strong>{model?.id || "选择模型"}</strong>
-          {selected ? <small>{[...new Set([vendor(selected.provider), selected.provider.name].filter(Boolean))].join(" · ")}</small> :
+          {selected ? <small>{providerLabel(selected.provider)}</small> :
             <small>{id === "vision" ? "请选择支持识图的模型" : current.ready === false ? "连接待配置" : "暂不可用"}</small>}
         </span>
         <ChevronDown/>
@@ -61,17 +66,18 @@ function AssignmentRow({ data, id, title, parent, draft, update }: {
         <div className="mc-search"><Search/><Input type="search" value={query} placeholder="搜索模型或服务商"
           aria-label="搜索可用模型" onChange={e => search(e.target.value)}/></div>
         <div role="listbox" aria-label={title + "可用模型"} className="mc-picker-list">
-          {!query && <button role="option" aria-selected={!draft[id]} onClick={() => choose()}>
-            <RotateCcw/><span className="mc-id"><strong>{parent && draft[parent] ? "跟随组默认" : "恢复默认"}</strong>
-              <small>{inherited.ready === false ? "未配置" : inherited.model}</small></span>
-            {!draft[id] && <Check/>}
+          {!query && group && groupSetting && groupSetting.ready !== false && <button role="option"
+            aria-selected={!!status} onClick={() => choose()}>
+            <Link2/><span className="mc-id"><strong>跟随{group.title}</strong>
+              <small>{[groupSetting.model,efforts[groupSetting.effort]].filter(Boolean).join(" · ")}</small></span>
+            {status && <Check/>}
           </button>}
           {visible.map(opt => <button key={opt.id} role="option" aria-label={opt.name}
-            aria-selected={!!draft[id] && opt.id === selected?.id}
+            aria-selected={!status && opt.id === selected?.id}
             onClick={() => choose({provider:opt.provider.id, model:opt.model.id, effort:opt.id === selected?.id && levels.includes(current.effort) ? current.effort : ""})}>
             <ProviderMark provider={opt.provider}/>
             <span className="mc-id"><strong>{opt.model.id}</strong><small>{opt.provider.name}</small></span>
-            {!!draft[id] && opt.id === selected?.id && <Check/>}
+            {!status && opt.id === selected?.id && <Check/>}
           </button>)}
           {!visible.length && <p className="p-3 text-center text-xs text-muted-foreground">
             {query ? "没有匹配的模型" : "模型库暂无可用模型"}
@@ -88,8 +94,7 @@ function AssignmentRow({ data, id, title, parent, draft, update }: {
         {[...new Set([...levels, current.effort].filter(Boolean))].map(e =>
           <option key={e} value={e} disabled={!levels.includes(e)}>{efforts[e] || e}</option>)}
       </SelectField>}
-    {draft[id] && <Button variant="ghost" size="icon-sm" aria-label={"重置" + title} title={parent ? "跟随默认" : "恢复默认"}
-      onClick={() => update(id)}><RotateCcw/></Button>}
+
   </div>;
 }
 
@@ -99,7 +104,9 @@ export function Assignment({ data, reload, onSwitch }: { data: Catalog; reload: 
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const groups = [...data.groups, {id:"special",title:"图像与语音",tasks:data.special}];
+  const { vision, ...speech } = data.special;
+  const groups = [...data.groups.map(g => g.id === "courseware" && vision ?
+    {...g,tasks:{...g.tasks,vision}} : g), {id:"special",title:"语音服务",tasks:speech}];
   const [active, setActive] = useState(groups[0].id);
   const group = groups.find(g => g.id === active) || groups[0];
   const changes = Object.keys(data.defaults).filter(id => JSON.stringify(saved[id]) !== JSON.stringify(draft[id]));
@@ -107,7 +114,21 @@ export function Assignment({ data, reload, onSwitch }: { data: Catalog; reload: 
   useDraft(changes.length > 0);
   function update(id: string, value?: Target) {
     const next = { ...draft };
-    if (value) next[id] = value; else delete next[id];
+    if (value) next[id] = value;
+    else {
+      const parent = data.groups.find(g => id in g.tasks);
+      if (parent && !next[parent.id] && !sameTarget(data.defaults[id],data.defaults[parent.id])) {
+        // Legacy per-task effort settings can differ even without an explicit binding.
+        // Make the group default explicit without changing its other independent tasks.
+        const base = data.defaults[parent.id];
+        const target = (t: Target) => ({provider:t.provider, model:t.model, effort:t.effort});
+        next[parent.id] = target(base);
+        for (const child of Object.keys(parent.tasks)) {
+          if (!next[child] && !sameTarget(data.defaults[child], base)) next[child] = target(data.defaults[child]);
+        }
+      }
+      delete next[id];
+    }
     setDraft(next); setError("");
   }
   async function save() {
@@ -122,7 +143,11 @@ export function Assignment({ data, reload, onSwitch }: { data: Catalog; reload: 
   const special = group.id === "special";
   return <div className="mc-page">
     <PageHeader title="功能用模">
-      <Button variant="outline" onClick={onSwitch}>模型库<ArrowRight /></Button>
+      {changes.length > 0 ? <div className="mc-save tab-panel-enter" role="region" aria-label="未保存修改操作">
+        <small aria-live="polite">已改 {changes.length} 项</small>
+        <Button variant="ghost" disabled={busy} onClick={() => {setDraft(saved); setError("");}}>取消编辑</Button>
+        <Button disabled={busy} onClick={() => setConfirm(true)}><Save/>保存设置</Button>
+      </div> : <Button variant="outline" onClick={onSwitch}>模型库<ArrowRight /></Button>}
     </PageHeader>
     <ErrorNotice message={error}/>
     <div className="mc-workspace">
@@ -149,10 +174,9 @@ export function Assignment({ data, reload, onSwitch }: { data: Catalog; reload: 
           <AssignmentRow {...{data,draft,update}} id={group.id} title={group.title + "默认"}/>
         </div>}
         {Object.entries(group.tasks).map(([key,title]) =>
-          <AssignmentRow key={key} {...{data,draft,update}} id={key} title={title} parent={special ? undefined : group.id}/>)}
+          <AssignmentRow key={key} {...{data,draft,update}} id={key} title={title} parent={special || key === "vision" ? undefined : group.id}/>)}
       </section>
     </div>
-    <SettingsActions dirty={!!changes.length} busy={busy} onCancel={() => { setDraft(saved); setError(""); }} onSave={() => setConfirm(true)} />
     <Dialog open={confirm} onOpenChange={open => { if (!busy) setConfirm(open); }}>
       <DialogContent>
         <DialogHeader>
@@ -160,10 +184,17 @@ export function Assignment({ data, reload, onSwitch }: { data: Catalog; reload: 
           <DialogDescription>新请求会使用调整后的模型。组默认设置同时应用到跟随该组的功能。</DialogDescription>
         </DialogHeader>
         <ul className="max-h-[40dvh] space-y-2 overflow-y-auto">
-          {changes.map(id => <li key={id} className="flex justify-between gap-2">
-            <strong className="shrink-0">{labels[id]}</strong>
-            <span className="min-w-0 break-all text-right">{draft[id] ? [draft[id].model, efforts[draft[id].effort]].filter(Boolean).join(" · ") : "恢复默认"}</span>
-          </li>)}
+          {changes.map(id => {
+            const parent = data.groups.find(g => id in g.tasks);
+            const target = draft[id] || (parent && draft[parent.id]) || data.defaults[id];
+            const provider = data.providers.find(p => p.id === target.provider);
+            return <li key={id} className="flex justify-between gap-4">
+              <strong className="shrink-0">{labels[id]}</strong>
+              <span className="min-w-0 break-all text-right">
+                {[!draft[id] && parent && ("跟随" + parent.title), provider?.name, target.model, efforts[target.effort]].filter(Boolean).join(" · ")}
+              </span>
+            </li>;
+          })}
         </ul>
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={() => setConfirm(false)}>取消</Button>

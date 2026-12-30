@@ -5,6 +5,7 @@ the additional providers, their encrypted credentials and the assignment map.
 """
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import re
@@ -92,7 +93,9 @@ def legacy_providers(db: Session) -> dict[str, dict]:
         base = value["base_url"].rstrip("/")
         protocol = value.get("protocol", "openai")
         extra = extensions.get(pid)
-        if extra and extra["base_url"] == base and pid != "speech" and extra["protocol"] in ("openai", "deepseek"):
+        if extra and extra["base_url"] == base and pid != "speech" and extra["protocol"] in (
+            "openai", "deepseek", "anthropic"
+        ):
             protocol = extra["protocol"]
         models = []
         if value["model"]:
@@ -115,6 +118,30 @@ def legacy_providers(db: Session) -> dict[str, dict]:
                        "connection_revision": row.revision if row else 0, "default_model": value["model"],
                        "protocol": protocol, "base_url": base, "models": models}
     return result
+
+
+def shared_provider(db: Session, existing: dict[str, dict]) -> tuple[str, str] | None:
+    """Expose one account only when it represents both existing routes without information loss."""
+    left, right = existing["student"], existing["legacy"]
+    if any(left[k] != right[k] for k in ("base_url", "protocol", "default_model", "key_configured")):
+        return None
+    if not left["base_url"]:
+        return None
+    if left["key_configured"]:
+        try:
+            keys = [legacy_config(db, pid, include_key=True)["api_key"] for pid in ("student", "legacy")]
+        except HTTPException:
+            # Keep the catalog editable for an administrator repairing a lost key.
+            return None
+        if not keys[0] or not hmac.compare_digest(keys[0].encode(), keys[1].encode()):
+            return None
+    # Prefer the account with the more complete, administrator-confirmed model list.
+    for primary, peer in ((left, right), (right, left)):
+        models = {m["id"]: m for m in primary["models"]}
+        if all(m["id"] in models and all(v is None or models[m["id"]].get(k) == v for k, v in m.items())
+               for m in peer["models"]):
+            return primary["id"], peer["id"]
+    return None
 
 
 def provider_names(db: Session) -> dict[str, str]:

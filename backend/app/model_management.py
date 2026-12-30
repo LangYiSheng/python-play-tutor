@@ -1,5 +1,6 @@
 """Administrator-only model registration, discovery and per-feature assignments."""
 import json
+import time
 from typing import Annotated, Any, Literal, Self
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -13,14 +14,15 @@ from sqlalchemy.orm import Session
 from . import model_catalog as registry
 from .assistant_settings import cipher
 from .auth import require_admin
+from .chat_parameters import ANTHROPIC_URL, chat_path, model_headers, model_payload, model_reply
 from .db import get_db
 from .integration_models import AssistantModelSettings
+from .model_capabilities import EFFORTS, RECOMMENDATIONS, capabilities
 from .models import User
 from .narration.tts_catalog import VOICE_CATALOG
 
 router = APIRouter(prefix="/admin/model-catalog", tags=["model-catalog"], dependencies=[Depends(require_admin)])
 DB = Annotated[Session, Depends(get_db)]
-EFFORTS = ("none", "minimal", "low", "medium", "high", "max", "xhigh")
 ModelID = Annotated[str, Field(min_length=1, max_length=200, pattern=r"^[^\s\x00-\x1f]+$")]
 
 
@@ -52,7 +54,7 @@ class Model(Payload):
 class Connection(Payload):
     id: str = Field(default="", max_length=100)
     base_url: str = Field(max_length=500)
-    protocol: Literal["openai", "deepseek", "dashscope"] = "openai"
+    protocol: Literal["openai", "deepseek", "dashscope", "anthropic"] = "openai"
     api_key: str = Field(default="", max_length=4096, pattern=r"^[ -~]*$")
 
     @model_validator(mode="after")
@@ -65,12 +67,15 @@ class Connection(Payload):
             raise ValueError("请输入不含凭据和查询参数的 HTTPS 地址")
         if self.protocol == "dashscope" and not registry.beijing(self.base_url):
             raise ValueError("请填写北京地域百炼工作空间域名或 https://dashscope.aliyuncs.com")
+        if self.protocol == "anthropic" and self.base_url != ANTHROPIC_URL:
+            raise ValueError("Anthropic 原生协议请使用 https://api.anthropic.com/v1")
         return self
 
 
 class Provider(Connection):
     expected_revision: int = Field(ge=0)
     connection_revision: int | None = Field(default=None, ge=0)
+    peer_revision: int | None = Field(default=None, ge=0)
     default_model: ModelID | None = None
     clear_key: bool = False
     name: str = Field(min_length=1, max_length=64)
@@ -83,6 +88,9 @@ class Provider(Connection):
         if len({m.id for m in self.models}) != len(self.models):
             raise ValueError("同一连接的模型名称不能重复")
         for model in self.models:
+            if self.protocol == "anthropic" and (model.kind != "chat" or
+                                                  set(model.efforts or ()).intersection({"none", "minimal"})):
+                raise ValueError("Anthropic 仅支持大语言模型，不支持关闭或最少思考等级")
             if model.kind == "asr" and (self.protocol != "dashscope" or model.id not in registry.ASR_MODELS):
                 raise ValueError("语音识别需使用北京地域的千问语音识别模型")
         return self
@@ -137,8 +145,16 @@ def read_catalog(db: DB) -> dict:
         capable = not (task == "vision" and raw.get("visual_disabled"))
         defaults[task] = {"provider": pid, "model": model, "effort": effort,
                           "ready": bool(capable and model and legacy[pid]["base_url"] and legacy[pid]["key_configured"])}
-    return {"revision": row.revision if row else 0, "providers": providers, "bindings": data.get("bindings", {}),
-            "voices": VOICE_CATALOG,
+    bindings = {task: dict(t) for task, t in data.get("bindings", {}).items()}
+    if pair := registry.shared_provider(db, legacy):
+        primary, peer = pair
+        legacy[primary]["peer_revision"] = legacy[peer]["connection_revision"]
+        providers = [p for p in providers if p["id"] != peer]
+        for target in (*bindings.values(), *defaults.values()):
+            if target["provider"] == peer:
+                target["provider"] = primary
+    return {"revision": row.revision if row else 0, "providers": providers, "bindings": bindings,
+            "voices": VOICE_CATALOG, "recommendations": RECOMMENDATIONS,
             "groups": [{"id": key, "title": title, "tasks": tasks} for key, (title, tasks) in registry.GROUPS.items()],
             "special": registry.SPECIAL, "defaults": defaults, "efforts": EFFORTS, "asr_models": registry.ASR_MODELS}
 
@@ -167,7 +183,14 @@ def write(db: Session, row: AssistantModelSettings, *, keys: dict[str, str] | No
 def assign(body: Assignments, db: DB) -> dict:
     row = editing(db, body.expected_revision)
     bindings = body.model_dump()["bindings"]
-    validate(bindings, {**registry.legacy_providers(db), **row.configuration.get("providers", {})})
+    legacy = registry.legacy_providers(db)
+    validate(bindings, {**legacy, **row.configuration.get("providers", {})})
+    if pair := registry.shared_provider(db, legacy):
+        primary, peer = pair
+        # A change elsewhere must not move an existing job's billing or runtime route.
+        for task, old in row.configuration.get("bindings", {}).items():
+            if old["provider"] == peer and bindings.get(task) == {**old, "provider": primary}:
+                bindings[task] = old
     changed = {task for task in registry.TASKS - registry.GROUPS.keys()
                if registry.binding_for(row.configuration, task) != registry.binding_for({"bindings": bindings}, task)}
     registry.guard_running(db, changed)
@@ -199,6 +222,8 @@ def update_connection(db: Session, body: Provider) -> None:
     connection = db.get(AssistantModelSettings, registry.CONNECTION_IDS[pid], with_for_update=True)
     if body.connection_revision != (connection.revision if connection else 0):
         raise HTTPException(409, "连接已被修改，请刷新后再保存")
+    if pid == "speech" and body.protocol == "anthropic":
+        raise HTTPException(422, "语音服务不支持 Anthropic 协议")
     if pid != "speech" and body.protocol == "dashscope":
         raise HTTPException(422, "该连接请使用 OpenAI 兼容协议与兼容地址")
     raw = registry.legacy_config(db, pid, include_key=False)
@@ -241,16 +266,26 @@ def update_connection(db: Session, body: Provider) -> None:
 @router.put("/provider")
 def save_provider(body: Provider, db: DB) -> dict:
     row = editing(db, body.expected_revision)
-    if any(name == body.name and pid != body.id for pid, name in registry.provider_names(db).items()):
+    edits = {body.id: body}
+    if body.peer_revision is not None:
+        existing = registry.legacy_providers(db)
+        pair = registry.shared_provider(db, existing)
+        if (not pair or body.id != pair[0] or body.connection_revision != existing[pair[0]]["connection_revision"]
+                or body.peer_revision != existing[pair[1]]["connection_revision"]):
+            raise HTTPException(409, "服务商配置已变化，请刷新后再保存")
+        edits[pair[1]] = body.model_copy(update={"id": pair[1], "connection_revision": body.peer_revision})
+    if any(name == body.name and pid not in edits for pid, name in registry.provider_names(db).items()):
         raise HTTPException(422, "请使用不同的连接名称")
     if body.id in registry.LEGACY:
-        linked = {k: v for k, v in row.configuration.get("bindings", {}).items() if v["provider"] == body.id}
+        linked = {k: v for k, v in row.configuration.get("bindings", {}).items() if v["provider"] in edits}
         if body.connection_revision is not None:
-            validate(linked, {body.id: {"base_url": body.base_url, "key_configured": not body.clear_key,
-                                       "models": body.model_dump()["models"]}})
-        update_connection(db, body)
+            candidate = {"base_url": body.base_url, "key_configured": not body.clear_key,
+                         "models": body.model_dump()["models"]}
+            validate(linked, dict.fromkeys(edits, candidate))
         extensions = dict(row.configuration.get("extensions", {}))
-        extensions[body.id] = body.model_dump(include={"base_url", "protocol", "models", "name"})
+        for pid, edit in edits.items():
+            update_connection(db, edit)
+            extensions[pid] = edit.model_dump(include={"base_url", "protocol", "models", "name"})
         row.configuration = {**row.configuration, "extensions": extensions}
         validate(linked, registry.legacy_providers(db))
         return write(db, row)
@@ -279,23 +314,11 @@ def remove_provider(pid: str, expected_revision: int, db: DB) -> dict:
     return write(db, row, keys=keys, providers=providers)
 
 
-def reported(info: dict) -> Model:
-    # Compatible /models endpoints often report names only. Do not invent capabilities.
-    capabilities = info.get("capabilities")
-    details = capabilities if isinstance(capabilities, dict) else {}
-    architecture = info.get("architecture")
-    modalities = info.get("input_modalities") or (
-        architecture.get("input_modalities") if isinstance(architecture, dict) else None)
-    image = "image" in modalities if isinstance(modalities, list) else details.get("vision", info.get("vision"))
-    context = info.get("context_length", info.get("context_window", details.get("context_window")))
-    efforts = info.get("reasoning_efforts", details.get("reasoning_efforts"))
-    return Model(id=info["id"], vision=image if type(image) is bool else None,
-                 context=context if type(context) is int and 1 <= context <= 100_000_000 else None,
-                 efforts=[e for e in EFFORTS if e in efforts] if isinstance(efforts, list) else None)
+def reported(info: dict[str, Any]) -> Model:
+    return Model(id=info["id"], **capabilities(info))
 
 
-@router.post("/discover")
-def discover(body: Connection, db: DB) -> dict:
+def resolve_key(body: Connection, db: Session) -> str:
     row = db.get(AssistantModelSettings, registry.CATALOG_ID)
     if body.id in registry.LEGACY:
         current = registry.legacy_providers(db)[body.id]
@@ -305,9 +328,16 @@ def discover(body: Connection, db: DB) -> dict:
         existing = row.configuration.get("providers", {}).get(body.id) if row else None
         key = connection_key(body, existing, registry.secrets_for(row))
     db.rollback()
+    return key
+
+
+@router.post("/discover")
+def discover(body: Connection, db: DB) -> dict:
+    key = resolve_key(body, db)
+    base = registry.chat_url(body.model_dump())
     try:
-        with httpx.stream("GET", registry.chat_url(body.model_dump()) + "/models",
-                          headers={"Authorization": f"Bearer {key}"}, follow_redirects=False,
+        with httpx.stream("GET", base + "/models",
+                          headers=model_headers(base, key), follow_redirects=False,
                           timeout=12) as response:
             if response.status_code != 200:
                 raise HTTPException(502, f"获取模型失败（HTTP {response.status_code}），请检查地址或手动添加模型")
@@ -334,3 +364,44 @@ def discover(body: Connection, db: DB) -> dict:
     if not models:
         raise HTTPException(502, "服务未返回可用的模型清单，请手动添加模型")
     return {"models": list(models.values())}
+
+
+class ModelTest(Payload):
+    provider: str = Field(min_length=1, max_length=100)
+    model: ModelID
+    expected_revision: int = Field(ge=0)
+
+
+@router.post("/test")
+def probe_model(body: ModelTest, db: DB) -> dict[str, int]:
+    """Probe one saved language model. No URL, credential or prompt is accepted from the client."""
+    data = read_catalog(db)
+    if data["revision"] != body.expected_revision:
+        raise HTTPException(409, "模型库已更新，请刷新后再测试")
+    provider = next((p for p in data["providers"] if p["id"] == body.provider), None)
+    if not provider or not any(m["kind"] == "chat" and m["id"] == body.model for m in provider["models"]):
+        raise HTTPException(404, "找不到已保存的大语言模型")
+    try:
+        connection = Connection(id=body.provider, base_url=provider["base_url"], protocol=provider["protocol"])
+    except ValidationError:
+        raise HTTPException(422, "请先确认服务商地址与协议") from None
+    key = resolve_key(connection, db)
+    base = registry.chat_url(provider)
+    payload = model_payload(base, {"model": body.model, "max_tokens": 512,
+                                   "messages": [{"role": "user", "content": "请只回复 OK"}]})
+    started = time.monotonic()
+    try:
+        with httpx.Client(base_url=base, timeout=20, follow_redirects=False) as client:
+            response = client.post(chat_path(base), headers=model_headers(base, key), json=payload)
+        if response.status_code != 200:
+            reason = {401: "请检查密钥", 403: "请确认模型权限", 404: "请检查模型 ID 和地址",
+                      429: "服务商限流或额度不足"}.get(response.status_code, "请检查模型和协议")
+            raise HTTPException(502, f"模型测试失败（HTTP {response.status_code}），{reason}")
+        result = model_reply(base, response).json()["choices"][0]["message"]["content"]
+        if not isinstance(result, str) or not result.strip():
+            raise HTTPException(502, "模型未返回文本，请确认模型是否支持对话")
+    except httpx.TimeoutException:
+        raise HTTPException(504, "模型响应超时，请稍后重试") from None
+    except (httpx.HTTPError, httpx.InvalidURL, KeyError, TypeError, ValueError, IndexError, RecursionError):
+        raise HTTPException(502, "未收到有效的对话结果，请检查服务商地址与协议") from None
+    return {"elapsed_ms": round((time.monotonic() - started) * 1000)}

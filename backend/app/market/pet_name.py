@@ -11,6 +11,8 @@ import unicodedata
 from fastapi import HTTPException
 import httpx
 
+from ..chat_parameters import chat_path, model_headers, model_payload, model_reply
+
 ALLOWED_PET_NAME_RE = re.compile(r"^[\u4e00-\u9fffA-Za-z0-9 _·\-~]+$")
 JSON_OBJECT_RE = re.compile(r"\{[^{}]*\}")
 MODERATION_TIMEOUT = httpx.Timeout(10.0, connect=4.0)
@@ -167,10 +169,11 @@ def moderate_pet_name(name: str, config: Mapping[str, Any]) -> None:
     try:
         with httpx.Client(timeout=MODERATION_TIMEOUT, follow_redirects=False) as client:
             response = client.post(
-                f"{base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}"},
-                json=payload,
+                base_url + chat_path(base_url),
+                headers=model_headers(base_url, api_key),
+                json=model_payload(base_url, payload),
             )
+            response = model_reply(base_url, response)
     except httpx.HTTPError:
         raise HTTPException(503, "伴宠昵称审核服务暂时不可用，请稍后再试") from None
 

@@ -1,23 +1,33 @@
 import { Brain, Check, Image, Mic, Volume2 } from "lucide-react";
-import { SelectField } from "@/components/select-field";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { efforts, kinds, type Catalog, type Model, type Provider } from "./models";
+import { efforts, type Catalog, type Model, type Provider } from "./models";
 
-export function Capabilities({ model, data, update, provider, locked }: {
-  model: Model; data: Catalog; update: (patch: Partial<Model>) => void; provider: Provider; locked: boolean;
+export function Capabilities({ model, data, update, provider, suggestion }: {
+  model: Model; data: Catalog; update: (patch: Partial<Model>) => void; provider: Provider; suggestion?: Pick<Model,"context"|"vision"|"efforts">;
 }) {
   const audio = model.kind === "tts";
+  const changes: Partial<Model> = {};
+  const advice = [];
+  if (suggestion?.context && suggestion.context !== model.context) {
+    changes.context = suggestion.context;
+    advice.push(suggestion.context.toLocaleString() + " Token");
+  }
+  if (suggestion?.vision != null && suggestion.vision !== model.vision) {
+    changes.vision = suggestion.vision;
+    advice.push(suggestion.vision ? "支持识图" : "仅文字");
+  }
+  if (suggestion?.efforts && [...suggestion.efforts].sort().join() !== [...model.efforts || []].sort().join()) {
+    changes.efforts = suggestion.efforts;
+    advice.push(suggestion.efforts.map(v => efforts[v]).join(" / ") || "无思考等级");
+  }
   return <div key={model.id} className="mc-properties tab-panel-enter">
     <h3 className="break-all">{model.id}</h3>
-    <div className="mc-field">
-      <span>模型类型</span>
-      <SelectField className="w-full" aria-label="模型类型" disabled={locked} value={model.kind}
-        onValueChange={kind => update({ kind: kind as Model["kind"] })}>
-        {Object.entries(kinds).map(([k, title]) => <option key={k} value={k}
-          disabled={k === "asr" && (provider.protocol !== "dashscope" || !data.asr_models.includes(model.id))}>{title}</option>)}
-      </SelectField>
-    </div>
     {model.kind === "chat" ? <>
+      {!!advice.length && <div className="mc-advice">
+        <div><strong>建议参数</strong><small>{advice.join(" · ")}</small></div>
+        <Button type="button" variant="outline" size="sm" onClick={() => update(changes)}>采用建议</Button>
+      </div>}
       <div className="mc-field">
         <span><Image/>图片输入</span>
         <div className="mc-options" role="group" aria-label="图片输入能力">
@@ -29,7 +39,7 @@ export function Capabilities({ model, data, update, provider, locked }: {
       <div className="mc-field">
         <span><Brain/>思考等级 <small>可多选</small></span>
         <div className="mc-options" role="group" aria-label="可用思考等级">
-          {data.efforts.map(e => {
+          {data.efforts.filter(e => provider.protocol !== "anthropic" || !["minimal","none"].includes(e)).map(e => {
             const selected = !!model.efforts?.includes(e);
             return <button type="button" key={e} aria-pressed={selected} title={e}
               onClick={() => update({ efforts: data.efforts.filter(v => v === e ? !selected : model.efforts?.includes(v)) })}>

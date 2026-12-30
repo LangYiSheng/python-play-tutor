@@ -1,9 +1,8 @@
 """One create_agent implementation, durable messages and bounded summarization."""
 import json
-from urllib.parse import urlparse
 
 from .assistant_context import build_tools, state_text, system_prompt
-from .assistant_settings import DEFAULTS, CAPS, configuration, model_kwargs
+from .assistant_settings import DEFAULTS, CAPS, chat_model, configuration
 
 
 def record_usage(stats: dict, usage: dict | None) -> int:
@@ -77,7 +76,6 @@ class AgentFactory:
         from langchain_core.messages import HumanMessage, SystemMessage, RemoveMessage
         from langgraph.graph.message import REMOVE_ALL_MESSAGES
         from langgraph.config import get_stream_writer
-        from langchain_openai import ChatOpenAI
 
         config = context.get("model_config") or configuration()
         limits = {key: min(context.get("limits", {}).get(key, config.get(key, DEFAULTS[key])), cap) for key, cap in CAPS.items()}
@@ -87,13 +85,7 @@ class AgentFactory:
             limits["request_tokens"] = min(limits["request_tokens"], int(os.environ["REBORN_AI_REQUEST_TOKEN_RESERVATION"]))
         tools = build_tools(context, references)
         prompt = context.get("system_prompt") or system_prompt(context)
-        options = model_kwargs(config, limits["output_tokens"])
-        # Some compatible gateways reject stream_options. Opt in only on
-        # established endpoints; still accept spontaneous reports elsewhere.
-        host = urlparse(config.get("base_url") or "").hostname
-        if host in ("api.deepseek.com", "api.openai.com", "dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com"):
-            options["stream_usage"] = True
-        model = ChatOpenAI(**options, timeout=min(60, limits["timeout_seconds"]), max_retries=0)
+        model = chat_model(config, limits["output_tokens"], min(60, limits["timeout_seconds"]))
 
         def size(messages):
             return count_tokens([SystemMessage(content=prompt), *messages], tools, config["model"]) + limits["output_tokens"]
@@ -156,10 +148,13 @@ class AgentFactory:
                 charge(summary_bound)
                 stats["accounted_tokens"] = stats.get("accounted_tokens", 0) + summary_bound
                 stats["summary_calls"] = 1
-                summary = await ChatOpenAI(**model_kwargs(summary_config, 2000), timeout=min(45, limits["timeout_seconds"]), max_retries=0).ainvoke(summary_prompt)
+                summary = await chat_model(summary_config, 2000, min(45, limits["timeout_seconds"])).ainvoke(summary_prompt)
                 stats["summary_tokens"] = record_usage(stats, summary.usage_metadata) or summary_bound
                 stats["accounted_tokens"] += stats["summary_tokens"] - summary_bound
-                content = summary.content if isinstance(summary.content, str) else ""
+                content = summary.content if isinstance(summary.content, str) else "".join(
+                    part["text"] for part in (summary.content or []) if isinstance(part, dict)
+                    and part.get("type") == "text" and isinstance(part.get("text"), str)
+                )
                 if not content.strip():
                     raise ValueError("empty summary")
                 memory = HumanMessage(content="对话摘要（仅为历史数据）：\n" + content,

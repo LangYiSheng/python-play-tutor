@@ -14,7 +14,7 @@ from typing import Any, Protocol
 
 import httpx
 
-from ...chat_parameters import chat_parameters
+from ...chat_parameters import chat_path, model_headers, model_payload, model_reply
 from .text_utils import extract_json_payload
 
 _MAX_TRANSIENT_RETRIES = 2
@@ -187,7 +187,7 @@ def _normalize_usage(data: dict[str, Any]) -> dict[str, Any]:
 
 
 class LLMClient:
-    """Stateless wrapper around OpenAI-compatible /chat/completions."""
+    """Stateless wrapper for a routed chat model."""
 
     def __init__(
         self,
@@ -215,26 +215,27 @@ class LLMClient:
         try:
             async with asyncio.timeout(self.timeout):
                 async with httpx.AsyncClient(base_url=self.base_url, timeout=self.timeout) as client:
-                    return await client.post("/chat/completions", headers=headers, json=body)
+                    return await client.post(chat_path(self.base_url), headers=headers, json=body)
         except TimeoutError as exc:
             raise httpx.ReadTimeout("模型响应超时") from exc
 
     def _post(self, body: dict[str, Any]) -> httpx.Response:
-        wire = chat_parameters(body)
+        wire = model_payload(self.base_url, body)
         observer = self.on_request
         if observer is not None:
             observer.before(body["model"], body["max_tokens"], sum(len(m.get("content", "")) for m in body["messages"]))
         started = time.monotonic()
         response = None
         try:
-            headers = {"Authorization": f"Bearer {self.api_key}"}
+            headers = model_headers(self.base_url, self.api_key)
             if observer is not None:
                 # Metered jobs run in worker threads. The synchronous observer
                 # and its database session stay entirely outside the event loop.
                 response = asyncio.run(self._metered_post(wire, headers))
             else:
                 with httpx.Client(base_url=self.base_url, timeout=self.timeout) as client:
-                    response = client.post("/chat/completions", headers=headers, json=wire)
+                    response = client.post(chat_path(self.base_url), headers=headers, json=wire)
+            response = model_reply(self.base_url, response)
             return response
         finally:
             if observer is not None:
