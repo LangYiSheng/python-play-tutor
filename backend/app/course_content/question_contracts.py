@@ -9,6 +9,8 @@ from app.coding_questions import normalize_question_source_usage
 from app.question_domain import validate_definition
 from app.question_types import QuestionKind, StructuredKind
 
+QUESTION_BANK_BATCH_LIMIT = 1000
+
 
 class CasePreview(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -93,7 +95,7 @@ class CodingBatchImportInput(BaseModel):
 
 class QuestionBatchUsageInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    question_ids: list[str] = Field(min_length=1, max_length=500)
+    question_ids: list[str] = Field(min_length=1, max_length=QUESTION_BANK_BATCH_LIMIT)
     usage: Literal["both", "assessment"]
 
 

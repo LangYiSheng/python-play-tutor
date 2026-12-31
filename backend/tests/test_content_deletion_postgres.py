@@ -19,7 +19,7 @@ from app.deletion_models import ContentDeletionPreview
 
 
 @pytest.mark.skipif(not os.getenv('REBORN_TEST_DATABASE_URL'), reason='Requires explicit isolated PostgreSQL')
-@pytest.mark.parametrize("target", ["chapter", "activity"])
+@pytest.mark.parametrize("target", ["chapter", "activity", "bank"])
 def test_postgres_simultaneous_confirmation_is_idempotent(target):
     url = make_url(os.environ['REBORN_TEST_DATABASE_URL'])
     assert url.get_backend_name() == 'postgresql' and 'reborn' in url.database.lower()
@@ -66,6 +66,13 @@ def test_postgres_simultaneous_confirmation_is_idempotent(target):
                              content={"practice_rules": {"goals": [{"knowledge_point_id": point.id, "total": 1}]}}),
                 ])
                 body = {"targets": [{"kind": "activity", "id": "draw"}], "include_related_questions": True}
+            elif target == "bank":
+                ids = [f"bank-{i}" for i in range(1001)]
+                db.add_all(Question(course_instance_id=instance.id, owner_id=teacher.id, id=qid, stable_id=qid,
+                                    title=qid, prompt="判断", kind="boolean", status="ready") for qid in ids)
+                db.flush()
+                db.add_all(QuestionChapter(question_id=qid, chapter_id=chapter.id) for qid in ids)
+                body = {"targets": [{"kind": "question", "id": qid} for qid in ids[:1000]]}
             db.commit()
             instance_id, chapter_id, revision = instance.id, chapter.id, instance.revision
             headers = {'Authorization':'Bearer '+issue(db, teacher)['access_token']}
@@ -93,6 +100,9 @@ def test_postgres_simultaneous_confirmation_is_idempotent(target):
                 assert db.get(Chapter, chapter_id) is not None
                 assert db.get(Activity, "draw") is None
                 assert db.get(Question, "q1") is None
+            elif target == "bank":
+                assert results[0].json()["removed"] == 1000
+                assert list(db.scalars(select(Question.id))) == ["bank-1000"]
             else:
                 assert db.scalar(select(Chapter).where(Chapter.id == chapter_id)) is None
             assert db.get(ContentDeletionPreview,plan['id']).result == results[0].json()

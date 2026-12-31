@@ -97,6 +97,20 @@ def test_alembic_migration_simplifies_legacy_question_usage(tmp_path: Path, monk
     engine.dispose()
 
 
+def test_batch_usage_respects_the_question_bank_selection_limit(client, db, teacher, classroom) -> None:
+    course_id = classroom["course_id"]
+    path = f"/api/teacher/courses/{course_id}/questions/batch-usage"
+    ids = [f"usage-{i}" for i in range(1001)]
+    db.add_all(Question(course_instance_id=course_id, owner_id=teacher["id"], id=qid, stable_id=qid,
+                        title=qid, kind="boolean", prompt="判断", status="ready") for qid in ids)
+    db.commit()
+    too_many = client.post(path, headers=teacher["headers"], json={"question_ids": ids, "usage": "both"})
+    assert too_many.status_code == 422
+    result = client.post(path, headers=teacher["headers"], json={"question_ids": ids[:1000], "usage": "both"})
+    assert result.status_code == 200, result.text
+    assert result.json() == {"updated": 0, "skipped": 1000, "errors": []}
+
+
 def test_unused_question_filter_batch_usage_and_video_inserted_count(client, db, teacher, classroom) -> None:
     cid = classroom["course_id"]
     ch1 = db.scalar(

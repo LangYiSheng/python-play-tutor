@@ -7,7 +7,7 @@ import json
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
@@ -15,6 +15,7 @@ from .activity_question_cleanup import activity_question_cleanup
 from .auth import as_utc, require_teacher
 from .chapter_maps import reconcile_course_first_chapter_map
 from .course_content.analytics_scope import formal_students
+from .course_content.question_contracts import QUESTION_BANK_BATCH_LIMIT
 from .course_scope import course_class_ids
 from .db import Base, get_db
 from .deletion_models import ContentDeletionPreview
@@ -47,8 +48,16 @@ class Target(BaseModel):
 
 class PreviewInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    targets: list[Target] = Field(min_length=1, max_length=100)
+    targets: list[Target] = Field(min_length=1, max_length=QUESTION_BANK_BATCH_LIMIT)
     include_related_questions: bool = False
+
+    @field_validator("targets")
+    @classmethod
+    def check_target_limit(cls, targets: list[Target]) -> list[Target]:
+        # Chapters and other parent objects can expand to many more targets.
+        if len(targets) > 100 and any(target.kind != "question" for target in targets):
+            raise ValueError("包含章节、资料、活动或知识点时，每次最多选择 100 项")
+        return targets
 
 
 class ConfirmInput(BaseModel):

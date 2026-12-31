@@ -149,8 +149,8 @@ export interface QuestionsActionsHandle {
 }
 
 const RECENT_WINDOW_MS = 2 * 60 * 60 * 1000;
-const APPROVE_ALL_PAGE_SIZE = 100;
-const SELECT_ALL_MAX_PAGES = 5;
+const BANK_BATCH_LIMIT = 1000;
+const BANK_PAGE_SIZE = 100;
 
 function parseCreatedAtMs(value?: string | null): number | null {
   if (!value) return null;
@@ -343,8 +343,7 @@ export function Questions({
     [highlightedQuestionId, setHighlightedQuestionId] = useState<string | null>(
       () => initialQuestionId ?? null,
     ),
-    [selectingAllFiltered, setSelectingAllFiltered] = useState(false),
-    [allFilteredSelected, setAllFilteredSelected] = useState(false);
+    [selectingAllFiltered, setSelectingAllFiltered] = useState(false);
 
   const chapterFilter = onChapterChange ? (chapterId ?? "all") : localChapterFilter;
   const kindFilter = catalog ? isCodingType(catalog.kind) ? "python" : catalog.kind : localKindFilter;
@@ -545,17 +544,24 @@ export function Questions({
     () => visible.filter((row) => row.status === "draft"),
     [visible],
   );
-  const deletion = useTableDelete<QuestionRow>(
+  const selection = useTableDelete<QuestionRow>(
     (q) => scoped(`/teacher/questions/${encodeURIComponent(q.id)}`, courseId),
     handleMutatedReload,
-    { courseId, kind: () => "question" },
+    { courseId, kind: () => "question", selectionLimit: BANK_BATCH_LIMIT },
   );
-
+  const deletion = {
+    ...selection,
+    busy: selection.busy || selectingAllFiltered || batchApproving || batchUpdatingUsage,
+  };
+  const allFilteredSelected = list.pager.total > 0 && deletion.selected.length === list.pager.total;
+  const remaining = Math.max(0, list.pager.total - deletion.selected.length);
+  const clearBankSelection = deletion.clear;
+  // A browser back/forward navigation can change the scope without a filter click.
   useEffect(() => {
-    if (deletion.selected.length === 0 && allFilteredSelected) {
-      setAllFilteredSelected(false);
-    }
-  }, [deletion.selected.length, allFilteredSelected]);
+    selectAllAbortRef.current?.abort();
+    setSelectingAllFiltered(false);
+    clearBankSelection();
+  }, [courseId, chapterFilter, pointId, kindFilter, codingTypeFilter, status, clearBankSelection]);
 
   const selectedRegular = deletion.selected.filter((row) => row.origin !== "student");
   const selectedApprovable = selectedRegular.filter((row) => row.status !== "ready");
@@ -569,7 +575,7 @@ export function Questions({
   const pageAllSelected = list.rows.length > 0 && list.rows.every((row) => deletion.isSelected(row));
 
   async function selectAllFilteredResults() {
-    if (selectingAllFiltered || list.pager.total <= deletion.selected.length) return;
+    if (deletion.busy || deletion.atLimit || !remaining) return;
     selectAllAbortRef.current?.abort();
     const controller = new AbortController();
     selectAllAbortRef.current = controller;
@@ -580,13 +586,13 @@ export function Questions({
       const seen = new Set<string>();
       const trimmedQuery = query.trim();
       let pageNum = 1;
-      let total = list.pager.total;
-      while (pageNum <= SELECT_ALL_MAX_PAGES) {
+      const targetCount = Math.min(list.pager.total, BANK_BATCH_LIMIT);
+      while (pageNum <= Math.ceil(targetCount / BANK_PAGE_SIZE)) {
         const params = new URLSearchParams({
           bank: "true",
           ...(catalog ? { grouped: "true" } : {}),
           page: String(pageNum),
-          size: String(APPROVE_ALL_PAGE_SIZE),
+          size: String(BANK_PAGE_SIZE),
         });
         if (trimmedQuery) params.set("search", trimmedQuery);
         if (status === "reviewable") {
@@ -612,7 +618,7 @@ export function Questions({
         );
         if (controller.signal.aborted) return;
         const pageItems = Array.isArray(res.items) ? res.items : [];
-        total = typeof res.total === "number" ? res.total : total;
+        if (res.total !== list.pager.total) throw new Error("筛选结果已变化，请刷新题库后重新选择。");
         let added = 0;
         for (const item of pageItems) {
           if (!seen.has(item.id)) {
@@ -621,13 +627,11 @@ export function Questions({
             added += 1;
           }
         }
-        if (pageItems.length === 0 || collected.length >= total || added === 0) break;
+        if (collected.length >= targetCount || added === 0) break;
         pageNum += 1;
       }
-      if (!controller.signal.aborted && collected.length > 0) {
-        deletion.togglePage(collected, true);
-        setAllFilteredSelected(true);
-      }
+      if (collected.length !== targetCount) throw new Error("未能完整读取待选题目，请刷新题库后重试。");
+      deletion.togglePage(collected, true);
     } catch (cause) {
       if (!controller.signal.aborted) setDetailError(errorMessage(cause));
     } finally {
@@ -676,7 +680,6 @@ export function Questions({
       const okCount = approved.length;
       if (okCount > 0) {
         deletion.clear();
-        setAllFilteredSelected(false);
         handleMutatedReload();
       }
       if (failed.length === 0) {
@@ -715,7 +718,6 @@ export function Questions({
 
       if (updated > 0 || errors.length === 0) {
         deletion.clear();
-        setAllFilteredSelected(false);
         handleMutatedReload();
       }
       if (errors.length > 0) {
@@ -783,7 +785,7 @@ export function Questions({
       while (true) {
         const params = new URLSearchParams({
           page: String(page),
-          size: String(APPROVE_ALL_PAGE_SIZE),
+          size: String(BANK_PAGE_SIZE),
           status: "draft",
           reviewable: "true",
           projection: "approval",
@@ -865,7 +867,6 @@ export function Questions({
       if (controller.signal.aborted) return;
 
       deletion.clear();
-      setAllFilteredSelected(false);
       handleMutatedReload();
 
       if (failureEntries.length === 0) {
@@ -963,7 +964,6 @@ export function Questions({
     setSelectingAllFiltered(false);
     list.firstPage();
     deletion.clear();
-    setAllFilteredSelected(false);
   }
 
   function resetFilters() {
@@ -1250,7 +1250,6 @@ export function Questions({
                   selectAllAbortRef.current?.abort();
                   setSelectingAllFiltered(false);
                   deletion.clear();
-                  setAllFilteredSelected(false);
                 }
                 setManaging(!managing);
               }}>
@@ -1324,14 +1323,12 @@ export function Questions({
             <span className="ml-auto text-xs text-muted-foreground">筛选结果共 {list.pager.total} 道</span>
           </div>
         )}
-        {pageAllSelected && list.pager.total > list.rows.length && (
+        {(pageAllSelected || deletion.atLimit) && list.pager.total > list.rows.length && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-blue-50/70 px-5 py-2 text-xs text-blue-950 dark:bg-blue-950/30 dark:text-blue-100">
-            {allFilteredSelected ? (
-              <span>
-                已选中筛选结果中可管理的 <strong className="tabular-nums">{deletion.selected.length}</strong> 道题目
-                {list.pager.total > SELECT_ALL_MAX_PAGES * APPROVE_ALL_PAGE_SIZE
-                  ? `（单次最多跨页选中前 ${SELECT_ALL_MAX_PAGES * APPROVE_ALL_PAGE_SIZE} 道）`
-                  : ""}
+            {allFilteredSelected || deletion.atLimit ? (
+              <span role="status">
+                已选中 <strong className="tabular-nums">{deletion.selected.length}</strong> 道题
+                {remaining ? `，已达单批上限，另有 ${remaining} 道未选` : "，已覆盖全部筛选结果"}
               </span>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
@@ -1344,7 +1341,7 @@ export function Questions({
                   size="xs"
                   variant="outline"
                   className="bg-background text-foreground"
-                  disabled={selectingAllFiltered}
+                  disabled={deletion.busy}
                   onClick={() => void selectAllFilteredResults()}
                 >
                   {selectingAllFiltered ? (
@@ -1352,7 +1349,9 @@ export function Questions({
                   ) : (
                     <CheckSquare aria-hidden="true" />
                   )}
-                  选中全部可管理题目
+                  {selectingAllFiltered ? "正在选择…" : list.pager.total > BANK_BATCH_LIMIT
+                    ? `跨页选至 ${BANK_BATCH_LIMIT} 道`
+                    : "选中全部可管理题目"}
                 </Button>
               </div>
             )}

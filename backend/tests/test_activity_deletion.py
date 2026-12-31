@@ -26,6 +26,42 @@ def confirm(client, teacher, classroom, plan):
                        json={"confirmation": plan["confirmation"], "confirmed": True})
 
 
+def test_question_bank_previews_and_confirms_a_thousand_without_deleting_the_rest(client, db, teacher, classroom):
+    bank = [f"copy-{i:04}" for i in range(1170)]
+    db.add_all(Question(id=key, title=key, kind="boolean", prompt="判断", status="ready", owner_id=teacher["id"])
+               for key in bank)
+    db.flush()
+    db.add_all(QuestionChapter(question_id=key, chapter_id=179) for key in bank)
+    db.commit()
+    path = f"/api/teacher/courses/{classroom['course_id']}/content-deletions/preview"
+    targets = [{"kind": "question", "id": key} for key in bank]
+
+    def request(items):
+        return client.post(path, headers=teacher["headers"], json={"targets": items})
+
+    def remaining():
+        return list(db.scalars(select(Question.id).where(Question.id.in_(bank)).order_by(Question.id)))
+
+    # A rejected request must not be silently truncated or create a partial preview.
+    assert request(targets[:1001]).status_code == 422
+    assert request([*targets[:100], {"kind": "chapter", "id": "179"}]).status_code == 422
+    assert db.scalar(select(ContentDeletionPreview)) is None
+    for count in (500, 1000):
+        result = request(targets[:count])
+        assert result.status_code == 200, result.text
+        plan = result.json()
+        assert {item["id"] for item in plan["remove"]} == set(bank[:count])
+        assert plan["confirmation"] == f"删除所选{count}项"
+    assert remaining() == bank
+    result = confirm(client, teacher, classroom, plan)
+    assert result.status_code == 200, result.text
+    assert result.json()["removed"] == 1000
+    assert confirm(client, teacher, classroom, plan).json() == result.json()
+    assert remaining() == bank[1000:]
+    last = request(targets[1000:]).json()
+    assert len(last["remove"]) == 170
+
+
 @pytest.mark.parametrize("state", ["accepted", "paused", "draft", "review", "archived"])
 def test_bank_deletion_retires_work_and_keeps_private_revision(client, db, teacher, classroom, student, state):
     from app.creation import Rating, Review, Work

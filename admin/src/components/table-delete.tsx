@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -11,7 +11,7 @@ import { ContentDeleteDialog, type DeletionKind } from "@/components/content-del
 type Row = { id: number | string; title: string };
 
 export function useTableDelete<T extends Row>(url: (row: T) => string, reload: () => void,
-  cascade?: { courseId: number; kind: (row: T) => DeletionKind | null }) {
+  cascade?: { courseId: number; kind: (row: T) => DeletionKind | null; selectionLimit?: number }) {
   const [selected, setSelected] = useState<T[]>([]);
   const [targets, setTargets] = useState<T[]>([]);
   const [busy, setBusy] = useState(false);
@@ -23,15 +23,26 @@ export function useTableDelete<T extends Row>(url: (row: T) => string, reload: (
     return () => { mounted.current = false; };
   }, []);
 
-  function isSelected(row: T) {
-    return selected.some(({ id }) => id === row.id);
-  }
+  const limit = cascade?.selectionLimit ?? Infinity;
+  const atLimit = selected.length >= limit;
+  const selectedIds = useMemo(() => new Set(selected.map(row => row.id)), [selected]);
+  const clear = useCallback(() => setSelected([]), []);
+  function isSelected(row: T) { return selectedIds.has(row.id); }
   function toggle(row: T, checked: boolean) {
-    setSelected((current) => checked ? [...current.filter(({ id }) => id !== row.id), row] : current.filter(({ id }) => id !== row.id));
+    togglePage([row], checked);
   }
   function togglePage(rows: T[], checked: boolean) {
-    const ids = new Set(rows.map(({ id }) => id));
-    setSelected((current) => [...current.filter(({ id }) => !ids.has(id)), ...(checked ? rows : [])]);
+    setSelected(current => {
+      if (!checked) {
+        const ids = new Set(rows.map(row => row.id));
+        return current.filter(row => !ids.has(row.id));
+      }
+      const next = new Map(current.map(row => [row.id, row]));
+      for (const row of rows) {
+        if (next.has(row.id) || next.size < limit) next.set(row.id, row);
+      }
+      return Array.from(next.values());
+    });
   }
   function ask(rows: T[]) {
     setErrors([]);
@@ -77,7 +88,7 @@ export function useTableDelete<T extends Row>(url: (row: T) => string, reload: (
     toast.add({ title: questionCount ? `已删除 ${targets.length} 个活动和 ${questionCount} 道题。` : `已删除 ${targets.length} 条。`, type: "success" });
     setTargets([]); reload();
   }
-  return { selected, isSelected, toggle, togglePage, ask, confirm, targets, busy, errors, completed, cascade, cascadeDone, clear: () => setSelected([]) };
+  return { selected, isSelected, toggle, togglePage, ask, confirm, targets, busy, errors, completed, cascade, cascadeDone, clear, atLimit };
 }
 
 export function DeleteSelection<T extends Row>({
@@ -131,9 +142,12 @@ export function DeleteSelection<T extends Row>({
 
 export function SelectTablePage<T extends Row>({ actions, rows }: { actions: ReturnType<typeof useTableDelete<T>>; rows: T[] }) {
   const count = rows.filter(actions.isSelected).length;
-  return <Checkbox aria-label="选择本页内容" checked={count === rows.length && rows.length > 0} indeterminate={count > 0 && count < rows.length} disabled={actions.busy} onCheckedChange={(checked) => actions.togglePage(rows, checked)} />;
+  return <Checkbox aria-label="选择本页内容" checked={count === rows.length && rows.length > 0} indeterminate={count > 0 && count < rows.length}
+    disabled={actions.busy || (actions.atLimit && count === 0)}
+    onCheckedChange={(checked) => actions.togglePage(rows, checked && !actions.atLimit)} />;
 }
 
 export function SelectTableRow<T extends Row>({ actions, row }: { actions: ReturnType<typeof useTableDelete<T>>; row: T }) {
-  return <Checkbox aria-label={`选择${row.title}`} checked={actions.isSelected(row)} disabled={actions.busy} onCheckedChange={(checked) => actions.toggle(row, checked)} />;
+  const selected = actions.isSelected(row);
+  return <Checkbox aria-label={`选择${row.title}`} checked={selected} disabled={actions.busy || (actions.atLimit && !selected)} onCheckedChange={(checked) => actions.toggle(row, checked)} />;
 }

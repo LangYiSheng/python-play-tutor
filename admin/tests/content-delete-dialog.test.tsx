@@ -28,6 +28,18 @@ const plan = { id: 'preview', confirmation: '章节一', remove: [{kind:'chapter
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), {status, headers: {'Content-Type':'application/json'}});
 afterEach(() => vi.unstubAllGlobals());
 
+it("explains the server target limit and never confirms a rejected batch", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({detail: [{
+    type: "too_long", loc: ["body", "targets"], ctx: {max_length: 100},
+    msg: "List should have at most 100 items after validation, not 500",
+  }]}, 422)));
+  const targets = Array.from({length: 500}, (_, i) => ({kind: "question" as const, id: String(i)}));
+  render(<ContentDeleteDialog courseId={7} targets={targets} onClose={vi.fn()} onDone={vi.fn()} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("本次最多可选择 100 项，请减少选择后分批删除。");
+  expect(screen.getByRole("button", {name: "确认级联删除"})).toBeDisabled();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
 const quiz = {kind: "activity", id: "quiz", title: "流程自动化测验"};
 const bank = Array.from({length: 8}, (_, i) => ({kind: "question", id: `q${i}`, title: `第 ${i + 1} 道绑定题`}));
 function activityPlan(include: boolean, pool = false) {

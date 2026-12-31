@@ -5,7 +5,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ErrorNotice } from "@/components/common";
 import { DialogSkeleton } from "@/components/skeletons";
-import { errorMessage, request, token } from "@/lib/api";
+import { ApiError, errorMessage, request, token } from "@/lib/api";
 
 export type DeletionKind = "chapter" | "material" | "question" | "activity" | "knowledge_point";
 type Impact = { kind: string; id?: string; title: string; reason?: string; count?: number };
@@ -25,6 +25,19 @@ type DeleteProps = {
   courseId: number; targets: { kind: DeletionKind; id: string }[]; onClose: () => void; onDone: (questionCount?: number) => void;
 };
 
+function previewError(cause: unknown) {
+  if (cause instanceof ApiError && cause.status === 422 && Array.isArray(cause.detail)) {
+    const issue = cause.detail.find(item => item?.loc?.at(-1) === "targets");
+    if (issue?.type === "too_long" && Number.isInteger(issue.ctx?.max_length)) {
+      return `本次最多可选择 ${issue.ctx.max_length} 项，请减少选择后分批删除。`;
+    }
+    if (issue?.type === "value_error" && typeof issue.msg === "string") {
+      return issue.msg.replace(/^Value error, /, "");
+    }
+  }
+  return errorMessage(cause);
+}
+
 export function ContentDeleteDialog(props: DeleteProps) {
   return <DeletePreview key={JSON.stringify([props.courseId, props.targets])} {...props} />;
 }
@@ -38,6 +51,7 @@ function DeletePreview({ courseId, targets, onClose, onDone }: DeleteProps) {
   const action = useRef<AbortController | null>(null);
   const encoded = JSON.stringify(targets);
   const cleanup = preview?.activity_question_cleanup;
+  const bankSelection = targets.every(target => target.kind === "question");
   const questionCount = cleanup && includeQuestions ? preview.remove.filter(item => item.kind === "question").length : 0;
   useEffect(() => {
     const controller = new AbortController(), captured = token();
@@ -45,7 +59,7 @@ function DeletePreview({ courseId, targets, onClose, onDone }: DeleteProps) {
     void request<Preview>(`/teacher/courses/${courseId}/content-deletions/preview`, {
       method: "POST", signal: controller.signal, body: JSON.stringify({ targets: JSON.parse(encoded), ...(includeQuestions && {include_related_questions: true}) }),
     }).then(value => { if (!controller.signal.aborted && token() === captured) {setPreview(value); setLoading(false);} })
-      .catch(e => { if (!controller.signal.aborted) {setError(errorMessage(e)); setLoading(false);} });
+      .catch(e => { if (!controller.signal.aborted) {setError(previewError(e)); setLoading(false);} });
     return () => controller.abort();
   }, [courseId, encoded, revision, includeQuestions]);
   useEffect(() => () => action.current?.abort(), []);
@@ -79,7 +93,7 @@ function DeletePreview({ courseId, targets, onClose, onDone }: DeleteProps) {
           </div> : null}
           <LearningImpact preview={preview} />
           {preview.practice_adjustments?.length ? <ImpactList title="自动调整练习" rows={preview.practice_adjustments} /> : null}
-          <ImpactList title="一起删除" rows={preview.remove} groupQuestions={!!cleanup} />
+          <ImpactList title="一起删除" rows={preview.remove} groupQuestions={!!cleanup || bankSelection} />
           {(!cleanup || preview.detach.length > 0) && <ImpactList title="解除关联" rows={preview.detach} />}
           {(!cleanup || preview.preserve.length > 0) && <ImpactList title="保留" rows={preview.preserve} groupQuestions={!!cleanup} />}
           <p className="text-sm text-muted-foreground">{preview.history_policy}</p>
@@ -155,6 +169,7 @@ function LearningImpact({ preview }: { preview: Preview }) {
 }
 
 function ImpactList({ title, rows, groupQuestions }: { title: string; rows: Impact[]; groupQuestions?: boolean }) {
+  const [expanded, setExpanded] = useState(false);
   const questions = groupQuestions ? rows.filter(item => item.kind === "question") : [];
   const fold = questions.length > 5;
   const visible = fold ? rows.filter(item => item.kind !== "question") : rows;
@@ -164,16 +179,16 @@ function ImpactList({ title, rows, groupQuestions }: { title: string; rows: Impa
         <span className="mr-2 text-xs text-muted-foreground">{names[row.kind] ?? "历史"}</span>{row.title}{row.count && row.kind !== "question" ? ` · ${row.count} 条` : ""}
         {row.reason && row.reason !== "本次选择" ? <p className="mt-1 text-xs text-muted-foreground">{row.reason}</p> : null}
       </div>)}
-      {fold && <details className="group">
+      {fold && <details className="group" onToggle={event => setExpanded(event.currentTarget.open)}>
         <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm hover:bg-muted">
           <span className="text-xs text-muted-foreground">题目</span>查看 {questions.length} 道题
           <ChevronDown className="ml-auto size-4 text-muted-foreground group-open:rotate-180" />
         </summary>
-        <ol className="list-decimal space-y-1.5 border-t bg-muted/30 py-2 pr-3 pl-10 text-sm marker:text-muted-foreground">
+        {expanded && <ol className="list-decimal space-y-1.5 border-t bg-muted/30 py-2 pr-3 pl-10 text-sm marker:text-muted-foreground">
           {questions.map(row => <li key={row.id} className="break-words">{row.title}
             {row.reason && row.count ? <span className="ml-2 text-xs text-muted-foreground">{row.reason}</span> : null}
           </li>)}
-        </ol>
+        </ol>}
       </details>}
     </div> : <p className="text-xs text-muted-foreground">无</p>}
   </section>;
