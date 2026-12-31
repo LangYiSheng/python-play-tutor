@@ -8,11 +8,11 @@
       <div class="order-content">
         <GameIcon v-if="!disabled" name="lock" class="fixed-lock" />
         <span class="position">0</span>
-        <code>{{ setup }}</code>
+        <PythonCode :code="setup" />
       </div>
       <GameIcon v-if="disabled" name="lock" class="fixed-lock" />
     </div>
-    <code v-else-if="signature" class="order-signature">{{ signature }}</code>
+    <PythonCode v-else-if="signature" class="order-signature" :code="signature" />
     <div ref="stack" class="order-stack" :class="{ 'is-dragging': preview }">
       <ol>
         <li
@@ -38,7 +38,7 @@
           >
             <span v-if="!disabled" class="order-grip" aria-hidden="true"></span>
             <span class="position">{{ index + 1 }}</span>
-            <code :class="{ indented: canIndent }" :style="canIndent ? { '--depth': depth(block.id) } : undefined">{{ block.code }}</code>
+            <PythonCode :class="{ indented: canIndent }" :style="canIndent ? { '--depth': depth(block.id) } : undefined" :code="block.code" />
           </component>
           <div v-if="!disabled" class="order-controls">
             <button
@@ -64,7 +64,7 @@
       <div v-if="preview && canIndent" class="plane-preview" :class="{outside:preview.outside}"
         :style="{top:preview.gapTop+'px',height:preview.height+'px'}" aria-hidden="true">
         <span class="position">{{ preview.to+1 }}</span>
-        <code class="indented" :style="{'--depth':preview.depth}">{{ firstLine }}</code>
+        <PythonCode class="indented" :style="{'--depth':preview.depth}" :code="firstLine" />
         <strong>{{ preview.outside ? '松手取消' : '缩进 '+preview.depth+' 级' }}</strong>
       </div>
       <template v-else-if="preview">
@@ -86,6 +86,7 @@ import type { AnswerValue } from "../../../../../shared/questions";
 import { completeOrder, isStructuredV2, maxOrderDepth, moveBlock, orderBlocks, restoreOrder, orderSelection } from "../../../../../shared/structuredQuestions";
 import type { Question } from "../../../shared/types";
 import GameIcon from "../../../shared/GameIcon.vue";
+import PythonCode from "../PythonCode.vue";
 import { useOrderDrag } from "./useOrderDrag";
 
 const props = defineProps<{ question: Question; answer: AnswerValue; disabled: boolean; headingId: string }>();
@@ -122,7 +123,7 @@ const { preview, armed, begin, cancel } = useOrderDrag(stack,
   (from, to, level) => shift(from, to, undefined, level), select,
   index => canIndent.value ? depth(ordered.value[index]!.id) : undefined);
 watch(armed, active => emit("dragging", active), { flush: "sync" });
-const firstLine = computed(() => ordered.value[preview.value?.from ?? 0]?.code.trim().split("\n", 1)[0]);
+const firstLine = computed(() => ordered.value[preview.value?.from ?? 0]?.code.trim().split("\n", 1)[0] ?? "");
 const status = computed(() => {
   const drag = preview.value;
   if (drag && !drag.outside && drag.depth !== undefined) return `第 ${drag.to + 1} 行，缩进 ${drag.depth} 级`;

@@ -48,7 +48,7 @@
 .game-workspace .learning-layout .question-prompt {
   font-size: var(--game-body-size);
   line-height: 1.7;
-  white-space: pre-wrap;
+  white-space: normal;
   overflow-wrap: anywhere;
   margin-bottom: 16px;
 }
@@ -59,7 +59,7 @@
   flex-direction: row;
   align-items: center;
   gap: 0.8rem;
-  margin: 8px 0;
+  margin: 0;
   padding: 10px 12px;
   font-size: var(--game-body-size);
   font-weight: 400;
@@ -68,6 +68,125 @@
   background: #fffaf0;
   border: 1px solid var(--learn-border);
   border-radius: var(--game-radius);
+}
+
+.game-workspace .learning-layout .objective-card {
+  max-width: 64rem;
+  margin-inline: auto;
+  padding: clamp(.25rem, 1.2vw, 1rem) clamp(0rem, 1.4vw, 1.25rem);
+}
+
+.game-workspace .objective-card .practice-question-heading {
+  display: flex;
+  flex-flow: row-reverse wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .35rem 1rem;
+  margin-bottom: .875rem;
+}
+
+.game-workspace .learning-layout .objective-card .practice-question-heading h3 {
+  flex: 1 1 16rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.game-workspace .objective-card .question-heading-badges { margin-bottom: 0; }
+.game-workspace .learning-layout .objective-card .question-prompt {
+  font-size: 1rem;
+  line-height: 1.8;
+  margin-bottom: 1.25rem;
+}
+
+.game-workspace .choice-grid {
+  display: grid;
+  gap: .65rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.game-workspace .objective-card:has(.choice-grid) { container: choices / inline-size; }
+@container choices (min-width: 44rem) {
+  .game-workspace .choice-grid:has(.answer-option:last-child:nth-of-type(even)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container choices (max-width: 27rem) {
+  .game-workspace .objective-card .practice-question-heading { flex-direction: column; }
+  .game-workspace .learning-layout .objective-card .practice-question-heading h3 { flex: none; }
+}
+.game-workspace .choice-grid.binary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.game-workspace .choice-grid .question-answer-hint { grid-column: 1 / -1; }
+.game-workspace .question-answer-hint {
+  margin: 0 0 .35rem;
+  color: var(--learn-muted);
+  font-size: var(--game-label-size);
+  line-height: 1.6;
+}
+
+.game-workspace .learning-layout .objective-card .choice-grid .answer-option {
+  position: relative;
+  min-width: 0;
+  gap: .7rem;
+  padding: .8rem .9rem;
+  border-radius: var(--game-control-radius);
+}
+
+.game-workspace .learning-layout .choice-grid .answer-option:has(pre, br, table) { align-items: flex-start; }
+.game-workspace .choice-grid .answer-option .choice-text { flex: 1; }
+.game-workspace .choice-grid .answer-option > input {
+  position: absolute;
+  opacity: 0;
+}
+.game-workspace .inline-exercise-card .choice-grid .answer-option {
+  position: relative;
+  min-width: 0;
+}
+
+.game-workspace .choice-letter {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.65rem;
+  height: 1.65rem;
+  border: 1px solid var(--learn-border);
+  border-radius: 50%;
+  font-size: .875rem;
+  font-weight: 600;
+  line-height: 1;
+  color: #67583f;
+  background: var(--game-paper-raised);
+  pointer-events: none;
+}
+
+.game-workspace input[type=checkbox] + .choice-letter { border-radius: 6px; }
+.game-workspace .choice-grid input:checked + .choice-letter {
+  color: #fffdf6;
+  background: var(--learn-forest);
+  border-color: var(--learn-forest);
+}
+
+.game-workspace .answer-option:has(:focus-visible) {
+  outline: 2px solid var(--learn-forest);
+  outline-offset: 2px;
+}
+.game-workspace .learning-layout .answer-option:has(input:disabled) { cursor: default; }
+@media (hover: hover) {
+  .game-workspace .learning-layout .answer-option:hover:has(input:enabled:not(:checked)) {
+    background: #f4f1e5;
+    border-color: #90a18b;
+  }
+}
+.game-workspace .learning-layout .objective-card[data-outcome="wrong_answer"] .answer-option:has(:checked) {
+  background: #faebe2;
+  border-color: #ca9178;
+}
+
+.game-workspace :is(.objective-card[data-outcome="wrong_answer"], .submitted-wrong) .choice-grid input:checked + .choice-letter {
+  border-color: #994733;
+  background: #994733;
+}
+@media (forced-colors: active) {
+  .game-workspace .choice-grid input:checked + .choice-letter { outline: 3px solid Highlight; }
 }
 
 .game-workspace .learning-layout .answer-option:has(input:checked) {
@@ -343,16 +462,19 @@
   margin: 0 0 0.35rem;
 }
 
-.game-workspace .learning-layout .submission-explanation p {
+.game-workspace .learning-layout .submission-explanation .question-rich {
   font-size: 0.9375rem;
   line-height: 1.75;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin: 0;
 }
 
 .game-workspace .learning-layout .submission-correct-answer {
-  margin-bottom: 0.5rem !important;
+  display: flex;
+  gap: .25rem;
+  align-items: baseline;
+  flex-wrap: wrap;
+  margin-bottom: .5rem;
   color: var(--learn-forest);
 }
 
@@ -451,29 +573,25 @@
 }
 
 .game-workspace .question-fill {
-  display: flex;
-  flex-direction: column;
-  gap: .75rem;
-  font-size: 1rem;
+  display: grid;
+  gap: .4rem;
+  font-size: var(--game-label-size);
+  font-weight: 600;
   line-height: 1.6;
+  color: var(--learn-forest);
 }
 
-.game-workspace .question-fill input {
+.game-workspace .learning-layout .question-fill input {
   width: 100%;
+  min-height: 2.75rem;
+  font: 400 1rem/1.5 "JetBrains Mono", Consolas, monospace;
+  color: var(--game-ink);
 }
 
-.game-workspace .question-readonly-code {
-  padding: 1.2rem;
-  margin: 1rem 0;
-  overflow: auto;
-  max-height: 30rem;
-  border: 1px solid var(--game-line);
-  border-radius: 12px;
-  background: var(--game-paper-raised);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: 1.8;
-  font-size: 1rem;
+.game-workspace .learning-layout .question-fill input:disabled {
+  opacity: 1;
+  background: #f1ebdc;
+  cursor: default;
 }
 
 .game-workspace .question-paper .practice-question-card + .practice-question-card {
@@ -548,15 +666,19 @@
 
 .game-workspace .assessment-score {
   color: var(--game-forest);
-  font-size: 1.125rem;
-  line-height: 1.7;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--game-label-size);
+  line-height: 1.3;
+  white-space: nowrap;
 }
+.game-workspace .assessment-score b { font-size: 1.75rem; }
 
 .game-workspace .assessment-lock-state {
   display: flex;
-  gap: .5rem;
+  gap: .3rem;
   align-items: center;
   color: var(--game-muted);
+  font-size: var(--game-caption-size);
 }
 
 .game-workspace .assessment-lock-state .game-icon {
@@ -1155,61 +1277,35 @@
   font-size: var(--game-caption-size);
 }
 
-/* Boss Post-Exam Summary & Knowledge Point Scores */
 .game-workspace .assessment-graded-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  margin-bottom: 18px;
-  padding: 16px;
-  border: 1px solid #b8c9ad;
-  border-radius: var(--game-radius);
-  background: #eef4e8;
+  gap: .5rem;
+  padding: .25rem 0 0;
 }
 
-.game-workspace .assessment-graded-head {
+.game-workspace :is(.assessment-graded-head, .assessment-graded-stats, .practice-coding-progress) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 14px;
+  gap: .25rem .75rem;
 }
 
-.game-workspace .assessment-graded-head > div {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 12px;
-}
-
-.game-workspace .assessment-graded-label {
-  font-size: var(--game-caption-size);
-  font-weight: 700;
-  color: var(--game-forest);
-}
-
-.game-workspace .assessment-graded-score {
-  font-size: 1.4rem;
-  color: var(--game-forest-deep);
-  font-variant-numeric: tabular-nums;
-}
-
-.game-workspace .assessment-graded-sub {
-  font-size: var(--game-label-size);
-  color: var(--game-muted);
-}
-
+.game-workspace .assessment-graded-head strong { color: var(--learn-forest); }
+.game-workspace .assessment-graded-stats { align-items: baseline; }
 .game-workspace .assessment-review-arena-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  gap: .45rem;
 }
 
-.game-workspace .assessment-kp-scores h4 {
-  margin: 0 0 8px;
-  font-size: 0.875rem;
-  color: var(--game-forest);
+.game-workspace .learning-layout .assessment-kp-scores > summary {
+  padding-inline: 0;
+  color: var(--learn-forest);
+  font-size: var(--game-label-size);
+  cursor: pointer;
 }
+.game-workspace .assessment-kp-scores[open] { padding-bottom: .5rem; }
 
 .game-workspace .assessment-kp-score-list {
   list-style: none;
@@ -1221,17 +1317,15 @@
 
 .game-workspace .assessment-kp-score-list li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(80px, 140px) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(3rem, 28%) auto;
   align-items: center;
   gap: 10px;
   font-size: var(--game-caption-size);
 }
 
 .game-workspace .assessment-kp-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 600;
+  overflow-wrap: anywhere;
+  font-weight: 500;
 }
 
 .game-workspace .assessment-kp-ratio {

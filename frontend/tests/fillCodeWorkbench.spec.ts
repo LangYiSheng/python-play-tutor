@@ -516,6 +516,21 @@ describe("FillCodeWorkbench.vue & ProgrammingQuestion.vue integration", () => {
     await flushPromises();
     expect(previewBtn.text()).toBe("查看完整代码");
     expect(fillWrapper.find(".fill-full-preview").exists()).toBe(false);
+    const slotHost = fillWrapper.get(".fill-slot-editor-wrap").element;
+    await fillWrapper.setProps({ readOnly: true });
+    expect(fillWrapper.get(".fill-slot-editor-wrap").element).toBe(slotHost);
+    expect(fillWrapper.text()).not.toContain("恢复初始代码");
+    expect(fillWrapper.text()).not.toContain("在此输入你的 Python 代码");
+    expect(fillWrapper.text()).toContain("只读");
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", { value: { getData: () => twoSlotStarter } });
+    slotHost.dispatchEvent(paste);
+    expect(paste.defaultPrevented).toBe(true);
+    expect(fillWrapper.emitted("update:code")).toBeUndefined();
+    await previewBtn.trigger("click");
+    await flushPromises();
+    expect(fillWrapper.get(".fill-full-preview").text()).toContain("total = n");
+    expect(fillWrapper.text()).not.toContain("# === 填空区");
     fillWrapper.unmount();
 
     const debugWrapper = mount(ProgrammingQuestion, {

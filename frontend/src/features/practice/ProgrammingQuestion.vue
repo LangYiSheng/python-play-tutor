@@ -11,12 +11,12 @@
           </span>
           <slot name="metadata" />
         </div>
-        <h3 :id="headingId">{{ index + 1 }}. {{ question.title }}</h3>
-        <p class="question-prompt">{{ question.prompt }}</p>
+        <h3 :id="headingId" :data-excerpt-source="question.title">{{ index + 1 }}. <QuestionText inline :text="question.title" /></h3>
+        <QuestionText v-if="questionBody(question)" class="question-prompt" :data-excerpt-source="question.prompt" :text="questionBody(question)" />
         <section v-for="(sample, i) in question.samples" :key="i" class="coding-example">
           <h4>示例 {{ i + 1 }}</h4><label>输入</label><pre>{{ sample.input || '（空输入）' }}</pre><label>输出</label><pre>{{ sample.output || '（无输出）' }}</pre>
         </section>
-        <details v-for="(hint, i) in question.hints ?? []" :key="i" class="coding-hint"><summary><GameIcon name="hint" /><span>提示 {{ i + 1 }}</span><GameIcon name="chevronDown" class="hint-chevron" /></summary><p>{{ hint }}</p></details>
+        <details v-for="(hint, i) in question.hints ?? []" :key="i" class="coding-hint"><summary><GameIcon name="hint" /><span>提示 {{ i + 1 }}</span><GameIcon name="chevronDown" class="hint-chevron" /></summary><QuestionText :text="hint" /></details>
       </div>
       <slot name="rating" />
     </section>
@@ -30,7 +30,7 @@
             type="button"
             class="coding-reset-btn coding-preview-btn"
             :aria-pressed="fillPreviewOpen"
-            :title="fillPreviewOpen ? '返回代码槽继续编辑' : '查看完整程序代码'"
+            :title="fillPreviewOpen ? '返回代码槽' : '查看完整程序代码'"
             @click="fillPreviewOpen = !fillPreviewOpen"
           >
             <GameIcon :name="fillPreviewOpen ? 'practice' : 'code'" />
@@ -41,9 +41,8 @@
           </button>
         </template>
       </GamePanelHeader>
-      <pre v-if="readOnly || pendingMode || busy" class="question-readonly-code">{{ code }}</pre>
-      <FillCodeWorkbench v-else-if="useFillWorkbench" v-model:preview-open="fillPreviewOpen" :starter-code="question.starter_code ?? ''" :model-value="code" @update:model-value="$emit('update:code', $event)" />
-      <CodeEditor v-else :model-value="code" :highlight-fill-slots="isFillCode" @update:model-value="$emit('update:code', $event)" />
+      <FillCodeWorkbench v-if="useFillWorkbench" v-model:preview-open="fillPreviewOpen" :read-only="editorLocked" :starter-code="question.starter_code ?? ''" :model-value="code" @update:model-value="$emit('update:code', $event)" />
+      <CodeEditor v-else :model-value="code" :read-only="editorLocked" :highlight-fill-slots="isFillCode" @update:model-value="$emit('update:code', $event)" />
     </section>
     <section class="coding-pane coding-tests" aria-label="用例与结果">
       <GamePanelHeader class="coding-pane-title coding-tabs" tabs role="group" aria-label="用例视图">
@@ -77,7 +76,7 @@
             </section>
             <section v-if="resultSource === 'submission' && resultExplanation" class="submission-explanation" :data-submission-id="result?.id" aria-label="答案解析">
               <h4>答案解析</h4>
-              <p>{{ resultExplanation }}</p>
+              <QuestionText class="answer-explanation" :data-excerpt-source="resultExplanation" :text="resultExplanation" />
             </section>
             <slot v-if="resultSource === 'submission'" name="ask" />
             <pre v-if="runError && resultSource === 'local'" class="coding-error" role="alert">{{ runError }}</pre>
@@ -121,6 +120,8 @@ import { codingTypeLabels, extractSlotValuesFromCode, parseFillTemplate, readCod
 import { computed, defineAsyncComponent, nextTick, ref, watch, onMounted, onBeforeUnmount } from "vue";
 import GameIcon from "../../shared/GameIcon.vue";
 import GamePanelHeader from "../../shared/GamePanelHeader.vue";
+import QuestionText from "./QuestionText.vue";
+import { questionBody } from "./questionText";
 import { randomUUID } from '../../shared/uuid';
 import { assertNever } from '../../shared/assertNever';
 import type { RunPythonSample } from './browserSubmission';
@@ -193,9 +194,11 @@ const difficultyLabel = computed(() => {
 });
 const editorDetail = computed(() => codingType.value ? `Python · ${codingTypeLabels[codingType.value]}` : 'Python · 标准输入输出');
 const isFillCode = computed(() => codingType.value === 'fill_code' && Boolean(props.question.starter_code?.trim()) && !parseFillTemplate(props.question.starter_code ?? '').error);
-const useFillWorkbench = computed(() => isFillCode.value && Boolean(parseFillTemplate(props.question.starter_code ?? '').template) && !props.readOnly && !props.pendingMode && !props.busy);
+const editorLocked = computed(() => props.readOnly || !!props.pendingMode || props.busy);
 const fillExtraction = computed(() => isFillCode.value ? extractSlotValuesFromCode(props.question.starter_code ?? '', props.code) : null);
 const isBrokenFillDraft = computed(() => Boolean(fillExtraction.value && !fillExtraction.value.ok));
+const useFillWorkbench = computed(() => isFillCode.value && Boolean(parseFillTemplate(props.question.starter_code ?? '').template)
+  && (!editorLocked.value || (fillExtraction.value?.ok && fillExtraction.value.lossless !== false)));
 const fillPreviewOpen = ref(false);
 const canToggleFillPreview = computed(() => useFillWorkbench.value && !isBrokenFillDraft.value && fillExtraction.value?.lossless !== false);
 const canResetCode = computed(() => !props.readOnly && !props.pendingMode && !props.busy && !running.value && Boolean(props.question.starter_code?.trim()) && props.code !== props.question.starter_code);

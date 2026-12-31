@@ -29,7 +29,8 @@
     </template>
     <template v-if="$slots.metadata" #metadata><slot name="metadata" /></template>
   </component>
-  <article v-else class="practice-question-card" :data-question-id="question.id" :aria-labelledby="headingId">
+  <article v-else class="practice-question-card objective-card" :data-question-id="question.id"
+    :data-outcome="readOnly ? result?.status : undefined" :aria-labelledby="headingId">
     <header class="practice-question-heading">
       <div class="question-heading-badges">
         <span class="question-kind">{{ questionTypeLabel(question.kind) }}</span>
@@ -42,9 +43,9 @@
         </span>
         <slot name="metadata" />
       </div>
-      <h3 :id="headingId"><template v-if="!hideIndex">{{ index + 1 }}. </template>{{ question.title }}</h3>
+      <h3 :id="headingId" :data-excerpt-source="question.title"><template v-if="!hideIndex">{{ index + 1 }}. </template><QuestionText inline :text="question.title" /></h3>
     </header>
-    <section v-if="displayPrompt" class="problem-description"><p class="question-prompt">{{ displayPrompt }}</p></section>
+    <section v-if="displayPrompt" class="problem-description"><QuestionText class="question-prompt" :data-excerpt-source="question.prompt" :text="displayPrompt" /></section>
     <p v-if="unknownStructure(question.structure)" role="alert">当前版本暂不支持这道题，请刷新页面后重试。</p>
     <StructuredCases v-else-if="multi && !result && 'blocks' in multi" :structure="multi" />
     <component
@@ -63,7 +64,7 @@
           <span>{{ question.hints.length === 1 ? "查看提示" : `提示 ${i + 1}` }}</span>
           <GameIcon name="chevronDown" class="hint-chevron" />
         </summary>
-        <p class="question-hint-body">{{ hint }}</p>
+        <QuestionText class="question-hint-body" :text="hint" />
       </details>
     </div>
     <div v-if="(!readOnly && showSubmit) || $slots['footer-prev'] || $slots['footer-next']" class="question-footer-actions" :class="{ 'comparison-actions': runsCode }">
@@ -91,12 +92,16 @@
       <InputOutcome v-if="multi && 'goal' in multi" :structure="multi" :answer="answer" :feedback="result.feedback" />
       <StructuredCases v-else-if="multi" :structure="multi" :answer="answer" :feedback="result.feedback" />
       <ComparisonResult v-else-if="question.kind === 'code_compare'" :answer="answer" />
-      <p v-if="resultDetail">{{ resultDetail }}</p>
+      <p v-if="resultDetail"><QuestionText inline :text="resultDetail" /></p>
       <section v-if="resultCorrectAnswer || resultExplanation" class="submission-explanation" :data-submission-id="canAsk ? result.id : undefined" aria-label="答案解析">
-        <p v-if="resultCorrectAnswer" class="submission-correct-answer"><strong>{{ multi && ['code_order', 'code_input'].includes(question.kind) ? '一种参考解' : '正确答案' }}：</strong><code v-if="question.kind === 'code_order'" class="solution-code">{{ resultCorrectAnswer }}</code><template v-else>{{ resultCorrectAnswer }}</template></p>
+        <div v-if="resultCorrectAnswer" class="submission-correct-answer">
+          <strong>{{ multi && ['code_order', 'code_input'].includes(question.kind) ? '一种参考解' : '正确答案' }}：</strong>
+          <PythonCode v-if="question.kind === 'code_order'" class="solution-code" :code="resultCorrectAnswer" />
+          <QuestionText v-else :text="resultCorrectAnswer" />
+        </div>
         <template v-if="resultExplanation">
           <h4>答案解析</h4>
-          <p>{{ resultExplanation }}</p>
+          <QuestionText class="answer-explanation" :data-excerpt-source="resultExplanation" :text="resultExplanation" />
         </template>
       </section>
       <div v-if="canAsk || canReviewMaterial" class="submission-review-actions">
@@ -123,6 +128,9 @@
 </template>
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { questionBody } from "./questionText";
+import QuestionText from "./QuestionText.vue";
+import PythonCode from "./PythonCode.vue";
 import ComparisonResult from "./ComparisonResult.vue";
 import InputOutcome from "./InputOutcome.vue";
 import StructuredCases from "./StructuredCases.vue";
@@ -217,18 +225,7 @@ function submitAnswer() {
 }
 
 const headingId = computed(() => `practice-question-${props.question.id}`);
-const displayPrompt = computed(() => {
-  const prompt = props.question.prompt.trim();
-  const title = props.question.title.trim();
-  if (!prompt || prompt === title) return "";
-  if (title && prompt.startsWith(title)) {
-    const rest = prompt.slice(title.length);
-    if (rest.startsWith("\n") || rest.startsWith("\r\n")) {
-      return rest.replace(/^\r?\n+/, "");
-    }
-  }
-  return prompt;
-});
+const displayPrompt = computed(() => questionBody(props.question));
 const view = computed(() => questionViews[props.question.kind]);
 const canSubmit = computed(() => !dragging.value && questionType(props.question.kind).complete(props, props.question));
 const resultDetail = computed(() => {

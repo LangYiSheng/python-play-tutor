@@ -1413,8 +1413,13 @@ describe("assessment and practice presentation", () => {
     expect(wrapper.get(".practice-question-card").attributes("data-question-id")).toBe("removed-question");
     expect(wrapper.get(".practice-question-card h3").text()).toContain("题目已调整");
     expect(wrapper.get('input[placeholder="输入你的答案"]').element).toHaveProperty("value", "original answer");
-    expect(wrapper.get(".support-goal-progress").text()).toContain("已判定 1 / 1 题");
-    expect(wrapper.get(".assessment-graded-summary").text()).toContain("循环控制");
+    expect(wrapper.find(".question-body .assessment-graded-summary").exists()).toBe(false);
+    expect(wrapper.findAll(".assessment-score")).toHaveLength(1);
+    const summary = wrapper.get(".support-goals .assessment-graded-summary");
+    expect(summary.text()).toContain("0 / 100 分");
+    expect(summary.text()).toContain("答案已锁定");
+    expect(summary.get("details").text()).toContain("循环控制");
+    expect(wrapper.find(".support-goals .support-goal-progress").exists()).toBe(false);
     await wrapper.get(".assessment-review-arena-btn").trigger("click");
     expect(session.workspace).toEqual({
       kind: "arena",
@@ -1532,8 +1537,12 @@ describe("assessment and practice presentation", () => {
     expect(wrapper.get(".support-detailed-questions").element.previousElementSibling).toBe(
       wrapper.get(".support-question-actions").element,
     );
-    await submit.trigger("click");
+    await wrapper.get('[role="tab"][id$="-questions-tab"]').trigger("click");
+    expect(wrapper.get(".support-goals").attributes("hidden")).toBeDefined();
+    await wrapper.get(".support-questions .assessment-actions button").trigger("click");
     await flushPromises();
+    expect(wrapper.get(".support-goals").attributes("hidden")).toBeUndefined();
+    expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toBe("成绩与题目");
     expect(post).toHaveBeenCalledOnce();
     expect(post).toHaveBeenCalledWith(
       "/activities/test/assessment/submit",

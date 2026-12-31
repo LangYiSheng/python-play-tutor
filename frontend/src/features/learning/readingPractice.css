@@ -126,6 +126,16 @@
   .stream .inline-practice .inline-question-item:not(:has(.question-hints)) .inline-question-submit-bar {order:0;align-self:end;padding-bottom:3px}
   .stream .inline-practice .inline-question-item:has(.question-hints) .inline-question-submit-bar {grid-column:1/-1}
 }
+@container practice (min-width: 44rem) {
+  .stream .inline-practice .inline-question-item .choice-grid:has(pre):has(.answer-option:last-child:nth-of-type(even)) {
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .5rem;
+  }
+  .stream .inline-practice .inline-question-item:has(.choice-grid pre) .inline-question-submit-bar {
+    grid-column: 1 / -1;
+  }
+}
 @container practice (max-width:640px) {
   .stream .inline-practice .inline-exercise-header::after {display:none}
   .stream .inline-practice .inline-exercise-header {gap:6px 8px}

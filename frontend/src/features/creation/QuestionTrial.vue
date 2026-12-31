@@ -9,7 +9,7 @@
       <div>
         <span class="cr-tag">{{ kinds[question.kind] }}题</span>
       </div>
-      <h3>{{ question.prompt }}</h3>
+      <QuestionText class="trial-prompt" :text="question.prompt" />
       <input
         v-if="question.kind === 'fill'"
         v-model="text"
@@ -25,15 +25,14 @@
         :disabled="busy || done"
         @click="choose(t)"
       >
-        <b>{{ String.fromCharCode(65 + i) }}</b
-        >{{ t }}<GameIcon v-if="selected.includes(t)" name="check" />
+        <b>{{ String.fromCharCode(65 + i) }}</b>
+        <QuestionText choice :text="t" />
+        <GameIcon v-if="selected.includes(t)" name="check" />
       </button>
       <div v-if="done" class="cr-hint">
-        <b
-          >{{ correct ? "回答正确" : "回答有误" }} · 答案
-          {{ question.answer }}</b
-        >
-        <p>{{ question.explanation }}</p>
+        <b>{{ correct ? "回答正确" : "回答有误" }} · 答案</b>
+        <QuestionText :text="question.answer" />
+        <QuestionText v-if="question.explanation" :text="question.explanation" />
       </div>
     </template>
     <div v-if="error" role="alert" class="cr-error">{{ error }}</div>
@@ -56,6 +55,7 @@
 import { ref, computed } from "vue";
 import CreationDialog from "./CreationDialog.vue";
 import GameIcon from "../../shared/GameIcon.vue";
+import QuestionText from "../practice/QuestionText.vue";
 import { api } from "../../shared/api";
 import { kinds, answers, options, type Question } from "./model";
 const props = defineProps<{ preview?: Question; path?: string }>();

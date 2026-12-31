@@ -8,7 +8,7 @@
             :aria-label="'程序 ' + key" @change="change({ program: key })" />
           程序 {{ key }}
         </span>
-        <pre><code>{{ [data.setup, data.programs[key]].filter(Boolean).join("\n") }}</code></pre>
+        <pre><PythonCode :code='[data.setup, data.programs[key]].filter(Boolean).join("\n")' /></pre>
       </label>
     </div>
     <p v-if="!disabled" :id="headingId + '-task'" class="question-answer-hint">
@@ -20,6 +20,7 @@
 </template>
 <script setup lang="ts">
 import ProbeField from "./ProbeField.vue";
+import PythonCode from "../PythonCode.vue";
 import { computed } from "vue";
 import type { AnswerValue } from "../../../../../shared/questions";
 import { comparisonData, displayProbe, restoreComparison, type ComparisonAnswer } from "../../../../../shared/structuredQuestions";
@@ -36,9 +37,9 @@ function change(update: Partial<ComparisonAnswer>) {
 </script>
 <style scoped>
 .compare-answer { min-width: 0; }
-.programs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 10px; }
+.programs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 10px; margin-bottom: .9rem; }
 .game-workspace .learning-layout .answer-option.program { display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; }
-.program span {
+.program > span {
   display: flex; align-items: center; gap: 8px; flex-flow: row wrap; text-align: left; justify-content: flex-start;
 }
 .program pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }

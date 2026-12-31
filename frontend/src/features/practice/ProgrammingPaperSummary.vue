@@ -7,9 +7,9 @@
           {{ amendmentTag === 'added' ? '新增' : amendmentTag === 'modified' ? '已更新' : '已锁定保留' }}
         </span>
       </div>
-      <h3 :id="headingId">{{ index + 1 }}. {{ question.title }}</h3>
+      <h3 :id="headingId">{{ index + 1 }}. <QuestionText inline :text="question.title" /></h3>
     </header>
-    <p class="question-prompt">{{ question.prompt }}</p>
+    <QuestionText v-if="questionBody(question)" class="question-prompt" :text="questionBody(question)" />
     <div class="coding-summary-footer">
       <div class="coding-summary-status" role="status">
         <GameIcon :name="result?.status === 'accepted' ? 'check' : 'code'" />
@@ -25,6 +25,8 @@ import { computed } from 'vue';
 import { questionTypeLabel } from '../../../../shared/questions';
 import { extractSlotValuesFromCode, parseFillTemplate, readCodingType } from '../../../../shared/codingQuestions';
 import GameIcon from '../../shared/GameIcon.vue';
+import QuestionText from "./QuestionText.vue";
+import { questionBody } from "./questionText";
 import type { Question, Submission } from '../../shared/types';
 import type { AssistantFeedback } from '../../shared/assistantState';
 import { pendingSubmissionStates, submissionStatusName } from './practicePresentation';

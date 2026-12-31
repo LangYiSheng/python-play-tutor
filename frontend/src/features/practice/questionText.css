@@ -1,0 +1,97 @@
+/* The same question can appear in the reader, the player, a paper or a single card. */
+.game-workspace .question-rich {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+
+.game-workspace .learning-layout div.question-rich,
+.game-workspace .question-rich :is(p, li, blockquote) {
+  white-space: normal;
+}
+
+.game-workspace .question-rich :is(p, ul, ol, blockquote, pre, table),
+.game-workspace .learning-layout .question-rich :is(p, ul, ol, blockquote, pre, table) {
+  margin: 0;
+}
+
+.game-workspace .question-rich > * + *,
+.game-workspace .learning-layout .question-rich > * + :is(p, ul, ol, blockquote, pre, table) {
+  margin-top: .75em;
+}
+
+.game-workspace .question-rich :is(ul, ol) { padding-left: 1.6em; }
+.game-workspace .question-rich li + li { margin-top: .28em; }
+.game-workspace .question-rich blockquote {
+  color: var(--game-forest);
+  background: #e8eee0;
+  padding: .6em .9em;
+  border-radius: var(--game-control-radius);
+}
+
+.game-workspace .learning-layout .question-body .question-rich :is(h1,h2,h3,h4,h5,h6),
+.game-workspace .question-rich :is(h1,h2,h3,h4,h5,h6) {
+  margin: .85em 0 0;
+  font: inherit;
+  font-weight: 700;
+  color: var(--game-forest);
+}
+
+.game-workspace .question-rich > :is(h1,h2,h3,h4,h5,h6):first-child { margin-top: 0; }
+.game-workspace .question-rich table {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  overflow: auto;
+  border-collapse: collapse;
+  font-size: .95em;
+}
+.game-workspace .question-rich :is(th,td) {
+  border: 1px solid var(--game-line);
+  padding: .3em .75em;
+  min-width: 4em;
+  text-align: left;
+}
+.game-workspace .question-rich th { background: #f0e8d6; }
+
+.game-workspace .question-rich code,
+.game-workspace .question-python {
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-variant-ligatures: none;
+  font-size: .94em;
+}
+.game-workspace .question-rich :not(pre) > code,
+.game-workspace span.question-rich > code {
+  padding: .08em .34em;
+  border-radius: 4px;
+  background: #32514212;
+  color: var(--game-forest-deep);
+  white-space: pre-wrap;
+}
+.game-workspace .question-rich pre,
+.game-workspace .learning-layout .question-rich pre {
+  max-width: 100%;
+  padding: .85em 1.1em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #f2efe5;
+  border: 1px solid #e1dac9;
+  border-radius: var(--game-control-radius);
+  color: #313d39;
+  font-size: inherit;
+  line-height: 1.65;
+}
+.game-workspace .question-rich pre code { white-space: inherit; }
+.game-workspace .question-rich.choice-text pre,
+.game-workspace .cr-answer .question-rich pre {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.game-workspace .trial-prompt { font-weight: 600; line-height: 1.7; }
+.game-workspace :is(.question-rich, .question-python) .py-keyword { color: #75437d; font-weight: 600; }
+.game-workspace :is(.question-rich, .question-python) .py-string { color: #256039; }
+.game-workspace :is(.question-rich, .question-python) .py-builtin { color: #1f526f; }
+.game-workspace :is(.question-rich, .question-python) .py-number { color: #984520; }
+.game-workspace :is(.question-rich, .question-python) .py-comment { color: #626458; }

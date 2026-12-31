@@ -18,7 +18,7 @@
     <template v-if="compatMode">
       <div class="fill-compat-bar">
         <span class="fill-compat-summary">{{ compatSummary }}</span>
-        <div class="fill-compat-actions">
+        <div v-if="!readOnly" class="fill-compat-actions">
           <button type="button" class="fill-bar-btn" @click="restoreStarter">
             <GameIcon name="refresh" /><span>恢复初始代码</span>
           </button>
@@ -35,6 +35,7 @@
       <div class="fill-compat-editor">
         <CodeEditor
           :model-value="modelValue"
+          :read-only="readOnly"
           :highlight-fill-slots="true"
           @update:model-value="onCompatUpdate"
         />
@@ -46,9 +47,10 @@
         <div class="fill-corrupted-card" role="alert">
           <div class="fill-corrupted-head">
             <GameIcon name="alertCircle" />
-            <p>检测到旧草稿中的填空区标记已损坏，可恢复初始模板或在兼容模式中手动修复。</p>
+            <p v-if="readOnly">无法按代码槽展示，以下为已提交的代码。</p>
+            <p v-else>检测到旧草稿中的填空区标记已损坏，可恢复初始模板或在兼容模式中手动修复。</p>
           </div>
-          <div class="fill-corrupted-actions">
+          <div v-if="!readOnly" class="fill-corrupted-actions">
             <button type="button" class="fill-bar-btn fill-bar-btn--primary" @click="restoreStarter">
               <GameIcon name="refresh" /><span>恢复初始代码</span>
             </button>
@@ -60,7 +62,7 @@
         <div v-if="modelValue.trim()" class="fill-skeleton-block fill-corrupted-preview">
           <div class="fill-skeleton-header">
             <GameIcon name="description" />
-            <span>当前损坏草稿内容（只读备份）</span>
+            <span>{{ readOnly ? "已提交的代码" : "当前损坏草稿内容（只读备份）" }}</span>
           </div>
           <pre class="fill-plain-pre">{{ modelValue }}</pre>
         </div>
@@ -143,13 +145,14 @@
           >
             <header class="fill-slot-header">
               <span class="fill-slot-badge">
-                <GameIcon name="practice" />
+                <GameIcon :name="readOnly ? 'lock' : 'practice'" />
                 <span>填空 {{ slot.id }}</span>
               </span>
               <span v-if="slotIndentCols(slot.baseIndent) > 0" class="fill-slot-indent-tag">
                 自动缩进 {{ slotIndentCols(slot.baseIndent) }} 格
               </span>
-              <span v-if="!slotDisplayText(idx).trim()" class="fill-slot-status">待填写</span>
+              <span v-if="readOnly" class="fill-slot-status">{{ slotDisplayText(idx).trim() ? "只读" : "未填写" }}</span>
+              <span v-else-if="!slotDisplayText(idx).trim()" class="fill-slot-status">待填写</span>
             </header>
 
             <div
@@ -162,7 +165,8 @@
                   :value="slotDisplayText(idx)"
                   :rows="fallbackRows(idx)"
                   :aria-label="`填空区 ${slot.id} 代码输入`"
-                  placeholder="在此输入你的 Python 代码…"
+                  :readonly="readOnly"
+                  :placeholder="readOnly ? '' : '在此输入你的 Python 代码…'"
                   spellcheck="false"
                   @focus="focusedSlot = idx"
                   @blur="onSlotBlur(idx)"
@@ -177,7 +181,7 @@
                   :style="{ height: `${slotHeights[idx] ?? defaultSlotHeight}px` }"
                 ></div>
                 <span
-                  v-if="!slotDisplayText(idx)"
+                  v-if="!readOnly && !slotDisplayText(idx)"
                   class="fill-slot-placeholder"
                   :style="{ left: `${slotContentLeft[idx] ?? 44}px` }"
                   aria-hidden="true"
@@ -261,9 +265,11 @@ const props = withDefaults(
     starterCode: string;
     modelValue: string;
     previewOpen?: boolean;
+    readOnly?: boolean;
   }>(),
   {
     previewOpen: undefined,
+    readOnly: false,
   },
 );
 
@@ -480,6 +486,7 @@ function assembleCurrentSlots(): string {
 }
 
 function emitAssembled() {
+  if (props.readOnly) return;
   const assembled = assembleCurrentSlots();
   lastEmittedCode = assembled;
   if (assembled !== props.modelValue) {
@@ -590,6 +597,8 @@ function mountSlotEditors() {
       const view = monacoApi.editor.create(host, {
         model,
         theme: "town-python",
+        readOnly: props.readOnly,
+        domReadOnly: props.readOnly,
         automaticLayout: true,
         ariaLabel: `填空区 ${slot.id} 代码编辑器`,
         fontSize: editorFontSize.value,
@@ -629,7 +638,7 @@ function mountSlotEditors() {
       const disposables: IDisposable[] = [];
       disposables.push(
         view.onDidChangeModelContent(() => {
-          if (syncingExternal) return;
+          if (syncingExternal || props.readOnly) return;
           const val = model.getValue();
           pristinePlaceholders.value[i] = false;
           rawSlotLines.value[i] = null;
@@ -681,7 +690,8 @@ function syncModelsToDrafts() {
       if (!entry) continue;
       const target = slotDisplayText(i);
       if (entry.model.getValue() !== target) {
-        entry.view.executeEdits("fill-sync", [
+        if (props.readOnly) entry.model.setValue(target);
+        else entry.view.executeEdits("fill-sync", [
           { range: entry.model.getFullModelRange(), text: target },
         ]);
         updateSlotEditorHeight(i);
@@ -726,6 +736,10 @@ function insertTextIntoSlot(index: number, text: string, target?: EventTarget | 
 }
 
 function onSlotPaste(index: number, event: ClipboardEvent) {
+  if (props.readOnly) {
+    event.preventDefault();
+    return;
+  }
   const raw = event.clipboardData?.getData("text/plain");
   if (!raw) return;
   const normalized = normalizeSlotPaste(raw, props.starterCode, index);
@@ -776,6 +790,7 @@ function onSlotBlur(index: number) {
 }
 
 function onFallbackInput(index: number, event: Event) {
+  if (props.readOnly) return;
   const el = event.target as HTMLTextAreaElement | null;
   if (!el) return;
   pristinePlaceholders.value[index] = false;
@@ -785,7 +800,7 @@ function onFallbackInput(index: number, event: Event) {
 }
 
 function onFallbackKeydown(index: number, event: KeyboardEvent) {
-  if (event.key !== "Tab") return;
+  if (props.readOnly || event.key !== "Tab") return;
   const el = event.target as HTMLTextAreaElement | null;
   if (!el) return;
   event.preventDefault();
@@ -962,6 +977,10 @@ watch(
     }
   },
 );
+
+watch(() => props.readOnly, readOnly => {
+  for (const entry of editors) entry?.view.updateOptions({ readOnly, domReadOnly: readOnly });
+});
 
 watch(slotStartLines, (lines) => {
   for (let i = 0; i < editors.length; i += 1) {

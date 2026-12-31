@@ -4,7 +4,7 @@
       <strong>{{ goalLabels[data.goal.type] }}</strong>
       <span>{{ goalText(data.goal) }}</span>
     </div>
-    <pre><code>{{ [data.setup, data.code].filter(Boolean).join("\n") }}</code></pre>
+    <pre><PythonCode :code='[data.setup, data.code].filter(Boolean).join("\n")' /></pre>
     <ProbeField :raw="raw" :spec="data.input" :parameter="data.parameter"
       :heading-id="headingId" :disabled="disabled" @change="$emit('update:answer', $event)" />
   </fieldset>
@@ -12,6 +12,7 @@
 
 <script setup lang="ts">
 import ProbeField from "./ProbeField.vue";
+import PythonCode from "../PythonCode.vue";
 import { computed } from "vue";
 import { displayProbe, goalLabels, goalText, restoreInput } from "../../../../../shared/structuredQuestions";
 import type { AnswerValue } from "../../../../../shared/questions";

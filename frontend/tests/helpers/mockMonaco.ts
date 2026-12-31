@@ -83,6 +83,7 @@ export function createFakeMonacoModule() {
           return true;
         },
         onDidChangeModelContent: (cb: () => void) => model._onChange(cb),
+        onDidChangeCursorPosition: () => ({ dispose: vi.fn() }),
         onDidContentSizeChange: () => ({ dispose: vi.fn() }),
         onDidLayoutChange: () => ({ dispose: vi.fn() }),
         onDidFocusEditorText: () => ({ dispose: vi.fn() }),

@@ -55,8 +55,8 @@
             :data-q-state="questionPillState(q)"
             :tabindex="idx === safeQuestionIndex ? 0 : -1"
             :aria-current="idx === safeQuestionIndex ? 'step' : undefined"
-            :aria-label="`第 ${idx + 1} 题：${q.title}（${questionPillStateLabel(q)}）`"
-            :title="`第 ${idx + 1} 题：${q.title}（${questionPillStateLabel(q)}）`"
+            :aria-label="`第 ${idx + 1} 题：${plainQuestionTitle(q.title)}（${questionPillStateLabel(q)}）`"
+            :title="`第 ${idx + 1} 题：${plainQuestionTitle(q.title)}（${questionPillStateLabel(q)}）`"
             @click="selectQuestionIndex(idx)"
           >
             <GameIcon
@@ -115,12 +115,10 @@
           class="inline-question-heading"
           tabindex="-1"
         >
-          {{ safeQuestionIndex + 1 }}. {{ activeQuestion.title }}
+          {{ safeQuestionIndex + 1 }}. <QuestionText inline :text="activeQuestion.title" />
         </h4>
 
-        <p v-if="displayPrompt(activeQuestion)" class="inline-question-prompt">
-          {{ displayPrompt(activeQuestion) }}
-        </p>
+        <QuestionText v-if="displayPrompt(activeQuestion)" class="inline-question-prompt" :text="displayPrompt(activeQuestion)" />
 
         <ChoiceAnswer
           v-if="activeQuestion.kind === 'single_choice' || activeQuestion.kind === 'boolean'"
@@ -157,7 +155,7 @@
               <span>{{ activeQuestion.hints.length === 1 ? "查看提示" : `提示 ${hintIdx + 1}` }}</span>
               <GameIcon name="chevronDown" class="hint-chevron" />
             </summary>
-            <p class="question-hint-body">{{ hint }}</p>
+            <QuestionText class="question-hint-body" :text="hint" />
           </details>
         </div>
 
@@ -214,7 +212,7 @@
               {{ isAttemptCorrect(activeQuestion) ? "回答正确" : "回答错误" }}
             </strong>
             <span v-if="attemptDetail(activeQuestion)" class="inline-feedback-detail">
-              {{ attemptDetail(activeQuestion) }}
+              <QuestionText inline :text="attemptDetail(activeQuestion)" />
             </span>
           </div>
 
@@ -223,7 +221,7 @@
             class="inline-feedback-explanation"
           >
             <h4>解析</h4>
-            <p>{{ activeQuestion.latest_attempt.feedback.explanation }}</p>
+            <QuestionText :text="activeQuestion.latest_attempt.feedback.explanation" />
           </div>
 
           <div class="inline-wrong-actions">
@@ -285,6 +283,8 @@ import {
   type AnswerValue,
 } from "../../../../shared/questions";
 import GameIcon from "../../shared/GameIcon.vue";
+import QuestionText from "../practice/QuestionText.vue";
+import { plainQuestionTitle, questionBody as displayPrompt } from "../practice/questionText";
 import type { Question } from "../../shared/types";
 import { useLessonReader } from "./lessonReader";
 import { useUiPreferences } from "../../shared/uiPreferences";
@@ -749,19 +749,6 @@ function toQuestionShape(question: StudentInlineQuestion): Question {
     hints: question.hints,
     samples: [],
   };
-}
-
-function displayPrompt(question: StudentInlineQuestion): string {
-  const prompt = question.prompt.trim();
-  const title = question.title.trim();
-  if (!prompt || prompt === title) return "";
-  if (title && prompt.startsWith(title)) {
-    const rest = prompt.slice(title.length);
-    if (rest.startsWith("\n") || rest.startsWith("\r\n")) {
-      return rest.replace(/^\r?\n+/, "");
-    }
-  }
-  return prompt;
 }
 
 function draftAnswer(question: StudentInlineQuestion): AnswerValue {

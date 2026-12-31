@@ -9,9 +9,9 @@
         <GameIcon name="arrowLeft" /><span class="navigation-label">上一题</span>
       </button>
       <div id="practice-question-actions" class="practice-question-actions">
-        <span v-if="!isCodeQuestion" class="practice-question-location" :title="`${questionIndex + 1}/${displayEntries.length} ${current?.title ?? ''}`">
+        <span v-if="!isCodeQuestion || (isAssessment && paper?.locked)" class="practice-question-location" :title="`${questionIndex + 1}/${displayEntries.length} ${plainQuestionTitle(current?.title ?? '')}`">
           <span>{{ questionIndex + 1 }}/{{ displayEntries.length }}</span>
-          <span class="practice-question-name">{{ current?.title }}</span>
+          <QuestionText v-if="current" class="practice-question-name" inline :text="current.title" />
         </span>
       </div>
       <button :disabled="questionIndex >= displayEntries.length - 1 || requestBusy" aria-label="下一题" title="下一题" @click="selectEntryByIndex(questionIndex + 1)">
@@ -23,7 +23,9 @@
     <SelectionAction v-if="activity?.assistant_allowed && !isAssessment && !showRoundSummary" practice @excerpt="askExcerpt" />
     <nav v-if="activity && compact" class="workspace-view-switch game-segmented" :aria-label="activity.assistant_allowed && !isAssessment ? '练习与助教视图' : '题目与目录视图'">
       <button :aria-pressed="!showAssistant" aria-controls="practice-content-region" @click="switchView(false)">题目与代码</button>
-      <button :aria-pressed="showAssistant" aria-controls="practice-assistant-region" @click="switchView(true)">目标与目录</button>
+      <button :aria-pressed="showAssistant" aria-controls="practice-assistant-region" @click="switchView(true)">
+        {{ isGraded ? (paper?.score == null ? '成绩与目录' : `${paper.score} 分 · 目录`) : '目标与目录' }}
+      </button>
     </nav>
     <section
       id="practice-content-region"
@@ -37,6 +39,9 @@
     >
       <GamePanelHeader class="practice-heading" :class="{ 'assessment-heading': isAssessment && !modeTarget }" :title="activity?.title ?? '正在读取题目'" :icon="isAssessment ? 'shield' : isProgrammingPractice ? 'code' : 'practice'" heading>
         <Teleport defer :to="modeTarget || 'body'" :disabled="!modeTarget">
+          <button v-if="isGraded && sidebarCollapsed && !compact" class="assessment-mode-toggle" type="button" @click="switchView(true)">
+            {{ paper?.score == null ? '查看成绩' : `${paper.score} 分 · 复盘` }}
+          </button>
           <button
             v-if="isAssessment && paperHydrated && !showBossBriefing"
             class="assessment-mode-toggle"
@@ -239,7 +244,7 @@
             :key="entry.key"
             type="button"
             class="town-secondary"
-            :title="entry.question.title"
+            :title="plainQuestionTitle(entry.question.title)"
             @click="selectEntryByKey(entry.key)"
           >第 {{ entry.index + 1 }} 题{{ entry.isInlineConsolidation ? " · 巩固" : "" }}</button>
         </section>
@@ -343,43 +348,6 @@
         :class="{ 'question-paper': isAssessment && viewMode === 'paper' }"
         @scroll.passive="syncPaperSelection"
       >
-        <section
-          v-if="isAssessment && paper?.status === 'graded'"
-          class="assessment-graded-summary"
-          aria-label="考核成绩与知识点复盘"
-        >
-          <div class="assessment-graded-head">
-            <div>
-              <span class="assessment-graded-label">正式考核成绩</span>
-              <strong class="assessment-graded-score">{{ paper.score ?? 0 }} / {{ paper.max_score }} 分</strong>
-              <span class="assessment-graded-sub">答对 {{ paper.correct_count }} / {{ paper.total }} 题</span>
-            </div>
-            <button
-              type="button"
-              class="primary assessment-review-arena-btn"
-              @click="openArenaForKnowledgePoints(weakAssessmentKnowledgePointIds)"
-            >
-              <GameIcon name="infinity" />
-              <span>考后复盘：去训练场练薄弱知识点</span>
-            </button>
-          </div>
-          <div v-if="assessmentKnowledgeScores.length" class="assessment-kp-scores">
-            <h4>各知识点得分</h4>
-            <ul class="assessment-kp-score-list">
-              <li v-for="kp in assessmentKnowledgeScores" :key="kp.id">
-                <span class="assessment-kp-name">{{ kp.title }}</span>
-                <progress
-                  class="support-progress-bar"
-                  :value="kp.correct_count"
-                  :max="Math.max(1, kp.total_count)"
-                  :aria-label="`${kp.title}得分`"
-                />
-                <span class="assessment-kp-ratio">{{ kp.correct_count }} / {{ kp.total_count }}</span>
-              </li>
-            </ul>
-          </div>
-        </section>
-
         <template v-for="entry in visibleEntries" :key="entry.key">
           <PracticeQuestionCard
             :data-tutorial-target="
@@ -622,7 +590,7 @@
       :portrait-url="rolePortrait"
       :sprite="role?.sprite"
       :goals="learningGoals"
-      :goals-label="isKnowledgeObjective ? '知识点进度' : undefined"
+      :goals-label="isGraded ? '成绩与题目' : isKnowledgeObjective ? '知识点进度' : undefined"
       :question-outline="questionOutline"
       :current-question-id="activeOutlineKey"
       @cite="cite"
@@ -641,7 +609,10 @@
           </div>
           <template v-if="isProgrammingPractice && codingProgress">
             <div class="support-goal-progress">
-              <span>已通过 {{ codingProgress.accepted_count }} / {{ codingProgress.total_count }} 题 · 公开样例综合通过率 {{ Math.round(codingProgress.passed_ratio * 100) }}%</span>
+              <div class="practice-coding-progress">
+                <span>已通过 {{ codingProgress.accepted_count }} / {{ codingProgress.total_count }} 题</span>
+                <span>公开样例综合通过率 {{ Math.round(codingProgress.passed_ratio * 100) }}%</span>
+              </div>
               <progress class="support-progress-bar" :value="Math.round(codingProgress.passed_ratio * 100)" max="100" aria-label="公开样例通过进度" />
             </div>
           </template>
@@ -664,6 +635,30 @@
             />
           </template>
         </section>
+        <section v-else-if="isGraded && paper" class="assessment-actions assessment-graded-summary" aria-label="考核成绩与知识点复盘">
+          <header class="assessment-graded-head">
+            <strong>测验成绩</strong>
+            <span class="assessment-lock-state"><GameIcon name="lock" /> 已交卷，答案已锁定</span>
+          </header>
+          <div class="assessment-graded-stats" role="status">
+            <strong v-if="paper.score != null" class="assessment-score"><b>{{ paper.score }}</b> / {{ paper.max_score }} 分</strong>
+            <span class="assessment-answer-count">答对 {{ paper.correct_count }} / {{ paper.total }} 题</span>
+          </div>
+          <details v-if="assessmentKnowledgeScores.length" class="assessment-kp-scores">
+            <summary>各知识点答题情况</summary>
+            <ul class="assessment-kp-score-list">
+              <li v-for="kp in assessmentKnowledgeScores" :key="kp.id">
+                <span class="assessment-kp-name">{{ kp.title }}</span>
+                <progress class="support-progress-bar" :value="kp.correct_count"
+                  :max="Math.max(1, kp.total_count)" :aria-label="`${kp.title}答对题数`" />
+                <span class="assessment-kp-ratio">{{ kp.correct_count }} / {{ kp.total_count }}</span>
+              </li>
+            </ul>
+          </details>
+          <button type="button" class="town-secondary assessment-review-arena-btn" @click="openArenaForKnowledgePoints(weakAssessmentKnowledgePointIds)">
+            <GameIcon name="infinity" /><span>考后去训练场复盘</span>
+          </button>
+        </section>
       </template>
 
       <template v-if="isKnowledgeObjective && knowledgeGroups.length" #question-list>
@@ -675,22 +670,10 @@
       </template>
 
       <template #question-actions>
-        <div v-if="isAssessment && paperHydrated && !showBossBriefing && (paper?.locked || allAnswered)" class="assessment-actions">
+        <div v-if="isAssessment && paperHydrated && !isGraded && !showBossBriefing && (paper?.locked || allAnswered)" class="assessment-actions">
           <template v-if="paper?.locked">
-            <template v-if="paper.status === 'graded' && paper.score !== null">
-              <strong class="assessment-score" role="status">{{ paper.score }} / {{ paper.max_score }} 分</strong>
-              <span class="assessment-answer-count">答对 {{ paper.correct_count }} / {{ paper.total }} 题</span>
-            </template>
-            <p v-else class="assessment-status" role="status">{{ paper.status === 'attention' ? '试卷需要老师核查' : '正在批改试卷…' }}</p>
-            <p class="assessment-lock-state"><GameIcon name="check" /> 已交卷，答案已锁定</p>
-            <button
-              v-if="paper.status === 'graded'"
-              type="button"
-              class="town-secondary"
-              @click="openArenaForKnowledgePoints(weakAssessmentKnowledgePointIds)"
-            >
-              <GameIcon name="infinity" /><span>考后去训练场复盘</span>
-            </button>
+            <p class="assessment-status" role="status">{{ paper.status === 'attention' ? '试卷需要老师核查' : '正在批改试卷…' }}</p>
+            <p class="assessment-lock-state"><GameIcon name="lock" /> 已交卷，答案已锁定</p>
           </template>
           <template v-else>
             <button class="primary" :disabled="requestBusy || publicRunBusy || loading" @click="submitPaper">
@@ -707,6 +690,8 @@
 </template>
 
 <script setup lang="ts">
+import QuestionText from "./QuestionText.vue";
+import { plainQuestionTitle } from "./questionText";
 import {
   questionType,
   restoreDraft,
@@ -1341,6 +1326,12 @@ function returnToPrepare() {
   }
 }
 
+const isGraded = computed(() => isAssessment.value && paperHydrated.value && paper.value?.status === "graded");
+// Submission is available from both question tabs. Reveal the one copy of the
+// result when grading finishes, without opening a collapsed sidebar or moving focus.
+watch(isGraded, graded => {
+  if (graded) supportPanel.value?.openGoals();
+});
 const assessmentKnowledgeScores = computed<AssessmentKnowledgeScore[]>(() => {
   if (!isAssessment.value || !paper.value) return [];
   if (paper.value.knowledge_point_scores?.length) {
@@ -1575,7 +1566,7 @@ const questionOutline = computed<QuestionOutlineItem[]>(() => {
           ? `${entry.parentPrimaryNumber}固`
           : "固"
         : undefined,
-      title: entry.question.title,
+      title: plainQuestionTitle(entry.question.title),
       kind: entry.question.kind,
       current: activeOutlineKey.value === entry.key,
       state: outlineState(entry),

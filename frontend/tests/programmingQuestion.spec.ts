@@ -1,7 +1,10 @@
 import { mount, flushPromises } from "@vue/test-utils";
+import { createPinia } from "pinia";
 import { it, expect, vi } from "vitest";
 import PracticeQuestionCard from "../src/features/practice/PracticeQuestionCard.vue";
 import ProgrammingQuestion from '../src/features/practice/ProgrammingQuestion.vue';
+import CodeEditor from "../src/features/practice/CodeEditor.vue";
+import { monaco } from "../src/features/practice/monaco";
 import { runPython } from "../src/features/practice/pythonRunner";
 
 vi.mock("../src/features/practice/pythonRunner", () => ({
@@ -13,6 +16,27 @@ vi.mock("../src/features/practice/pythonRunner", () => ({
 vi.mock("../src/features/practice/monaco", async () => {
   const { createFakeMonacoModule } = await import("./helpers/mockMonaco");
   return createFakeMonacoModule();
+});
+
+it("locks the existing Python editor during submission and shows the server snapshot without a draft write", async () => {
+  const wrapper = mount(CodeEditor, { props: { modelValue: "print(1)" }, global: { plugins: [createPinia()] } });
+  await flushPromises();
+  const host = wrapper.get(".monaco-host").element;
+  const editor = vi.mocked(monaco.editor.create).mock.results.at(-1)!.value;
+  const model = vi.mocked(monaco.editor.createModel).mock.results.at(-1)!.value;
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+  await wrapper.setProps({ readOnly: true, modelValue: "print(2)" });
+  expect(wrapper.get(".monaco-host").element).toBe(host);
+  expect(editor.updateOptions).toHaveBeenCalledWith({ readOnly: true, domReadOnly: true });
+  expect(model.getValue()).toBe("print(2)");
+  expect(wrapper.text()).toContain("只读");
+  model.setValue("print(3)");
+  expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+  await wrapper.setProps({ readOnly: false });
+  expect(editor.updateOptions).toHaveBeenCalledWith({ readOnly: false, domReadOnly: false });
+  model.setValue("print(4)");
+  expect(wrapper.emitted("update:modelValue")).toEqual([["print(4)"]]);
+  wrapper.unmount();
 });
 
 it("public runs never emit a formal submission, while explicit submit does", async () => {

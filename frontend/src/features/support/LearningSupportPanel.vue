@@ -9,7 +9,7 @@
     </div>
     <template #actions><SidebarToggle /></template>
     </GamePanelHeader>
-    <section :id="`${panelId}-goals`" class="support-goals" role="tabpanel" :aria-labelledby="`${panelId}-goals-tab`" tabindex="0" :hidden="tab !== 'goals'" :inert="tab !== 'goals'">
+    <section :id="`${panelId}-goals`" ref="goalsPanel" class="support-goals" role="tabpanel" :aria-labelledby="`${panelId}-goals-tab`" tabindex="0" :hidden="tab !== 'goals'" :inert="tab !== 'goals'">
       <slot name="goals">
       <p v-if="!goals.length" class="support-goals-empty" data-tutorial-target="support-goal-card">按照当前资料或题目，完成本次学习。</p>
       <nav v-else data-tutorial-target="support-goal-card" :aria-label="goals.some(goal => goal.pageNo) ? '本章阅读目标' : '本次学习目标'">
@@ -315,6 +315,7 @@ const tab = ref<"goals" | "outline" | "questions" | "assistant">("goals"),
   highlightedGroupKey = ref<string | null>(null),
   highlightedSlidePageNo = ref<number | null>(null),
   goalsTab = ref<HTMLButtonElement>(),
+  goalsPanel = ref<HTMLElement>(),
   outlineTab = ref<HTMLButtonElement>(),
   questionsTab = ref<HTMLButtonElement>(),
   assistantTab = ref<HTMLButtonElement>(),
@@ -435,6 +436,10 @@ async function moveTab(event: KeyboardEvent) {
   (tab.value === "goals" ? goalsTab.value : tab.value === "outline" ? outlineTab.value : tab.value === "questions" ? questionsTab.value : assistantTab.value)?.focus();
 }
 defineExpose({
+  openGoals() {
+    tab.value = "goals";
+    if (goalsPanel.value) goalsPanel.value.scrollTop = 0;
+  },
   openOutlineForGroup: async (target: {
     groupKey?: string;
     knowledgePointId?: number;

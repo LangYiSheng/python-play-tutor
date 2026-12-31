@@ -5,6 +5,7 @@ import Icon from '../../shared/GameIcon.vue'
 import {useLessonReader,makeQuote,scriptCues} from "./lessonReader"
 import type {ReadingQuote} from "../../shared/assistantState"
 import type { Mention } from "../assistant/conversation"
+import { sourceExcerpt } from "../practice/questionText"
 const props=defineProps<{practice?: boolean}>()
 const emit=defineEmits<{excerpt:[item:Mention]}>()
 const reader=useLessonReader()
@@ -12,7 +13,7 @@ type Source = ReadingQuote | Mention
 const active=shallowRef<{quote:Source;above:boolean}|null>(null)
 const button=ref<HTMLButtonElement>(),position=ref({})
 const containers=props.practice
-  ? ".question-prompt,.practice-question-heading h3,.coding-problem h3,.submission-explanation p:not(.submission-correct-answer)"
+  ? ".question-prompt,.practice-question-heading h3,.coding-problem h3,.submission-explanation .answer-explanation"
   : ".script-body,.in-script,.lpb-subtitle:not(.is-error):not(.is-muted)"
 const containerFor=(node:Node)=>(node instanceof Element ? node : node.parentElement)?.closest(containers)
 
@@ -32,7 +33,10 @@ function readSelection() {
     if(root.closest(".submission-explanation") && !submission_id)return
     const detail=root.matches("h3") && range.startOffset===0 ? text.trim().replace(/^\d+\.\s+/,"") : text.trim()
     if(!detail)return
-    const quote:Mention={type:"excerpt",question_id:id,submission_id,text:detail,detail,label:submission_id?"解析摘录":"题目摘录"}
+    const raw=root.getAttribute("data-excerpt-source")
+    const original=raw ? sourceExcerpt(raw,detail) : detail
+    if(!original)return
+    const quote:Mention={type:"excerpt",question_id:id,submission_id,text:original,detail,label:submission_id?"解析摘录":"题目摘录"}
     return {root,range,quote}
   }
   if(!reader||!root.closest(".lesson-workspace"))return
