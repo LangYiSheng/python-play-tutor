@@ -120,8 +120,83 @@ try {
   assert.deepEqual((await samples()).flat(), []);
   assert.equal(await page.locator(".rm-label").count(), 4);
   assert.equal(await page.locator(".rm-mark > *").count(), 4);
+
+  await page.setViewportSize({ width: 1627, height: 1261 });
+  await button("浮字加掠光，查看整题动效").click();
+  const question = page.locator(".wf-question");
+  const content = '[data-slot="question-markdown"], .wf-choice, .wf-answer-key';
+  const text = () => question.locator(content).allTextContents();
+  const normal = await text();
+  assert.ok(normal.some(section => section.includes(code)));
+  assert.equal(await question.locator("rm-letter").count(), 0, "Reduced motion should use the native question");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(new URL("ad.html", url).href);
+  await question.locator("rm-letter").first().waitFor();
+  assert.equal(await question.getAttribute("data-sweep"), "lines");
+  assert.deepEqual(await text(), normal);
+  assert.equal(await page.locator("button rm-letter, .wf-meta rm-letter, aside rm-letter").count(), 0);
+  for (const mode of ["lines", "diagonal"]) {
+    if (mode === "diagonal") await button("整题斜扫").click();
+    assert.equal(await question.getAttribute("data-sweep"), mode);
+    await button("暂停").click();
+    const report = await question.evaluate((root, selector) => {
+      const parts = [...root.querySelectorAll(selector)];
+      const covered = parts.map(el => el.textContent.replace(/\s/g, "") ===
+        [...el.querySelectorAll("rm-letter")].map(g => g.textContent).join(""));
+      const waves = root.getAnimations({ subtree: true }).filter(a => a.animationName === "rms-crest");
+      const delays = waves.map(a => a.effect.getTiming().delay);
+      function readAt(fraction) {
+        for (const a of waves) {
+          const { duration, delay } = a.effect.getTiming();
+          a.currentTime = delay + duration * fraction;
+        }
+        return waves.map(a => {
+          const style = getComputedStyle(a.effect.target);
+          return [parseFloat(style.top), style.color];
+        });
+      }
+      const home = readAt(0), lifted = readAt(.048), settled = readAt(.25);
+      return {
+        covered: covered.every(Boolean) && waves.length === root.querySelectorAll("rm-letter").length,
+        paused: waves.length > 0 && waves.every(a => a.playState === "paused"),
+        floats: lifted.every(([y, color], i) => y < -1 && color !== home[i][1]),
+        settled: settled.every(([y, color], i) => y === 0 && color === home[i][1]),
+        staggered: Math.max(...delays) > Math.min(...delays) + 1500,
+        ordered: delays.every((t, i) => !i || t >= delays[i - 1]),
+      };
+    }, content);
+    assert.deepEqual(report, {
+      covered: true, paused: true, floats: true, settled: true, staggered: true, ordered: mode === "lines",
+    });
+    await button("播放").click();
+    await button("重播").click();
+    assert.deepEqual(await text(), normal);
+  }
+  await button("参考答案").click();
+  assert.equal(await question.locator(".wf-solution rm-letter").count(), 0);
+  await button("查看答案与解析").click();
+  await question.locator(".wf-solution rm-letter").first().waitFor();
+  await button("重试中").click();
+  assert.equal(await page.locator(".rmd-wave").count(), 0);
+  assert.deepEqual(await text(), normal);
+  for (const width of [1440, 1081, 881, 768, 451, 390, 320]) {
+    await fits(width, 900);
+    assert.deepEqual(await text(), normal);
+    assert.equal(await question.locator("rm-run rm-run").count(), 0);
+  }
+  await button("停止本题").click();
+  assert.equal(await page.locator("rm-run, rm-letter").count(), 0);
+  assert.deepEqual(await text(), normal);
+  await button("AI 改题").click();
+  await button("上一题").click();
+  assert.equal(await question.locator(".wf-choice rm-letter").count(), 6);
+  for (let i = 0; i < 3; i++) await button("下一题").click();
+  assert.ok(await question.locator(".wf-answer-key rm-letter").count() > 0);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.getByText("系统已开启减少动效").waitFor();
+  assert.equal(await page.locator("rm-run, rm-letter").count(), 0);
   assert.deepEqual(errors, []);
-  console.log("Passed: 4 variants + staggered mix, 2 states, pause/replay, answer and code stability, stop/restart, responsive, reduced motion, offline");
+  console.log("Passed: 4 variants, A+C, A+D diagonal and reading order, per-glyph lift and settle, pause/replay, answer toggle, stop/restart, responsive, reduced motion, offline");
 } finally {
   await browser.close();
 }

@@ -10,6 +10,7 @@ import { mount as drift, mountText } from "./effects/drift.js";
 import { mount as quill } from "./effects/quill.js";
 import { mount as orbit } from "./effects/orbit.js";
 import { mount as gleam } from "./effects/gleam.js";
+import { mount as sweep } from "./effects/sweep.js";
 import "./preview.css";
 
 const variants = [
@@ -31,6 +32,8 @@ const mix = {
     };
   },
 };
+
+const whole = { id: "sweep", name: "浮字 + 掠光", mount: sweep };
 
 const samples = [
   {
@@ -72,7 +75,7 @@ const slides = __PREVIEW_SLIDES__;
 
 // Only attach the motion to the active original question. Replaying or
 // switching the effect leaves the scroll position and answer visibility intact.
-function Paper({ variant, sample, compact, retry, stopped, replay, reduced, children }) {
+function Paper({ variant, sample, compact, retry, stopped, replay, reduced, path, children }) {
   const view = useRef(null);
   const data = samples[sample];
   const label = retry ? "第 2 次重试中" : "AI 改题中";
@@ -81,9 +84,9 @@ function Paper({ variant, sample, compact, retry, stopped, replay, reduced, chil
     const root = view.current;
     return variant.mount({
       root, question: root.querySelector(".wf-question"),
-      mark: root.querySelector(".rm-mark"), label: root.querySelector(".rm-label"), reduced, retry,
+      mark: root.querySelector(".rm-mark"), label: root.querySelector(".rm-label"), reduced, retry, path,
     });
-  }, [variant, stopped, sample, retry, replay, reduced]);
+  }, [variant, stopped, sample, retry, replay, reduced, path]);
   const prompt = data.stem + (data.code ? "\n\n~~~python\n" + data.code + "\n~~~" : "");
   return <div ref={view} className="wf-editor" data-rm={stopped ? undefined : variant.id}>
     <div className="rm-row">
@@ -218,13 +221,14 @@ function Comparison({ choose, ...props }) {
 
 function App() {
   const reduced = useSyncExternalStore(watchMotion, () => reducedQuery.matches);
-  const [mode, setMode] = useState("all");
+  const [mode, setMode] = useState(document.documentElement.dataset.entry || "all");
+  const [path, setPath] = useState("lines");
   const [sample, setSample] = useState(1);
   const [paused, pause] = useState(false);
   const [retry, setRetry] = useState(false);
   const [replay, tick] = useState(0);
   const [stopped, stop] = useState(false);
-  const variant = mode === "mix" ? mix : variants.find(v => v.id === mode);
+  const variant = mode === "sweep" ? whole : mode === "mix" ? mix : variants.find(v => v.id === mode);
   function restart() {
     tick(prev => prev + 1);
     pause(false);
@@ -238,7 +242,7 @@ function App() {
     setSample(n);
     restart();
   }
-  const props = { replay, reduced, retry, sample, selectSample };
+  const props = { replay, reduced, retry, sample, selectSample, path };
   return <div className="rm-lab" data-paused={paused}>
     <header className="rm-toolbar">
       <h1><span className="rm-brand"><Sparkles size={17} /></span>AI 改题<span className="rm-sub">动效预览</span></h1>
@@ -249,6 +253,8 @@ function App() {
         </button>)}
         <button aria-pressed={mode === "mix"} aria-label="浮字加星点，查看推荐组合"
           onClick={() => choose("mix")}><Sparkles size={14} />A+C</button>
+        <button aria-pressed={mode === "sweep"} aria-label="浮字加掠光，查看整题动效"
+          onClick={() => choose("sweep")}><Sparkles size={14} />A+D</button>
       </div>
       <div className="rm-playback">
         {reduced ? <span>系统已开启减少动效</span> : <>
@@ -261,7 +267,13 @@ function App() {
     </header>
     <div className="rm-stage">
       <div className="rm-controls">
-        {variant ? <div className="rm-caption"><b>{variant.name}</b>
+        {variant === whole ? <div className="rm-paths">
+          <b>浮字 + 掠光</b>
+          <div role="group" className="rm-states" aria-label="扫过方式">
+            {["lines", "diagonal"].map(id => <button key={id} aria-pressed={path === id}
+              onClick={() => { setPath(id); restart(); }}>{id === "diagonal" ? "整题斜扫" : "逐行扫过"}</button>)}
+          </div>
+        </div> : variant ? <div className="rm-caption"><b>{variant.name}</b>
           {variant === mix && retry ? "重试时只动星点，次数保持清晰" : variant.caption}
         </div> :
           <div className="rm-caption"><b>并排对比</b>点选任一方案，查看完整审题页</div>}

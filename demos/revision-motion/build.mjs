@@ -44,4 +44,7 @@ const html = `<!doctype html><html lang="zh-CN">
 <body><div id="root"></div><script>${js}</script></body></html>`;
 mkdirSync(output, { recursive: true });
 writeFileSync(join(output, "index.html"), html);
+// This file opens directly in the full editor. Each preview also works by itself.
+writeFileSync(join(output, "ad.html"), html.replace('<html lang="zh-CN">', '<html lang="zh-CN" data-entry="sweep">')
+  .replace("<title>AI 改题 · 动效预览", "<title>A+D · 浮字与掠光"));
 console.log("Wrote", join(output, "index.html"), Buffer.byteLength(html), "bytes with", embedded.length, "embedded slides");

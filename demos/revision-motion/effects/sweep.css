@@ -1,0 +1,21 @@
+/* Keep glyphs inline to preserve punctuation, word wrapping and indentation. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  [data-rm="sweep"] [data-sweep] rm-letter {
+    position: relative;
+    animation: rms-crest 6.4s linear var(--rms-delay) infinite;
+  }
+  [data-rm="sweep"] [data-sweep="lines"] rm-letter {
+    animation-duration: 7.6s;
+  }
+  [data-rm="sweep"] :is(pre, code) {
+    --rms-lift: -1.7px;
+  }
+  [data-rm="sweep"] :is(.wf-choice > span, .wf-answer-key b) {
+    --rms-lift: -1.25px;
+  }
+}
+@keyframes rms-crest {
+  0% { top: 0; color: inherit; text-shadow: none; animation-timing-function: ease-in-out; }
+  4.8% { top: var(--rms-lift, -2.65px); color: #1685fc; text-shadow: 0 1.5px 6px #2686ff30; animation-timing-function: ease-in-out; }
+  12%, 100% { top: 0; color: inherit; text-shadow: none; animation-timing-function: step-end; }
+}

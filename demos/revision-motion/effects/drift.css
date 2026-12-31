@@ -1,31 +1,31 @@
-[data-rm="drift"] .rmd-spark {
+[data-rm] .rmd-spark {
   display: block;
   width: 20px;
   height: 20px;
   fill: #2386fc;
 }
 
-[data-rm="drift"] .rmd-spark path {
+[data-rm] .rmd-spark path {
   transform-box: fill-box;
   transform-origin: center;
 }
 
-:is([data-rm="drift"], [data-rm="mix"]) .rm-label {
+:is([data-rm="drift"], [data-rm="mix"], [data-rm="sweep"]) .rm-label {
   position: relative;
   white-space: pre;
   color: var(--foreground, #182333);
 }
 
-:is([data-rm="drift"], [data-rm="mix"]) .rmd-wave {
+[data-rm] .rmd-wave {
   display: none;
 }
 
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  :is([data-rm="drift"], [data-rm="mix"]) .rm-label:has(> .rmd-wave) {
+  [data-rm] .rm-label:has(> .rmd-wave) {
     color: transparent;
   }
 
-  :is([data-rm="drift"], [data-rm="mix"]) .rmd-wave {
+  [data-rm] .rmd-wave {
     display: block;
     position: absolute;
     inset: 0;
@@ -36,30 +36,30 @@
     user-select: none;
   }
 
-  :is([data-rm="drift"], [data-rm="mix"]):is(.dark *) .rmd-wave {
+  [data-rm]:is(.dark *) .rmd-wave {
     --rmd-blue: #71b4ff;
   }
 
-  :is([data-rm="drift"], [data-rm="mix"]) .rmd-wave > span::before {
+  [data-rm] .rmd-wave > span::before {
     content: attr(data-rmd-glyph);
   }
 
-  :is([data-rm="drift"], [data-rm="mix"]) .rmd-wave > span {
+  [data-rm] .rmd-wave > span {
     display: inline-block;
     animation:
       rmd-arrive 680ms cubic-bezier(.23,.79,.29,1) var(--rmd-lag) backwards,
       rmd-lift 3.6s ease-in-out calc(3.6s + var(--rmd-lag)) infinite;
   }
 
-  [data-rm="mix"] .rmd-wave > span {
+  :is([data-rm="mix"], [data-rm="sweep"]) .rmd-wave > span {
     animation: rmd-arrive 680ms cubic-bezier(.23,.79,.29,1) var(--rmd-lag) backwards;
   }
 
-  [data-rm="drift"] .rmd-live path:first-child {
+  [data-rm] .rmd-live path:first-child {
     animation: rmd-glint 3.6s ease-in-out -110ms infinite;
   }
 
-  [data-rm="drift"] .rmd-live path:last-child {
+  [data-rm] .rmd-live path:last-child {
     animation: rmd-echo 3.6s ease-in-out infinite;
   }
 }

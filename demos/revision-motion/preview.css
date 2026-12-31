@@ -4,6 +4,7 @@
 @import "./effects/quill.css";
 @import "./effects/orbit.css";
 @import "./effects/gleam.css";
+@import "./effects/sweep.css";
 @source "../../admin/src/features/authoring/question.tsx";
 @source "../../admin/src/features/assessments/studio-v2-shared.tsx";
 @source "../../admin/src/features/analytics/assistant/reply-markdown.tsx";
@@ -87,6 +88,8 @@ body { min-width: 300px; }
 }
 .rm-stage:has(.rm-comparison) { width: min(94vw, 1136px); padding-top: clamp(6px, 7dvh, 92px); }
 .rm-controls { width: 100%; gap: 16px; justify-content: space-between; padding: 16px 0; }
+.rm-paths { display: flex; align-items: center; gap: 16px; }
+.rm-paths b { font-size: 15px; font-weight: 600; color: #232e3b; }
 .rm-caption { gap: 12px; font-size: 13px; color: var(--rm-muted); }
 .rm-caption b { font-size: 15px; font-weight: 600; color: #232e3b; }
 .rm-states { background: #e9ecf1; flex: none; border-radius: 9px; }
@@ -170,6 +173,7 @@ strong.rm-step i { color: white; background: #191919; border: none; }
 
 @media (max-width: 1080px) {
   .rm-sub { display: none; }
+  .rm-tabs button { padding-inline: 10px; }
   .rm-scene .wf-grid.wf-review { grid-template-columns: minmax(0, 1fr) minmax(302px, 34%); }
   .rm-scene .wf-grid:has(.wf-slide-trigger) { grid-template-columns: minmax(0, 1fr) 46px; }
   .rm-scene .wf-grid:not(:has(.wf-slide-rail, .wf-slide-trigger)) { grid-template-columns: minmax(0, 1fr); }
@@ -202,6 +206,9 @@ strong.rm-step i { color: white; background: #191919; border: none; }
   .rm-open { padding: 12px 18px; }
 }
 @media (max-width: 535px) {
+  .rm-paths b, .rm-tabs button svg { display: none; }
+  .rm-controls:has(.rm-paths) { gap: 6px; }
+  .rm-controls:has(.rm-paths) button { padding-inline: clamp(6px, 2.4vw, 12px); }
   .rm-playback button span, .rm-scene .wf-aux-head, .rm-scene .wf-steps { display: none; }
   .rm-tabs button { font-size: 12px; gap: 4px; padding: 0 2px; }
   .rm-caption { font-size: 0; }
@@ -210,11 +217,10 @@ strong.rm-step i { color: white; background: #191919; border: none; }
   .rm-status { font-size: 12px; gap: 3px; }
   .rm-row button[data-size="sm"] { padding-inline: 7px; }
 }
-@media (max-width: 420px) {
+@media (max-width: 450px) {
   .rm-tabs button span { display: none; }
 }
 @media (max-width: 370px) {
   .rm-row > .wf-line { flex-basis: 100%; }
   .rm-row > .wf-line + .rm-status { margin-left: 0; }
-  .rm-tabs button svg { display: none; }
 }
