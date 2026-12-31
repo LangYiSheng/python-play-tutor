@@ -21,15 +21,19 @@ export function isTownPopupBlockedError(error: unknown): boolean {
   return error instanceof TownPopupBlockedError;
 }
 
+export type TownTarget = number | { courseId: number };
+
 async function createTownSessionToken(
-  classroomId: number,
+  target: TownTarget,
   options?: { chapterId?: number },
 ): Promise<string> {
   const teacherToken = token();
   const body =
     options?.chapterId != null ? { chapter_id: options.chapterId } : {};
   const result = await api.post<{ access_token: string }>(
-    `/teacher/classrooms/${classroomId}/town-session`,
+    typeof target === "number"
+      ? `/teacher/classrooms/${target}/town-session`
+      : `/teacher/courses/${target.courseId}/town-session`,
     body,
   );
   if (teacherToken !== token()) {
@@ -39,7 +43,7 @@ async function createTownSessionToken(
 }
 
 export async function openTownPreview(
-  classroomId: number,
+  target: TownTarget,
   options?: { chapterId?: number },
 ) {
   const tab = window.open("about:blank", "_blank");
@@ -50,7 +54,7 @@ export async function openTownPreview(
     tab.sessionStorage.removeItem(TOKEN_KEY);
     tab.document.title = "教师体验 · Python游戏化教学智能体";
     tab.document.body.textContent = "正在进入小镇体验存档…";
-    const accessToken = await createTownSessionToken(classroomId, options);
+    const accessToken = await createTownSessionToken(target, options);
     if (tab.closed) return;
     if (tab.location.href !== "about:blank") {
       throw new Error("小镇标签页已跳转，请重新进入小镇");
@@ -64,10 +68,10 @@ export async function openTownPreview(
 }
 
 export async function openTownPreviewInCurrentTab(
-  classroomId: number,
+  target: TownTarget,
   options?: { chapterId?: number; navigate?: (url: string) => void },
 ) {
-  const accessToken = await createTownSessionToken(classroomId, options);
+  const accessToken = await createTownSessionToken(target, options);
   sessionStorage.setItem(TOKEN_KEY, accessToken);
   const navigate = options?.navigate ?? ((url: string) => window.location.assign(url));
   navigate(townWorldUrl());

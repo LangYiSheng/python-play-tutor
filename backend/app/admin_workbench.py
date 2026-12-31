@@ -47,7 +47,7 @@ def list_accounts(role: Literal["teacher", "student"], db: Database, q: str = Qu
         User.role.in_(("admin", "teacher")) if staff else
         (User.role == "student") & User.id.not_in(select(TownPreviewStudent.student_user_id)))
     if classroom_id is not None:
-        visible_class = select(Classroom.id).where(Classroom.id == classroom_id, Classroom.status != "deleted")
+        visible_class = select(Classroom.id).where(Classroom.id == classroom_id, Classroom.status.in_(("active", "archived")))
         if staff:
             query = query.where(User.id.in_(select(CourseInstance.teacher_id).join(Classroom).where(Classroom.id.in_(visible_class))))
         else:
@@ -66,7 +66,7 @@ def list_accounts(role: Literal["teacher", "student"], db: Database, q: str = Qu
         classes = (select(Membership.user_id, Classroom.id, Classroom.name, Classroom.status)
                    .join(Classroom, Membership.classroom_id == Classroom.id).where(Membership.user_id.in_(ids)))
     by_user = defaultdict(list)
-    for user_id, key, name, status in db.execute(classes.where(Classroom.status != "deleted").order_by(Classroom.name, Classroom.id)):
+    for user_id, key, name, status in db.execute(classes.where(Classroom.status.in_(("active", "archived"))).order_by(Classroom.name, Classroom.id)):
         by_user[user_id].append({"id": key, "name": name, "status": status})
     return {"total": total, "items": [
         {"id": user.id, "role": user.role, "student_id": user.student_id, "name": user.name,

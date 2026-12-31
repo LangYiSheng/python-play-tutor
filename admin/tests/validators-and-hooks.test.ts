@@ -682,7 +682,10 @@ describe("town-preview", () => {
     expect(navigate).toHaveBeenCalledWith(`${window.location.origin}/world`);
   });
 
-  it("opens preview tab with student session token and optional chapterId", async () => {
+  it.each([
+    [7, "/api/teacher/classrooms/7/town-session"],
+    [{ courseId: 24 }, "/api/teacher/courses/24/town-session"],
+  ] as const)("opens a separate preview tab for %j with its chapterId", async (target, path) => {
     setToken("teacher-jwt");
     const fakeTab = makeFakeTab();
     vi.spyOn(window, "open").mockReturnValue(fakeTab as unknown as Window);
@@ -691,12 +694,12 @@ describe("town-preview", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    await openTownPreview(7, { chapterId: 3 });
+    await openTownPreview(target, { chapterId: 3 });
 
     expect(fakeTab.opener).toBeNull();
     expect(fakeTab.sessionStorage.removeItem).toHaveBeenCalledWith(TOKEN_KEY);
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/teacher/classrooms/7/town-session",
+      path,
       expect.objectContaining({
         method: "POST",
         body: JSON.stringify({ chapter_id: 3 }),

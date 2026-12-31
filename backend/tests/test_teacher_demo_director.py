@@ -749,6 +749,6 @@ def test_teacher_preview_records_isolated_from_activity_editing_and_archiving(db
     assert edit_res.status_code == 200, edit_res.text
     assert edit_res.json()["question_ids"] == [q2.id]
 
-    # Stale preview AssessmentAttempt and overlapping preview round were cleaned up automatically
+    # The stale attempt is removed, while the overlapping preview round is retired with its history.
     assert db.scalar(select(AssessmentAttempt).where(AssessmentAttempt.activity_id == teacher_quiz.id)) is None
-    assert db.get(PracticeRound, round_id, populate_existing=True) is None
+    assert db.get(PracticeRound, round_id, populate_existing=True).status == "abandoned"

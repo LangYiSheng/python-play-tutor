@@ -158,15 +158,20 @@ def boss_result(db, user_id, classroom_id, activity):
 
 
 def open_chapters(db, room, *, current_time: datetime | None = None):
+    scope = (
+        Chapter.course_instance_id == room.course_id,
+        Chapter.owner_id.is_(None) | (Chapter.owner_id == room.teacher_id),
+        Chapter.deleted_at.is_(None),
+    )
+    if room.status == "preview":
+        return list(db.scalars(select(Chapter).where(*scope).order_by(Chapter.order_index)))
     check_time = as_utc(current_time) if current_time is not None else now()
     rows = db.execute(
         select(Chapter, ChapterRelease.opens_at)
         .join(ChapterRelease, ChapterRelease.chapter_id == Chapter.id)
         .where(
-            Chapter.course_instance_id == room.course_id,
+            *scope,
             ChapterRelease.classroom_id == room.id,
-            Chapter.owner_id.is_(None) | (Chapter.owner_id == room.teacher_id),
-            Chapter.deleted_at.is_(None),
             ChapterRelease.status == "published",
         )
         .order_by(Chapter.order_index)

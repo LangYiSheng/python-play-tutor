@@ -13,6 +13,7 @@ from app.classrooms.service import ClassroomListItem
 from app.classrooms.service import create_classroom as _create_classroom
 from app.classrooms.service import join_classroom as _join_classroom
 from app.classrooms.service import list_classrooms as _list_classrooms
+from app.classrooms.service import open_course_town_session as _open_course_town_session
 from app.classrooms.service import open_town_session as _open_town_session
 from app.classrooms.service import remove_member as _remove_member
 from app.db import get_db
@@ -84,6 +85,17 @@ def open_town_session(
     # Serialize initial creation against another launch of this classroom.
     return _open_town_session(classroom_id=classroom_id, db=db, user=user, credentials=credentials,
                               chapter_id=body.chapter_id if body else None)
+
+
+@router.post("/teacher/courses/{course_id}/town-session")
+def open_course_town_session(
+    course_id: int,
+    db: Database,
+    user: Teacher,
+    credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
+    body: TownSessionInput | None = None,
+):
+    return _open_course_town_session(course_id, db, user, credentials, body.chapter_id if body else None)
 
 
 @router.post("/classrooms/join")

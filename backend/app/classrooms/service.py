@@ -30,16 +30,16 @@ def list_classrooms(db: Session, user: User, include_archived: bool = False) -> 
         .join(User, User.id == CourseInstance.teacher_id)
     )
     preview = db.get(TownPreviewStudent, user.id)
-    if include_archived and not preview and user.role in {"teacher", "admin"}:
-        query = query.where(Classroom.status.in_(("active", "archived"))).order_by((Classroom.status == "active").desc())
-    else:
-        query = query.where(Classroom.status == "active")
     if preview:
         classroom = preview_classroom(db, preview)
         query = query.where(Classroom.id == classroom.id)
-    elif user.role == "teacher":
+    elif include_archived and user.role in {"teacher", "admin"}:
+        query = query.where(Classroom.status.in_(("active", "archived"))).order_by((Classroom.status == "active").desc())
+    else:
+        query = query.where(Classroom.status == "active")
+    if user.role == "teacher":
         query = query.where(CourseInstance.teacher_id == user.id)
-    elif user.role != "admin":
+    elif not preview and user.role != "admin":
         memberships = select(Membership.classroom_id).where(Membership.user_id == user.id)
         query = query.where(Classroom.id.in_(memberships))
     return [{**classroom_payload(item, user, name), "course_name": course_name} for item, name, course_name in db.execute(query.order_by(Classroom.id))]
@@ -58,6 +58,22 @@ def create_classroom(course_id: int, body: ClassroomInput, db: Session, user: Us
 
 def open_town_session(classroom_id: int, db: Session, user: User, credentials: HTTPAuthorizationCredentials, chapter_id: int | None = None):
     room = own_classroom(db, user, classroom_id, exclusive=True)
+    return _launch_preview(room, db, user, credentials, chapter_id)
+
+
+def open_course_town_session(course_id: int, db: Session, user: User, credentials: HTTPAuthorizationCredentials, chapter_id: int | None = None):
+    # The course lock serializes first use. This storage scope has no roster or releases.
+    course = own_course(db, user, course_id, exclusive=True)
+    room = db.scalar(select(Classroom).where(Classroom.course_id == course.id, Classroom.status == "preview"))
+    if room is None:
+        room = Classroom(course_id=course.id, name="课程预览", status="preview", join_code=secrets.token_urlsafe(16))
+        db.add(room)
+        db.flush()
+    return _launch_preview(room, db, user, credentials, chapter_id)
+
+
+def _launch_preview(room: Classroom, db: Session, user: User, credentials: HTTPAuthorizationCredentials, chapter_id: int | None):
+    classroom_id = room.id
     chapter = require_scope(db.get(Chapter, chapter_id), room.course_id) if chapter_id is not None else None
     if chapter is not None and chapter.id not in {item.id for item in open_chapters(db, room)}:
         raise HTTPException(403, "章节尚未开放")

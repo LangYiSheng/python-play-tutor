@@ -106,11 +106,13 @@ import {
   openTownPreview,
   openTownPreviewInCurrentTab,
   townWorldUrl,
+  type TownTarget,
 } from "@/lib/town-preview";
 import type { User, Classroom, CourseInstance, Course } from "@/lib/types";
 import { CoursePicker } from "@/pages/course-workspace";
 import type { GuideTarget } from "@/pages/course-guide";
 import { useResource } from "@/lib/use-resource";
+import { chapterReleaseState, type ChapterRelease } from "@/lib/chapter-release";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Login } from "@/pages/login";
 
@@ -773,6 +775,9 @@ function Workbench() {
   const townCatalog = useResource<Course>(
     townDialogOpen && course ? scoped("/teacher/catalog?view=chapters", course.id) : null,
   );
+  const townReleases = useResource<ChapterRelease[]>(
+    townDialogOpen && townRoomId ? `/teacher/classrooms/${townRoomId}/releases` : null,
+  );
 
   const { activeClasses, inCourseActive, inCourseArchived, inCourseAll } =
     useMemo(() => {
@@ -1333,7 +1338,7 @@ function Workbench() {
     }
   }
 
-  async function enterTown(id: number, chapterId?: number | null) {
+  async function enterTown(id: TownTarget, chapterId?: number | null) {
     const capturedToken = token();
     setOpeningTown(true);
     setTownPopupBlocked(false);
@@ -1352,7 +1357,7 @@ function Workbench() {
     }
   }
 
-  async function enterTownInCurrentTab(id: number, chapterId?: number | null) {
+  async function enterTownInCurrentTab(id: TownTarget, chapterId?: number | null) {
     const capturedToken = token();
     setOpeningTown(true);
     try {
@@ -1368,13 +1373,9 @@ function Workbench() {
     }
   }
 
-  function openTownConfigDialog(initialChapterId?: number | null) {
-    const targetRoom =
-      !isArchivedClassroom && classroom
-        ? classroom.id
-        : (inCourseActive[0]?.id ?? null);
-    if (!targetRoom) return;
-    setTownRoomId(targetRoom);
+  function openTownConfigDialog(initialChapterId?: number | null, roomId: number | null = guideClassroomId) {
+    if (!course) return;
+    setTownRoomId(roomId);
     setTownChapterId(initialChapterId ? String(initialChapterId) : "hub");
     setTownPopupBlocked(false);
     setTownDialogOpen(true);
@@ -1702,7 +1703,7 @@ function Workbench() {
           defaultClassroomId={guideClassroomId}
           initialView={studioInitialView(page)}
           resetFocusSeq={studioResetFocusSeq}
-          onOpenTownPreview={(chId) => openTownConfigDialog(chId)}
+          onOpenTownPreview={openTownConfigDialog}
           onViewChange={handleStudioViewChange}
           onOpenRelease={(chapterId) => {
             if (!canLeave()) return;
@@ -1805,8 +1806,22 @@ function Workbench() {
   const showTownButton =
     Boolean(course) &&
     !globalPage &&
-    inCourseActive.length > 0 &&
-    !isArchivedClassroom;
+    !hub &&
+    !(isArchivedClassroom && usesClassPicker);
+  const townTarget = townRoomId == null
+    ? (course && { courseId: course.id })
+    : inCourseActive.find((room) => room.id === townRoomId)?.id;
+  const townEntryChapter = townChapterId === "hub" ? null : Number(townChapterId);
+  const townChapters = (townCatalog.data?.chapters ?? []).map((ch, index) => {
+    const title = CHAPTER_PREFIX_RE.test(ch.title.trim())
+      ? ch.title
+      : `第 ${ch.order_index ?? index + 1} 章 · ${ch.title}`;
+    const closed = townReleases.data !== null &&
+      chapterReleaseState(townReleases.data.find(r => r.chapter_id === ch.id)) !== "published";
+    return { value: String(ch.id), label: closed ? title + "（本班未开放）" : "直达" + title, closed };
+  });
+  const selectedTownChapter = townChapters.find(ch => ch.value === townChapterId);
+  const canEnterTown = !!townTarget && !openingTown && !selectedTownChapter?.closed;
 
   const pillFailedCount = globalPage
     ? adminBadge.failedJobsCount
@@ -2440,50 +2455,41 @@ function Workbench() {
               体验青松学镇
             </DialogTitle>
             <DialogDescription>
-              以教师体验视角进入学生学习世界，操作与提交记录独立隔离，不影响真实教学班成绩。
+              {townRoomId == null
+                ? "课程预览使用独立存档，无需建班或发布章节。"
+                : "按本班的开放进度体验，存档与学生成绩分开。"}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
-            <div className="grid gap-1.5">
-              <Label htmlFor="town-preview-room">体验教学班</Label>
+            {inCourseActive.length > 0 && <div className="grid gap-1.5">
+              <Label htmlFor="town-preview-room">体验范围</Label>
               <SelectField
                 id="town-preview-room"
                 title={
-                  inCourseActive.find((room) => room.id === townRoomId)?.name
+                  inCourseActive.find((room) => room.id === townRoomId)?.name ?? "课程预览"
                 }
                 className="w-full"
-                disabled={openingTown || inCourseActive.length === 0}
-                value={townRoomId ? String(townRoomId) : ""}
+                disabled={openingTown}
+                value={townRoomId == null ? "course" : String(townRoomId)}
                 onValueChange={(v) => {
-                  setTownRoomId(Number(v));
+                  setTownRoomId(v === "course" ? null : Number(v));
+                  if (v !== "course") setTownChapterId("hub");
                   setTownPopupBlocked(false);
                 }}
               >
+                <option value="course">课程预览</option>
                 {inCourseActive.map((room) => (
                   <option key={room.id} value={room.id}>
                     {room.name}
                   </option>
                 ))}
               </SelectField>
-            </div>
+            </div>}
             <div className="grid gap-1.5">
               <Label htmlFor="town-preview-chapter">入口位置</Label>
               <SelectField
                 id="town-preview-chapter"
-                title={(() => {
-                  if (townChapterId === "hub") {
-                    return "小镇主广场（按班级开放进度进入）";
-                  }
-                  const chapters = townCatalog.data?.chapters ?? [];
-                  const idx = chapters.findIndex(
-                    (ch) => String(ch.id) === townChapterId,
-                  );
-                  const ch = idx >= 0 ? chapters[idx] : undefined;
-                  if (!ch) return undefined;
-                  return CHAPTER_PREFIX_RE.test(ch.title.trim())
-                    ? `直达 ${ch.title}`
-                    : `直达第 ${ch.order_index ?? idx + 1} 章 · ${ch.title}`;
-                })()}
+                title={selectedTownChapter?.label}
                 className="w-full"
                 disabled={openingTown}
                 value={townChapterId}
@@ -2492,15 +2498,14 @@ function Workbench() {
                   setTownPopupBlocked(false);
                 }}
               >
-                <option value="hub">小镇主广场（按班级开放进度进入）</option>
-                {(townCatalog.data?.chapters ?? []).map((ch, idx) => (
-                  <option key={ch.id} value={String(ch.id)}>
-                    {CHAPTER_PREFIX_RE.test(ch.title.trim())
-                      ? `直达 ${ch.title}`
-                      : `直达第 ${ch.order_index ?? idx + 1} 章 · ${ch.title}`}
-                  </option>
+                <option value="hub">按小镇存档进入</option>
+                {townChapters.map(ch => (
+                  <option key={ch.value} value={ch.value} disabled={ch.closed}>{ch.label}</option>
                 ))}
               </SelectField>
+              {townChapters.some(ch => ch.closed) && <p className="text-xs text-muted-foreground">
+                想体验未开放的章节，可将体验范围切换为「课程预览」。
+              </p>}
             </div>
             {townPopupBlocked && (
               <Alert variant="warning" role="status">
@@ -2516,15 +2521,9 @@ function Workbench() {
                       size="xs"
                       variant="outline"
                       className="bg-background text-foreground"
-                      disabled={openingTown || !townRoomId}
+                      disabled={!canEnterTown}
                       onClick={() => {
-                        if (!townRoomId) return;
-                        const chNum =
-                          townChapterId !== "hub" &&
-                          Number.isFinite(Number(townChapterId))
-                            ? Number(townChapterId)
-                            : null;
-                        void enterTownInCurrentTab(townRoomId, chNum);
+                        if (townTarget) void enterTownInCurrentTab(townTarget, townEntryChapter);
                       }}
                     >
                       在当前标签页打开
@@ -2558,14 +2557,9 @@ function Workbench() {
             </Button>
             <Button
               type="button"
-              disabled={openingTown || !townRoomId}
+              disabled={!canEnterTown}
               onClick={() => {
-                if (!townRoomId) return;
-                const chNum =
-                  townChapterId !== "hub" && Number.isFinite(Number(townChapterId))
-                    ? Number(townChapterId)
-                    : null;
-                void enterTown(townRoomId, chNum);
+                if (townTarget) void enterTown(townTarget, townEntryChapter);
               }}
             >
               {openingTown ? (

@@ -48,7 +48,7 @@ def management_list(db, user, deleted, course_id=None):
     )
     if course_id is not None:
         query = query.where(Classroom.course_id == course_id)
-    query = query.where(Classroom.status == "deleted" if deleted else Classroom.status != "deleted")
+    query = query.where(Classroom.status == "deleted" if deleted else Classroom.status.in_(("active", "archived")))
     if user.role != "admin":
         query = query.where(CourseInstance.teacher_id == user.id)
     counts = (select(func.count()).select_from(Membership).join(User, User.id == Membership.user_id)

@@ -57,7 +57,7 @@ def public_user(user: User, *, town_preview: bool = False) -> dict:
 def preview_classroom(db: Session, preview: TownPreviewStudent) -> Classroom:
     classroom = db.get(Classroom, preview.classroom_id)
     teacher = db.get(User, preview.teacher_id)
-    if not classroom or classroom.status != "active" or not teacher or not teacher.student_id or teacher.disabled or teacher.must_change_password or (
+    if not classroom or classroom.status not in ("active", "preview") or not teacher or not teacher.student_id or teacher.disabled or teacher.must_change_password or (
         teacher.role != "admin" and (teacher.role != "teacher" or classroom.teacher_id != teacher.id)
     ):
         raise HTTPException(403, "此体验账号已无权进入班级")

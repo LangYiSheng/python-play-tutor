@@ -258,7 +258,7 @@ export interface ChapterStudioPageProps {
   onOpenRelease?: (chapterId: number) => void;
   onOpenAssessments?: (extra?: Record<string, string>) => void;
   onOpenInbox?: (tab?: "review" | "jobs") => void;
-  onOpenTownPreview?: (chapterId?: number | null) => void;
+  onOpenTownPreview?: (chapterId: number, roomId: number | null) => void;
 }
 
 type MaterialsPayload = Material[] | { items: Material[]; total: number; page: number };
@@ -3697,7 +3697,8 @@ function ChapterStudioInner({
 
   async function handleEnterTown(chapter: Chapter) {
     if (onOpenTownPreview) {
-      onOpenTownPreview(chapter.id);
+      const open = chapterReleaseState(refReleaseByChapter?.get(chapter.id)) === "published";
+      onOpenTownPreview(chapter.id, open && refClassroom ? refClassroom.id : null);
       return;
     }
     if (!refClassroom || enteringTown) return;
@@ -4492,9 +4493,9 @@ function ChapterStudioInner({
                           variant="outline"
                           disabled={(!refClassroom && !onOpenTownPreview) || enteringTown}
                           title={
-                            refClassroom
+                            refClassroom && activeChapterRefState === "published"
                               ? `以「${refClassroom.name}」体验本章学镇`
-                              : "请先创建活跃班级后再体验本章"
+                              : "使用独立的课程预览存档体验本章"
                           }
                           onClick={() => void handleEnterTown(activeChapter)}
                         >

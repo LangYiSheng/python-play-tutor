@@ -149,8 +149,9 @@ def _course_classrooms(db, course_id, *, for_update=False):
     return [tuple(row) for row in db.execute(query)]
 
 
-def _deletion_impact(db, course_id, classroom_ids):
-    counts = {"classrooms": len(classroom_ids)}
+def _deletion_impact(db, course_id, classrooms):
+    classroom_ids = [row[0] for row in classrooms]
+    counts = {"classrooms": sum(status != "preview" for _, _, status in classrooms)}
     for key, model in {
         "chapters": Chapter, "materials": Material, "knowledge_points": KnowledgePoint, "questions": Question,
         "activities": Activity, "exam_drafts": CourseStudioExam,
@@ -236,7 +237,7 @@ def deletion_preview(course_id: int, db: Db, user: Teacher):
     course = own_course(db, user, course_id)
     classrooms = _course_classrooms(db, course_id)
     classroom_ids = [row[0] for row in classrooms]
-    counts = _deletion_impact(db, course_id, classroom_ids)
+    counts = _deletion_impact(db, course_id, classrooms)
     blocked_reason = _deletion_blocker(db, course_id, classroom_ids)
     return {"name": course.name, "revision": course.revision, "confirmation": _deletion_confirmation(course, user, classrooms, counts),
             "can_delete": blocked_reason is None,
@@ -249,7 +250,7 @@ def delete_course(course_id: int, db: Db, user: Teacher, expected_revision: Anno
     course = own_course(db, user, course_id, exclusive=True)
     classrooms = _course_classrooms(db, course_id, for_update=True)
     classroom_ids = [row[0] for row in classrooms]
-    counts = _deletion_impact(db, course_id, classroom_ids)
+    counts = _deletion_impact(db, course_id, classrooms)
     if course.revision != expected_revision or confirmation != _deletion_confirmation(course, user, classrooms, counts):
         raise HTTPException(409, "课程已更新，请刷新删除预览后重试。")
     # Fence narration acquisition and a judge claiming a prepared submission while deleting.

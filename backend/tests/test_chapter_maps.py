@@ -13,7 +13,7 @@ from app.course_packages.impact import preview_impact
 from app.course_packages.manifest import PackageError
 from app.course_packages.reader import load_bundle
 from app.course_packages.writer import write_package
-from app.models import Chapter, CourseInstance, PlayerPosition
+from app.models import Chapter, ChapterRelease, Classroom, CourseInstance, PlayerPosition
 from test_curriculum import another_teacher
 
 
@@ -217,6 +217,36 @@ def test_movement_portals_travel_and_regeneration(client, db, student, teacher, 
     saved.tile_x = latest["width"]
     db.commit()
     assert ok(client.get(world_url, headers=headers))["player"] == expected
+
+
+def test_course_preview_without_classes_does_not_publish_or_expose_unreleased_content(client, db, student, teacher, course):
+    first, second = [add_chapter(client, teacher, course, i)["id"] for i in (1, 2)]
+    headers = teacher["headers"]
+    url = f"/api/teacher/courses/{course}/town-session"
+    assert client.post(url, headers=student["headers"]).status_code == 403
+    assert client.post(url, headers=another_teacher(db)["headers"]).status_code == 403
+    session = ok(client.post(url, headers=headers, json={"chapter_id": second}))
+    assert session["user"]["town_preview"]
+    preview = {"Authorization": "Bearer " + session["access_token"]}
+    scope, = ok(client.get("/api/classrooms", headers=preview))
+    assert scope["course_id"] == course and "join_code" not in scope
+    cid = scope["id"]
+    world_url = f"/api/world?classroom_id={cid}"
+    world = ok(client.get(world_url, headers=preview))
+    assert world["current_chapter_id"] == second
+    assert [row["id"] for row in world["chapters"]] == [first, second]
+    assert len(ok(client.get(f"/api/chapter-tasks?classroom_id={cid}", headers=preview))["chapters"]) == 2
+    assert db.scalar(select(ChapterRelease).where(ChapterRelease.classroom_id == cid)) is None
+    assert ok(client.get(f"/api/teacher/courses/{course}/classrooms", headers=headers)) == []
+    assert all(row["id"] != cid for row in ok(client.get("/api/classrooms?include_archived=true", headers=headers)))
+    assert client.get(world_url, headers=student["headers"]).status_code == 404
+    assert client.post(f"/api/teacher/classrooms/{cid}/town-session", headers=headers).status_code == 404
+    join = client.post("/api/classrooms/join", headers=student["headers"], json={"join_code": db.get(Classroom, cid).join_code})
+    assert not join.is_success
+    assert client.post(url, headers=headers, json={"chapter_id": 179}).status_code == 404
+    again = ok(client.post(url, headers=headers))
+    assert again["user"]["id"] == session["user"]["id"]
+    assert ok(client.get(world_url, headers={"Authorization": "Bearer " + again["access_token"]}))["current_chapter_id"] == second
 
 
 def test_preview_launch_and_checkpoint_are_scoped_to_open_chapters(client, db, student, teacher, course, town):

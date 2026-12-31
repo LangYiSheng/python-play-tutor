@@ -624,6 +624,53 @@ it("allows viewing grades and details directly when a course only has archived c
   expect(screen.getByRole("menuitem", { name: /已归档/ })).toHaveTextContent("已归档（1）");
 });
 
+it("offers an isolated course preview even before the first teaching class exists", async () => {
+  setToken("teacher-session");
+  history.replaceState({}, "", "/teacher/courseware?course=24");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "teacher" });
+    if (url.endsWith("/teacher/courses")) return json([{ id: 24, name: "Python", teacher_id: 1 }]);
+    if (url.includes("/courses/24/catalog")) return json({ chapters: [], materials: [], activities: [], questions: [], knowledge_points: [] });
+    return json([]);
+  }));
+  const user = userEvent.setup();
+  render(<Toaster><App /></Toaster>);
+  await user.click(await screen.findByRole("button", { name: /体验小镇/ }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText(/无需建班或发布章节/)).toBeVisible();
+  expect(dialog.getByRole("button", { name: /进入体验小镇/ })).toBeEnabled();
+});
+
+it("keeps unreleased chapters in course preview and respects classroom schedules", async () => {
+  setToken("teacher-session");
+  history.replaceState({}, "", "/teacher/grades?course=80&class=14");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "teacher" });
+    if (url.endsWith("/teacher/courses")) return json([{ id: 80, name: "Python", teacher_id: 1 }]);
+    if (isClassroomsUrl(url)) return json([{ id: 14, name: "计科一班", course_id: 80, status: "active" }]);
+    if (url.includes("/activity-report")) return json({ students: [], activities: [] });
+    if (url.includes("/courses/80/catalog")) return json({ chapters: [
+      { id: 69, title: "流程自动化", order_index: 4 }, { id: 70, title: "数据结构", order_index: 5 },
+    ] });
+    if (url.endsWith("/releases")) return json([{ chapter_id: 69, status: "published", opens_at: null }]);
+    return json([]);
+  }));
+  const user = userEvent.setup();
+  render(<Toaster><App /></Toaster>);
+  await user.click(await screen.findByRole("button", { name: "体验小镇" }));
+  expect(await screen.findByText(/想体验未开放的章节/)).toBeVisible();
+  const pick = (name: string) => user.click(screen.getByRole("combobox", { name }));
+  await pick("入口位置");
+  expect(await screen.findByRole("option", { name: /数据结构（本班未开放）/ })).toHaveAttribute("aria-disabled", "true");
+  await user.keyboard("{Escape}");
+  await pick("体验范围");
+  await user.click(await screen.findByRole("option", { name: "课程预览" }));
+  await pick("入口位置");
+  await user.click(await screen.findByRole("option", { name: /直达第 5 章 · 数据结构/ }));
+  expect(screen.getByRole("combobox", { name: "入口位置" })).toHaveTextContent("数据结构");
+  expect(screen.getByRole("button", { name: "进入体验小镇" })).toBeEnabled();
+});
+
 it("shows a bottom-right warning toast instead of a global top error banner when popup is blocked on enterTown", async () => {
   setToken("teacher-session");
   history.replaceState({}, "", "/teacher/grades?course=80&class=14");

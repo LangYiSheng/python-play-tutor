@@ -24,6 +24,11 @@ from app.models import (
 
 
 def _check_classroom_member(db: Session, user: User, classroom: Classroom | None, membership_uid: int | None) -> Classroom:
+    if classroom and classroom.status == "preview":
+        # A course preview is accessible only through its own teacher-bound student token.
+        if getattr(user, "_preview_classroom_id", None) == classroom.id and getattr(user, "_preview_teacher_token_hash", None):
+            return classroom
+        raise HTTPException(404, "班级不存在")
     if not classroom or classroom.status != "active":
         raise HTTPException(404, "班级不存在")
     if (
@@ -150,7 +155,7 @@ def authorize_chapter(db: Session, user: User, classroom_id: int, chapter_id: in
     chapter = row[0] if row else None
     release = row[1] if row else None
     require_open = user.role != "admin" and classroom.teacher_id != user.id
-    _validate_chapter_row(user, classroom, chapter, release, require_open=require_open)
+    _validate_chapter_row(user, classroom, chapter, release, require_open=require_open and classroom.status != "preview")
     if require_open and chapter_id not in accessible_chapter_ids(db, user, classroom, through=chapter_id):
         raise HTTPException(403, "章节尚未解锁")
     return classroom

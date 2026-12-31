@@ -86,6 +86,34 @@ def test_town_preview_persists_real_progress_without_adding_a_roster_member(db, 
     client.close()
 
 
+def test_course_preview_saves_practice_without_changing_class_preview_or_roster(client, classroom, teacher, student):
+    cid, course = classroom["id"], classroom["course_id"]
+    teacher_headers = teacher["headers"]
+    launch_url = f"/api/teacher/courses/{course}/town-session"
+    session = client.post(launch_url, headers=teacher_headers).json()
+    headers = {"Authorization": "Bearer " + session["access_token"]}
+    scope, = client.get("/api/classrooms", headers=headers).json()
+    assert scope["id"] != cid and scope["status"] == "preview"
+    class_user, class_headers = launch(client, cid, teacher_headers)
+    assert session["user"]["id"] != class_user["id"]
+    finish_practice(client, scope["id"], headers)
+
+    def answered(room, auth):
+        tasks = client.get(f"/api/chapter-tasks?classroom_id={room}", headers=auth).json()
+        practice = next(t for c in tasks["chapters"] for t in c["tasks"] if t["id"] == "ch1-practice")
+        return (practice["round_summary"] or {}).get("correct_count", 0)
+
+    reopened = client.post(launch_url, headers=teacher_headers).json()
+    assert answered(scope["id"], {"Authorization": "Bearer " + reopened["access_token"]}) == 1
+    assert answered(cid, class_headers) == answered(cid, student["headers"]) == 0
+    assert client.get(f"/api/world?classroom_id={cid}", headers=headers).status_code == 403
+    assert client.get(f"/api/world?classroom_id={scope['id']}", headers=class_headers).status_code == 404
+    impact = client.get(f"/api/teacher/courses/{course}/deletion-preview", headers=teacher_headers).json()
+    assert impact["counts"]["classrooms"] == impact["counts"]["students"] == 1
+    client.post("/api/auth/logout", headers=teacher_headers)
+    assert client.get("/api/auth/me", headers=headers).status_code == 401
+
+
 def test_town_preview_student_cannot_change_class_or_access_teacher_controls(client, db, classroom, teacher, student):
     cid = classroom["id"]
     launch_path = f"/api/teacher/classrooms/{cid}/town-session"
