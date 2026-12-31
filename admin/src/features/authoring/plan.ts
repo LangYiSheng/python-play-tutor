@@ -170,6 +170,11 @@ export function isActive(job: Pick<AuthoringSummary, "status">) {
   return job.status === "running" || job.status === "queued";
 }
 
+export function partialDraftProgress(job: AuthoringSummary) {
+  if (job.status !== "draft" || !job.approved || job.approved >= job.total) return;
+  return `已入库 ${job.approved} 题 · ${job.total - job.approved} 题未生成`;
+}
+
 export function stepFor(job: AuthoringJob): JobStep {
   if (!job.slots.length && job.status === "draft") return "plan";
   if (job.status === "done" && job.context?.pending_return && job.origin !== "lesson") return "final";

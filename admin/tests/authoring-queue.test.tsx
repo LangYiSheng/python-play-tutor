@@ -42,3 +42,14 @@ it("章节内可返回正在出题的练习", () => {
   fireEvent.click(screen.getByText("出题与审题"));
   expect(resume).toHaveBeenCalledWith("j1");
 });
+
+it("逐题入库后仍能从章节接着出剩余的题", () => {
+  const resume = vi.fn();
+  const partial = {id: "j2", origin: "goals", status: "draft", title: "本章练习",
+    completed: 2, approved: 2, total: 55} as AuthoringSummary;
+  render(<ChapterJobs jobs={[partial]} resume={resume}/>);
+  expect(screen.getByText("已入库 2 题 · 53 题未生成")).toBeTruthy();
+  expect(screen.queryByText("待确认")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "继续出题" }));
+  expect(resume).toHaveBeenCalledWith("j2");
+});

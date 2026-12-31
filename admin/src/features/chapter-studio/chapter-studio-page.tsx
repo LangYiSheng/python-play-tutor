@@ -3297,8 +3297,9 @@ function ChapterStudioInner({
     [course.data?.activities, activeChapter],
   );
 
+  // Approving the last ready question returns a partly generated job to draft.
   const chapterJobs = flow?.queue.jobs?.filter(job => job.chapter_id === activeChapter?.id && job.total &&
-    job.status !== "draft" && job.status !== "cancelled") ?? [];
+    (job.status !== "draft" || job.approved > 0) && job.status !== "cancelled") ?? [];
   const practiceJobs = chapterJobs.filter(job => ["goals", "objective", "programming"].includes(job.origin));
   const examJobs = chapterJobs.filter(job => job.origin === "assessment");
   const chapterPractices = useMemo(

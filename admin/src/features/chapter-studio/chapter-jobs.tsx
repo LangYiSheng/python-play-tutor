@@ -1,6 +1,6 @@
 import { ClipboardList, LoaderCircle, TriangleAlert } from "lucide-react";
 import type { AuthoringSummary } from "@/lib/authoring-api";
-import { isActive, originLabels } from "../authoring/plan";
+import { isActive, originLabels, partialDraftProgress } from "../authoring/plan";
 import { Button } from "@/components/ui/button";
 
 export function ChapterJobs({jobs, resume}: {jobs: AuthoringSummary[]; resume?: (id: string) => void}) {
@@ -8,6 +8,7 @@ export function ChapterJobs({jobs, resume}: {jobs: AuthoringSummary[]; resume?: 
   return <div className="divide-y rounded-xl border bg-card" aria-label="本章出题进度">
     {jobs.map(job => {
       const running = isActive(job);
+      const partial = partialDraftProgress(job);
       const action = running ? "出题与审题" : job.review ? "继续审题" : job.failed ? "查看未完成" :
         job.status === "draft" && job.total ? "继续出题" :
         job.origin === "lesson" ? "继续插入" : "继续配题";
@@ -19,8 +20,11 @@ export function ChapterJobs({jobs, resume}: {jobs: AuthoringSummary[]; resume?: 
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-medium" title={job.title}>{job.title}</div>
           <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-            <span>{originLabels[job.origin]}</span><span>{status}</span>
-            <span className="tabular-nums">已完成 {job.completed} / {job.total} 题</span>
+            <span>{originLabels[job.origin]}</span>
+            {partial ? <span className="tabular-nums">{partial}</span> : <>
+              <span>{status}</span>
+              <span className="tabular-nums">已完成 {job.completed} / {job.total} 题</span>
+            </>}
             {running && job.review > job.checked && <span>{job.review - job.checked} 题可审</span>}
             {!!job.retrying && <span>{job.retrying} 题重试中</span>}
             {!!job.failed && <span className="text-amber-700">{job.failed} 题未完成</span>}

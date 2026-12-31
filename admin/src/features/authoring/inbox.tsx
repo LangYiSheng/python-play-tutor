@@ -6,7 +6,7 @@ import { toast } from "@/components/ui/toast";
 import { authoringApi, type AuthoringSummary } from "@/lib/authoring-api";
 import { newId } from "@/lib/id";
 import { errorMessage } from "@/lib/api";
-import { isActive, originLabels } from "./plan";
+import { isActive, originLabels, partialDraftProgress } from "./plan";
 import { Confirm } from "./confirm";
 import { Pager } from "./question";
 import "./inbox.css";
@@ -33,7 +33,7 @@ function labelFor(job: AuthoringSummary) {
   if (isActive(job)) return "已生成 " + job.completed + " / " + job.total + " 题" +
     (job.review > job.checked ? " · " + (job.review - job.checked) + " 题可审" : "");
   if (job.review) return "待审 " + job.review + " 题" + (job.checked ? " · 已检查 " + job.checked + " 题" : "");
-  return "共 " + job.total + " 题";
+  return partialDraftProgress(job) ?? "共 " + job.total + " 题";
 }
 
 export default function InboxList({ courseId, tab, queue, close, resume }: Props) {
