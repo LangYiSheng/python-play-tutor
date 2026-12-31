@@ -76,10 +76,36 @@ function highlight(old: DiffLine, next: DiffLine) {
   if (old.code !== next.code || old.label !== next.label || !old.text || !next.text) return;
   const a = Array.from(old.text), b = Array.from(next.text);
   const matches = common(a, b);
-  // Entirely rewritten lines are clearer with just the red / green background.
+  // Keep an entirely rewritten line together instead of highlighting scattered words.
   if (matches.length < Math.max(a.length, b.length) * 0.35) return;
   old.parts = inline(a, new Set(matches.map(([i]) => i)));
   next.parts = inline(b, new Set(matches.map(([, j]) => j)));
+}
+
+function runs(lines: DiffLine[]) {
+  const result: DiffLine[][] = [];
+  for (const line of lines) {
+    const last = result.at(-1);
+    if (last && last[0].code === line.code) last.push(line);
+    else result.push([line]);
+  }
+  return result;
+}
+
+// A complete rewrite may have no common line between prompt and program.
+// Pair prose with prose and code with code, preserving the order on each side.
+function changes(result: DiffLine[], removed: DiffLine[], added: DiffLine[]) {
+  const a = runs(removed), b = runs(added);
+  let i = 0, j = 0;
+  while (i < a.length || j < b.length) {
+    if (a[i]?.[0].code !== b[j]?.[0].code) {
+      result.push(...(a.length - i >= b.length - j ? a[i++] : b[j++]));
+      continue;
+    }
+    const old = a[i++], next = b[j++];
+    for (let k = 0; k < Math.min(old.length, next.length); k++) highlight(old[k], next[k]);
+    result.push(...old, ...next);
+  }
 }
 
 export function lineDiff(before: Line[], after: Line[]): DiffLine[] {
@@ -91,8 +117,8 @@ export function lineDiff(before: Line[], after: Line[]): DiffLine[] {
   for (const [i, j] of pairs) {
     const removed = before.slice(left, i).map(line => ({ ...line, action: "delete" as const }));
     const added = after.slice(right, j).map(line => ({ ...line, action: "insert" as const }));
-    for (let k = 0; k < Math.min(removed.length, added.length); k++) highlight(removed[k], added[k]);
-    result.push(...removed, ...added);
+    if (removed.length && added.length) changes(result, removed, added);
+    else result.push(...removed, ...added);
     if (i < before.length) result.push({ ...before[i], action: "same" });
     left = i + 1;
     right = j + 1;

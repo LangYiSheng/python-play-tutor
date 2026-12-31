@@ -407,6 +407,28 @@ describe("教师出题操作", () => {
     expect(send.mock.calls[0][2]).toMatchObject({ action: "approve", slots: [{ id: "b", version: 2 }] });
   });
 
+  it("生成和换题只展示轮廓，连续改题扫过最近稿，独立复审不扫字", () => {
+    const active = (props: Partial<AuthoringSlot>) => <ReviewSession initial={job({
+      status: "running", total: 1, slots: [slot("a", { status: "running", ...props })],
+    })} cb={callbacks()} key={JSON.stringify(props)} />;
+    const view = render(active({ question: null }));
+    expect(view.container.querySelector(".wf-outline")).toBeVisible();
+    expect(view.container.querySelectorAll(".wf-outline-option")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "停止本题" })).toBeEnabled();
+    view.rerender(active({ revising: true, replacement: true }));
+    expect(view.container.querySelector(".wf-outline")).toBeVisible();
+    expect(view.container.querySelector(".wf-question")).toBeNull();
+    view.rerender(active({ revising: true, replacement: true, suggestion: slot("换题新稿").question }));
+    expect(view.container.querySelector(".wf-outline")).toBeNull();
+    expect(view.container.querySelector(".wf-question[data-sweeping]")).toHaveTextContent("判断表达式 换题新稿");
+    view.rerender(active({ revising: true, retrying: true, attempts: 3 }));
+    expect(view.container.querySelector(".wf-question[data-sweeping]")).toHaveTextContent("判断表达式 a");
+    expect(view.container.querySelector(".wf-working")).toHaveTextContent("第 2 次重试中");
+    view.rerender(active({ reviewing: true }));
+    expect(view.container.querySelector(".wf-question")).not.toHaveAttribute("data-sweeping");
+    expect(screen.getByRole("button", { name: "停止复审" })).toBeEnabled();
+  });
+
   it("换一道从空白命题框开始，不带出原题和旧要求，确认才发起单题替换", async () => {
     const user = userEvent.setup();
     const first = slot("a", { note: "保留校园场景" });
@@ -479,7 +501,7 @@ describe("教师出题操作", () => {
         await user.click(await screen.findByRole("menuitem", { name }));
       };
       await filter("重试中 1");
-      expect(screen.getByText("等待第 2 次重试")).toBeVisible();
+      expect(screen.getByText("等待第 2 次重试", { selector: "[role=status]" })).toBeVisible();
       await filter("未完成 1");
       expect(screen.getByText("第 97 题 · 生成失败")).toBeVisible();
       await filter("需处理 1");

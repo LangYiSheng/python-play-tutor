@@ -14,6 +14,7 @@ import { readReferenceSolution } from "../../../../shared/codingQuestions";
 import { isStructuredKind } from "../../../../shared/questions";
 import { isStructuredV2 } from "../../../../shared/structuredQuestions";
 import { promptMarkdown, questionStem } from "./question-markdown";
+import { useQuestionSweep } from "./question-sweep";
 import { ProgramAnswer, ProgramPrompt, ProgramTask, Samples } from "./program-view";
 import "./workflow.css";
 import "./motion.css";
@@ -70,6 +71,7 @@ interface ViewProps {
   hideType?: boolean;
   blocked?: boolean;
   disputed?: boolean;
+  sweeping?: boolean;
 }
 
 export function QuestionView({ question, showAnswers = true, ...rest }: ViewProps) {
@@ -77,8 +79,9 @@ export function QuestionView({ question, showAnswers = true, ...rest }: ViewProp
   return <QuestionContent key={q.id + String(showAnswers)} question={q} showAnswers={showAnswers} {...rest} />;
 }
 
-function QuestionContent({ question: q, showAnswers, meta, hideType, blocked, disputed }: ViewProps) {
+function QuestionContent({ question: q, showAnswers, meta, hideType, blocked, disputed, sweeping }: ViewProps) {
   const [reveal, setReveal] = useState(showAnswers);
+  const questionRef = useQuestionSweep(!!sweeping, !!reveal);
   const structured = isStructuredKind(q.kind);
   const coding = q.kind === "python";
   const program = structured && isStructuredV2(q.structure) ? q.structure : null;
@@ -92,7 +95,7 @@ function QuestionContent({ question: q, showAnswers, meta, hideType, blocked, di
   const matches = (answer: string, pos: number) =>
     choices[pos] === answer || (!choices.includes(answer) && answer === format(pos));
 
-  return <div className="wf-question">
+  return <div className="wf-question" ref={questionRef} data-sweeping={sweeping || undefined}>
     {(!hideType || meta) && <div className="wf-line flex-wrap">
       {!hideType && <QTypeTag kind={coding ? String(q.source?.coding_type ?? "design") : q.kind} />}
       {meta && <span className="wf-meta">{meta}</span>}

@@ -21,6 +21,7 @@
   --wf-attention: #ffc590;
 }
 [data-authoring='steps'] {
+  color-scheme: light;
   width: min(96vw, 1440px) !important;
   max-width: min(96vw, 1440px) !important;
   height: min(92dvh, 940px);
@@ -31,6 +32,9 @@
   gap: 0;
   font-size: 14px;
   background: var(--background);
+}
+.dark [data-authoring='steps'] {
+  color-scheme: dark;
 }
 [data-authoring='steps'] [data-slot='dialog-header'] {
   padding-block: 13px 10px;
@@ -353,23 +357,6 @@ div.wf-footer {
   color: var(--wf-verified);
   font-size: 12px;
   font-weight: 500;
-}
-.wf-running {
-  display: grid;
-  gap: 10px;
-  justify-items: start;
-  background: var(--muted);
-  padding: 16px;
-  border-radius: 12px;
-}
-.wf-running > .wf-line {
-  width: 100%;
-  flex-wrap: wrap;
-  font-weight: 550;
-}
-.wf-running .animate-spin {
-  width: 16px;
-  height: 16px;
 }
 .wf-num {
   font-size: 12px;

@@ -1,22 +1,24 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight,
-  Columns2, LoaderCircle, Pencil, RotateCcw, Sparkles, Square, TriangleAlert, Undo2,
+  Columns2, Pencil, RotateCcw, Sparkles, Square, TriangleAlert, Undo2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DialogFooter } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ErrorNotice } from "@/components/common";
+import { QTypeTag } from "@/features/assessments/studio-v2-shared";
 import type { AuthoringJob, AuthoringSlot, AuthoringSlotInput } from "@/lib/authoring-api";
 import { Confirm } from "./confirm";
 import { hasMissing, SourceText, usePageCitation, type Prompt } from "./composer";
 import { CoursewareRail } from "./courseware-preview";
-import { canApprove, canCheck, canGenerate, requirementsFor } from "./plan";
+import { canApprove, canCheck, canGenerate, difficultyLabels, requirementsFor } from "./plan";
 import { Verification } from "./verification";
 import { RequirementsPane, SlotHeading } from "./generate";
 import { useSources } from "./sources";
-import { retryLabel, useQuestionList, type QuestionList } from "./use-question-list";
+import { useQuestionList, type QuestionList } from "./use-question-list";
+import { generating, QuestionOutline, useQuestionArrival, WorkingLabel } from "./question-motion";
 import { WorkList } from "./work-list";
 import { PromptPane } from "./prompt-pane";
 import { QuestionNotices, QuestionView, StoredQuestion } from "./question";
@@ -32,8 +34,9 @@ function draftPrompt(slot: AuthoringSlot, mode: Mode): Prompt {
   return { refs, text: refs.map((_, i) => "[引用" + (i + 1) + "] ").join("") };
 }
 
-function ReadQuestion({ session, job, slot, questions, edit }: Props & {
+function ReadQuestion({ session, job, slot, questions, edit, request }: Props & {
   slot: AuthoringSlot; questions: QuestionList; edit: (value: Mode) => void;
+  request: Prompt;
 }) {
   const [details, toggle] = useState(false);
   const [compare, show] = useState(false);
@@ -48,27 +51,10 @@ function ReadQuestion({ session, job, slot, questions, edit }: Props & {
   const review = slot.status === "review";
   const lesson = job.origin === "lesson";
   const basic = ["single_choice", "multiple_choice", "boolean", "fill"].includes(slot.kind);
-  if (!q || (!review && slot.status !== "approved" && !slot.reviewing && !slot.revising)) {
-    const next = ready[0] ?? pending[0];
-    const status = slot.retrying ? retryLabel(slot) : slot.status === "queued" ? "排队中" : "正在生成并验题";
-    return <>
-      <SlotHeading slot={slot} slots={list} choose={select} index={number - 1} plan={rules} />
-      {slot.note && <p className="whitespace-pre-wrap"><strong className="mr-2">本题补充</strong>
-        <SourceText text={slot.note} refs={slot.refs} /></p>}
-      <section className="wf-running">
-        <div className="wf-line">
-          <span role="status" className="wf-line"><LoaderCircle className="animate-spin" />第 {number} 题 · {status}</span>
-          <Button size="sm" variant="outline" className="ml-auto" disabled={!!busy}
-            onClick={() => void action("cancel", [slot])}><Square />停止本题</Button>
-        </div>
-        <p className="wf-meta">{next ? "可以继续出题或审题，完成后在左侧查看结果。" : "转入后台后，可从「待处理」查看结果。"}</p>
-        {next && <Button variant="outline" size="sm" disabled={!!busy} onClick={() => select(next.id)}>
-          {ready.length ? "审核" : "去设置"}第 {all.findIndex(s => s.id === next.id) + 1} 题<ArrowRight />
-        </Button>}
-      </section>
-    </>;
-  }
-  const difficulty = q.source?.difficulty;
+  const writing = generating(slot);
+  const next = ready[0] ?? pending[0];
+  const difficulty = q?.source?.difficulty;
+  if (!q && !writing) return <ErrorNotice message={slot.error || "题目内容暂不可用"} />;
   return <>
     <div className="wf-line flex-wrap">
       {list.length > 1 && <Button size="icon-sm" variant="ghost" aria-label="上一题" disabled={index <= 0 || !!busy}
@@ -82,13 +68,16 @@ function ReadQuestion({ session, job, slot, questions, edit }: Props & {
         <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => edit("replace")}>
           <RotateCcw />换一道
         </Button>
-      </div> : slot.revising ? <span className="wf-meta ml-auto" role="status">
-        <Sparkles />{slot.retrying ? retryLabel(slot) : slot.replacement ? "正在生成新题并验题" : "正在改题并重新验题"}
-        <Button variant="outline" size="sm" disabled={!!busy} onClick={() => void action("cancel", [slot])}>停止本题</Button>
+      </div> : writing || slot.revising ? <span className="wf-line ml-auto">
+        <WorkingLabel slot={slot} />
+        <Button variant="outline" size="sm" disabled={!!busy} onClick={() => void action("cancel", [slot])}><Square />停止本题</Button>
       </span> : slot.reviewing ? <Button variant="outline" size="sm" className="ml-auto" disabled={!!busy}
         onClick={() => void action("cancel", [slot])}>停止复审</Button> :
         <span className="wf-meta ml-auto"><Check />已入库</span>}
     </div>
+    {slot.revising && request.text && <div className="wf-edit-request">
+      <Sparkles size={15} aria-hidden /><span><SourceText text={request.text} refs={request.refs} /></span>
+    </div>}
     {slot.duplicate && review && <section className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
       <div className="wf-line flex-wrap text-amber-900 dark:text-amber-200">
         <TriangleAlert size={16} /><b>{slot.duplicate.exact ? "题目重复，请换一道" : "这道题与已有题目相似"}</b>
@@ -107,14 +96,26 @@ function ReadQuestion({ session, job, slot, questions, edit }: Props & {
       </div>}
     </section>}
     <ErrorNotice message={slot.error} />
-    <QuestionNotices slot={checks} />
-    <QuestionView question={q} blocked={!!checks.blocked_reason} disputed={checks.ai_review?.status === "attention" && !slot.checked} meta={<>
-      {[previous ? "上一稿" : slot.revising && "原题", typeof difficulty === "string" && difficulty, slot.topic].filter(Boolean).join(" · ")}
-      <SlideLink question={q} />
-      <Verification checks={checks} question={q} busy={!!busy} reviewing={slot.reviewing}
-        onReview={review && (basic || slot.kind === "code_compare") ? () => { select(slot.id); void action("ai_review", [slot]); } : undefined} />
-    </>} />
-    <div className="wf-notes">
+    {writing ? <>
+      <div className="wf-line flex-wrap">
+        <QTypeTag kind={slot.coding_type ?? slot.kind} />
+        <span className="wf-meta">{difficultyLabels[rules.difficulty]} · {slot.topic}</span>
+      </div>
+      <QuestionOutline kind={slot.kind} />
+      {next && <div><Button variant="outline" size="sm" disabled={!!busy} onClick={() => select(next.id)}>
+        {ready.length ? "审核" : "去设置"}第 {all.findIndex(s => s.id === next.id) + 1} 题<ArrowRight />
+      </Button></div>}
+    </> : q && <>
+      <QuestionNotices slot={checks} />
+      <QuestionView question={q} sweeping={!!slot.revising} blocked={!!checks.blocked_reason}
+        disputed={checks.ai_review?.status === "attention" && !slot.checked} meta={<>
+          {[previous ? "上一稿" : slot.revising && "原题", typeof difficulty === "string" && difficulty, slot.topic].filter(Boolean).join(" · ")}
+          <SlideLink question={q} />
+          <Verification checks={checks} question={q} busy={!!busy} reviewing={slot.reviewing}
+            onReview={review && (basic || slot.kind === "code_compare") ? () => { select(slot.id); void action("ai_review", [slot]); } : undefined} />
+        </>} />
+    </>}
+    {!(writing && slot.replacement) && <div className="wf-notes">
       <div className="min-w-0 flex-1">
         <Button variant="ghost" size="sm" aria-expanded={details} className="-ml-2.5" onClick={() => toggle(!details)}>
           <BookOpen />命题要求与课件<ChevronDown className={details ? "rotate-180" : ""} />
@@ -130,7 +131,7 @@ function ReadQuestion({ session, job, slot, questions, edit }: Props & {
         <Checkbox checked={slot.skipped} disabled={!!busy} onCheckedChange={next => void action(next ? "skip" : "unskip", [slot])} />
         {lesson ? "这题先不插入" : "这题先不入库"}
       </label>}
-    </div>
+    </div>}
   </>;
 }
 
@@ -139,6 +140,7 @@ function QuestionPane({ session, job, slot, questions, editing, edit }: Props & 
 }) {
   const { busy, action } = session;
   const { select } = questions;
+  const panel = useQuestionArrival(slot);
   const [revision, setRevision] = useState<Prompt>({ text: "", refs: [] });
   const [template, setTemplate] = useState<string>();
   const rules = requirementsFor(job, slot);
@@ -159,7 +161,7 @@ function QuestionPane({ session, job, slot, questions, editing, edit }: Props & 
     edit("ai");
   });
   return <>
-    {editing || comparing ? <div className="wf-edit-panel" key={slot.id}>
+    {editing || comparing ? <div ref={panel} className="wf-edit-panel" key={slot.id}>
       {!editing ? <CompareSuggestion session={session} slot={slot} number={number} edit={begin} /> :
         editing === "manual" ? <ManualEdit session={session} slot={slot} number={number} close={() => edit(undefined)} /> :
         editing === "replace" ? <section className="wf-scroll">
@@ -174,11 +176,11 @@ function QuestionPane({ session, job, slot, questions, editing, edit }: Props & 
         </section> : <AIEdit session={session} slot={slot} number={number} close={() => edit(undefined)}
           prompt={revision} setPrompt={setRevision} citation={editor} />}
     </div> : <section className="wf-scroll" key={slot.id + slot.version}>
-      <div className="wf-editor">
-        <ReadQuestion session={session} job={job} slot={slot} questions={questions} edit={begin} />
+      <div className="wf-editor" ref={panel}>
+        <ReadQuestion session={session} job={job} slot={slot} questions={questions} edit={begin} request={revision} />
       </div>
     </section>}
-    <CoursewareRail slot={editing === "replace"
+    <CoursewareRail slot={editing === "replace" || (generating(slot) && slot.replacement)
       ? { ...slot, question: null, suggestion: null, evidence_pages: [], refs: [], revision_refs: [] } : slot}
       materialId={job.material_id} citation={slot.status === "review" && editing !== "manual" ? editor : undefined}
       batch={rules.refs} writing={writing ? revision.refs : slot.revision_refs} />

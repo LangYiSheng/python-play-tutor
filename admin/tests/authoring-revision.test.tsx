@@ -70,7 +70,7 @@ describe("AI 改题审阅", () => {
     expect(container.querySelector(".wf-answer-key")).toHaveTextContent("B");
   });
 
-  it("只改解析时折叠相同的字段，并分别显示建议和原题的验题结果", async () => {
+  it("只改解析时保留完整题面，并分别显示建议和原题的验题结果", async () => {
     const user = userEvent.setup();
     render(<CompareSuggestion number={1} slot={{ ...slot, blocked_reason: "原题输出有误",
       suggestion: { ...original, source: suggestion.source },
@@ -78,17 +78,16 @@ describe("AI 改题审阅", () => {
     }} session={{ busy: "", action: vi.fn() }} />);
     expect(screen.getByText("已验算")).toBeVisible();
     expect(screen.getByText(/原题输出有误/)).toBeVisible();
-    expect(screen.queryByRole("region", { name: "选项" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: /展开未改内容/ }));
+    expect(screen.getByText("答案不变")).toBeVisible();
     expect(screen.getByRole("region", { name: "选项" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "显示结果" }));
+    await user.click(screen.getByRole("button", { name: "改后" }));
     expect(screen.getByText("已验算")).toBeVisible();
     expect(screen.queryByText(/原题输出有误/)).toBeNull();
   });
 
   it("默认比较，原文与新增行语义分明，未改的代码和选项只显示一遍，答案带对应字母", () => {
     render(<CompareSuggestion number={2} slot={slot} session={{ busy: "", action: vi.fn() }} />);
-    expect(screen.getByRole("button", { name: "显示结果" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "对照" })).toHaveAttribute("aria-pressed", "true");
     const diff = screen.getByRole("region", { name: "题目修改差异" });
     const prompt = within(diff).getByRole("region", { name: "题干" });
     expect(prompt.querySelector("del code mark")).toHaveTextContent("3");
@@ -97,8 +96,9 @@ describe("AI 改题审阅", () => {
     const unchanged = Array.from(prompt.querySelectorAll("[data-change='same'] code"), node => node.textContent);
     expect(unchanged).toEqual(["total = 0", "    total += i", "print(total)"]);
     const choices = within(diff).getByRole("region", { name: "选项" });
-    expect(choices.querySelector("del")).toHaveTextContent("A1");
-    expect(choices.querySelector("ins")).toHaveTextContent("A2");
+    expect(choices.querySelector(".qr-label")).toHaveTextContent("A");
+    expect(choices.querySelector("del")).toHaveTextContent("原1");
+    expect(choices.querySelector("ins")).toHaveTextContent("改2");
     expect(choices.querySelectorAll("[data-change='same']")).toHaveLength(2);
     const answer = screen.getByRole("region", { name: "参考答案" });
     expect(answer.querySelector("del")).toHaveTextContent("B · 3");
@@ -111,7 +111,7 @@ describe("AI 改题审阅", () => {
     const action = vi.fn();
     const user = userEvent.setup();
     const { rerender } = render(<CompareSuggestion number={3} slot={slot} session={{ busy: "", action }} />);
-    const button = screen.getByRole("button", { name: "显示结果" });
+    const button = screen.getByRole("button", { name: "改后" });
     button.focus();
     await user.keyboard("{Enter}");
     expect(screen.queryByRole("region", { name: "题目修改差异" })).toBeNull();
@@ -119,7 +119,14 @@ describe("AI 改题审阅", () => {
     expect(result).toHaveTextContent("range(4)");
     expect(result).not.toHaveTextContent("range(3)");
     expect(within(result).getByLabelText("正确选项")).toBeVisible();
-    expect(screen.getByRole("button", { name: "显示差异" })).toHaveFocus();
+    expect(button).toHaveFocus();
+    const code = within(result).getByRole("button", { name: "查看代码原文" });
+    code.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("dialog", { name: "代码原文" })).toHaveTextContent("range(3)");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "代码原文" })).toBeNull();
+    screen.getByRole("button", { name: "对照" }).focus();
     await user.keyboard(" ");
     expect(screen.getByRole("region", { name: "题目修改差异" })).toBeVisible();
     expect(action).not.toHaveBeenCalled();
@@ -137,8 +144,60 @@ describe("AI 改题审阅", () => {
     render(<CompareSuggestion number={2} slot={{ ...slot, blocked_reason: "答案与输出不一致" }}
       session={{ busy: "", action: vi.fn() }} />);
     expect(screen.getByText(/答案与输出不一致/)).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "显示结果" }));
+    await user.click(screen.getByRole("button", { name: "改后" }));
     expect(screen.queryByText(/答案与输出不一致/)).toBeNull();
+  });
+
+  it("调换两行代码后，点击蓝字能看到原有两行的顺序", async () => {
+    const user = userEvent.setup();
+    const q = { ...original, prompt: "执行结果是什么？\n~~~python\nb = a + 1\na = 0\nprint(b)\n~~~" };
+    const next = { ...q, prompt: q.prompt.replace("b = a + 1\na = 0", "a = 0\nb = a + 1") };
+    render(<CompareSuggestion number={3} slot={{ ...slot, question: q, suggestion: next }} session={{ busy: "", action: vi.fn() }} />);
+    await user.click(screen.getByRole("button", { name: "改后" }));
+    const code = screen.getByRole("button", { name: "查看代码原文" });
+    expect(code).toHaveTextContent("a = 0b = a + 1");
+    await user.click(code);
+    expect((await screen.findByRole("dialog", { name: "代码原文" })).querySelector("code")?.textContent).toBe("b = a + 1\na = 0");
+  });
+
+  it("整段重写时分别关联题干与程序的原文，参考答案也能看原文", async () => {
+    const user = userEvent.setup();
+    const next = { ...suggestion, prompt: "下面的程序会打印几次？\n~~~python\nprint('A')\nprint('B')\n~~~", answer: "2" };
+    render(<CompareSuggestion number={3} slot={{ ...slot, suggestion: next }} session={{ busy: "", action: vi.fn() }} />);
+    const prompt = screen.getByRole("region", { name: "题干" });
+    expect(prompt.querySelectorAll(".qr-code")).toHaveLength(1);
+    expect(prompt.querySelector(".qr-code del")).toHaveTextContent("total += i");
+    expect(prompt.querySelector(".qr-code ins")).toHaveTextContent("print('B')");
+    await user.click(screen.getByRole("button", { name: "改后" }));
+    expect(prompt).not.toHaveTextContent("查看删去");
+    for (const [title, old] of [["题干", "以下代码输出什么？"], ["代码", "total += i"], ["参考答案", "B · 3"]]) {
+      await user.click(screen.getByRole("button", { name: "查看" + title + "原文" }));
+      expect(await screen.findByRole("dialog", { name: title + "原文" })).toHaveTextContent(old);
+      await user.keyboard("{Escape}");
+    }
+  });
+
+  it("仅删除的代码行仍可在改后打开查看", async () => {
+    const user = userEvent.setup();
+    const q = { ...original, prompt: original.prompt.replace("total = 0", "total = 0\nprint('start')") };
+    render(<CompareSuggestion number={1} slot={{ ...slot, question: q, suggestion: original }} session={{ busy: "", action: vi.fn() }} />);
+    await user.click(screen.getByRole("button", { name: "改后" }));
+    const prompt = screen.getByRole("region", { name: "题干" });
+    expect(prompt).not.toHaveTextContent("print('start')");
+    await user.click(within(prompt).getByText(/查看删去的1行/));
+    expect(await screen.findByRole("dialog", { name: "代码原文" })).toHaveTextContent("print('start')");
+  });
+
+  it("验算阻止通过时两种视图都不将原标答案标为正确", async () => {
+    const user = userEvent.setup();
+    render(<CompareSuggestion number={2} slot={{ ...slot, suggestion_checks: { blocked_reason: "计算结果不一致", warnings: [] } }}
+      session={{ busy: "", action: vi.fn() }} />);
+    for (const name of ["对照", "改后"]) {
+      await user.click(screen.getByRole("button", { name }));
+      expect(screen.getByText(/计算结果不一致/)).toBeVisible();
+      expect(screen.queryByLabelText("正确选项")).toBeNull();
+      expect(screen.getByRole("button", { name: "采用修改" })).toBeDisabled();
+    }
   });
 });
 

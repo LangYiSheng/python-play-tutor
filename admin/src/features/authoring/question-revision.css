@@ -207,152 +207,334 @@ div.wf-footer.qr-footer {
   min-width: 0;
   container-type: inline-size;
 }
-.qr-diff {
-  --qr-red: #b32837;
-  --qr-green: #08734d;
-  --qr-red-fill: #e8364a;
-  --qr-green-fill: #0da66d;
+.qr-modes {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--muted);
+}
+.qr-modes button {
+  height: 26px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--muted-foreground);
+}
+.qr-modes button[aria-pressed="true"] {
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: 0 1px 3px #11182719;
+  font-weight: 550;
+}
+.qr-content {
+  display: grid;
+  gap: 13px;
+  grid-template-columns: minmax(0, 1fr);
+  --qr-blue: #1263cc;
+  --qr-old: #92484b;
+}
+.dark .qr-content {
+  --qr-blue: #83bcff;
+  --qr-old: #f4a8a8;
+}
+.qr-instruction,
+.qr-overview,
+.qr-key,
+.qr-option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.qr-instruction {
+  color: color-mix(in srgb, var(--qr-blue) 36%, var(--foreground));
+  font-size: 13px;
+}
+.qr-instruction svg {
+  color: var(--qr-blue);
+  flex: none;
+}
+.qr-instruction > span {
+  max-height: 5em;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.qr-document {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
   font-size: 14px;
-  line-height: 1.7;
-}
-.dark .qr-diff {
-  --qr-red: #ffa1a5;
-  --qr-green: #76deb1;
-  --qr-red-fill: #fd6a79;
-  --qr-green-fill: #16c587;
-}
-.qr-diff [data-change="delete"] {
-  --qr-ink: var(--qr-red);
-  --qr-fill: var(--qr-red-fill);
-}
-.qr-diff [data-change="insert"] {
-  --qr-ink: var(--qr-green);
-  --qr-fill: var(--qr-green-fill);
+  line-height: 1.74;
 }
 .qr-overview {
   flex-wrap: wrap;
-  row-gap: 6px;
-  margin-bottom: 4px;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 10px;
+  color: var(--muted-foreground);
+  font-size: 12px;
 }
-.qr-overview > .wf-meta {
-  display: block;
+.qr-overview strong {
+  color: var(--foreground);
+  font-weight: 500;
+  margin-left: 5px;
+}
+.qr-key {
+  gap: 6px;
+}
+.qr-key b,
+.qr-document[data-mode="result"] .qr-overview > :first-child {
+  color: var(--qr-blue);
+}
+.qr-key s { color: var(--qr-old); }
+.qr-section, .qr-part, .qr-answer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
   min-width: 0;
-  flex: 1 1 90px;
 }
-.qr-legend {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
+.qr-section h4,
+.qr-part > .qr-label,
+.qr-answer > button {
+  font-weight: 500;
   color: var(--muted-foreground);
+  font-size: 13px;
 }
-.qr-legend > span {
-  color: var(--qr-ink);
-}
-.qr-unchanged {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  width: 100%;
-  padding: 8px 0;
-  font-size: 12px;
-  text-align: start;
-  color: var(--primary);
-  cursor: pointer;
-}
-.qr-unchanged span {
-  color: var(--muted-foreground);
+.qr-part:has(> .qr-label) { gap: 4px; }
+.qr-lines {
   flex: 1;
   min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow-wrap: anywhere;
 }
-.qr-unchanged:hover {
-  text-decoration: underline;
-}
-.qr-field {
-  padding-block: 10px;
-}
-.qr-field + .qr-field {
-  border-top: 1px solid var(--border);
-}
-.qr-field h4 {
-  margin-bottom: 5px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted-foreground);
-}
-.qr-lines {
-  border-radius: 7px;
-  overflow: hidden;
-}
-.qr-line {
-  display: flex;
-  align-items: baseline;
-  min-height: 1.8em;
-  padding: 4px 10px 4px 0;
+.qr-row, .qr-value {
+  display: block;
+  min-width: 0;
+  white-space: pre-wrap;
   text-decoration: none;
 }
-.qr-line[data-code="true"] {
-  padding-block: 2px;
-  line-height: 1.6;
+.qr-row {
+  position: relative;
+}
+.qr-row .qr-value {
+  color: inherit;
+  font: inherit;
+}
+.qr-paragraph .qr-row:has(.qr-side) {
+  padding-left: 29px;
+}
+.qr-paragraph del + ins, .qr-code del + ins {
+  margin-top: 5px;
+}
+.qr-row[data-change="delete"] {
   font-size: 13px;
+  color: var(--muted-foreground);
 }
-.qr-line[data-code="true"][data-change="same"] {
-  background: color-mix(in srgb, var(--muted) 72%, var(--background));
-}
-.qr-line:is(ins, del) {
-  background: color-mix(in srgb, var(--qr-fill) 10%, var(--background));
-}
-.qr-sign,
-.qr-label {
-  flex: none;
-  color: var(--qr-ink, var(--muted-foreground));
+.qr-side {
+  display: inline-grid;
+  place-items: center;
+  position: absolute;
+  top: .28em;
+  left: 0;
+  width: 19px;
+  height: 18px;
+  font: 500 11px/1 var(--font-sans);
+  border-radius: 4px;
+  color: var(--muted-foreground);
+  background: color-mix(in srgb, var(--muted-foreground) 9%, transparent);
   user-select: none;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
 }
-.qr-sign {
-  text-align: center;
-  width: 28px;
-  font-family: var(--font-mono);
+ins .qr-side, .qr-peek:hover mark, .qr-peek[data-popup-open] mark {
+  color: var(--qr-blue);
+  background: color-mix(in srgb, var(--qr-blue) 10%, transparent);
 }
-.qr-label {
-  min-width: 14px;
-  margin-right: 10px;
-  font-size: 12px;
+.qr-row mark {
+  color: var(--qr-blue);
+  background: none;
+  border-radius: 3px;
 }
-.qr-value {
+.qr-row[data-change="delete"] mark {
+  color: var(--qr-old);
+}
+.qr-paragraph del mark {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--qr-old) 65%, transparent);
+}
+.qr-section[data-field="题干"] .qr-paragraph :is(ins, [data-change="same"], [data-change="revised"]) {
+  font-weight: 550;
+  font-size: 15px;
+}
+.qr-code {
+  --inset: 13px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 8px;
+  padding-block: 11px;
+  background: color-mix(in srgb, var(--muted) 75%, #6196ed 3%);
+  font: 13px/1.7 var(--font-mono);
+  overflow-x: auto;
+}
+.qr-code .qr-row {
+  padding: 0 var(--inset);
+  width: max-content;
+  min-width: 100%;
+}
+.qr-document[data-mode="compare"] .qr-code:has(.qr-side) .qr-row {
+  padding-left: 42px;
+}
+.qr-code .qr-value {
+  white-space: pre;
+}
+.qr-code .qr-side {
+  left: var(--inset);
+  top: 2px;
+}
+.qr-lang {
+  margin: -11px 0 10px;
+  padding: 5px var(--inset);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  border-bottom: 1px solid var(--border);
+}
+.qr-peek {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  border-radius: 3px;
+  padding: 0;
+  white-space: inherit;
+  overflow-wrap: anywhere;
+}
+.qr-peek mark, .qr-peek .qr-deleted {
+  text-decoration: underline dotted;
+  text-underline-offset: 4px;
+  text-decoration-color: color-mix(in srgb, var(--qr-blue) 65%, transparent);
+}
+.qr-peek:focus-visible {
+  outline: 2px solid var(--qr-blue);
+  outline-offset: 2px;
+}
+.qr-peek .qr-deleted {
+  color: var(--qr-blue);
+  font: 12px/1.7 var(--font-sans);
+}
+.qr-popover[data-slot="popover-content"] {
+  width: min(350px, var(--available-width), 88vw);
+  max-height: min(40dvh, var(--available-height));
+  padding: 12px 16px 15px;
+  overflow: auto;
+  border-radius: 12px;
+  box-shadow: 0 8px 26px #14346622;
+  border: 1px solid var(--border);
+  font-size: 13px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  min-width: 0;
-  user-select: text;
-  tab-size: 4;
+  line-height: 1.75;
 }
-.qr-line mark {
-  color: inherit;
-  background: color-mix(in srgb, var(--qr-fill) 25%, transparent);
-  border-radius: 2px;
+.qr-popover .wf-line {
+  font-size: 12px;
+  color: var(--muted-foreground);
 }
-@container (width < 420px) {
-  .qr-legend {
-    flex-basis: 100%;
-  }
-  .qr-sign {
-    width: 22px;
-  }
-  .qr-line {
-    padding-right: 6px;
-  }
+.qr-popover pre {
+  white-space: pre;
+  overflow: auto;
+  flex: none;
+  font-size: 12px;
+  padding: 10px 13px;
+  border-radius: 6px;
+  background: var(--muted);
+}
+.qr-section[data-field="选项"] { gap: 3px; }
+.qr-option {
+  border-radius: 9px;
+  padding: 7px 12px;
+  align-items: start;
+  line-height: 1.7;
+}
+.qr-option > .qr-label {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--muted);
+  font-size: 12px;
+}
+.qr-option[data-correct] {
+  background: color-mix(in srgb, #19a66e 7%, var(--background));
+}
+.qr-option[data-correct] > .qr-label {
+  background: color-mix(in srgb, #0a925f 13%, var(--background));
+  color: var(--wf-verified);
+}
+.qr-option svg {
+  margin-top: 4px;
+  color: var(--wf-verified);
+}
+.qr-option small {
+  font-size: 11px;
+  line-height: 24px;
+  color: var(--muted-foreground);
+}
+.qr-answer {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.qr-answer > button {
+  justify-self: start;
+}
+.qr-choice-answer, .qr-choice-answer :is(ins, .qr-peek), .qr-key-value {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.qr-choice-answer, .qr-choice-answer :is(ins, .qr-peek) {
+  flex-wrap: wrap;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.qr-choice-answer > span:first-child, .qr-choice-answer del {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.qr-choice-answer del { color: var(--qr-old); }
+.qr-key-value { font-weight: 500; }
+.qr-key-value b {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  font-weight: 550;
+  font-size: 12px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.qr-choice-answer[data-uncertain="false"] b {
+  color: var(--wf-verified);
+  background: color-mix(in srgb, #0a925f 13%, var(--background));
+}
+.qr-choice-answer .qr-peek b {
+  color: var(--qr-blue);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.qr-choice-answer .qr-peek:is(:hover, [data-popup-open]) { background: var(--muted); }
+.qr-answer .qr-section[data-field="参考答案"] .qr-paragraph {
+  font-weight: 550;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .qr-content > * {
-    animation: wf-reveal-content 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  .qr-document {
+    animation: wf-reveal-pane 150ms ease-out;
   }
 }
 @media (forced-colors: active) {
-  .qr-line mark {
-    outline: 1px solid currentColor;
-  }
+  .qr-row mark { outline: 1px solid currentColor; }
 }
 @media (max-width: 880px) {
   .qr-request {

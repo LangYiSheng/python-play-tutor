@@ -1,5 +1,5 @@
-import { useId, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, Check, Diff, Eye, PencilLine, RotateCcw, Sparkles, X } from "lucide-react";
+import { useId, useRef, useState } from "react";
+import { ArrowUpRight, Check, PencilLine, RotateCcw, Sparkles, X } from "lucide-react";
 import { ErrorNotice } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
@@ -10,8 +10,7 @@ import type { AuthoringEdit, AuthoringQuestion, AuthoringSlot } from "@/lib/auth
 import { Composer, hasMissing, type PageCitation, type Prompt } from "./composer";
 import { answerValues, explanationOf, QuestionNotices, QuestionView } from "./question";
 import { Verification } from "./verification";
-import { questionDiff } from "./question-diff";
-import type { DiffLine } from "./revision-diff";
+import { RevisionDocument } from "./revision-document";
 import type { Workflow } from "./use-workflow";
 import "./question-revision.css";
 
@@ -217,39 +216,24 @@ export function AIEdit({ slot, number, session, close, prompt, setPrompt, citati
   </>;
 }
 
-function RevisionLine({ row }: { row: DiffLine }) {
-  const Text = row.code ? "code" : "span";
-  const Revision = row.action === "delete" ? "del" : row.action === "insert" ? "ins" : "div";
-  return <Revision className="qr-line" data-change={row.action} data-code={row.code}>
-    <span className="qr-sign" aria-hidden>
-      {row.action === "delete" ? "−" : row.action === "insert" ? "+" : ""}
-    </span>
-    {row.action !== "same" && <span className="sr-only">{row.action === "delete" ? "删除" : "新增"}</span>}
-    {row.label && <span className="qr-label">{row.label}</span>}
-    <Text className="qr-value">{row.parts?.map((part, i) => part.changed
-      ? <mark key={i}>{part.text}</mark> : part.text) ?? row.text}</Text>
-  </Revision>;
-}
-
 export function CompareSuggestion({ session, slot, number, edit }: {
   session: Pick<Workflow, "busy" | "action"> & Partial<Pick<Workflow, "suspend">>;
   slot: AuthoringSlot; number: number; edit?: (mode: "ai" | "replace") => void;
 }) {
   const [result, showResult] = useState(false);
   const [original, compareOriginal] = useState(false);
-  const [allFields, showAll] = useState(false);
   const panel = useRef<HTMLElement>(null);
   const id = useId();
-  const { suggestion } = slot;
-  const question = (!original && slot.previous_suggestion) || (slot.replacement ? null : slot.question);
-  const fields = useMemo(() => question && suggestion ? questionDiff(question, suggestion) : [], [question, suggestion]);
+  const { suggestion, suggestion_checks: checks } = slot;
   if (!suggestion) return null;
+  const question = (!original && slot.previous_suggestion) || (slot.replacement ? null : slot.question);
+  const latest = slot.revision_history?.at(-1);
   const comparing = !!question && !result;
-  const rows = fields.flatMap(field => field.rows);
-  const changed = fields.filter(field => field.rows.some(row => row.action !== "same"));
-  const hidden = fields.filter(field => !changed.includes(field));
-  const removed = rows.filter(row => row.action === "delete").length;
-  const added = rows.filter(row => row.action === "insert").length;
+  const blocked = !!checks?.blocked_reason;
+  const disputed = checks?.ai_review?.status === "attention";
+  const meta = <>{[suggestion.source?.difficulty, slot.topic].filter(Boolean).join(" · ")}
+    <SlideLink question={suggestion} />
+    <Verification checks={checks} question={suggestion} /></>;
   return <>
     <section className="wf-scroll" ref={panel}>
       <div className="wf-editor qr-results">
@@ -257,55 +241,38 @@ export function CompareSuggestion({ session, slot, number, edit }: {
           <h3>第 {number} 题 · {slot.replacement ? "新题" : "修改建议"}</h3>
           {!!slot.revision_round && <span className="wf-meta">第 {slot.revision_round} 轮</span>}
           <div className="wf-line ml-auto flex-wrap">
-            {comparing && !slot.replacement && slot.previous_suggestion && <Button size="sm" variant="ghost" aria-controls={id}
+            {!slot.replacement && slot.previous_suggestion && <Button size="sm" variant="ghost" aria-controls={id}
               onClick={() => { compareOriginal(!original); if (panel.current) panel.current.scrollTop = 0; }}>
               {original ? "对比上一稿" : "对比原题"}
             </Button>}
-            {question && <Button size="sm" variant="outline" aria-controls={id} onClick={() => {
-              showResult(!result);
-              if (panel.current) panel.current.scrollTop = 0;
-            }}>
-              {comparing ? <><Eye />显示结果</> : <><Diff />显示差异</>}
-            </Button>}
+            {question && <div className="qr-modes" role="group" aria-label="修改建议视图">
+              {["对照", "改后"].map((name, i) => <Button key={name} size="sm" variant="ghost"
+                aria-controls={id} aria-pressed={result === !!i}
+                onClick={() => {
+                  if (result === !!i) return;
+                  showResult(!!i);
+                  if (panel.current) panel.current.scrollTop = 0;
+                }}>{name}</Button>)}
+            </div>}
           </div>
         </div>
         <ErrorNotice message={slot.error} />
-        <History slot={slot} />
-        <div id={id} role="region" aria-label={comparing ? "题目修改差异" : slot.replacement ? "新题预览" : "修改后的题目"} className="qr-content">
-          {slot.suggestion_checks && <QuestionNotices slot={slot.suggestion_checks} />}
-          {comparing ? <div className="qr-diff">
-            <div className="wf-line qr-overview">
+        <div id={id} role="region" aria-label={comparing ? "题目修改差异" : question ? "修改后的题目" : "新题预览"} className="qr-content">
+          {checks && <QuestionNotices slot={checks} />}
+          {question ? <>
+            <div className="wf-line flex-wrap">
               <QTypeTag kind={suggestion.kind === "python" ? String(suggestion.source?.coding_type ?? "design") : suggestion.kind} />
-              <span className="wf-meta truncate">{slot.topic}</span>
-              <SlideLink question={suggestion} />
-              <Verification checks={slot.suggestion_checks} question={suggestion} />
-              <span className="qr-legend">
-                {removed + added ? <>
-                  <span data-change="delete"><b aria-hidden>−</b> 删除 {removed} 行</span>
-                  <span data-change="insert"><b aria-hidden>+</b> 新增 {added} 行</span>
-                </> : "内容没有变化"}
-              </span>
+              <span className="wf-meta flex-wrap">{meta}</span>
             </div>
-            {slot.blocked_reason && <p className="my-2 text-sm text-muted-foreground">
+            {latest?.note && <div className="qr-instruction"><Sparkles size={14} aria-hidden /><span>{latest.note}</span></div>}
+            {comparing && question === slot.question && slot.blocked_reason && <p className="text-sm text-muted-foreground">
               <strong className="mr-2">原题</strong>{slot.blocked_reason}
             </p>}
-            {hidden.length > 0 && <button type="button" className="qr-unchanged"
-              aria-expanded={allFields} onClick={() => showAll(!allFields)}>
-              {allFields ? "收起未改内容" : "展开未改内容"}
-              <span>{hidden.map(field => field.title).join("、")}</span>
-            </button>}
-            {(allFields ? fields : changed).map(({ title, rows }) => <section key={title} className="qr-field" aria-label={title}>
-              <h4>{title}</h4>
-              <div className="qr-lines">
-                {rows.map((row, i) => <RevisionLine key={i} row={row} />)}
-              </div>
-            </section>)}
-          </div> : <QuestionView question={suggestion} blocked={!!slot.suggestion_checks?.blocked_reason}
-            disputed={slot.suggestion_checks?.ai_review?.status === "attention"}
-            meta={<>{[suggestion.source?.difficulty, slot.topic].filter(Boolean).join(" · ")}
-              <SlideLink question={suggestion} />
-              <Verification question={suggestion} checks={slot.suggestion_checks} /></>} />}
+            <RevisionDocument key={original ? "original" : "recent"} before={question} after={suggestion}
+              result={result} uncertain={blocked || disputed} />
+          </> : <QuestionView question={suggestion} blocked={blocked} disputed={disputed} meta={meta} />}
         </div>
+        <History slot={slot} />
       </div>
     </section>
     <DialogFooter className="wf-footer qr-footer">
