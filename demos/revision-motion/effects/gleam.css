@@ -1,0 +1,34 @@
+[data-rm="gleam"] .rmg-sign {
+  display: block;
+  width: 18px;
+  height: 18px;
+  color: #2176df;
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  @supports (background-clip: text) or (-webkit-background-clip: text) {
+    [data-rm="gleam"] .rmg-light {
+      background-color: var(--rmg-ink);
+      background-image: linear-gradient(108deg,
+        transparent, #224c92 25%, #1373dc 46%, #147fe8 54%, #2457aa 72%, transparent);
+      background-repeat: no-repeat;
+      /* A very long prompt still only gets one line of light. */
+      background-size: 130px 1.65em;
+      background-size: clamp(88px, 26%, 144px) 1lh;
+      color: transparent;
+      -webkit-background-clip: text;
+      background-clip: text;
+      animation: rmg-sheen 3.6s cubic-bezier(.33, .08, .47, .96) infinite;
+    }
+    [data-rm="gleam"] .rmg-light::selection {
+      background-color: #cce6ff;
+      color: var(--rmg-ink);
+    }
+    [data-rm="gleam"] .rmg-light :is(strong, code, em, a) {
+      color: var(--rmg-ink);
+    }
+  }
+}
+@keyframes rmg-sheen {
+  0%, 4% { background-position: -158px 0; }
+  69%, 100% { background-position: calc(100% + 158px) 0; }
+}

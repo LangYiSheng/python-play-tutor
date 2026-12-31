@@ -1,0 +1,86 @@
+[data-rm="drift"] .rmd-spark {
+  display: block;
+  width: 20px;
+  height: 20px;
+  fill: #2386fc;
+}
+
+[data-rm="drift"] .rmd-spark path {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+:is([data-rm="drift"], [data-rm="mix"]) .rm-label {
+  position: relative;
+  white-space: pre;
+  color: var(--foreground, #182333);
+}
+
+:is([data-rm="drift"], [data-rm="mix"]) .rmd-wave {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  :is([data-rm="drift"], [data-rm="mix"]) .rm-label:has(> .rmd-wave) {
+    color: transparent;
+  }
+
+  :is([data-rm="drift"], [data-rm="mix"]) .rmd-wave {
+    display: block;
+    position: absolute;
+    inset: 0;
+    white-space: pre;
+    color: var(--foreground, #182333);
+    --rmd-blue: #166bda;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  :is([data-rm="drift"], [data-rm="mix"]):is(.dark *) .rmd-wave {
+    --rmd-blue: #71b4ff;
+  }
+
+  :is([data-rm="drift"], [data-rm="mix"]) .rmd-wave > span::before {
+    content: attr(data-rmd-glyph);
+  }
+
+  :is([data-rm="drift"], [data-rm="mix"]) .rmd-wave > span {
+    display: inline-block;
+    animation:
+      rmd-arrive 680ms cubic-bezier(.23,.79,.29,1) var(--rmd-lag) backwards,
+      rmd-lift 3.6s ease-in-out calc(3.6s + var(--rmd-lag)) infinite;
+  }
+
+  [data-rm="mix"] .rmd-wave > span {
+    animation: rmd-arrive 680ms cubic-bezier(.23,.79,.29,1) var(--rmd-lag) backwards;
+  }
+
+  [data-rm="drift"] .rmd-live path:first-child {
+    animation: rmd-glint 3.6s ease-in-out -110ms infinite;
+  }
+
+  [data-rm="drift"] .rmd-live path:last-child {
+    animation: rmd-echo 3.6s ease-in-out infinite;
+  }
+}
+
+@keyframes rmd-arrive {
+  0% { transform: translateY(3px); color: var(--rmd-blue); opacity: .75; }
+  38% { transform: translateY(-.6px); color: var(--rmd-blue); opacity: 1; }
+  100% { transform: translateY(0); color: inherit; }
+}
+
+@keyframes rmd-lift {
+  0%, 23%, 100% { transform: translateY(0); color: inherit; }
+  8% { transform: translateY(-2px); color: var(--rmd-blue); }
+}
+
+@keyframes rmd-glint {
+  0%, 24%, 100% { transform: scale(.9) rotate(-4deg); }
+  9% { transform: scale(1.04) rotate(7deg); }
+}
+
+@keyframes rmd-echo {
+  0%, 22%, 100% { transform: scale(.7); opacity: .6; }
+  9% { transform: scale(1); opacity: 1; }
+}

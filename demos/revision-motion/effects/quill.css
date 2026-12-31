@@ -1,0 +1,64 @@
+[data-rm="quill"] .rmq-pen,
+[data-rm="quill"] .rmq-ink {
+  color: #2386fc;
+  pointer-events: none;
+  user-select: none;
+}
+[data-rm="quill"] .rmq-pen,
+[data-rm="quill"] .rmq-pen svg {
+  display: block;
+  width: 19px;
+  height: 19px;
+}
+[data-rm="quill"] .wf-question {
+  position: relative;
+}
+[data-rm="quill"] .rmq-ink {
+  position: absolute;
+  height: 8px;
+  line-height: 0;
+}
+[data-rm="quill"] .rmq-ink svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+[data-rm="quill"] .rmq-stroke {
+  stroke-dasharray: 100 104;
+  animation: rmq-write 3.6s linear infinite;
+}
+[data-rm="quill"] .rmq-tip {
+  animation: rmq-trace 3.6s linear infinite;
+}
+[data-rm="quill"] .rmq-glint {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: rmq-lift 3.6s ease-out infinite;
+}
+
+@keyframes rmq-write {
+  0%, 6% { stroke-dashoffset: 100; opacity: 0; }
+  10% { opacity: .76; }
+  20% { stroke-dashoffset: 42; }
+  36% { stroke-dashoffset: 0; opacity: .84; }
+  47% { stroke-dashoffset: 0; opacity: .52; }
+  67%, 100% { stroke-dashoffset: -100; opacity: 0; }
+}
+@keyframes rmq-trace {
+  0% { transform: translate(2px, 7px); opacity: 0; }
+  6% { transform: translate(2px, 5px); opacity: .9; }
+  20% { transform: translate(32px, 3.25px); opacity: 1; }
+  36% { transform: translate(54px, 4px); opacity: 1; }
+  39%, 100% { transform: translate(54px, 4px); opacity: 0; }
+}
+@keyframes rmq-lift {
+  0%, 35% { transform: scale(.2); opacity: 0; }
+  40% { transform: scale(1); opacity: 1; }
+  47% { transform: scale(.83); opacity: .88; }
+  58%, 100% { transform: translateY(-1.5px) scale(.25); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-rm="quill"] .rmq-ink {
+    display: none;
+  }
+}
