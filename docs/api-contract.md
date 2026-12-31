@@ -191,10 +191,11 @@ Pausing a chapter suspends learner access. Reopening it restores access to the c
 
 前缀 `/api/teacher/courses/{course_id}/authoring`。要求教师身份、课程权限和任务归属。同一课程的个人任务、模板按教师隔离。
 
-- `GET /jobs` 列出尚待处理或回填的任务，单章任务带 chapter_id。retrying 为重试中题数，旧任务可能没有此字段。后台的配题请求不作为命题草稿出现。`GET /jobs/{job_id}` 返回计划、各题状态与版本、实际取材位置 `evidence_pages`、结果、重复提示、失败原因和用量。每页的 `focus` 表示指定出题页，`excerpt` 表示正文有节选。`blocked_reason` 表示已发现无法通过的具体冲突。响应剔除隐藏用例和内部验题凭证。
+- `GET /jobs` 列出尚待处理或回填的任务，单章任务带 chapter_id。retrying 为重试中题数，旧任务可能没有此字段。后台的配题请求不作为命题草稿出现。`GET /jobs/{job_id}` 返回计划、各题状态与版本、实际取材位置 `evidence_pages`、结果、重复提示、失败原因和用量。每页的 `focus` 表示指定出题页，`excerpt` 表示正文有节选。`blocked_reason` 表示已发现无法通过的具体冲突。`plan_revision` 是命题要求和编辑上下文的版本。已提交的题若沿用早先的要求，`earlier_requirements` 按相同的要求、难度和引用分组列出对应的 `slot_ids`。响应剔除隐藏用例和内部验题凭证。
   - `verification` 的 `computed` 表示直接算出答案，`sandbox` 表示通过对应题型的隔离验证，`manual` 表示未直接验算。`ai_review` 独立记录复审结论，`status=matched` 表示独立作答与标答一致，`status=attention` 时 `reason` 说明具体分歧。无记录时不可推断已经复审。原题和 `suggestion_checks` 分别返回验题结论、警告和阻止通过的原因。
-- `POST /jobs` 返回 202。提交 `request_id`、标题、入口 `origin`、来源 `source`、难度、整批要求与引用以及最多 120 个题位。每题有独立 `id`、章节、可空知识点、题型、补充要求和引用。按知识点抽题必须给出知识点。随堂还要有课件和各题的插入位置。`generate_ids` 为空数组时保存草稿，省略时生成全部，指定子集可试出并保留成功结果。
-- `POST /jobs/{job_id}/actions` 使用独立 `request_id` 和题位的 `id`、`version`。保存计划可用 `expected_revision` 保护整批版本。支持 `save`、`generate`、`retry`、`stop`、`cancel`、`regenerate`、`replace`、`ai_review`、`revise`、`accept`、`discard`、`edit`、`check`、`uncheck`、`skip`、`unskip`、`keep`、`approve`。通过本题只记审核进度，明确执行 `approve` 才将所选题写入题库。相同请求可安全重放，相同编号的不同请求或版本冲突返回 409。停止生成保留已有结果，放弃整批保留已入库题目。
+- `POST /jobs` 返回 202。提交 `request_id`、标题、入口 `origin`、来源 `source`、难度、整批要求与引用以及最多 120 个题位。每题有独立 `id`、章节、可空知识点、题型、补充要求和引用。按知识点抽题必须给出知识点。随堂还要有课件和各题的插入位置。`generate_ids` 为空数组时保存草稿，省略时生成全部，指定子集只启动这些题位。
+- `POST /jobs/{job_id}/actions` 使用独立 `request_id` 和题位的 `id`、`version`。`expected_revision` 校验整个任务。边生成边编辑时，保存计划和增量提交使用 `expected_plan_revision` 防止覆盖另一窗口的修改，其他题的进度和审核不使该版本失效。支持 `save`、`generate`、`retry`、`stop`、`cancel`、`regenerate`、`replace`、`ai_review`、`revise`、`accept`、`discard`、`edit`、`check`、`uncheck`、`skip`、`unskip`、`keep`、`approve`。通过本题只记审核进度，明确执行 `approve` 才将所选题写入题库。相同请求可安全重放，相同编号的不同请求或版本冲突返回 409。停止生成保留已有结果，放弃整批保留已入库题目。
+  - 同一任务可多次提交 `generate`，另一次请求的题位独立调度，并发受现有配额限制。命题要求只更新未发出、已失败或已停止的题。已发出的题按提交时的要求继续生成和改题。`cancel` 携带题位时只停止指定题，空列表放弃整批。`stop` 停止全部正在处理的题。
   - `revise` 可在上一稿上继续，`omit_rounds` 指定不再沿用的要求。`replace` 根据单题要求另出一道。两者都须确认采纳，放弃或失败保留原题。
   - `ai_review` 一次只接受一道待审的基础题（`manual`）或辨析题（`sandbox`）。已有修改建议时须先处理建议。复审期间 `reviewing=true`，保留原题。对有复审分歧的题执行 `approve` 前须先单独 `check`，明确被 `blocked_reason` 拦截的题须先修正。手工改题后原复审记录失效。
 - `GET /materials/{material_id}/pages` 返回授权课件页的正文与版本，用于定位和摘引。图片与单页 PDF 复用资料预览鉴权。`GET /templates` 与 `POST /templates` 读取和保存个人模板，修改已有模板须匹配版本。客户端草稿不能代替服务端校验课件、题目、章节或插页权限。

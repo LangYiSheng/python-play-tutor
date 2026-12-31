@@ -153,7 +153,6 @@
 .wf-edit,
 .wf-field,
 .wf-aux,
-.wf-progress,
 .wf-question {
   display: flex;
   flex-direction: column;
@@ -299,6 +298,78 @@ div.wf-footer {
   overflow: hidden;
   text-overflow: ellipsis;
   margin-top: 3px;
+}
+.wf-task {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+.wf-task .wf-item {
+  padding-block: 6px;
+}
+.wf-task:has(.wf-quick-start) .wf-item {
+  padding-right: 68px;
+}
+.wf-quick-start {
+  position: absolute;
+  inset: 50% 8px auto auto;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  border-radius: 7px;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.wf-quick-start svg {
+  width: 14px;
+  height: 14px;
+}
+.wf-quick-start[data-retry='true'] {
+  color: var(--wf-attention);
+}
+.wf-task:hover .wf-quick-start,
+.wf-task .wf-item[aria-pressed='true'] + .wf-quick-start {
+  color: var(--foreground);
+  background: var(--background);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.wf-task .wf-quick-start:is(:hover, :focus-visible):enabled {
+  color: var(--primary-foreground);
+  background: var(--primary);
+  box-shadow: none;
+}
+.wf-quick-start:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.wf-ready {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--wf-verified);
+  font-size: 12px;
+  font-weight: 500;
+}
+.wf-running {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  background: var(--muted);
+  padding: 16px;
+  border-radius: 12px;
+}
+.wf-running > .wf-line {
+  width: 100%;
+  flex-wrap: wrap;
+  font-weight: 550;
+}
+.wf-running .animate-spin {
+  width: 16px;
+  height: 16px;
 }
 .wf-num {
   font-size: 12px;
@@ -817,29 +888,6 @@ button.wf-proof:is(:hover, :focus-visible, [aria-expanded="true"]) {
     grid-template-columns: repeat(2, 1fr);
   }
 }
-.wf-progress {
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  min-height: 320px;
-}
-.wf-progress h2 {
-  font-size: 19px;
-  font-weight: 600;
-}
-.wf-progress progress,
-.wf-pad progress {
-  width: 100%;
-  height: 6px;
-  max-width: 360px;
-  display: block;
-  accent-color: var(--primary);
-  border-radius: 10px;
-  overflow: hidden;
-}
-.wf-pad progress {
-  margin: 10px 0 14px;
-}
 .wf-dialog[data-slot] {
   max-height: 90dvh;
   display: flex;
@@ -900,8 +948,16 @@ button.wf-proof:is(:hover, :focus-visible, [aria-expanded="true"]) {
     overflow: auto;
   }
   .wf-grid .wf-list {
-    min-height: 220px;
-    max-height: 260px;
+    min-height: 234px;
+    max-height: 276px;
+  }
+  .wf-grid .wf-pad.qr-summary {
+    gap: 4px;
+    padding: 8px 14px;
+  }
+  .wf-grid .wf-all {
+    padding-block: 6px;
+    margin-bottom: 0;
   }
   .wf-grid .wf-scroll,
   .wf-grid .wf-edit-panel {

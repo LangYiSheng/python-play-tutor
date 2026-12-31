@@ -9,6 +9,8 @@ interface Sources {
   courseId: number;
   sheet: Sheet;
   chapters: KnowledgeChapter[];
+  railCollapsed: boolean;
+  collapseRail: (value: boolean) => void;
   topic: (slot: AuthoringSlotInput) => string;
   label: (ref: AuthoringRef) => string;
   error: string;
@@ -48,6 +50,7 @@ export function SourceProvider({ children, courseId, viewerId, sheet, enabled }:
   children: ReactNode; courseId: number; viewerId: number; sheet: Sheet; enabled: boolean;
 }) {
   const [chapters, setChapters] = useState<KnowledgeChapter[]>([]);
+  const [railCollapsed, collapseRail] = useState(false);
   const [personal, setPersonal] = useState<AuthoringTemplate[]>([]);
   const [ready, setReady] = useState(false);
   const [error, report] = useState("");
@@ -102,7 +105,7 @@ export function SourceProvider({ children, courseId, viewerId, sheet, enabled }:
   }
 
   return <Source.Provider value={{
-    courseId, sheet, chapters, topic, label, error, ready, preferred, prefer, templateError,
+    courseId, sheet, chapters, railCollapsed, collapseRail, topic, label, error, ready, preferred, prefer, templateError,
     templates: [...builtins, ...personal], save,
   }}>{children}</Source.Provider>;
 }

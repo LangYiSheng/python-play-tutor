@@ -103,13 +103,35 @@ def _inbox_query(user: User, course: int) -> Select[AuthoringJob]:
     )
 
 
+def _rules(job: AuthoringJob) -> dict:
+    # The editor revision lives with the plan, never in a model's frozen instructions.
+    return {k: v for k, v in job.settings.items() if k != "plan_revision"}
+
+
+def _earlier_requirements(job: AuthoringJob, items: list[AuthoringItem]) -> list[dict]:
+    # A single change to the remaining questions should not duplicate a long
+    # prompt and its citations in every row of a 120-question response.
+    current = _rules(job)
+    groups: dict[str, dict] = {}
+    for it in items:
+        rules = it.evidence["rules"]
+        if it.status in {"pending", "failed", "cancelled"} or rules == current:
+            continue
+        group = groups.setdefault(digest(rules), {
+            "requirements": rules["requirements"], "difficulty": rules["difficulty"],
+            "refs": rules.get("refs", []), "slot_ids": [],
+        })
+        group["slot_ids"].append(it.key)
+    return list(groups.values())
+
+
 def detail(db: Session, job: AuthoringJob, items: list[AuthoringItem] | None = None) -> dict:
     if items is None:
         items = items_for(db, job.id)
     slots = [
         {
             "point_id": it.plan.get("point_id"),
-            **{k: v for k, v in it.plan.items() if k != "revision_note"},
+            **{k: v for k, v in it.plan.items() if k not in {"revision_note", "_submission"}},
             "topic": it.evidence["topic"],
             "evidence_pages": public_pages(it.evidence),
             "status": it.status,
@@ -139,6 +161,8 @@ def detail(db: Session, job: AuthoringJob, items: list[AuthoringItem] | None = N
     return {
         **summary(job),
         **job.settings,
+        "plan_revision": job.settings.get("plan_revision", 1),
+        "earlier_requirements": _earlier_requirements(job, items),
         "request_id": job.request_id,
         "slots": slots,
         "context": job.context,
@@ -232,10 +256,12 @@ def create(db: Session, user: User, course: int, body: CreateJob) -> dict:
     return result
 
 
-def _apply_plan(job: AuthoringJob, items: list[AuthoringItem], plan: Plan, sources: Sources) -> None:
-    if any(it.status in ACTIVE for it in items):
-        raise HTTPException(409, "当前计划正在出题，请等本次生成完成")
-    settings = {**job.settings, **plan.model_dump(exclude={"slots"}, exclude_none=True)}
+def _apply_plan(job: AuthoringJob, items: list[AuthoringItem], plan: Plan, sources: Sources) -> bool:
+    # Only unsubmitted slots follow the editor. Workers and review actions
+    # keep their own evidence, version and lease even while this plan changes.
+    original = _rules(job)
+    settings = {**original, **plan.model_dump(exclude={"slots"}, exclude_none=True)}
+    changed = settings != original
     by_id = {it.key: it for it in items}
     for slot in plan.slots:
         item = by_id.get(slot.id)
@@ -247,9 +273,13 @@ def _apply_plan(job: AuthoringJob, items: list[AuthoringItem], plan: Plan, sourc
             slot.kind == "python" and (slot.coding_type or "design") != item.plan["coding_type"]
         ):
             raise HTTPException(409, "题型、位置或知识点有变化，请重新配题")
-        item.plan = {**item.plan, "note": slot.note, "refs": [r.model_dump(exclude_none=True) for r in slot.refs]}
-        item.evidence = sources.freeze(item.plan, settings)
-    job.settings = settings
+        updated = {**item.plan, "note": slot.note, "refs": [r.model_dump(exclude_none=True) for r in slot.refs]}
+        if updated != item.plan or settings != item.evidence["rules"]:
+            item.plan = updated
+            item.evidence = sources.freeze(updated, settings)
+            changed = True
+    job.settings = {**job.settings, **settings}
+    return changed
 
 
 def _queue(it: AuthoringItem, action: Action, sources: Sources, settings: dict) -> None:
@@ -296,8 +326,11 @@ def _queue(it: AuthoringItem, action: Action, sources: Sources, settings: dict) 
         angles = _ANGLES[it.plan["kind"]]
         plan["angle"] = angles[(angles.index(plan["angle"]) + 1) % len(angles)] if plan["angle"] in angles else angles[0]
     if name != "ai_review":
+        # Never combine separate teacher submissions in one model request.
+        # A bulk submit can still be packed into small compatible batches.
+        plan["_submission"] = action.request_id
         it.plan = plan
-        it.evidence = sources.freeze(plan, settings)
+        it.evidence = sources.freeze(plan, it.evidence["rules"] if it.status == "review" else settings)
     it.operation = name if name in {"revise", "replace", "ai_review"} else "generate"
     it.status = "queued"
     it.result = {k: v for k, v in it.result.items() if k not in {"error", "retry_reason", "_resume"}}
@@ -394,6 +427,8 @@ def act(db: Session, user: User, course_id: int, job_id: str, body: Action) -> d
     # An absent refs field inherits the last turn. An explicit [] removes the
     # references. Preserve existing receipts for actions without newer fields.
     receipt_body = body.model_dump(exclude={"omit_rounds"} if not body.omit_rounds else set())
+    if body.expected_plan_revision is None:
+        receipt_body.pop("expected_plan_revision")
     if body.action == "revise" and "refs" not in body.model_fields_set:
         receipt_body.pop("refs")
     fingerprint = digest(receipt_body)
@@ -403,6 +438,8 @@ def act(db: Session, user: User, course_id: int, job_id: str, body: Action) -> d
         return detail(db, job)
     if job.status == "cancelled" or (body.expected_revision is not None and body.expected_revision != job.revision):
         raise HTTPException(409, "任务已更新，请刷新后再试")
+    if body.expected_plan_revision is not None and body.expected_plan_revision != job.settings.get("plan_revision", 1):
+        raise HTTPException(409, "命题要求已在其他窗口修改，请重新读取任务后再试")
     items = items_for(db, job.id)
     by_id = {it.key: it for it in items}
     picked = []
@@ -412,13 +449,16 @@ def act(db: Session, user: User, course_id: int, job_id: str, body: Action) -> d
             raise HTTPException(409, "题目已更新，请重新查看后操作")
         picked.append(it)
     action = body.action
+    plan_changed = body.context is not None and body.context != job.context
     _save_context(job, body.context)
     if action in _MODEL_ACTIONS:
         _assert_configured(db)
     if body.plan or action in _MODEL_ACTIONS or action == "approve":
         sources = Sources(db, user, course_id)
         if body.plan:
-            _apply_plan(job, items, body.plan, sources)
+            plan_changed = _apply_plan(job, items, body.plan, sources) or plan_changed
+    if plan_changed:
+        job.settings = {**job.settings, "plan_revision": job.revision + 1}
     if action == "cancel" and not body.slots:
         job.status = "cancelled"
         job.pending_return = False
@@ -436,7 +476,7 @@ def act(db: Session, user: User, course_id: int, job_id: str, body: Action) -> d
             restore(it)
             it.lease = it.expires = None
         elif action in _MODEL_ACTIONS:
-            _queue(it, body, sources, job.settings)
+            _queue(it, body, sources, _rules(job))
         elif it.status != "review":
             raise HTTPException(409, "请重新选择尚未入库的待审题")
         elif action == "approve":

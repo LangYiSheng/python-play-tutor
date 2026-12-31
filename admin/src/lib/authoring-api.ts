@@ -28,7 +28,7 @@ export interface AuthoringInput {
   material_id?: number;
   slots: AuthoringSlotInput[];
   context?: Record<string, unknown>;
-  // Omit for a full run, pass [] to save without starting, or [id] for one trial.
+  // Omit for a full run, pass [] to save or select just the slots to start.
   generate_ids?: string[];
 }
 
@@ -86,6 +86,8 @@ export interface AuthoringSummary {
   revision: number;
 }
 export interface AuthoringJob extends AuthoringSummary, Omit<AuthoringInput,"title" | "origin" | "slots" | "generate_ids"> {
+  plan_revision?: number;
+  earlier_requirements?: Array<Pick<AuthoringInput, "requirements" | "difficulty" | "refs"> & { slot_ids: string[] }>;
   slots: AuthoringSlot[];
   usage: { requests: number; input: number; cached: number | null; output: number };
 }
@@ -93,13 +95,14 @@ export interface AuthoringTemplate { id:string; title:string; text:string; revis
 export interface AuthoringPage { material_id:number; page_no:number; text:string; revision:string }
 export interface AuthoringAction {
   expected_revision?: number;
+  expected_plan_revision?: number;
   action: "generate" | "retry" | "regenerate" | "cancel" | "stop" | "check" | "uncheck" |
     "skip" | "unskip" | "keep" | "revise" | "replace" | "accept" | "discard" | "edit" | "approve" | "save" | "ai_review";
   // Always send the versions displayed to the teacher. Only selected slots are affected.
   slots: { id:string; version:number }[];
   request_id: string;
   context?: Record<string, unknown>;
-  // Update requirements for pending/failed items before continuing a trial.
+  // Only unsubmitted items follow changes to requirements.
   plan?: Pick<AuthoringInput,"requirements"|"refs"|"difficulty"|"slots">;
   note?: string;
   refs?: AuthoringRef[];

@@ -6,7 +6,7 @@ import { authoringApi, type AuthoringAction, type AuthoringJob, type AuthoringSl
 import { newId } from "@/lib/id";
 import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import {
-  activitySelection, approvedMap, canApprove, canCheck, createInput, fillActivity, isActive, planFor, sheetContext,
+  activitySelection, approvedMap, canApprove, canCheck, canGenerate, createInput, fillActivity, isActive, planFor, sheetContext,
   startPlan, stepFor, targets, type JobStep, type Requirements, type Sheet,
 } from "./plan";
 
@@ -37,7 +37,7 @@ export function useWorkflow({ courseId, close, reopen, changed, refresh }: WorkP
   const [step, go] = useState<JobStep>(() => {
     if (!restored) return "plan";
     const phase = stepFor(restored);
-    return phase === "final" && !initial.assembly ? "review" : phase;
+    return phase === "final" && !initial.assembly ? "work" : phase;
   });
   const [plan, setPlan] = useState<Requirements>(() => restored ? planFor(restored) : startPlan(initial));
   const [job, setJob] = useState(restored);
@@ -57,6 +57,14 @@ export function useWorkflow({ courseId, close, reopen, changed, refresh }: WorkP
   const savedActivity = useRef(false);
   const op = useRef<{ signature: string; id: string } | null>(null);
   const edit = useRef(0);
+  // A worker can finish between key presses. Only our own plan writes move
+  // this cursor; a poll must not silently accept another editor's changes.
+  const planRevision = useRef(restored?.plan_revision);
+  function planGuard(task: AuthoringJob) {
+    return planRevision.current === undefined
+      ? { expected_revision: task.revision }
+      : { expected_plan_revision: planRevision.current };
+  }
   const active = !!job && isActive(job);
   function withHeading(current: Sheet): Sheet {
     const state = live.current?.state;
@@ -82,7 +90,9 @@ export function useWorkflow({ courseId, close, reopen, changed, refresh }: WorkP
       setPollError("");
       receive(next);
       if (!isActive(next)) refresh();
-      return isActive(next);
+      // A later write could already have started another question. Let the
+      // accepted snapshot's active flag stop polling, not a stale response.
+      return true;
     } catch (e) {
       if (!signal.aborted) setPollError(errorMessage(e));
       throw e;
@@ -118,6 +128,7 @@ export function useWorkflow({ courseId, close, reopen, changed, refresh }: WorkP
     });
     op.current = null;
     if (mounted.current) {
+      if (command.plan || command.context) planRevision.current = next.plan_revision;
       receive(next);
       refresh();
     }
@@ -144,6 +155,7 @@ export function useWorkflow({ courseId, close, reopen, changed, refresh }: WorkP
     const result = await authoringApi.create(courseId, input);
     op.current = null;
     if (mounted.current) {
+      planRevision.current = result.plan_revision;
       receive(result);
       refresh();
       const previous = retired.current;
@@ -165,8 +177,8 @@ export function useWorkflow({ courseId, close, reopen, changed, refresh }: WorkP
     nextSheet = withHeading(nextSheet);
     const draft = job
       ? await request(job, {
-          action: "save", slots: [], expected_revision: job.revision, context: sheetContext(nextSheet),
-          ...(job.slots.length && step === "compose" ? { plan: next } : {}),
+          action: "save", slots: [], context: sheetContext(nextSheet),
+          ...(job.slots.length && step === "work" ? { plan: next, ...planGuard(job) } : { expected_revision: job.revision }),
         })
       : await create(nextSheet, next, []);
     if (current === edit.current) markDirty(false);
@@ -174,14 +186,14 @@ export function useWorkflow({ courseId, close, reopen, changed, refresh }: WorkP
   }
 
   useEffect(() => {
-    if (step !== "compose" || !dirty || busy || error || active) return;
+    if (step !== "work" || !dirty || busy || error) return;
     const timer = window.setTimeout(() => {
       void run("autosave", () => persist(sheet, plan));
     }, 1500);
     return () => window.clearTimeout(timer);
     // Schedule on content changes only. Each timer closes over the corresponding revision.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, dirty, plan, sheet, job, busy, error, active]);
+  }, [step, dirty, plan, sheet, job?.id, busy, error]);
 
   const suspend = (explicit = false) => {
     // The activity editor calls onSaved and then onClose synchronously.
@@ -197,13 +209,13 @@ export function useWorkflow({ courseId, close, reopen, changed, refresh }: WorkP
         close();
       });
     }
-    if (job && !dirty && withHeading(sheet) !== sheet && !active) {
+    if (job && !dirty && withHeading(sheet) !== sheet) {
       return void run("save", async () => {
         await persist(sheet, plan);
         close();
       });
     }
-    if (step !== "compose" || (job && !dirty)) return close();
+    if (step !== "work" || (job && !dirty)) return close();
     if (!explicit && !dirty && !job) return close();
     return void run("save", async () => {
       await persist(sheet, plan);
@@ -266,7 +278,7 @@ export function useWorkflow({ courseId, close, reopen, changed, refresh }: WorkP
     setPlan(preset);
     markDirty(false);
     report("");
-    go("compose");
+    go("work");
   }
 
   const prepare = (request: object, state: AssemblyState) => {
@@ -278,19 +290,22 @@ export function useWorkflow({ courseId, close, reopen, changed, refresh }: WorkP
     }
   };
 
-  async function generate(ids: string[], trial: boolean) {
-    if (!ids.length || active) return;
+  async function generate(ids: string[]) {
+    if (!ids.length || step !== "work") return;
     const chosen = new Set(ids);
-    await run("generate", async () => {
+    const pending = job?.slots.filter(slot => chosen.has(slot.id) && canGenerate(slot));
+    if (chosen.size !== ids.length || (pending && pending.length !== ids.length)) return;
+    const savedEdit = edit.current;
+    return run("generate", async () => {
       const current = withHeading(sheet);
-      const next = job ? await request(job, {
-        action: "generate", slots: targets(job.slots.filter(slot => chosen.has(slot.id))),
-        plan, expected_revision: job.revision, context: sheetContext(current),
+      const next = job && pending ? await request(job, {
+        action: "generate", slots: targets(pending), ...planGuard(job),
+        plan, context: sheetContext(current),
       }) : await create(current, plan, ids);
       if (!mounted.current) return;
       setSheet(current);
-      markDirty(false);
-      if (!trial || next.total === 1) go("review");
+      if (savedEdit === edit.current) markDirty(false);
+      return next;
     });
   }
 
@@ -325,6 +340,7 @@ export function useWorkflow({ courseId, close, reopen, changed, refresh }: WorkP
   async function action(
     name: AuthoringAction["action"], slots: AuthoringSlot[], details?: ActionDetails,
   ) {
+    const savedEdit = edit.current;
     return run(name, async () => {
       if (!job) return;
       // The confirmation dialog can remain open while a progress poll updates a candidate.
@@ -337,10 +353,10 @@ export function useWorkflow({ courseId, close, reopen, changed, refresh }: WorkP
       }
       const next = await request(job, {
         action: name, slots: targets(slots), ...details,
-        ...(name === "retry" && step === "compose" ? { plan, expected_revision: job.revision } : {}),
+        ...(name === "retry" && step === "work" ? { plan, ...planGuard(job) } : {}),
       });
       if (!mounted.current) return;
-      if (name === "retry" && step === "compose") markDirty(false);
+      if (name === "retry" && step === "work" && savedEdit === edit.current) markDirty(false);
       if (name === "approve") {
         changed();
         toast.add({ title: "已入库 " + (next.approved - job.approved) + " 题", type: "success" });

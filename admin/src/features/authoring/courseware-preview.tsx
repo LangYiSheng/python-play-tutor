@@ -148,8 +148,7 @@ export function CoursewareRail({ slot, materialId, batch, writing, citation }: {
   slot: PreviewSlot; materialId?: number; batch?: AuthoringRef[]; writing?: AuthoringRef[];
   citation?: PageCitation;
 }) {
-  const { chapters, sheet, topic } = useSources();
-  const [collapsed, collapse] = useState(false);
+  const { chapters, sheet, topic, railCollapsed: collapsed, collapseRail: collapse } = useSources();
   const [expanded, open] = useState(false);
   const [reading, remember] = useState<{ key: string; cursor?: string; book?: number }>();
   const desktop = useSyncExternalStore(subscribe, wide);
@@ -173,7 +172,7 @@ export function CoursewareRail({ slot, materialId, batch, writing, citation }: {
     };
     window.addEventListener("authoring-locate-slide", locate);
     return () => window.removeEventListener("authoring-locate-slide", locate);
-  }, [desktop, key, links]);
+  }, [desktop, key, links, collapse]);
   if (!links.length && !books.length) return null;
   const current = reading?.key === key ? reading : undefined;
   const reader = <DocumentReader key={key + ":" + jump} topic={topic(slot)}

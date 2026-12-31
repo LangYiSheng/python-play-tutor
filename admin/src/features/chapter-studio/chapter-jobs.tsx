@@ -8,7 +8,8 @@ export function ChapterJobs({jobs, resume}: {jobs: AuthoringSummary[]; resume?: 
   return <div className="divide-y rounded-xl border bg-card" aria-label="本章出题进度">
     {jobs.map(job => {
       const running = isActive(job);
-      const action = running ? "查看进度" : job.review ? "继续审题" : job.failed ? "查看未完成" :
+      const action = running ? "出题与审题" : job.review ? "继续审题" : job.failed ? "查看未完成" :
+        job.status === "draft" && job.total ? "继续出题" :
         job.origin === "lesson" ? "继续插入" : "继续配题";
       const status = running ? job.status === "queued" ? "排队中" : "生成与验题中" :
         job.review ? job.review + " 题待审" : job.failed ? "待处理" : "待确认";
@@ -20,7 +21,7 @@ export function ChapterJobs({jobs, resume}: {jobs: AuthoringSummary[]; resume?: 
           <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
             <span>{originLabels[job.origin]}</span><span>{status}</span>
             <span className="tabular-nums">已完成 {job.completed} / {job.total} 题</span>
-            {running && job.review > 0 && <span>{job.review} 题可审</span>}
+            {running && job.review > job.checked && <span>{job.review - job.checked} 题可审</span>}
             {!!job.retrying && <span>{job.retrying} 题重试中</span>}
             {!!job.failed && <span className="text-amber-700">{job.failed} 题未完成</span>}
           </div>

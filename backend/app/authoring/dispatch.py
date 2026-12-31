@@ -75,6 +75,7 @@ def _fit(first: Item, other: Item) -> bool:
         return False
     return (
         first.plan["chapter_id"] == other.plan["chapter_id"]
+        and first.plan.get("_submission") == other.plan.get("_submission")
         and first.plan.get("after_page_no") == other.plan.get("after_page_no")
         and first.evidence["rules"] == other.evidence["rules"]
         and first.attempts == other.attempts

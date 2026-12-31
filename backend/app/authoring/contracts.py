@@ -143,6 +143,7 @@ class Edit(Strict):
 class Action(Strict):
     request_id: Key
     expected_revision: PositiveInt | None = None
+    expected_plan_revision: PositiveInt | None = None
     action: Literal[
         "generate",
         "retry",

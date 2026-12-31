@@ -176,6 +176,80 @@ def test_ai_review_failure_restores_existing_draft_and_edit_invalidates_audit(ki
     assert not changed["slots"][0]["ai_review"]
 
 
+def test_live_authoring_uses_frozen_rules_and_independent_editor_revision(kit):
+    data = kit.plan(4, generate_ids=["1"])
+    job = kit.request("/jobs", data, 202)
+    first = claim(kit.factory)
+    assert first and first.keys == ("1",)
+    # Claiming a slot changes the progress revision while the teacher is typing.
+    # Updating the future batch must neither block nor replace the running item.
+    plan = dict(requirements="考查第二个表达式", difficulty="hard", slots=data["slots"], refs=[])
+    plan["slots"][0]["note"] = "不要覆盖已经发出的题"
+    plan["slots"][1]["note"] = "按执行顺序考查"
+    saved = kit.act(job, "save", plan=plan, expected_plan_revision=job["plan_revision"])
+    assert saved["status"] == "running" and not saved["slots"][0]["note"]
+    assert saved["plan_revision"] > job["plan_revision"]
+    assert saved["earlier_requirements"] == [
+        {"requirements": data["requirements"], "difficulty": "medium", "refs": [], "slot_ids": ["1"]}
+    ]
+    kit.act(job, "save", plan=plan, expected_plan_revision=job["plan_revision"], status=409)
+    queued = kit.act(saved, "generate", ["2"], plan=plan, expected_plan_revision=saved["plan_revision"])
+    second = claim(kit.factory)
+    assert second and second.keys == ("2",)
+    worker.execute(second, kit.factory)
+    partial = kit.request("/jobs/" + job["id"])
+    assert [s["status"] for s in partial["slots"]] == ["running", "review", "pending", "pending"]
+    assert partial["slots"][1]["note"] == "按执行顺序考查"
+    assert kit.seen[0][2].startswith(plan["requirements"])
+    assert kit.seen[0][0][0]["difficulty"] == "hard"
+    # Give this candidate a distinct stem before the other near-identical
+    # fixtures arrive. Manual edits must work while the first slot is running.
+    edited = kit.act(partial, "edit", ["2"], edit={"prompt": "range(2, 6, 2) 中一共有几个整数？"})
+    passed = kit.act(edited, "check", ["2"])
+    assert passed["checked"] == 1
+    # A late poll, auto-save or another worker finishing is not a conflicting plan edit.
+    submitted = kit.act(queued, "generate", ["3", "4"], plan=plan, expected_plan_revision=queued["plan_revision"])
+    assert submitted["checked"] == 1
+    third = claim(kit.factory)
+    assert third and third.keys == ("3", "4")
+    worker.execute(first, kit.factory)
+    assert kit.seen[1][2].startswith(data["requirements"])
+    assert kit.seen[1][0][0]["difficulty"] == "medium"
+    after = kit.request("/jobs/" + job["id"])
+    approved = kit.act(after, "approve", ["2"])
+    assert approved["approved"] == 1 and approved["status"] == "running"
+    worker.execute(third, kit.factory)
+    done = kit.request("/jobs/" + job["id"])
+    assert done["review"] == 3 and done["approved"] == 1
+    assert done["slots"][1]["question_id"] == approved["slots"][1]["question_id"]
+    assert done["plan_revision"] == saved["plan_revision"]
+    kit.act(done, "revise", ["1"], note="减小数字")
+    revised = kit.run(job["id"])
+    assert kit.seen[-1][2].startswith(data["requirements"])
+    assert all("_submission" not in s for s in revised["slots"])
+
+
+def test_single_submissions_can_be_stopped_and_replayed_independently(kit):
+    data = kit.plan(3, generate_ids=["1"])
+    job = kit.request("/jobs", data, 202)
+    request_id = uid()
+    second = kit.act(job, "generate", ["2"], request_id=request_id, expected_plan_revision=job["plan_revision"])
+    assert kit.act(job, "generate", ["2"], request_id=request_id, expected_plan_revision=job["plan_revision"]) == second
+    kit.act(job, "generate", ["2"], status=409)
+    kit.act(second, "generate", ["3"])
+    first = claim(kit.factory)
+    other = claim(kit.factory)
+    assert first and other and first.keys == ("1",) and other.keys == ("2",)
+    running = kit.request("/jobs/" + job["id"])
+    stopped = kit.act(running, "cancel", ["1"])
+    assert stopped["status"] == "running"
+    worker.execute(other, kit.factory)
+    worker.execute(first, kit.factory)
+    result = kit.run(job["id"])
+    assert [s["status"] for s in result["slots"]] == ["cancelled", "review", "review"]
+    assert len(kit.seen) == 2
+
+
 def test_trial_continue_approve_with_receipts(kit, db):
     req = kit.request
     data = kit.plan(3, generate_ids=["1"])

@@ -39,6 +39,6 @@ it("章节内可返回正在出题的练习", () => {
   const resume = vi.fn();
   render(<ChapterJobs jobs={[{id: "j1", origin:"objective", status: "running", title:"本章练习", completed: 90, total:102} as AuthoringSummary]} resume={resume}/>);
   expect(screen.getByText("已完成 90 / 102 题")).toBeTruthy();
-  fireEvent.click(screen.getByText("查看进度"));
+  fireEvent.click(screen.getByText("出题与审题"));
   expect(resume).toHaveBeenCalledWith("j1");
 });

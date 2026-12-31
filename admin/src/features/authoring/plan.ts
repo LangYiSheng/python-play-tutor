@@ -18,7 +18,7 @@ export type Sheet = {
 };
 
 export type Requirements = NonNullable<AuthoringAction["plan"]>;
-export type JobStep = "plan" | "compose" | "review" | "final";
+export type JobStep = "plan" | "work" | "final";
 export const difficultyLabels: Record<AuthoringDifficulty, string> = {
   easy: "基础", medium: "适中", hard: "挑战", balanced: "混合",
 };
@@ -173,8 +173,15 @@ export function isActive(job: Pick<AuthoringSummary, "status">) {
 export function stepFor(job: AuthoringJob): JobStep {
   if (!job.slots.length && job.status === "draft") return "plan";
   if (job.status === "done" && job.context?.pending_return && job.origin !== "lesson") return "final";
-  if (job.slots.some(slot => slot.status === "pending") && !job.review && !job.failed) return "compose";
-  return job.status === "draft" ? "compose" : "review";
+  return "work";
+}
+
+export function canGenerate(slot?: AuthoringSlot) {
+  return !slot || slot.status === "pending" || slot.status === "failed" || slot.status === "cancelled";
+}
+
+export function requirementsFor(job: AuthoringJob, slot: AuthoringSlot) {
+  return job.earlier_requirements?.find(group => group.slot_ids.includes(slot.id)) ?? job;
 }
 
 export function targets(slots: AuthoringSlot[]) {

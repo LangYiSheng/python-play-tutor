@@ -15,7 +15,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from app.authoring import service, worker
-from app.authoring.contracts import Action, CreateJob
+from app.authoring.contracts import Action, CreateJob, Plan
 from app.authoring.dispatch import claim
 from app.authoring.limits import AllocationObserver, Defer, Limits, LostLease, Observer
 from app.authoring.models import AuthoringCall, AuthoringItem, AuthoringJob
@@ -135,6 +135,51 @@ def test_burst_admits_eight_generation_and_two_interactive_calls(postgres):
     for observer in [*guards, *planning]:
         if observer.sent:
             observer.after(200, {}, 0.1, None)
+
+
+def test_incremental_generation_shares_one_job_without_blocking_review(postgres):
+    with postgres() as db:
+        teacher, course, material, original = _teacher(db, 0)
+        data = original.model_copy(update={"generate_ids": [], "slots": original.slots[:41]})
+        job = service.create(db, db.get(User, teacher), course, data)
+    plan = Plan(slots=data.slots, requirements=data.requirements, difficulty=data.difficulty)
+
+    def act(action, key, version, **extra):
+        body = Action.model_validate(dict(action=action, slots=[dict(id=key, version=version)], request_id=uid(), **extra))
+        with postgres() as db:
+            return service.act(db, db.get(User, teacher), course, job["id"], body)
+
+    def start(key):
+        return act("generate", key, 1, plan=plan, expected_plan_revision=job["plan_revision"])
+
+    # All requests reference the same saved plan. Each operation carries only
+    # its own slot version, independent of the other workers' progress.
+    submitted = _race(3, lambda i: start(("0", "8", "9")[i]))
+    assert all(j["plan_revision"] == job["plan_revision"] for j in submitted)
+    claims = _race(3, lambda _: claim(postgres, Limits()))
+    assert {work.keys for work in claims} == {("0",), ("8",), ("9",)}
+    work = {w.keys[0]: w for w in claims}
+    candidate = QuestionInput(
+        id=uid(), kind="single_choice", prompt="range(2, 6, 2) 会产生几个值？", title="范围判断",
+        options=["1", "2", "3", "4"], answer="2", chapter_ids=[plan.slots[0].chapter_id],
+        knowledge_point_ids=[plan.slots[0].point_id], source={"page_number": 1},
+    ).model_dump()
+    worker._settle(postgres, work["0"], {"0": {"question": candidate, "verification": "manual"}}, {1: (material, 1)})
+    with postgres() as db:
+        versions = {it.key: it.version for it in service.items_for(db, job["id"])}
+
+    def review_first():
+        checked = act("check", "0", versions["0"])
+        act("approve", "0", checked["slots"][0]["version"])
+
+    _race(3, lambda i: (review_first, lambda: act("cancel", "8", versions["8"]), lambda: start("10"))[i]())
+    worker._settle(postgres, work["8"], error="late")
+    with postgres() as db:
+        rows = service.items_for(db, job["id"])
+        assert [rows[i].status for i in (0, 8, 9, 10)] == ["approved", "cancelled", "running", "queued"]
+        assert rows[9].lease == work["9"].lease
+        assert sum(row.status == "pending" for row in rows) == 37
+        assert db.scalar(select(func.count()).select_from(Question)) == 1
 
 
 def test_idempotency_fair_claims_cancellation_and_review(postgres):

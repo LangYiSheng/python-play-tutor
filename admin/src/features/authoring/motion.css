@@ -85,7 +85,8 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .wf-progress .animate-spin {
+  .wf-running .animate-spin,
+  .wf-task .animate-spin {
     animation: none;
   }
   .wf-notes .transition-transform,

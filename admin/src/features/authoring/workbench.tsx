@@ -11,7 +11,6 @@ import { errorMessage } from "@/lib/api";
 import { BankPlan } from "./bank";
 import { LessonPlan } from "./lesson";
 import { Confirm } from "./confirm";
-import { Generate } from "./generate";
 import { Review } from "./review";
 import { SourceProvider } from "./sources";
 import { Pager, StoredQuestion } from "./question";
@@ -69,7 +68,7 @@ function Workspace({ initial, restored, ...props }: WorkProps & { initial: Sheet
     onClose: () => suspend(), onNext: session.next,
   };
   return <Runtime.Provider value={session}>
-    <SourceProvider courseId={props.courseId} viewerId={props.viewerId} sheet={sheet} enabled={step === "compose" || step === "review"}>
+    <SourceProvider courseId={props.courseId} viewerId={props.viewerId} sheet={sheet} enabled={step === "work"}>
       {activity ? (
         <AuthoringContext.Provider value={{
           ...flow, instanceKey: "assembly-" + version, initialMode, initial: assembly, heading: assembly ?? session.heading,
@@ -117,19 +116,21 @@ function ActivityFrame({ plan, children }: { plan: AuthoringPlan; children: Reac
 }
 
 function StepBar() {
-  const { step, busy, job, replan, go, dirty } = useRuntime();
-  const current = step === "plan" ? 0 : step === "compose" ? 1 : 2;
+  const { step, busy, job, replan, go, dirty, sheet } = useRuntime();
+  const current = step === "plan" ? 0 : step === "work" ? 1 : 2;
   const allowPlan = !job || job.status === "done" || (job.status === "draft" && !job.approved);
-  const allowCompose = step === "review" && job?.slots.some(s => ["pending", "failed", "cancelled"].includes(s.status));
+  const allowReview = job?.slots.length && job.status !== "done";
+  const steps = ["配题", "出题与审题"];
+  if (sheet.entry.type === "activity") steps.push("确认题单");
   return <nav className="wf-steps" aria-label="命题步骤">
     <div className="wf-line">
-      {["配题", "生成题目", "审题与改题"].map((label, index) => {
+      {steps.map((label, index) => {
         const complete = index < current;
         return <div className="wf-line" key={label}>
           {index > 0 && <i className="wf-connector" />}
           <button type="button" aria-current={index === current ? "step" : undefined}
-            disabled={!!busy || !complete || !(index === 0 ? allowPlan : allowCompose)}
-            onClick={() => index === 0 ? replan() : go("compose")}>
+            disabled={!!busy || !complete || !(index === 0 ? allowPlan : allowReview)}
+            onClick={() => index === 0 ? replan() : go("work")}>
             <span>{complete ? <Check size={14} /> : index + 1}</span>{label}
           </button>
         </div>;
@@ -181,7 +182,7 @@ function Frame({ assembly, children }: { assembly?: AuthoringPlan; children: Rea
         </Button>
       </DialogFooter>
     </> : children : step === "final" && assembly ? <FinalPaper assembly={assembly} /> :
-      step === "review" && job ? <Review session={session} job={job} /> : <Generate session={session} />}
+      <Review session={session} job={job} />}
   </>;
 }
 
@@ -228,7 +229,7 @@ function FinalPaper({ assembly }: { assembly: AuthoringPlan }) {
     </div>
     <DialogFooter className="wf-footer">
       {job && job.status !== "done"
-        ? <Button variant="ghost" disabled={assembly.busy} onClick={() => go("review")}><ArrowLeft />返回审题</Button>
+        ? <Button variant="ghost" disabled={assembly.busy} onClick={() => go("work")}><ArrowLeft />返回审题</Button>
         : <Button variant="ghost" disabled={assembly.busy} onClick={replan}><ArrowLeft />返回配题</Button>}
       <span className="wf-summary">{!assembly.publishable ? assembly.reason : count}</span>
       {!assembly.published && <Button variant="outline" disabled={assembly.busy || missing} onClick={() => void assembly.save?.(false)}>

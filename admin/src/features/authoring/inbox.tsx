@@ -22,7 +22,7 @@ type Props = {
 function actionFor(job: AuthoringSummary) {
   if (job.status === "done") return job.origin === "lesson" ? "插入课件" : "继续配题";
   if (job.review) return "继续审题";
-  if (isActive(job)) return "查看进度";
+  if (isActive(job)) return "出题与审题";
   if (job.failed) return "查看失败题";
   return job.total ? "继续出题" : "继续配题";
 }
@@ -30,7 +30,8 @@ function actionFor(job: AuthoringSummary) {
 function labelFor(job: AuthoringSummary) {
   if (!job.total) return "配题草稿";
   if (job.status === "done") return job.approved + " 题已入库";
-  if (isActive(job)) return "已生成 " + job.completed + " / " + job.total + " 题";
+  if (isActive(job)) return "已生成 " + job.completed + " / " + job.total + " 题" +
+    (job.review > job.checked ? " · " + (job.review - job.checked) + " 题可审" : "");
   if (job.review) return "待审 " + job.review + " 题" + (job.checked ? " · 已检查 " + job.checked + " 题" : "");
   return "共 " + job.total + " 题";
 }

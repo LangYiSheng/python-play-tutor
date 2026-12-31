@@ -98,6 +98,7 @@
   display: grid;
   gap: 8px;
   font-variant-numeric: tabular-nums;
+  container-type: inline-size;
 }
 .qr-summary .wf-line {
   min-width: 0;
@@ -129,6 +130,14 @@
 .qr-filters [aria-haspopup] {
   background: transparent;
   color: var(--muted-foreground);
+}
+@container (max-width: 225px) {
+  .qr-filters [aria-haspopup] span {
+    display: none;
+  }
+  .qr-filters button {
+    padding-inline: 5px;
+  }
 }
 .qr-filters [data-warning="true"] {
   background: color-mix(in srgb, #f59e0b 11%, var(--background));

@@ -43,6 +43,10 @@ function slot(id: string, extra: Partial<AuthoringSlot> = {}): AuthoringSlot {
   };
 }
 
+function updateSlots(slots: AuthoringSlot[], ...updates: AuthoringSlot[]) {
+  return slots.map(s => updates.find(next => next.id === s.id) ?? s);
+}
+
 function job(extra: Partial<AuthoringJob> = {}): AuthoringJob {
   return {
     id: "test-batch", title: "循环练习", origin: "bank", request_id: "initial", created_at: "", updated_at: "",
@@ -175,17 +179,129 @@ describe("教师出题操作", () => {
     const cb = callbacks();
     const { result } = renderHook(() => useWorkflow(cb, { entry: { type: "bank" } }));
     act(() => result.current.next({ title: "标题", source: "all_new", slots: planFor(partial).slots }));
-    await act(async () => { await result.current.generate(["a"], true); });
+    await act(async () => { await result.current.generate(["a"]); });
     expect(result.current.error).toContain("超时");
-    await act(async () => { await result.current.generate(["a"], true); });
+    await act(async () => { await result.current.generate(["a"]); });
     expect(api.mock.calls[0][1]).toEqual(api.mock.calls[1][1]);
     expect(api.mock.calls[1][1].generate_ids).toEqual(["a"]);
-    expect(result.current.step).toBe("compose");
-    await act(async () => { await result.current.generate(["b"], false); });
+    expect(result.current.step).toBe("work");
+    await act(async () => { await result.current.generate(["b"]); });
     expect(send).toHaveBeenCalledWith(7, "test-batch", expect.objectContaining({
       action: "generate", slots: [{ id: "b", version: 6 }], expected_revision: 9,
     }));
-    expect(result.current.step).toBe("review");
+    expect(result.current.step).toBe("work");
+  });
+
+  it("第 9 题出题期间可直接启动第 10 题、审核第 1 题，新结果不抢走当前题目", async () => {
+    const user = userEvent.setup();
+    const slots = Array.from({ length: 41 }, (_, i) => slot(String(i + 1),
+      i === 0 ? {} : { status: "pending", question: null }));
+    const initial = job({ slots, total: 41, completed: 1, review: 1, plan_revision: 5 });
+    const ninth = slot("9", { status: "running", question: null, version: 4, note: "只考赋值" });
+    const tenth = slot("10", { status: "queued", question: null, version: 3 });
+    const first = slot("1", { checked: true, version: 3 });
+    const active = { ...initial, revision: 12, plan_revision: 11, status: "running" as const, slots: updateSlots(slots, ninth) };
+    const both = { ...active, revision: 14, slots: updateSlots(active.slots, tenth) };
+    const ready = { ...both, completed: 2, review: 2, checked: 1, revision: 16,
+      slots: updateSlots(both.slots, first, slot("10", { version: 5 })) };
+    vi.spyOn(authoringApi, "detail").mockResolvedValue(active);
+    const send = vi.spyOn(authoringApi, "act").mockResolvedValueOnce(active).mockResolvedValueOnce(both)
+      .mockResolvedValueOnce(ready).mockResolvedValueOnce({
+        ...ready, approved: 1, checked: 0, review: 2, completed: 3, status: "review", revision: 18,
+        slots: updateSlots(ready.slots, { ...first, status: "approved", question_id: "q-1" }, slot("9")),
+      });
+    const cb = callbacks();
+    render(<ReviewSession initial={initial} cb={cb} />);
+    const row = (i: number) => document.querySelectorAll<HTMLButtonElement>(".wf-task > .wf-item")[i - 1];
+    await user.click(row(9));
+    await user.type(screen.getByRole("textbox", { name: "这道题的补充要求" }), "只考赋值");
+    await user.click(screen.getByRole("button", { name: "生成本题" }));
+    expect(send.mock.calls[0][2]).toMatchObject({
+      action: "generate", slots: [{ id: "9", version: 2 }], expected_plan_revision: 5,
+    });
+    expect(send.mock.calls[0][2].plan?.slots[8].note).toBe("只考赋值");
+    expect(screen.getByRole("button", { name: "停止本题" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "生成第 10 题" }));
+    expect(send.mock.calls[1][2]).toMatchObject({
+      action: "generate", slots: [{ id: "10", version: 2 }], expected_plan_revision: 11,
+    });
+    expect(screen.getByRole("heading", { name: "第 9 题" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "生成第 10 题" })).toBeNull();
+    await user.click(row(1));
+    expect(screen.getByRole("button", { name: "AI 改题" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: /通过本题/ }));
+    expect(send.mock.calls[2][2]).toMatchObject({ action: "check", slots: [{ id: "1", version: 2 }] });
+    expect(screen.getByRole("heading", { name: "第 10 题" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /入库已通过的题/ }));
+    await user.click(await screen.findByRole("button", { name: "确认入库" }));
+    expect(send.mock.calls[3][2]).toMatchObject({ action: "approve", slots: [{ id: "1", version: 3 }] });
+    expect(screen.getByRole("heading", { name: "第 10 题" })).toBeVisible();
+    expect(cb.close).not.toHaveBeenCalled();
+  });
+
+  it("整批继续生成跳过已提交、待审和失败的题，逐题审核会回到下一道未生成题", async () => {
+    const user = userEvent.setup();
+    const slots = [slot("ready"), slot("waiting", { status: "queued", question: null }),
+      slot("failed", { status: "failed", question: null, error: "生成失败" }),
+      slot("a", { status: "pending", question: null }), slot("b", { status: "pending", question: null })];
+    const initial = job({ slots, status: "running", total: 5, completed: 1, failed: 1, review: 1, plan_revision: 7 });
+    const checked = { ...initial, checked: 1, revision: 10, slots: updateSlots(slots, slot("ready", { checked: true })) };
+    vi.spyOn(authoringApi, "detail").mockResolvedValue(initial);
+    const send = vi.spyOn(authoringApi, "act").mockResolvedValueOnce(checked).mockResolvedValueOnce({
+      ...checked, revision: 11, slots: checked.slots.map(s => s.status === "pending" ? { ...s, status: "queued" } : s),
+    });
+    render(<ReviewSession initial={initial} cb={callbacks()} />);
+    await user.click(screen.getByRole("button", { name: /通过本题/ }));
+    expect(screen.getByRole("heading", { name: "第 4 题" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "整批命题要求" }));
+    await user.click(screen.getByRole("button", { name: "生成剩余 2 题" }));
+    expect(send.mock.calls[1][2]).toMatchObject({
+      action: "generate", expected_plan_revision: 7, slots: [{ id: "a", version: 2 }, { id: "b", version: 2 }],
+    });
+    expect(screen.getByRole("button", { name: "重试第 3 题" })).toBeEnabled();
+  });
+
+  it("任务进度更新不覆盖草稿，发出第二题之前启动的旧轮询不能提前停止刷新", async () => {
+    vi.useFakeTimers();
+    try {
+      const current = job({ status: "running", completed: 0, review: 0, plan_revision: 1,
+        slots: [slot("a", { status: "running", question: null }), slot("b", { status: "pending", question: null })] });
+      const saved = { ...current, plan_revision: 11, revision: 11, requirements: "只考表达式" };
+      const running = { ...saved, revision: 13, slots: [slot("a"), slot("b", { status: "queued", question: null })] };
+      const late = { ...saved, revision: 12, status: "review" as const, slots: [slot("a"), current.slots[1]] };
+      let resolve!: (job: AuthoringJob) => void;
+      const pending = new Promise<AuthoringJob>(r => { resolve = r; });
+      const detail = vi.spyOn(authoringApi, "detail").mockReturnValueOnce(pending)
+        .mockResolvedValue(job({ ...saved, status: "review", revision: 15, slots: [slot("a"), slot("b")] }));
+      const send = vi.spyOn(authoringApi, "act").mockResolvedValueOnce(saved).mockResolvedValueOnce(running);
+      const { result } = renderHook(() => useWorkflow(callbacks(), restoreSheet(current), current));
+      act(() => result.current.change({ ...result.current.plan, requirements: "只考表达式" }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+      expect(send.mock.calls[0][2]).toMatchObject({ action: "save", expected_plan_revision: 1, plan: { requirements: "只考表达式" } });
+      await act(async () => { await result.current.generate(["b"]); });
+      expect(send.mock.calls[1][2].expected_plan_revision).toBe(11);
+      await act(async () => { resolve(late); });
+      expect(result.current.job?.revision).toBe(13);
+      await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+      expect(detail).toHaveBeenCalledTimes(2);
+      expect(result.current.job?.revision).toBe(15);
+      expect(result.current.active).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("查看题目时展示当时发出的整批要求，后续修改只出现在还未生成的题目上", async () => {
+    const user = userEvent.setup();
+    const initial = job({ slots: [slot("a"), slot("b", { status: "pending", question: null })],
+      earlier_requirements: [{ slot_ids: ["a"], requirements: "只考循环", refs: [], difficulty: "easy" }] });
+    render(<ReviewSession initial={initial} cb={callbacks()} />);
+    await user.click(screen.getByRole("button", { name: /命题要求与课件/ }));
+    expect(screen.getByText("只考循环")).toBeVisible();
+    expect(screen.queryByText("考查边界")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "下一题" }));
+    expect(screen.getByText("整批要求 · 适中")).toBeVisible();
+    expect(screen.getByText("考查边界")).toBeVisible();
   });
 
   it("转入后台不会停止生成，显式停止保留已出的题并可重试其余题", async () => {
