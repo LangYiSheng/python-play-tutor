@@ -11,20 +11,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("shows pagination when the eleventh record arrives", async () => {
+it("shows pagination when the twenty-sixth record arrives", async () => {
   const user = userEvent.setup();
   const list = (count: number) => (
     <PaginatedRows rows={Array.from({ length: count }, (_, i) => i + 1)}>
       {visible => <ul>{visible.map(n => <li key={n}>记录 {n}</li>)}</ul>}
     </PaginatedRows>
   );
-  const view = render(list(10));
-  expect(screen.getAllByRole("listitem")).toHaveLength(10);
+  const view = render(list(25));
+  expect(screen.getAllByRole("listitem")).toHaveLength(25);
   expect(screen.queryByRole("button", { name: "下一页" })).toBeNull();
-  view.rerender(list(11));
+  view.rerender(list(26));
   await user.click(screen.getByRole("button", { name: "下一页" }));
   expect(screen.getAllByRole("listitem")).toHaveLength(1);
-  expect(screen.getByText("记录 11")).toBeVisible();
+  expect(screen.getByText("记录 26")).toBeVisible();
 });
 
 it("supports controlled externalPagination in ManagementTable without re-slicing pre-sliced rows while preserving internal paginate fallback", async () => {
@@ -78,7 +78,7 @@ it("supports controlled externalPagination in ManagementTable without re-slicing
         </TableRow>
       </TableHeader>
       <TableBody>
-        {Array.from({ length: 12 }, (_, i) => (
+        {Array.from({ length: 27 }, (_, i) => (
           <TableRow key={i + 1}>
             <TableCell>旧表学生 {i + 1}</TableCell>
           </TableRow>
@@ -86,10 +86,10 @@ it("supports controlled externalPagination in ManagementTable without re-slicing
       </TableBody>
     </ManagementTable>,
   );
-  expect(screen.getByText("第 1–10 条，共 12 条")).toBeVisible();
-  expect(screen.queryByText("旧表学生 11")).toBeNull();
+  expect(screen.getByText("第 1–25 条，共 27 条")).toBeVisible();
+  expect(screen.queryByText("旧表学生 26")).toBeNull();
   await user.click(screen.getByRole("button", { name: "下一页" }));
-  expect(screen.getByText("旧表学生 11")).toBeVisible();
+  expect(screen.getByText("旧表学生 26")).toBeVisible();
 });
 
 it("syncs column preferences across view switches without leaking right freeze and only shows edge lines on horizontal overflow", async () => {

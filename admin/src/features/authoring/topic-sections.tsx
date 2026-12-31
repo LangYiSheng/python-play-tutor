@@ -1,5 +1,6 @@
 import { Fragment, useState, type ReactNode } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, ChevronsDownUp, ChevronsUpDown } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { TableHead, TableRow } from "@/components/ui/table";
 import type { KnowledgePointItem } from "@/lib/course-studio-api";
@@ -26,14 +27,41 @@ function sections<T>(items: readonly T[], section: (item: T) => string | undefin
   return Array.from(grouped, ([title, items]) => ({ title, items }));
 }
 
-function useGroups<T>(items: readonly T[], section: (item: T) => string | undefined, active?: (item: T) => boolean) {
-  const groups = sections(items, section);
-  const [opened, setOpened] = useState<Record<string, boolean>>({});
-  const current = groups.find(g => active && g.items.some(active))?.title;
-  return groups.map(({title, items: rows}, i) => {
-    const open = opened[title] ?? (current ? current === title : !i || items.length <= 10);
-    return { title, rows, open, toggle: () => setOpened(state => ({ ...state, [title]: !open })) };
+export function useTopicSections<T>(items: readonly T[], section: (item: T) => string | undefined, active?: (item: T) => boolean) {
+  const outline = sections(items, section);
+  const [opened, setOpened] = useState(() => new Map<string, boolean>());
+  const current = outline.find(g => active && g.items.some(active))?.title;
+  const groups = outline.map(({title, items: rows}, i) => {
+    const open = opened.get(title) ?? (current ? current === title : !i || items.length <= 10);
+    return { title, rows, open, toggle: () => setOpened(state => new Map(state).set(title, !open)) };
   });
+  const allOpen = groups.every(g => g.open);
+  function toggleAll() {
+    setOpened(state => {
+      const next = new Map(state);
+      for (const group of groups) next.set(group.title, !allOpen);
+      return next;
+    });
+  }
+  return { items, groups, allOpen, toggleAll };
+}
+
+type TopicSections<T> = ReturnType<typeof useTopicSections<T>>;
+
+export function SectionHead({ sections, children }: { sections: TopicSections<unknown>; children: ReactNode }) {
+  const { groups, allOpen, toggleAll } = sections;
+  return <TableHead scope="col">
+    <div className="flex flex-wrap items-center gap-x-2">
+      {children}
+      {!!groups.length && (
+        <Button type="button" variant="ghost" size="xs" className="gap-1 px-1 text-muted-foreground"
+          onClick={toggleAll}>
+          {allOpen ? <ChevronsDownUp /> : <ChevronsUpDown />}
+          {allOpen ? "全部收起" : "全部展开"}
+        </Button>
+      )}
+    </div>
+  </TableHead>;
 }
 
 export function TopicTree({ points, current, selection, toggle, children }: {
@@ -43,7 +71,7 @@ export function TopicTree({ points, current, selection, toggle, children }: {
   toggle?: (ids: number[]) => void;
   children: (point: KnowledgePointItem) => ReactNode;
 }) {
-  const groups = useGroups(points, p => p.section, p => p.id === current);
+  const { groups } = useTopicSections(points, p => p.section, p => p.id === current);
   if (!groups.length) return <>{points.map(children)}</>;
   return <>{groups.map(({ title, rows, open, toggle: expand }) => {
     const ids = rows.map(p => p.id);
@@ -63,14 +91,12 @@ export function TopicTree({ points, current, selection, toggle, children }: {
   })}</>;
 }
 
-export function SectionRows<T>({ items, section, summary, children, reveal }: {
-  items: readonly T[];
-  section: (row: T) => string | undefined;
+export function SectionRows<T>({ sections, summary, children }: {
+  sections: TopicSections<T>;
   summary: (rows: T[]) => ReactNode;
   children: (item: T) => ReactNode;
-  reveal?: (row: T) => boolean;
 }) {
-  const groups = useGroups(items, section, reveal);
+  const { groups, items } = sections;
   if (!groups.length) return <>{items.map(children)}</>;
   return <>{groups.map(({ title, rows, open, toggle }) => <Fragment key={title}>
     <TableRow className="dp-section" data-open={open} onClick={toggle}>

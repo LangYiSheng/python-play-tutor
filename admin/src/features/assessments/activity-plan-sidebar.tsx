@@ -1,6 +1,6 @@
 import { ChevronDown, Clock3, LoaderCircle, Sparkles } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { SectionRows } from "@/features/authoring/topic-sections";
+import { SectionHead, SectionRows, useTopicSections } from "@/features/authoring/topic-sections";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import type { ActivityInventoryResponse, ActivityPlan } from "@/lib/course-studio-api";
@@ -10,6 +10,7 @@ import { SLOT_LABELS } from "./wizard-v2-shared-ui";
 import type { estimatePlan, PlanLevel, PlanMinutes } from "./activity-plan";
 
 export function ChapterStock({ inventory, slots }: { inventory: ActivityInventoryResponse; slots: string[] }) {
+  const sections = useTopicSections(inventory.points, p => p.section);
   return <section className="dp-plan overflow-auto p-5">
     <header className="dp-sum">
       <h3>题型分布</h3>
@@ -19,12 +20,12 @@ export function ChapterStock({ inventory, slots }: { inventory: ActivityInventor
       <div className="dp-matrix fp-matrix">
         <Table aria-label="本章题库分布">
           <TableHeader><TableRow>
-            <TableHead>知识点</TableHead>
+            <SectionHead sections={sections}>知识点</SectionHead>
             {slots.map(k => <TableHead key={k}>{SLOT_LABELS[k] ?? k}</TableHead>)}
             <TableHead>可用</TableHead>
           </TableRow></TableHeader>
           <TableBody>
-            <SectionRows items={inventory.points} section={p => p.section} summary={group => <>
+            <SectionRows sections={sections} summary={group => <>
               {slots.map(k => <TableCell key={k}>{group.reduce((s, p) => s + (p.ready_by_slot[k] || 0), 0) || "–"}</TableCell>)}
               <TableCell>{group.reduce((s, p) => s + p.ready_total, 0)}</TableCell>
             </>}>{pt =>

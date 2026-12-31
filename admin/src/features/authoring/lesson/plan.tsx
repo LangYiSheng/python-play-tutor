@@ -19,9 +19,10 @@ import { errorMessage } from "@/lib/api";
 import { courseStudioApi, type KnowledgeChapter } from "@/lib/course-studio-api";
 import { materialBlocksApi, type ObjectiveQuestionKind } from "@/lib/material-blocks-api";
 import { useResource } from "@/lib/use-resource";
+import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import { kindColor, kindName, maxBatch } from "../bank/distribution";
 import { StoredQuestion } from "../question";
-import { SectionRows } from "../topic-sections";
+import { SectionHead, SectionRows, useTopicSections } from "../topic-sections";
 import {
   addToSelected, assign, buildRows, changeAmount, keyFor, kinds, lessonSelection, pageLimit, pageRange, switchPage, toggleQuestion,
   type LessonPlanState, type LessonResources, type LessonRow, type PagePlan,
@@ -107,7 +108,7 @@ function Choices({ courseId, row, fresh, picks, locked, update }: {
 }) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [number, setNumber] = useState(1);
-  const [size, setSize] = useState(10);
+  const [size, setSize] = useState(DEFAULT_PAGE_SIZE);
   const { existing, page, candidates, issue } = row;
   const selectedIds = new Set(page.slots.map((s) => picks.get(s.id)).filter(Boolean));
   const added = new Set(picks.values());
@@ -169,12 +170,17 @@ type SetupProps = LessonPlanProps & {
 function Setup({ courseId, materialId, pageNo, draft, busy, initial, data, chapter, onNext, onClose, onSelectChapter }: SetupProps) {
   const [rows, setRows] = useState(() => buildRows(chapter, data, draft, initial));
   const [index, setIndex] = useState(() => Math.max(0, rows.findIndex((row) => row.sourcePages.includes(pageNo))));
-  const [size, setSize] = useState(25);
+  const [size, setSize] = useState(DEFAULT_PAGE_SIZE);
   const main = useRef<HTMLDivElement>(null);
   const [previous, setPrevious] = useState<{ rows: LessonRow[]; message: string }>();
   const [fresh, setFresh] = useState(initial?.fresh ?? !!draft);
   const pageNumber = Math.floor(index / size) + 1;
   const active = rows[index];
+  const sections = useTopicSections(
+    rows.slice((pageNumber - 1) * size, pageNumber * size),
+    row => chapter.points.find(pt => pt.id === row.page.knowledge_point_id)?.section,
+    row => row === active,
+  );
   const possible = rows.filter((row) => !row.issue && row.page.question_ids.length < pageLimit);
   const locations = new Set(possible.map((row) => row.page.after_page_no));
   const selected = possible.filter((row) => row.page.enabled);
@@ -291,21 +297,19 @@ function Setup({ courseId, materialId, pageNo, draft, busy, initial, data, chapt
                   <Table aria-label="随堂练习题型分布">
                     <TableHeader>
                       <TableRow>
-                        <TableHead>
+                        <SectionHead sections={sections}>
                           <span className="lp-topic">
                             {!draft && <Checkbox aria-label="全选可出题页" checked={all || (selected.length ? "indeterminate" : false)}
                               disabled={busy || !possible.length} onCheckedChange={toggleAll} />}
                             知识点与课件页
                           </span>
-                        </TableHead>
+                        </SectionHead>
                         {kinds.map((kind) => <TableHead key={kind}><Type kind={kind} /></TableHead>)}
                         <TableHead>新增</TableHead><TableHead>已有</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      <SectionRows items={rows.slice((pageNumber - 1) * size, pageNumber * size)}
-                        section={r => chapter.points.find(pt => pt.id === r.page.knowledge_point_id)?.section}
-                        reveal={r => r.page === active.page} summary={group => {
+                      <SectionRows sections={sections} summary={group => {
                           const slots = group.flatMap(r => r.page.enabled ? r.page.slots : []);
                           return <>
                             {kinds.map(kind => <TableCell key={kind}>{slots.filter(s => s.kind === kind).length || "–"}</TableCell>)}

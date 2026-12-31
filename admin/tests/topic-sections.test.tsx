@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { TopicTree, SectionRows } from "../src/features/authoring/topic-sections";
+import { TopicTree, SectionHead, SectionRows, useTopicSections } from "../src/features/authoring/topic-sections";
 import { TypeRatio } from "../src/features/assessments/type-ratio";
 import { PracticeDrawPlan } from "../src/features/assessments/practice-draw-plan";
 import type { ComponentProps } from "react";
@@ -23,17 +23,44 @@ it("expands the active point's section and selects a whole collapsed section", (
   expect(screen.getByText("知识点2")).toBeVisible();
 });
 
-it("keeps group totals visible when collapsed and only renders expanded rows", () => {
-  render(<table><tbody><SectionRows items={items} section={row => row.section}
+function Matrix({ points }: { points: KnowledgePointItem[] }) {
+  const sections = useTopicSections(points, p => p.section);
+  return <table>
+    <thead><tr><SectionHead sections={sections}>知识点</SectionHead><th>题量</th></tr></thead>
+    <tbody><SectionRows sections={sections}
     summary={rows => <td>{rows.length * 5} 道</td>}>
     {p => <tr key={p.id}><td>{p.title}</td></tr>}
-  </SectionRows></tbody></table>);
+    </SectionRows></tbody>
+  </table>;
+}
+
+it("keeps section totals visible and synchronizes the header with individual disclosure buttons", () => {
+  render(<Matrix points={items} />);
   expect(screen.getByText("50 道")).toBeVisible();
   expect(screen.getByText("25 道")).toBeVisible();
   expect(screen.getByText("30 道")).toBeVisible();
   fireEvent.click(screen.getByRole("button",{name:/5.1 序列/}));
   expect(screen.queryByText("知识点2")).toBeNull();
   expect(screen.getByText("50 道")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name:"全部展开"}));
+  expect(screen.getAllByText(/^知识点\d+$/)).toHaveLength(21);
+  expect(screen.getByRole("button", {name:"全部收起"})).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name:/5.2 集合/}));
+  expect(screen.getByRole("button", {name:"全部展开"})).toBeVisible();
+  expect(screen.queryByText("知识点11")).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name:/5.2 集合/}));
+  fireEvent.click(screen.getByRole("button", {name:"全部收起"}));
+  expect(screen.queryAllByText(/^知识点\d+$/)).toHaveLength(0);
+  expect(screen.getByText("25 道")).toBeVisible();
+});
+
+it("offers bulk disclosure only when a matrix has sections, including fallback ranges", () => {
+  const points = items.map(p => ({ ...p, section: "" }));
+  const view = render(<Matrix points={points.slice(0,3)} />);
+  expect(screen.queryByRole("button", { name:/全部/ })).toBeNull();
+  view.rerender(<Matrix points={points} />);
+  fireEvent.click(screen.getByRole("button", { name:"全部展开" }));
+  expect(screen.getByText("知识点21")).toBeVisible();
 });
 
 it("shows counts and percentages from the entire paper, ignoring zeroes", () => {
@@ -58,6 +85,12 @@ it("shows the complete fill plan, keeps hidden sections in the total and pins on
   render(<PracticeDrawPlan {...props}/>);
   expect(screen.getByRole("img")).toHaveAccessibleName("单选 63 道 · 60%，多选 21 道 · 20%，判断 21 道 · 20%");
   expect(screen.queryByText("知识点20")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "全部展开" }));
+  expect(screen.getByText("知识点20")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "全部收起" }));
+  expect(screen.getByRole("img")).toHaveAccessibleName("单选 63 道 · 60%，多选 21 道 · 20%，判断 21 道 · 20%");
+  expect(change).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", {name:/5.1 序列/}));
   fireEvent.click(screen.getByRole("button",{name:/增加 知识点1 单选/}));
   expect(change).toHaveBeenCalledExactlyOnceWith(rows[0].goal, expect.objectContaining({
     pool_by_kind: { single_choice:4, multiple_choice:1, boolean:1 }, by_kind:{},

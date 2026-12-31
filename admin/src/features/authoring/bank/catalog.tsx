@@ -10,6 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useAuthoringFlow } from "@/features/assessments/authoring-flow";
 import { chapterName, formatChapterLabel } from "@/features/chapter-studio/chapter-title";
 import { useResource } from "@/lib/use-resource";
+import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import type { KnowledgeChapter, KnowledgeOverview } from "@/lib/course-studio-api";
 import { kindName, topicsOf, types, type Topic } from "./distribution";
 import { TopicTree } from "../topic-sections";
@@ -159,7 +160,7 @@ function Matrix({ rows, filter }: { rows: Axis[]; filter: CatalogFilter }) {
   const flow = useAuthoringFlow();
   const [query, setQuery] = useState("");
   const [coverage, setCoverage] = useState("all");
-  const [size, setSize] = useState(10);
+  const [size, setSize] = useState(DEFAULT_PAGE_SIZE);
   const [focusPage, setFocusPage] = useState(1);
   const summary = !filter.chapter;
   const dimension = summary ? "章节" : "知识点";

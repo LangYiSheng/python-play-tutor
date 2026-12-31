@@ -117,8 +117,8 @@ it("shows request errors and supports a refresh", async () => {
   expect(await screen.findByText("近 7 天暂无服务器判题提交记录")).toBeVisible();
 });
 
-it("loads the next page of submissions after ten results", async () => {
-  const records = Array.from({ length: 13 }, (_, i) => ({
+it("loads the next page of submissions after 25 results", async () => {
+  const records = Array.from({ length: 28 }, (_, i) => ({
     ...row, id: String(i + 1), question_title: `题目 ${i + 1}`,
   }));
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
@@ -130,9 +130,9 @@ it("loads the next page of submissions after ten results", async () => {
   }));
   const user = userEvent.setup();
   render(<Judge classroomId={1} canManage={false} />);
-  expect(await screen.findByText("第 1–10 条，共 13 条")).toBeVisible();
+  expect(await screen.findByText("第 1–25 条，共 28 条")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "下一页" }));
-  expect(await screen.findByText("题目 11")).toBeVisible();
+  expect(await screen.findByText("题目 26")).toBeVisible();
   expect(screen.queryByText("题目 1")).toBeNull();
   expect(screen.getByRole("button", { name: "下一页" })).toBeDisabled();
 });

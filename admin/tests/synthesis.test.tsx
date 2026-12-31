@@ -255,25 +255,25 @@ it('clamps out-of-bounds page back to valid maxPage and re-reads valid rows when
     if (!shrunk) {
       const items =
         requestedPage === 1
-          ? Array.from({ length: 10 }, (_, idx) => ({ ...task, id: idx + 1, title: `运行任务 ${idx + 1}` }))
-          : Array.from({ length: 5 }, (_, idx) => ({ ...task, id: idx + 11, title: `运行任务 ${idx + 11}` }));
+          ? Array.from({ length: 25 }, (_, idx) => ({ ...task, id: idx + 1, title: `运行任务 ${idx + 1}` }))
+          : Array.from({ length: 5 }, (_, idx) => ({ ...task, id: idx + 26, title: `运行任务 ${idx + 26}` }));
       return {
         items,
-        total: 15,
-        counts: { running: 15, failed: 0, interrupted: 0, done: 0 },
+        total: 30,
+        counts: { running: 30, failed: 0, interrupted: 0, done: 0 },
       };
     }
     if (requestedPage > 1) {
       return {
         items: [],
         total: 8,
-        counts: { running: 8, failed: 0, interrupted: 0, done: 7 },
+        counts: { running: 8, failed: 0, interrupted: 0, done: 22 },
       };
     }
     return {
       items: Array.from({ length: 8 }, (_, idx) => ({ ...task, id: idx + 1, title: `剩余任务 ${idx + 1}` })),
       total: 8,
-      counts: { running: 8, failed: 0, interrupted: 0, done: 7 },
+      counts: { running: 8, failed: 0, interrupted: 0, done: 22 },
     };
   });
 
@@ -283,14 +283,14 @@ it('clamps out-of-bounds page back to valid maxPage and re-reads valid rows when
   });
   expect(screen.getByText('运行任务 1')).toBeInTheDocument();
 
-  // Navigate to page 2 while total=15
+  // Navigate to page 2 while total=30
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: '下一页' }));
     await Promise.resolve();
   });
-  expect(screen.getByText('运行任务 11')).toBeInTheDocument();
+  expect(screen.getByText('运行任务 26')).toBeInTheDocument();
 
-  // Running tasks shrink from 15 -> 8 on next poll: page=2 clamps back to page=1 and immediately re-fetches page=1
+  // Running tasks shrink from 30 -> 8 on next poll: page=2 clamps back to page=1 and immediately re-fetches page=1
   shrunk = true;
   await act(async () => {
     await vi.advanceTimersByTimeAsync(5000);

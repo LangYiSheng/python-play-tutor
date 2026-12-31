@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { analyticsScopeKey, type AnalyticsScope } from "@/lib/analytics-scope";
 import { useDebouncedQuery } from "@/lib/use-debounced-query";
+import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import { AnalyticsLoadError } from "./shared/analytics-load-error";
 import { ArchivedScopeNotice } from "./shared/archived-scope-notice";
 import { KnowledgeTreemap } from "./mistakes/knowledge-treemap";
@@ -63,7 +64,7 @@ export function MistakesPage({
   const [urlState, updateUrl] = useMistakesUrlState(`${courseId}::${scopeKey}`);
   const [page, setPageRaw] = useState(1);
   const setPage = useCallback((next: number) => setPageRaw(clampMistakesPage(next)), []);
-  const [size, setSize] = useState(10);
+  const [size, setSize] = useState(DEFAULT_PAGE_SIZE);
   const [searchInput, setSearchInput] = useState(urlState.search);
   const [selectedStarId, setSelectedStarId] = useState<number | null>(() =>
     urlState.kpFilter && urlState.kpFilter > 0 ? urlState.kpFilter : null,

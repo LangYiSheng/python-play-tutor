@@ -266,23 +266,23 @@ it("preserves numeric Chinese sorting, cross-page selection, and 500-student cap
 
   // Leading zeros + numeric sort puts 00000001 first despite reverse server order
   expect(await screen.findByText("00000001")).toBeVisible();
-  expect(screen.getByText("第 1–10 条，共 501 条")).toBeVisible();
+  expect(screen.getByText("第 1–25 条，共 501 条")).toBeVisible();
 
-  // Select page 1 (10 students) -> 501 total exceeds 500 so "选择全部筛选结果" is hidden
+  // Select page 1 (25 students) -> 501 total exceeds 500 so "选择全部筛选结果" is hidden
   await user.click(screen.getByRole("checkbox", { name: "选择本页学生" }));
-  expect(screen.getByText("已选择 10 名学生")).toBeVisible();
+  expect(screen.getByText("已选择 25 名学生")).toBeVisible();
   expect(screen.queryByRole("button", { name: /选择全部筛选结果/ })).toBeNull();
 
   // Navigate to page 2 -> cross-page selection preserved
   await user.click(screen.getByRole("button", { name: "下一页" }));
-  expect(await screen.findByText("00000011")).toBeVisible();
-  expect(screen.getByText("已选择 10 名学生")).toBeVisible();
-  await user.click(screen.getByRole("checkbox", { name: "选择00000011" }));
-  expect(screen.getByText("已选择 11 名学生")).toBeVisible();
+  expect(await screen.findByText("00000026")).toBeVisible();
+  expect(screen.getByText("已选择 25 名学生")).toBeVisible();
+  await user.click(screen.getByRole("checkbox", { name: "选择00000026" }));
+  expect(screen.getByText("已选择 26 名学生")).toBeVisible();
 });
 
 it("hides redundant select-all-filtered button at 100% selection and omits redundant X icon on 取消选择 in Students", async () => {
-  const roster = Array.from({ length: 12 }, (_, idx) => ({
+  const roster = Array.from({ length: 27 }, (_, idx) => ({
     id: idx + 1,
     student_id: `202500${String(idx + 1).padStart(2, "0")}`,
     name: `同学${idx + 1}`,
@@ -294,29 +294,29 @@ it("hides redundant select-all-filtered button at 100% selection and omits redun
   render(<Students classroomId={7} />);
 
   await screen.findByText("20250001");
-  // Select page 1 (10 of 12): select-all-filtered button should be visible
+  // Select page 1 (25 of 27): select-all-filtered button should be visible
   await user.click(screen.getByRole("checkbox", { name: "选择本页学生" }));
-  expect(screen.getByText("已选择 10 名学生")).toBeVisible();
-  const selectAllFiltered = screen.getByRole("button", { name: "选择全部筛选结果（12）" });
+  expect(screen.getByText("已选择 25 名学生")).toBeVisible();
+  const selectAllFiltered = screen.getByRole("button", { name: "选择全部筛选结果（27）" });
   expect(selectAllFiltered).toBeVisible();
 
   // 取消选择 button is concise with no redundant X svg icon
   const cancelBtn = screen.getByRole("button", { name: "取消选择" });
   expect(cancelBtn.querySelector("svg")).toBeNull();
 
-  // Click 选择全部筛选结果（12） -> 100% selected, redundant button hides to keep single-row bar
+  // Selecting all filtered students hides the now redundant action.
   await user.click(selectAllFiltered);
-  expect(screen.getByText("已选择 12 名学生")).toBeVisible();
+  expect(screen.getByText("已选择 27 名学生")).toBeVisible();
   expect(screen.queryByRole("button", { name: /选择全部筛选结果/ })).toBeNull();
 
-  // Uncheck one student -> drops below 100%, button reappears
+  // Clearing one student brings back the action.
   await user.click(screen.getByRole("checkbox", { name: "选择20250001" }));
-  expect(screen.getByText("已选择 11 名学生")).toBeVisible();
-  expect(screen.getByRole("button", { name: "选择全部筛选结果（12）" })).toBeVisible();
+  expect(screen.getByText("已选择 26 名学生")).toBeVisible();
+  expect(screen.getByRole("button", { name: "选择全部筛选结果（27）" })).toBeVisible();
 });
 
 it("indexes classrooms by courseId and slices rows before rendering in GlobalCourses, and supports AbortSignal in fileBlob", async () => {
-  const coursesData = Array.from({ length: 25 }, (_, i) => ({
+  const coursesData = Array.from({ length: 28 }, (_, i) => ({
     id: i + 1,
     name: `课程 ${i + 1}`,
     teacher_id: 1,
@@ -342,10 +342,10 @@ it("indexes classrooms by courseId and slices rows before rendering in GlobalCou
   );
 
   expect(screen.getByText("2 个班 · 计科一班、计科二班")).toBeVisible();
-  expect(screen.getByText("第 1–10 条，共 25 条")).toBeVisible();
-  expect(screen.queryByText("课程 11")).toBeNull();
+  expect(screen.getByText("第 1–25 条，共 28 条")).toBeVisible();
+  expect(screen.queryByText("课程 26")).toBeNull();
   await user.click(screen.getByRole("button", { name: "下一页" }));
-  expect(await screen.findByText("课程 11")).toBeVisible();
+  expect(await screen.findByText("课程 26")).toBeVisible();
 
   // Verify fileBlob forwards AbortSignal
   setToken("teacher-token");

@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { QuestionCandidate } from "@/lib/types";
+import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import type {
   ActivityAssemblyCategory,
   ActivityInventoryPoint,
@@ -40,7 +41,7 @@ import {
   type FixedPosition,
 } from "./fixed-composition";
 import { MatrixQuantity } from "./matrix-quantity";
-import { SectionRows } from "@/features/authoring/topic-sections";
+import { SectionHead, SectionRows, useTopicSections } from "@/features/authoring/topic-sections";
 import { TypeRatio } from "./type-ratio";
 import { QuestionSource } from "./question-source";
 import { questionKindMeta } from "./studio-v2-shared";
@@ -90,6 +91,7 @@ function Distribution({
   pool: readonly QuestionCandidate[];
 }) {
   const { plan, slots, locked, onChange } = props;
+  const sections = useTopicSections(topics, p => p.section);
   const missingCode = plan.filter((p) => !p.questionId && codingSlots.has(p.slot)).length;
   const count = (slot: string) => plan.filter((p) => p.slot === slot).length;
   const chosen = new Set(plan.map((p) => p.questionId));
@@ -98,7 +100,7 @@ function Distribution({
       <Table aria-label="按知识点和题型配题">
         <TableHeader>
           <TableRow>
-            <TableHead>知识点</TableHead>
+            <SectionHead sections={sections}>知识点</SectionHead>
             {slots.map((slot) => (
               <TableHead key={slot}>
                 <TypeName slot={slot} />
@@ -108,7 +110,7 @@ function Distribution({
           </TableRow>
         </TableHeader>
         <TableBody>
-          <SectionRows items={topics} section={p => p.section} summary={group => {
+          <SectionRows sections={sections} summary={group => {
             const ids = new Set(group.map(p => p.id));
             const assigned = plan.filter(p => ids.has(p.pointId));
             return <>
@@ -195,7 +197,7 @@ function PagedQuestions({
 }) {
   const [selected, open] = useState("");
   const [page, go] = useState(1);
-  const [size, resize] = useState(10);
+  const [size, resize] = useState(DEFAULT_PAGE_SIZE);
   const current = Math.min(page, Math.max(1, Math.ceil(rows.length / size)));
   const { DrawQuestion, points } = props;
   return (

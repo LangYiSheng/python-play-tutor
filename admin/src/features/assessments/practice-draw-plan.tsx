@@ -26,7 +26,7 @@ import { SLOT_TO_OBJECTIVE_API, type GoalRowView } from "./wizard-v2-shared-ui";
 import type { ObjectiveRightCanvasProps } from "./wizard-v2-objective-pane";
 import type { AuthoringFlow } from "./authoring-flow";
 import { MatrixQuantity } from "./matrix-quantity";
-import { SectionRows } from "@/features/authoring/topic-sections";
+import { SectionHead, SectionRows, useTopicSections } from "@/features/authoring/topic-sections";
 import { TypeRatio } from "./type-ratio";
 import { PreviewActions } from "./activity-preview-tools";
 
@@ -510,12 +510,13 @@ function TypeQuantity({ item, kind, plan }: { item: Topic; kind: (typeof kinds)[
 
 function MixMatrix({ plan }: { plan: Plan }) {
   const autoRows = plan.items.filter((i) => !i.exact).length;
+  const sections = useTopicSections(plan.items, item => item.row.pt.section);
   return (
     <div className="dp-matrix">
       <Table aria-label="按知识点调整各题型数量">
         <TableHeader>
           <TableRow>
-            <TableHead>{autoRows === plan.items.length && autoRows ? "知识点 · 每轮至少" : "知识点"}</TableHead>
+            <SectionHead sections={sections}>{autoRows === plan.items.length && autoRows ? "知识点 · 每轮至少" : "知识点"}</SectionHead>
             {kinds.map((k) => (
               <TableHead key={k}>
                 <TypeLabel kind={k} />
@@ -526,7 +527,7 @@ function MixMatrix({ plan }: { plan: Plan }) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          <SectionRows items={plan.items} section={item => item.row.pt.section} summary={group => <>
+          <SectionRows sections={sections} summary={group => <>
             {kinds.map(k => <TableCell key={k}>{group.reduce((n, i) => n + (i.byType[k] ?? 0), 0) || "–"}</TableCell>)}
             <TableCell>{group.reduce((n, i) => n + i.row.need, 0)}</TableCell>
             <TableCell>{group.reduce((n, i) => n + i.row.base, 0)}</TableCell>

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { analyticsScopeKey, type AnalyticsScope } from "@/lib/analytics-scope";
 import { useDebouncedQuery } from "@/lib/use-debounced-query";
+import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import { AnalyticsLoadError } from "./shared/analytics-load-error";
 import { ArchivedScopeNotice } from "./shared/archived-scope-notice";
 import { AssistantKpis } from "./assistant/assistant-kpis";
@@ -52,7 +53,7 @@ export function AssistantStatsPage({
 }) {
   const scopeKey = analyticsScopeKey(scope);
   const [urlState, updateUrl] = useAssistantUrlState(`${courseId}::${scopeKey}`);
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [studentLabels, setStudentLabels] = useState<Record<number, string>>({});
   const [pageLabels, setPageLabels] = useState<Record<string, string>>({});
   const [questionLabels, setQuestionLabels] = useState<Record<string, string>>({});

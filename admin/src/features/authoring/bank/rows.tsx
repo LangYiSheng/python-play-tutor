@@ -83,7 +83,9 @@ function Row({ q, options, expanded, toggle }: { q: QuestionRow; options: Props;
         {q.status !== "ready" && <Badge variant={q.status === "draft" ? "warning" : "secondary"}>{statuses[q.status]}</Badge>}
         <div className="qb-attributes">
           <span>{q.difficulty || "—"}</span>
-          <span title={usage} className={q.usage === "assessment" ? "qb-exam" : ""}>{!student && used ? "已使用" : usage}</span>
+          <span title={usage} className={!student && !used && q.usage === "assessment" ? "qb-exam" : undefined}>
+            {!student && used ? "已使用" : usage}
+          </span>
         </div>
         <div className="qb-line-tools">
           {!student && q.status !== "ready" && (
@@ -91,9 +93,9 @@ function Row({ q, options, expanded, toggle }: { q: QuestionRow; options: Props;
               <Check />{q.needs_example_run ? "验证并通过" : "通过"}
             </Button>
           )}
-          <Button variant="ghost" size={expanded ? "sm" : "icon-sm"} aria-label={(student ? "查看" : "编辑") + q.title}
+          <Button variant="ghost" size="icon-sm" aria-label={(student ? "查看" : "编辑") + q.title}
             title={student ? "查看题目" : "编辑题目"} onClick={() => options.edit(q)}>
-            {student ? <Eye /> : <Pencil />}{expanded && (student ? "查看题目" : "编辑题目")}
+            {student ? <Eye /> : <Pencil />}
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={"更多操作 " + q.id} />}>

@@ -40,6 +40,7 @@ import type {
   CourseStudioJob,
 } from "@/lib/course-studio-api";
 import type { QuestionCandidate } from "@/lib/types";
+import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import { cn } from "cn";
 import { DraftQuestionDetail } from "./activity-draft-review-dialog";
 import { sortPracticeSelection } from "./assessment-fill";
@@ -785,7 +786,7 @@ export function FixedActivityRightCanvas({
   const [poolKind, setPoolKind] = useState("all");
   const [poolPoint, setPoolPoint] = useState<number | null>(null);
   const [poolPage, setPoolPage] = useState(1);
-  const [poolPageSize, setPoolPageSize] = useState(flow ? 10 : 8);
+  const [poolPageSize, setPoolPageSize] = useState(DEFAULT_PAGE_SIZE);
   const poolEligible = useMemo(
     () => flow && difficulty !== "all" ? eligibleAll.filter(q => q.difficulty === difficulty) : eligibleAll,
     [flow, difficulty, eligibleAll],

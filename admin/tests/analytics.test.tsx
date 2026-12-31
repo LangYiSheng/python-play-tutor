@@ -642,7 +642,7 @@ describe("learning analytics pages", () => {
     });
   });
 
-  it("constructs only current-page 10 × 5 = 50 grade cells for a 30-student × 5-exam classroom while preserving full-class stats", async () => {
+  it("constructs only current-page 25 × 5 = 125 grade cells for a 30-student × 5-exam classroom while preserving full-class stats", async () => {
     const students = Array.from({ length: 30 }, (_, idx) => ({
       id: idx + 1,
       student_id: `2026${String(idx + 1).padStart(4, "0")}`,
@@ -700,27 +700,27 @@ describe("learning analytics pages", () => {
     const user = userEvent.setup();
     const { container } = render(<GradesPage classroomId={9} classroomName="三十人测试班" />);
 
-    expect(await screen.findByText("第 1–10 条，共 30 条")).toBeVisible();
+    expect(await screen.findByText("第 1–25 条，共 30 条")).toBeVisible();
 
-    // DOM mounts 10 student rows and 10 × 5 = 50 grade cells
+    // DOM mounts 25 student rows and 25 × 5 = 125 grade cells
     const bodyRows = container.querySelectorAll("tbody tr");
-    expect(bodyRows).toHaveLength(10);
+    expect(bodyRows).toHaveLength(25);
     const mountedGradeCells = container.querySelectorAll("tbody td.px-3");
-    expect(mountedGradeCells).toHaveLength(50);
+    expect(mountedGradeCells).toHaveLength(125);
 
-    // Off-page students (11..30) were ONLY read during the 2 memoized stats passes (5 × 2 = 10 reads/student, 0 GradeCellContent constructed);
-    // Page 1 students (1..10) had 1 extra read per exam for GradeCellContent = 10 × 5 = 50 GradeCellContent constructions!
+    // Off-page students (26..30) were ONLY read during the 2 memoized stats passes (5 × 2 = 10 reads/student, 0 GradeCellContent constructed);
+    // Page 1 students (1..25) had 1 extra read per exam for GradeCellContent = 25 × 5 = 125 GradeCellContent constructions!
     expect(readsByStudent.get(1)).toBe(15);
-    expect(readsByStudent.get(11)).toBe(10);
+    expect(readsByStudent.get(26)).toBe(10);
     expect(readsByStudent.get(30)).toBe(10);
     const constructedCellsInitial = totalResultReads - 30 * 5 * 2;
-    expect(constructedCellsInitial).toBe(50);
+    expect(constructedCellsInitial).toBe(125);
 
-    // Flipping to page 2 reuses memoized stats (0 stats reads) and constructs ONLY 10 × 5 = 50 GradeCellContent cells!
+    // Flipping to page 2 reuses memoized stats (0 stats reads) and constructs ONLY 5 × 5 = 25 GradeCellContent cells!
     totalResultReads = 0;
     await user.click(screen.getByRole("button", { name: "下一页" }));
-    expect(await screen.findByText("第 11–20 条，共 30 条")).toBeVisible();
-    expect(totalResultReads).toBe(50);
+    expect(await screen.findByText("第 26–30 条，共 30 条")).toBeVisible();
+    expect(totalResultReads).toBe(25);
   });
 
   it("shares in-flight and 30s cached course insights across classrooms while clearing previous class rows and invalidating on token change", async () => {

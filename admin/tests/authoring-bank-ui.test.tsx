@@ -22,7 +22,7 @@ it("opens a populated branch, filters by matrix, and hands an empty cell to the 
   const q = {
     id: "q1", kind: "fill", title: "循环次数", prompt: "请回答这个循环执行了几次。", answer: ["6"],
     status: "ready", origin: "manual", source_type: "imported", source: { explanation: "每轮计一次。" },
-    chapter_ids: [9], knowledge_point_ids: [62], options: [], usages: [],
+    chapter_ids: [9], knowledge_point_ids: [62], options: [], usages: [], usage: "assessment", used_in_assessment: true,
   };
   vi.stubGlobal("fetch", async (path: string, options?: RequestInit) => {
     const url = new URL(path, location.origin);
@@ -50,11 +50,14 @@ it("opens a populated branch, filters by matrix, and hands an empty cell to the 
   await user.click(within(tree).getByText("循环"));
   await user.click(screen.getByRole("button", { name: "题型分布" }));
   const matrix = await screen.findByRole("table", { name: "各知识点题型分布" });
-  expect(within(matrix).getAllByRole("row")).toHaveLength(11);
+  expect(within(matrix).getAllByRole("row")).toHaveLength(14);
   await user.type(screen.getByRole("textbox", { name: "定位知识点" }), "目标13");
   await user.click(within(matrix).getByRole("button", { name: "目标13 · 填空 · 1 道" }));
   await waitFor(() => expect(calls.some(({ searchParams: p }) => p.get("bank") === "true" && p.get("grouped") === "true"
-    && p.get("kind") === "fill" && p.get("knowledge_point_id") === "62" && p.get("chapter_id") === "9")).toBe(true));
+    && p.get("size") === "25" && p.get("kind") === "fill" && p.get("knowledge_point_id") === "62" && p.get("chapter_id") === "9")).toBe(true));
+  const used = await screen.findByText("已使用");
+  expect(used).not.toHaveClass("qb-exam");
+  expect(used).toHaveAttribute("title", "测验专用");
   await user.click(await screen.findByText("循环次数"));
   expect(await screen.findByText(q.prompt)).toBeVisible();
   await user.click(within(matrix).getByRole("button", { name: "补题 · 目标13 · 单选" }));
@@ -128,6 +131,15 @@ it("shows real source ranges, pages by 25 and adds only to checked rows with und
   expect(await within(preview).findByText("内容2")).toBeVisible();
   expect(screen.getByText("第 1–25 条，共 26 条")).toBeVisible();
   await user.click(screen.getByRole("checkbox", { name: "选择第 3 页 要点1" }));
+  await user.click(screen.getByRole("button", { name: "全部展开" }));
+  expect(screen.getByRole("checkbox", { name: "选择第 27 页 要点25" })).toBeChecked();
+  await user.click(screen.getByRole("button", { name: "全部收起" }));
+  await user.click(screen.getByRole("button", { name: "全部展开" }));
+  expect(screen.getByRole("checkbox", { name: "选择第 3 页 要点1" })).not.toBeChecked();
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  expect(screen.getByRole("checkbox", { name: "选择第 28 页 要点26" })).toBeChecked();
+  expect(screen.queryByRole("button", { name: /全部展开|全部收起/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "上一页" }));
   await user.click(screen.getByRole("button", { name: "批量加题" }));
   await user.click(await screen.findByRole("menuitem", { name: /判断/ }));
   expect(screen.getByText(/已新增 25 道判断/)).toBeVisible();

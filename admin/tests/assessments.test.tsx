@@ -62,7 +62,7 @@ it("pages only the selected knowledge point and switches cleanly to exams tab an
   expect(requests.map((url) => url.searchParams.get("page"))).toEqual(["1", "2"]);
   expect(
     requests.every(
-      (url) => url.searchParams.get("knowledge_point_id") === "81" && url.searchParams.get("size") === "10",
+      (url) => url.searchParams.get("knowledge_point_id") === "81" && url.searchParams.get("size") === "25",
     ),
   ).toBe(true);
   expect(
@@ -93,7 +93,7 @@ it("handles reviewable draft filter and clears back to tab=bank", async () => {
     const page = Number(url.searchParams.get("page") || 1);
     return json({
       page,
-      total: 12,
+      total: 28,
       items: [
         {
           id: "q" + page,
@@ -1952,7 +1952,7 @@ it("approves all reviewable drafts across pages including code practice question
   }]);
   // Table reloaded after completion
   await waitFor(() => {
-    const pageLoads = listQueries.filter((p) => p.get("size") === "10");
+    const pageLoads = listQueries.filter((p) => p.get("size") === "25");
     expect(pageLoads.length).toBeGreaterThanOrEqual(2);
   });
   approvedIds = new Set();
@@ -2664,7 +2664,11 @@ it("supports search, kind filter, pagination, and reference page link in Activit
     />,
   );
 
-  // Page 1 shows first 5 of 7 items
+  expect(await screen.findByText("显示第 1–7 条，共 7 条")).toBeVisible();
+  const pager = screen.getByRole("combobox", { name: "每页条数" });
+  expect(pager).toHaveTextContent("25");
+  await user.click(pager);
+  await user.click(await screen.findByRole("option", { name: "5" }));
   expect(await screen.findByText("显示第 1–5 条，共 7 条")).toBeVisible();
   expect(screen.queryByText("批量草稿题 6")).not.toBeInTheDocument();
 

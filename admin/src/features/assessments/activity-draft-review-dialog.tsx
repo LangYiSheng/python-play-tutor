@@ -50,6 +50,7 @@ import {
   type ActivityPreviewQuestion,
 } from "@/lib/course-studio-api";
 import type { Question } from "@/lib/types";
+import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import { useResource } from "@/lib/use-resource";
 import { readReferenceSolution } from "../../../../shared/codingQuestions";
 import type { QuestionKind } from "../../../../shared/questions";
@@ -72,7 +73,7 @@ type DraftPreviewItem = ActivityPreviewQuestion & {
   source_type?: string | null;
 };
 
-const DRAFT_PAGE_SIZES = [5, 10, 20] as const;
+const DRAFT_PAGE_SIZES = [5, 10, 20, DEFAULT_PAGE_SIZE] as const;
 
 function unwrapAnswerValue(raw: unknown): unknown {
   return raw && typeof raw === "object" && !Array.isArray(raw) && "value" in raw
@@ -521,7 +522,7 @@ export function ActivityDraftReviewPanel({
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState<string>("all");
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState<number>(5);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [deletingItem, setDeletingItem] = useState<DraftPreviewItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApprovalError>("");

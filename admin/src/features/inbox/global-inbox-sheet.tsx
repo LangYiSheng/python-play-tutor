@@ -74,6 +74,7 @@ import { StructuredPreview } from "@/features/questions/structured-preview";
 import { api, errorMessage } from "@/lib/api";
 import { type CourseStudioJob } from "@/lib/course-studio-api";
 import { notifyInboxRefresh } from "@/lib/inbox-events";
+import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import { approveDraft, approveDrafts } from "@/features/questions/approve-drafts";
 import { ApprovalNotice, approvalIssue, type ApprovalError } from "@/features/questions/approval-notice";
 import { formatTimestamp } from "@/lib/time";
@@ -329,7 +330,7 @@ function InboxDrawer({
     scopeKey: courseId ?? "none",
   });
   const [qPageNum, setQPageNum] = useState(1);
-  const [qPageSize, setQPageSize] = useState<5 | 10 | 20>(10);
+  const [qPageSize, setQPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [detailMap, setDetailMap] = useState<Record<string, Question>>({});
   const [detailLoadingIds, setDetailLoadingIds] = useState<Set<string>>(() => new Set());
@@ -1603,7 +1604,7 @@ function InboxDrawer({
                   </div>
                 )}
 
-                {/* Full pager with page size 5/10/20 + page numbers */}
+                {/* Full pager with page numbers */}
                 {qTotal > 0 && (
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-xs text-muted-foreground">
                     <span className="tabular-nums">
@@ -1614,11 +1615,12 @@ function InboxDrawer({
                         aria-label="每页条数"
                         className="h-7 w-22 text-xs"
                         value={String(qPageSize)}
-                        onValueChange={(v) => setQPageSize(Number(v) as 5 | 10 | 20)}
+                        onValueChange={(v) => setQPageSize(Number(v))}
                       >
                         <option value="5">5 条/页</option>
                         <option value="10">10 条/页</option>
                         <option value="20">20 条/页</option>
+                        <option value={DEFAULT_PAGE_SIZE}>{DEFAULT_PAGE_SIZE} 条/页</option>
                       </SelectField>
                       <Button
                         variant="outline"

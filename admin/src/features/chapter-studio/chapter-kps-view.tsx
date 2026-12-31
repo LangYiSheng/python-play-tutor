@@ -41,9 +41,10 @@ import type {
   KnowledgePointItem,
 } from "@/lib/course-studio-api";
 import type { Chapter } from "@/lib/types";
+import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import { formatChapterLabel, hasChapterPrefix } from "./chapter-title";
 
-const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
+const PAGE_SIZE_OPTIONS = [10, 20, DEFAULT_PAGE_SIZE, 50] as const;
 
 export interface ChapterKpsViewProps {
   courseId: number;
@@ -88,7 +89,7 @@ export function ChapterKpsView({
   const [sectionFilter, setSectionFilter] = useState("all");
   const [onlyZeroQuestions, setOnlyZeroQuestions] = useState(initialOnlyZero);
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState<number>(20);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
 
   const [extractOpen, setExtractOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);

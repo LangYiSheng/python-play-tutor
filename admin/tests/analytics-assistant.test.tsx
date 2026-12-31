@@ -471,8 +471,8 @@ describe("AssistantStatsPage 5-tab redesign (F-A01..F-A09)", () => {
         urls.push(url);
         const base = makeBase(url);
         base.page_items = hasRows
-          ? { total: 200000, page: 10000, size: 10, items: base.page_items!.items }
-          : { total: 0, page: Number(new URL(url, location.origin).searchParams.get("page") ?? 1), size: 10, items: [] };
+          ? { total: 300000, page: 10000, size: 25, items: base.page_items!.items }
+          : { total: 0, page: Number(new URL(url, location.origin).searchParams.get("page") ?? 1), size: 25, items: [] };
         return Response.json(base);
       }),
     );
@@ -482,7 +482,7 @@ describe("AssistantStatsPage 5-tab redesign (F-A01..F-A09)", () => {
     await waitFor(() => expect(urls.some((u) => u.includes("page=10000"))).toBe(true));
     expect(urls.some((u) => u.includes("page=10001"))).toBe(false);
     expect(location.search).not.toContain("p_page=10001");
-    await waitFor(() => expect(urls.some((u) => u.includes("page=1&size=10"))).toBe(true));
+    await waitFor(() => expect(urls.some((u) => u.includes("page=1&size=25"))).toBe(true));
     unmount();
 
     hasRows = true;
@@ -535,9 +535,9 @@ describe("AssistantStatsPage 5-tab redesign (F-A01..F-A09)", () => {
             ];
           }
           base.page_items = {
-            total: 200000,
+            total: 300000,
             page: Number(p.get("page") ?? 1),
-            size: 10,
+            size: 25,
             items: base.page_items!.items,
           };
         }

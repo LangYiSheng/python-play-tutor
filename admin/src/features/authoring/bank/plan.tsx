@@ -12,6 +12,7 @@ import type { BankPlanProps } from "@/features/assessments/authoring-flow";
 import type { KnowledgeChapter, KnowledgeOverview } from "@/lib/course-studio-api";
 import { TopicTree } from "../topic-sections";
 import { useResource } from "@/lib/use-resource";
+import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import {
   asChapterPlan, chapterRows, initialBankPlan, kindColor, kindName, maxBatch, maxCoding, maxColumn,
   remaining, resize, slotsOf, spread, sum, topicsOf, totalsOf, types, updateScope, type Distribution,
@@ -147,7 +148,7 @@ function Setup({ chapters, ...props }: BankPlanProps & { chapters: KnowledgeChap
   const [keep, setKeep] = useState<number[]>([]);
   const [notice, setNotice] = useState("");
   const [page, setPage] = useState(1);
-  const [size, setSize] = useState(10);
+  const [size, setSize] = useState(DEFAULT_PAGE_SIZE);
   const topics = plan.byChapter ? chapterRows(chapters) : points;
   const totals = totalsOf(plan);
   const total = sum(totals);
