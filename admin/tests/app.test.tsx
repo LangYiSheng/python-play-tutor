@@ -158,7 +158,7 @@ it("distinguishes global and classroom navigation and exposes the sidebar's togg
   await screen.findByRole("heading", { name: "图谱课程 3" }, { timeout: 5000 });
   expect(screen.queryByLabelText("待审批")).not.toBeInTheDocument();
 
-  const navNames = ["课程概览", "备课与章节", "题库与试卷", "班级与安排", "学期统计"];
+  const navNames = ["课程概览", "备课与章节", "智能题库", "班级与安排", "学期统计"];
   const icons = navNames.map(name => {
     const icon = screen.getByRole("link", { name: new RegExp(name) }).querySelector("svg");
     expect(icon).toHaveAttribute("aria-hidden", "true");
@@ -458,6 +458,7 @@ it("remembers a roster selection per course and normalizes invalid class links",
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url.endsWith("/auth/me")) return json({id:17,name:"老师",role:"teacher"});
     if (url.endsWith("/teacher/courses")) return json([{id:30,name:"甲课"},{id:40,name:"乙课"},{id:50,name:"新课"}]);
+    if (url.includes("/creation/notices/")) return json([]);
     if (url.includes("/teacher/courses/30/classrooms")) return json(rooms.filter(r => r.course_id === 30));
     if (isClassroomsUrl(url)) return json(rooms);
     if (url.endsWith('/students')) return json([]);
@@ -660,6 +661,7 @@ it("probes /teacher/judge/service without 404 overview paths, exposes admin Hub 
     requestedUrls.push(url);
     if (url.endsWith("/auth/me")) return json({ id: 1, name: "管理员", role: "admin" });
     if (url.endsWith("/teacher/courses")) return json([{ id: 30, name: "Python入门", teacher_id: 1 }]);
+    if (url.includes("/creation/notices/")) return json([]);
     if (isClassroomsUrl(url)) return json([{ id: 31, course_id: 30, name: "一班", status: "active" }]);
     if (url.endsWith("/teacher/course/packages")) return json({ items: [], unavailable: 0 });
     if (url.includes("/teacher/judge/service")) {
@@ -1473,6 +1475,7 @@ it("updates document.title dynamically across login, hub, course, and admin rout
     "fetch",
     vi.fn(async (url: string) => {
       requestedUrls.push(url);
+      if (url.includes("/creation/notices/")) return json([]);
       if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "admin" });
       if (url.endsWith("/teacher/courses")) {
         return json([{ id: 9, name: "Python程序设计", teacher_id: 1, teacher_name: "王老师" }]);
@@ -1613,6 +1616,7 @@ it("auto-collapses main sidebar on <= 1280px studio routes, restores user prefer
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
+        if (url.includes("/creation/notices/")) return json([]);
         if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "teacher" });
         if (url.endsWith("/teacher/courses")) {
           return json([{ id: 3, name: "2026秋 Python 程序设计与人工智能导论", teacher_id: 1 }]);
@@ -1643,15 +1647,15 @@ it("auto-collapses main sidebar on <= 1280px studio routes, restores user prefer
     const user = userEvent.setup();
     render(<App />);
 
-    // 1. At 1280px on default 备课与章节 (/teacher/courseware?course=3), sidebar auto-collapses
-    const expandBtn = await screen.findByRole("button", { name: "展开导航" });
-    expect(expandBtn).toHaveAttribute("aria-expanded", "false");
-    expect(document.querySelector(".workbench")).toHaveClass("sidebar-collapsed");
-
-    // Topbar course switcher exposes full title tooltip and widened responsive max-width
+    // Wait for the course-scoped workbench before taking a reference to its navigation.
     const courseSwitcher = await screen.findByRole("combobox", { name: "切换课程" });
     expect(courseSwitcher).toHaveAttribute("title", "2026秋 Python 程序设计与人工智能导论");
     expect(courseSwitcher.className).toContain("max-w-[min(24rem,36vw)]");
+
+    // 1. At 1280px on default 备课与章节 (/teacher/courseware?course=3), sidebar auto-collapses
+    const expandBtn = screen.getByRole("button", { name: "展开导航" });
+    expect(expandBtn).toHaveAttribute("aria-expanded", "false");
+    expect(document.querySelector(".workbench")).toHaveClass("sidebar-collapsed");
 
     // 2. Manual expand works without mutating stored user preference
     await user.click(expandBtn);

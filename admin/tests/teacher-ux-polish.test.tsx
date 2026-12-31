@@ -2353,8 +2353,11 @@ describe("Teacher UX polish Round 8 — concise activity rows, overflow unpublis
     );
 
     const coreOps = await screen.findByRole("region", { name: "课件核心操作" });
-    const doneBadges = within(coreOps).getAllByText(/已完成|已配置/);
-    expect(doneBadges).toHaveLength(3);
+    const continueQuiz = within(coreOps).getByRole("button", { name: /随堂.*继续配置/ });
+    expect(continueQuiz).toBeEnabled();
+    expect(continueQuiz.className).not.toContain("emerald");
+    const doneBadges = within(coreOps).getAllByText("已完成");
+    expect(doneBadges).toHaveLength(2);
     for (const b of doneBadges) {
       expect(b).toHaveAttribute("data-variant", "secondary");
       expect(b.className).not.toContain("emerald");
