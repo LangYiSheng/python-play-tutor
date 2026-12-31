@@ -209,6 +209,24 @@ def dynamic_practice_question_ids(db: Session, course_id: int, user: User) -> se
     return set(_dynamic_practice_matches(db, course_id, specs))
 
 
+def questions_used_by_practices(
+    db: Session, course_id: int, activities: Iterable[Activity], question_ids: set[str], inline_ids: set[str],
+) -> set[str]:
+    """Protect other live draws, including drafts, without disclosing other owners' titles."""
+    specs = []
+    for activity in activities:
+        if activity.course_instance_id != course_id or activity.kind != "practice" or activity.deleted_at is not None:
+            continue
+        spec = _parse_dynamic_practice_spec(
+            activity.id, activity.title, activity.chapter_id, activity.owner_id, activity.content,
+        )
+        if spec is not None:
+            specs.append(spec)
+    return set(_dynamic_practice_matches(
+        db, course_id, specs, question_ids=sorted(question_ids), inline_excluded=inline_ids,
+    ))
+
+
 def inserted_page_question_ids(db: Session, course_id: int) -> set[str]:
     """All question IDs bound to live exercise inserted pages across one course."""
     rows = db.scalars(

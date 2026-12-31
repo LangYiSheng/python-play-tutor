@@ -28,6 +28,88 @@ const plan = { id: 'preview', confirmation: '章节一', remove: [{kind:'chapter
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), {status, headers: {'Content-Type':'application/json'}});
 afterEach(() => vi.unstubAllGlobals());
 
+const quiz = {kind: "activity", id: "quiz", title: "流程自动化测验"};
+const bank = Array.from({length: 8}, (_, i) => ({kind: "question", id: `q${i}`, title: `第 ${i + 1} 道绑定题`}));
+function activityPlan(include: boolean, pool = false) {
+  return {
+    ...plan, id: include ? "with-bank" : "activity-only", confirmation: quiz.title,
+    related_question_count: 8,
+    activity_question_cleanup: {scope: pool ? "chapter_pool" : "bound", protected_count: 1, pool_chapters: pool ? 1 : 0},
+    remove: include ? [quiz, ...bank] : [quiz],
+    preserve: [
+      ...(include ? [] : bank),
+      {kind: "question", id: "q9", title: "另一份题单的题", reason: "其他活动仍绑定这道题", count: 1},
+      {kind: "history", title: "试卷与成绩", count: 1},
+    ],
+  };
+}
+
+it("默认只删活动，选择绑定题后仅确认新的预览，并保留共享题和历史成绩", async () => {
+  const done = vi.fn(), calls = vi.fn();
+  const user = userEvent.setup();
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+    const payload = JSON.parse(String(init.body));
+    calls(url, payload);
+    if (url.endsWith("/confirm")) return json({ok: true});
+    if (payload.include_related_questions) await pending;
+    return json(activityPlan(payload.include_related_questions));
+  }));
+  const targets = [{kind: "activity" as const, id: quiz.id}];
+  render(<ContentDeleteDialog courseId={24} targets={targets} onClose={vi.fn()} onDone={done} />);
+  const checkbox = await screen.findByRole("checkbox", {name: /同时删除绑定的题目/});
+  expect(checkbox).not.toBeChecked();
+  expect(calls).toHaveBeenCalledWith("/api/teacher/courses/24/content-deletions/preview", {targets});
+  expect(screen.getByRole("button", {name: "仅删除活动"})).toBeEnabled();
+  await user.click(checkbox);
+  expect(screen.getByRole("button", {name: "更新范围中…"})).toBeDisabled();
+  release();
+  const apply = await screen.findByRole("button", {name: "删除活动和 8 道题"});
+  expect(calls).toHaveBeenLastCalledWith("/api/teacher/courses/24/content-deletions/preview", {targets, include_related_questions: true});
+  expect(screen.getByText("其他活动仍绑定这道题")).toBeVisible();
+  expect(screen.getByText(/试卷与成绩/)).toBeVisible();
+  await user.click(screen.getByText("查看 8 道题"));
+  expect(screen.getByText(bank[0].title)).toBeVisible();
+  await user.click(apply);
+  await waitFor(() => expect(done).toHaveBeenCalledWith(8));
+  expect(calls).toHaveBeenLastCalledWith("/api/teacher/courses/24/content-deletions/with-bank/confirm", {
+    confirmation: quiz.title, confirmed: true,
+  });
+});
+
+it("整章题池明确覆盖未选的知识点，取消勾选或切换目标后不沿用清理选项", async () => {
+  const user = userEvent.setup(), calls = vi.fn();
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+    const payload = JSON.parse(String(init.body));
+    calls(payload);
+    return json(activityPlan(payload.include_related_questions, true));
+  }));
+  const view = (id: string) => <ContentDeleteDialog courseId={24} targets={[{kind:"activity",id}]} onClose={vi.fn()} onDone={vi.fn()} />;
+  const {rerender} = render(view("draw"));
+  const option = await screen.findByRole("checkbox", {name:/同时清理本章练习题池/});
+  expect(screen.getByText(/包括本次练习未选的知识点/)).toBeVisible();
+  await user.click(option);
+  expect(await screen.findByRole("button", {name:/删除活动和 8 道题/})).toBeEnabled();
+  await user.click(option);
+  expect(await screen.findByRole("button", {name:"仅删除活动"})).toBeEnabled();
+  expect(calls).toHaveBeenLastCalledWith({targets: [{kind:"activity",id:"draw"}]});
+  await user.click(option);
+  await screen.findByRole("button", {name:/删除活动和 8 道题/});
+  rerender(view("another"));
+  expect(await screen.findByRole("checkbox")).not.toBeChecked();
+  expect(calls).toHaveBeenCalledTimes(5);
+  expect(calls).toHaveBeenLastCalledWith({targets: [{kind:"activity",id:"another"}]});
+});
+
+it("所有关联题都需保留时不显示可执行的题库清理", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({...activityPlan(false), related_question_count: 0})));
+  render(<ContentDeleteDialog courseId={24} targets={[{kind:"activity",id:"quiz"}]} onClose={vi.fn()} onDone={vi.fn()} />);
+  expect(await screen.findByText(/关联的 1 道题需保留/)).toBeVisible();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.getByRole("button", {name:"仅删除活动"})).toBeEnabled();
+});
+
 it("分别显示正式学生、教师体验、练习调整及测验重算，单次确认即可处理", async () => {
   const done = vi.fn();
   const fetchMock = vi.fn(async (url: string) => url.endsWith("/confirm") ? json({ok: true}) : json({

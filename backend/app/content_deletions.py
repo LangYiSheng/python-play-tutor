@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
+from .activity_question_cleanup import activity_question_cleanup
 from .auth import as_utc, require_teacher
 from .chapter_maps import reconcile_course_first_chapter_map
 from .course_content.analytics_scope import formal_students
@@ -254,6 +255,17 @@ def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded
         if act_key in questions_by_activity:
             questions_by_activity[act_key].add(str(link.question_id))
 
+    # Only a direct selection of activities offers pool cleanup. An activity
+    # implicitly retired by a chapter or question must never expand this scope.
+    cleanup = None
+    if targets and all(target["kind"] == "activity" for target in targets):
+        cleanup = activity_question_cleanup(
+            db, user, instance.id, rows["activity"], rows["question"], set(retiring["activity"]), questions_by_activity,
+        )
+        if all(target.get("include_related_questions") for target in targets):
+            for qid, reason in cleanup.removable.items():
+                add("question", qid, reason)
+
     for kind in ("knowledge_point", "activity"):
         for key, row in rows[kind].items():
             if str(row.chapter_id) in retiring["chapter"]:
@@ -374,14 +386,25 @@ def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded
     for item in detach:
         if item["kind"] in {"material", "question"}:
             preserved.append({"kind": item["kind"], "id": item["id"], "title": item["title"], "count": 1})
-    for key in retiring["activity"]:
-        for content_id in sorted(questions_by_activity[key]):
-            if content_id in rows["question"] and content_id not in retiring["question"]:
-                preserved.append({"kind": "question", "id": content_id, "title": title(rows["question"][content_id]), "count": 1})
+    activity_questions = {qid for key in retiring["activity"] for qid in questions_by_activity[key]}
+    if cleanup:
+        activity_questions.update(cleanup.removable)
+        activity_questions.update(cleanup.protected)
+    for qid in sorted(activity_questions):
+        if qid in rows["question"] and qid not in retiring["question"]:
+            item = {"kind": "question", "id": qid, "title": title(rows["question"][qid]), "count": 1}
+            if cleanup and qid in cleanup.protected:
+                item["reason"] = cleanup.protected[qid]
+            preserved.append(item)
     public = {**_learning_impact(db, instance.id, evidence, changes),
               "remove": retiring_rows, "detach": detach, "preserve": list({json.dumps(x, sort_keys=True): x for x in preserved}.values()),
               "blockers": blockers, "practice_adjustments": adjustments,
               "history_policy": "原始提交、已结束轮次、历史最高星级和阅读记录保留。删除的内容退出当前教学，历史所需文件保留。"}
+    if cleanup:
+        public["related_question_count"] = len(cleanup.removable)
+        public["activity_question_cleanup"] = {
+            "scope": cleanup.scope, "pool_chapters": cleanup.pool_chapters, "protected_count": len(cleanup.protected),
+        }
     if changes.student_works:
         evidence["student_works"] = {
             qid: (w.id, w.version, rows["question"][qid].definition_revision)
@@ -461,12 +484,17 @@ def preview_deletion(course_id: int, body: PreviewInput, user: Teacher, db: Data
     instance_id = teacher_instance_id(db, user, course_id, exclusive=True)
     instance = db.get(CourseInstance, instance_id)
     base_targets = list({(t.kind, t.id): t.model_dump() for t in body.targets}.values())
+    # Save the opt-in with the requested activities, not a client-supplied or
+    # frozen list of questions. Confirmation re-resolves the pool under lock.
+    if body.include_related_questions and all(t["kind"] == "activity" for t in base_targets):
+        for target in base_targets:
+            target["include_related_questions"] = True
     rows, selections = _load_course_rows_and_selections(db, instance_id)
     plan, fingerprint, retiring, *_ = plan_deletion(
         db, user, instance, base_targets, preloaded_rows=rows, preloaded_selections=selections
     )
-    related = _find_related_questions(db, user, retiring, rows)
-    related_count = len(related)
+    related = {} if "activity_question_cleanup" in plan else _find_related_questions(db, user, retiring, rows)
+    related_count = plan.get("related_question_count", len(related))
     targets = base_targets
     if body.include_related_questions and related:
         targets = [

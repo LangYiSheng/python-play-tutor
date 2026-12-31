@@ -71,10 +71,10 @@ export function useTableDelete<T extends Row>(url: (row: T) => string, reload: (
     }
   }
 
-  function cascadeDone() {
+  function cascadeDone(questionCount = 0) {
     const ids = new Set(targets.map(row => row.id));
     setSelected(current => current.filter(row => !ids.has(row.id)));
-    toast.add({ title: `已删除 ${targets.length} 条。`, type: "success" });
+    toast.add({ title: questionCount ? `已删除 ${targets.length} 个活动和 ${questionCount} 道题。` : `已删除 ${targets.length} 条。`, type: "success" });
     setTargets([]); reload();
   }
   return { selected, isSelected, toggle, togglePage, ask, confirm, targets, busy, errors, completed, cascade, cascadeDone, clear: () => setSelected([]) };
