@@ -56,6 +56,7 @@ import { errorMessage, fileBlob } from "@/lib/api";
 import { useDraft } from "@/lib/drafts";
 import type { InsertedPageItem } from "@/lib/material-blocks-api";
 import {
+  currentDigestText,
   narrationApi,
   type NarrationAudioStatus,
   type NarrationPage,
@@ -1662,17 +1663,17 @@ export function FocusScriptScrollView({
       Boolean(needsResynthMap[pageNo]) ||
       (dirty && (hasReadyAudio || isAccepted || Boolean(getCommittedBase(item))));
 
+    const digestText = currentDigestText(item);
     const pageTitle =
-      item.digest?.title || item.title || `第 ${pageNo} 页`;
-    const digestText = (item.digest?.text || item.source_text || "").trim();
-    const rawText = (item.raw_text || item.source_text || "").trim();
+      (digestText && item.digest?.title) || item.title || `第 ${pageNo} 页`;
+    const rawText = (item.raw_text ?? item.source_text ?? "").trim();
     const hasDistinctRawText = Boolean(
-      item.digest?.text && rawText && item.digest.text.trim() !== rawText,
+      digestText && rawText && digestText !== rawText,
     );
     const activeSourceText =
       sourceSubMode === "raw" && hasDistinctRawText
         ? rawText
-        : digestText || rawText || "（本页暂无提取文本）";
+        : digestText || rawText || "本页没有可提取的文字，请补齐原文以识别图片。";
 
     const anchors = (item.narration?.anchors ?? []).filter((a) => a.trim().length > 0);
     const pagePoints = pointsByPage.get(pageNo) ?? [];
@@ -1874,11 +1875,18 @@ export function FocusScriptScrollView({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-muted-foreground">
-                      {sourceSubMode === "raw" && hasDistinctRawText
-                        ? "原始解析文本"
-                        : "整理稿原文"}
+                      {!digestText
+                        ? item.digest?.status === "stale" ? "原始解析文本 · 整理稿已过期" : "原始解析文本 · 待整理"
+                        : sourceSubMode === "raw" && hasDistinctRawText ? "原始解析文本" : "整理稿原文"}
                     </span>
                     <div className="flex items-center gap-1.5">
+                      {!digestText && (
+                        <Button type="button" size="xs" variant="outline"
+                          disabled={review.busyNow || !review.quota?.available}
+                          onClick={() => void review.fillOriginals()}>
+                          补齐原文
+                        </Button>
+                      )}
                       {hasDistinctRawText && (
                         <div className="inline-flex h-5 items-center rounded bg-muted/75 p-0.5 text-[10.5px]">
                           <button

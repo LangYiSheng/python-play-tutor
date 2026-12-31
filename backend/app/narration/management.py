@@ -411,6 +411,8 @@ def retry_task(course_id: int, material_id: int, body: RetryInput,
             if saved_body:
                 raise TypeError("unexpected retry body")
             command = digest_deck if operation == "digest" else calibrate_deck
+            if operation == "digest":
+                args["missing_only"] = request.get("missing_only") is True
     except (ValidationError, KeyError, TypeError) as exc:
         raise HTTPException(409, "任务参数不兼容或已损坏，请打开资料审校后重新发起") from exc
 

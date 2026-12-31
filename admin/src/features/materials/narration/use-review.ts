@@ -1,6 +1,7 @@
 import {
   narrationApi,
   canRetryNarrationJob,
+  currentDigestText,
   type MaterialVoiceMode,
   type NarrationAudioStatus,
   type NarrationJobState,
@@ -758,34 +759,40 @@ export function useNarrationReview(
     }
   }
 
-  async function runPipeline() {
-    if (!data) return;
+  const missingDigests = activeData?.pages.filter((p) => !currentDigestText(p)).length ?? 0;
+
+  async function runDeckTask(onlyOriginals: boolean) {
+    if (!activeData || busyNow) return;
+    if (onlyOriginals && (!missingDigests || !window.confirm(
+      `将用 AI 识别本课件缺少有效整理稿的 ${missingDigests} 页。保留已整理的页面、讲稿、配音和题目。继续？`,
+    ))) return;
     const epoch = materialEpochRef.current;
-    setBusy("pipeline");
+    setBusy(onlyOriginals ? "digest" : "pipeline");
     setError("");
     const captured = token();
     try {
-      await narrationApi.pipeline(courseId, materialId, scriptOptions());
+      if (onlyOriginals) await narrationApi.digestMissing(courseId, materialId);
+      else await narrationApi.pipeline(courseId, materialId, scriptOptions());
       if (!isCurrentEpoch(epoch)) return;
-      if (captured === token()) toast.add({ title: "已提交一键生成讲义", type: "info" });
+      if (captured === token()) toast.add({ title: onlyOriginals ? "正在整理课件原文" : "已提交一键生成讲义", type: "info" });
       const state = await waitForJob();
       if (!isCurrentEpoch(epoch)) return;
       if (captured === token()) {
         toast.add(
           state.status === "done"
             ? {
-                title: "讲义与知识点已生成",
-                description: "逐页讲义与章节知识点已自动更新。",
+                title: onlyOriginals ? "课件原文已补齐" : "讲义与知识点已生成",
+                description: onlyOriginals ? undefined : "逐页讲义与章节知识点已自动更新。",
                 type: "success",
               }
             : {
-                title: "讲义生成未完成",
+                title: onlyOriginals ? "原文整理未完成" : "讲义生成未完成",
                 description: state.message,
                 type: "warning",
               },
         );
       }
-      if (state.status === "done") {
+      if (!onlyOriginals && state.status === "done") {
         notifyPipelineDoneOnce(state, epoch);
       }
       if (state.failed?.length) {
@@ -804,7 +811,8 @@ export function useNarrationReview(
     } finally {
       if (isCurrentEpoch(epoch)) {
         setBusy("");
-        await load().catch(() => {});
+        if (onlyOriginals) await silentRefresh();
+        else await load().catch(() => {});
       }
     }
   }
@@ -1089,7 +1097,9 @@ export function useNarrationReview(
     dirty,
     anyDirty,
     run,
-    runPipeline,
+    runPipeline: () => runDeckTask(false),
+    missingDigests,
+    fillOriginals: () => runDeckTask(true),
     acceptAllDrafts,
     synthesizeAllAudio,
     retryFailedJob,

@@ -92,7 +92,7 @@ export interface AuthoringJob extends AuthoringSummary, Omit<AuthoringInput,"tit
   usage: { requests: number; input: number; cached: number | null; output: number };
 }
 export interface AuthoringTemplate { id:string; title:string; text:string; revision:number }
-export interface AuthoringPage { material_id:number; page_no:number; text:string; revision:string }
+export interface AuthoringPage { material_id:number; page_no:number; text:string; revision:string; needs_digest?:boolean }
 export interface AuthoringAction {
   expected_revision?: number;
   expected_plan_revision?: number;

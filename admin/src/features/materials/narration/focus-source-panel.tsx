@@ -670,7 +670,7 @@ export function FocusSourcePanel({
               className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
             >
               <span className="tabular-nums">
-                原始解析文本（只读 · {page.source_chars} 字）
+                原始解析文本（只读 · {page.raw_text?.length ?? page.source_chars} 字）
               </span>
               <ChevronDown
                 className={cn(
@@ -685,8 +685,7 @@ export function FocusSourcePanel({
                 data-testid="focus-raw-source-pre"
                 className="font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-words text-foreground/85"
               >
-                {page.raw_text ||
-                  page.source_text ||
+                {(page.raw_text ?? page.source_text) ||
                   "（无文本层，内容在页面图像里）"}
               </pre>
             </CollapsibleContent>

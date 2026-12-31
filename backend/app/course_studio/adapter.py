@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from .. import service_connections
 from ..models import Chapter, Material, User
-from ..narration.models import PageContent, PageNarration
+from ..narration import repository
 from ..teacher_scope import commit_content, require_scope
 from .engine.llm import LLMClient
 
@@ -70,47 +70,16 @@ def commit_course_content(db: Session, instance_id: int) -> None:
 
 
 def material_pages(db: Session, material: Material) -> list[dict[str, Any]]:
-    """Build ordered page dicts: legacy digest -> raw parsed text -> generated lecture script (Scheme A)."""
-    digested = {
-        row.page_no: row
-        for row in db.scalars(select(PageContent).where(PageContent.material_id == material.id))
-    }
-    narrated = {
-        row.page_no: row
-        for row in db.scalars(
-            select(PageNarration).where(
-                PageNarration.material_id == material.id,
-                PageNarration.status.in_(("draft", "accepted")),
-            )
-        )
-    }
-    raw_pages = (material.content or {}).get("pages") or []
-    by_no: dict[int, dict[str, Any]] = {}
-    for item in raw_pages:
-        if not isinstance(item, dict):
+    """逐页取整理后的原文，缺稿时用该页解析文本，保留原始层供比对。"""
+    contents = repository.content_map(db, material.id)
+    result: list[dict[str, Any]] = []
+    for no, page in sorted(repository.page_map(material, include_notes=False).items()):
+        if type(no) is not int or no <= 0:
             continue
-        page_no = item.get("page_no") or item.get("id")
-        if not isinstance(page_no, int) or page_no <= 0:
-            continue
-        raw_text = str(item.get("text") or "")
-        pc = digested.get(page_no)
-        nar = narrated.get(page_no)
-        digest_text = pc.text.strip() if pc is not None and pc.text.strip() else ""
-        nar_text = nar.text.strip() if nar is not None and nar.text.strip() else ""
-        text = digest_text or (raw_text if raw_text.strip() else nar_text)
-        title = pc.title.strip() if pc is not None and pc.title.strip() else str(item.get("title") or "")
-        by_no[page_no] = {
-            "page_no": page_no,
-            "title": title,
-            "text": text,
-            "raw_text": raw_text,
-        }
-    for page_no, pc in digested.items():
-        if page_no not in by_no and page_no > 0:
-            by_no[page_no] = {
-                "page_no": page_no,
-                "title": pc.title.strip(),
-                "text": pc.text.strip(),
-                "raw_text": pc.text.strip(),
-            }
-    return [by_no[no] for no in sorted(by_no)]
+        raw = str(page.get("text") or "")
+        text, content = repository.original_page(material, page, contents.get(no))
+        title = content.title.strip() if content and content.title.strip() else str(page.get("title") or "")
+        result.append({
+            "page_no": no, "title": title, "text": text, "raw_text": raw,
+        })
+    return result

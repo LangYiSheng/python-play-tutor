@@ -41,13 +41,14 @@ def test_knowledge_index_resolves_mixed_links_once_without_private_or_ambiguous_
     assert result.status_code == 200, result.text
     chapter = next(c for c in result.json()["chapters"] if c["id"] == 179)
     assert "private" not in result.text
-    assert next(m for m in chapter["materials"] if m["id"] == ex.material)["pages"] == 4
+    # The leftover digest for page 5 cannot add a fourth page to the current three-page deck.
+    assert next(m for m in chapter["materials"] if m["id"] == ex.material)["pages"] == 3
     sources = {p["stable_id"]: p["sources"] for p in chapter["points"]}
     assert sources[point.stable_id] == [{"material_id": ex.material, "material_title": "循环课件", "pages": [1, 2]}]
     assert all(sources[f"ref-{i}"] == [{"material_id": ex.material, "material_title": "循环课件", "pages": [1]}]
                for i in range(30))
     assert sum("json_each" in sql for sql in statements) == 1
-    assert sum("from page_contents" in sql for sql in statements) == 1
+    assert all("from page_contents" not in sql for sql in statements)
     assert all("from page_narrations" not in sql for sql in statements)
     recs = ex.client.post(ex.teacher_path + "/recommend", headers=ex.staff).json()["recommendations"]
     assert sum(row["pages"] == [1] and row["after_page_no"] == 1 for row in recs) == 30

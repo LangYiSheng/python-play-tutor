@@ -905,7 +905,7 @@ def budget_for_pages(
     items = [
         PacingPage(
             index=int(p.get("page_no") or p.get("index") or idx),
-            raw_text=str(p.get("raw_text") or p.get("text") or ""),
+            raw_text=str(p.get("text") or p.get("raw_text") or ""),
             note=str(p.get("note") or p.get("text") or ""),
         )
         for idx, p in enumerate(pages, 1)

@@ -40,7 +40,7 @@ def test_cancel_waiting_is_durable_idempotent_and_retries_a_new_attempt(client, 
 
 def test_cancelling_claimed_task_finishes_current_window_and_stops_before_next(client, db, classroom, teacher, monkeypatch):
     material, expected = enqueue(db, classroom)
-    monkeypatch.setattr(digest, "pending_windows", lambda *args: [[1], [2]])
+    monkeypatch.setattr(digest, "pending_windows", lambda *args, **kwargs: [[1], [2]])
     called = []
 
     def window(session, item, group, settings, effort):

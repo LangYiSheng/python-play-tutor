@@ -12,7 +12,7 @@ from app.models import (
     Question, QuestionSecret, User, now,
 )
 from app.narration import repository
-from app.narration.models import PageContent, PageNarration
+from app.narration.models import PageNarration
 
 
 def _add_chapter(db, cid, index):
@@ -31,11 +31,10 @@ def _add_chapter(db, cid, index):
         db.add(Activity(course_instance_id=cid, chapter_id=chapter.id, id=f"act-{index}-{kind}", title=kind, kind=kind,
                         content={"published": True, "required": False}))
     for page in (1, 2):
-        digest = PageContent(material_id=mat.id, page_no=page, title="标题", text="已校准", tags=["测试"])
-        db.add(digest)
+        repository.upsert_content(db, mat, page, title="标题", topic="", text="已校准", tags=["测试"])
         db.add(PageNarration(
             material_id=mat.id, page_no=page, text="口播正文", status="accepted",
-            page_hash=repository.narration_page_hash(mat, page, None, digest),
+            page_hash=repository.narration_hash(db, mat, page),
             audio_key="private-audio", audio_text_hash=repository.text_hash("口播正文"),
         ))
     qid = f"inline-{index}"

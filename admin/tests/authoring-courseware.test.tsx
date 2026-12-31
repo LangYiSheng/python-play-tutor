@@ -181,6 +181,25 @@ describe("关联原课件预览", () => {
     expect(screen.getByTitle("循环.pptx · 第 2 页")).toBeVisible();
   });
 
+  it("无整理稿和解析文本才提示补齐，切回窗口可翻到已补齐的原文", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(files, "fileBlob").mockResolvedValue(new Blob(["image"], { type: "image/png" }));
+    let missing = true;
+    vi.mocked(authoringApi.pages).mockImplementation(async (_, mid) => ({
+      pages: [{ material_id: mid, page_no: 4, text: missing ? "" : "print(name.upper())", revision: "v2", needs_digest: missing }],
+    }));
+    render(<ReferenceEditor initial="已写好的要求" />);
+    const card = within(await screen.findByRole("article", { name: "循环.pptx · 第 4 页" }));
+    expect(await card.findByRole("link", { name: "去补齐原文" })).toHaveAttribute("href",
+      "/teacher/courseware?course=7&material=9&page=4&tab=source");
+    expect(card.getByRole("button", { name: "引用本页" })).toBeDisabled();
+    missing = false;
+    fireEvent.focus(window);
+    await user.click(await card.findByRole("button", { name: "翻到原文" }));
+    expect(card.getByText("print(name.upper())")).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "要求" })).toHaveTextContent("已写好的要求");
+  });
+
   it("翻面只引用本页所选的原文，保留正文与引用版本，跨页选择无效", async () => {
     const user = userEvent.setup();
     vi.spyOn(files, "fileBlob").mockResolvedValue(new Blob(["image"], { type: "image/png" }));

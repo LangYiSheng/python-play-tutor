@@ -38,16 +38,24 @@ def test_teacher_edit_keeps_review_status(db, classroom):
 
 
 def test_changed_raw_text_voids_the_digest(db, classroom):
+    from app.narration import calibrate
+
     material = material_fixture(db, classroom, ["第一页原文"])
     db.commit()
     repository.upsert_content(db, material, 1, title="变量", topic="", tags=[], text="整理稿")
     db.commit()
 
     assert repository.sync_content_staleness(db, material) is False, "原文没变不应作废"
+    original_hash = repository.narration_hash(db, material, 1)
+    assert len(calibrate.participating(db, material)) == 1
 
     material.content = {**material.content, "pages": [
         {"id": 1, "page_no": 1, "title": "第1页", "text": "换了正文"}]}
     db.flush()
+    assert calibrate.participating(db, material) == []
+    new_hash = repository.narration_hash(db, material, 1)
+    assert new_hash != original_hash
+    assert new_hash == repository.narration_page_hash(material, 1, "换了正文", None)
     assert repository.sync_content_staleness(db, material) is True
     db.commit()
     assert repository.content_row(db, material.id, 1).status == "stale"
@@ -92,6 +100,7 @@ def test_review_list_shows_digest_and_teacher_edits_title_and_tags(client, db, c
     assert listed.status_code == 200, listed.text
     page = listed.json()["pages"][0]
     assert page["digest"]["title"] == "旧标题" and page["digest"]["text"] == "整理后的第一页"
+    assert page["source_text"] == "整理后的第一页"
     assert page["raw_text"] == "第一页原文"
     assert page["narration"]["status"] == "draft"
 
@@ -104,3 +113,30 @@ def test_review_list_shows_digest_and_teacher_edits_title_and_tags(client, db, c
     again = client.get(url, headers=teacher["headers"])
     assert again.json()["pages"][0]["digest"]["title"] == "新标题"
     assert again.json()["pages"][0]["narration"]["status"] == "stale"
+
+
+def test_original_priority_is_per_page_and_does_not_mix_in_speaker_notes(db, classroom):
+    from app.course_studio.adapter import material_pages
+    from app.narration import digest, service
+
+    material = material_fixture(db, classroom, ["标题", "只有解析", "原始第三页", "第四页"], kind="presentation")
+    pages = material.content["pages"]
+    pages[0]["speaker_notes"] = "仅教师可见的备注"
+    material.content = {**material.content, "sha256": "v1", "pages": pages}
+    for no in (1, 3, 4):
+        row = repository.upsert_content(db, material, no, title="格式化", text=f"整理第{no}页", topic="", tags=[])
+        if no == 3:
+            row.status = "stale"
+        if no == 4:
+            row.text = "  "
+    db.commit()
+    expected = ["整理第1页", "只有解析", "原始第三页", "第四页"]
+    assert [p["text"] for p in material_pages(db, material)] == expected
+    assert [service.page_source(db, material, n) for n in range(1, 5)] == expected
+    assert "仅教师可见的备注" not in digest.prepare_window(db, material, [1, 2])[0]
+    assert "仅教师可见的备注" in service.payload(db, material, [1], 60)[1]
+    material.content = {**material.content, "sha256": "v2"}
+    assert material_pages(db, material)[0]["text"] == "标题"
+    assert service.page_source(db, material, 1) == "标题"
+    view = repository.snapshot(material, None, repository.page_map(material)[1], repository.content_row(db, material.id, 1))
+    assert view["digest"]["status"] == "stale" and "整理第1页" not in view["source_text"]

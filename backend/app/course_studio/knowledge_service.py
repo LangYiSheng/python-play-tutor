@@ -85,7 +85,6 @@ def resolved_point_sources(
 def list_knowledge(db: Session, user: User, course_id: int) -> dict[str, Any]:
     """Return course chapters with materials and normalized knowledge points."""
     from ..course_content.page_references import page_refs, source_pages
-    from ..narration.models import PageContent
     from ..narration.repository import page_map
 
     instance_id = teacher_instance_id(db, user, course_id)
@@ -124,15 +123,11 @@ def list_knowledge(db: Session, user: User, course_id: int) -> dict[str, Any]:
         )
         q_counts = {pid: int(cnt) for pid, cnt in rows}
 
-    # Only the number of pages is needed here. As in adapter.material_pages,
-    # a digest can add a page number, while a narration cannot.
-    page_numbers = {mid: {no for no in page_map(mat) if no > 0} for mid, mat in mat_by_id.items()}
-    if page_numbers:
-        digest_pages = select(PageContent.material_id, PageContent.page_no).where(
-            PageContent.material_id.in_(list(mat_by_id)), PageContent.page_no > 0,
-        )
-        for mid, no in db.execute(digest_pages):
-            page_numbers[mid].add(no)
+    # 换课件后留下的旧整理稿不能增加当前课件的页数。
+    page_counts = {
+        mid: sum(type(no) is int and no > 0 for no in page_map(mat, include_notes=False))
+        for mid, mat in mat_by_id.items()
+    }
 
     # Every point used to scan every courseware page separately. Resolve the
     # visible course's unique legacy IDs together, including ambiguous matches.
@@ -172,7 +167,7 @@ def list_knowledge(db: Session, user: User, course_id: int) -> dict[str, Any]:
                         "stable_id": m.stable_id,
                         "title": m.title,
                         "kind": m.kind,
-                        "pages": len(page_numbers[m.id]),
+                        "pages": page_counts[m.id],
                     }
                     for m in chapter_materials[ch.id]
                 ],

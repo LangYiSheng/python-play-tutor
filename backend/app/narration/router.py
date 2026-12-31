@@ -71,16 +71,16 @@ def generate_range(course_id: int, material_id: int, body: GenerateInput,
 def pipeline_deck(course_id: int, material_id: int, db: Annotated[Session, Depends(get_db)],
                   user: Annotated[User, Depends(require_teacher)],
                   body: PipelineInput | None = None) -> dict[str, Any]:
-    """一键梳理：整理原文 → 校准 → 应用修正 → 生成讲解稿，后台逐段跑。"""
+    """一键梳理：整理原文 → 生成讲义 → 抽取知识点。"""
     job = task_commands.pipeline_deck(course_id=course_id, material_id=material_id, db=db, user=user, body=body)
     return {"job": jobs.state(material_id, job)}
 
 
 @router.post("/digest", status_code=202)
 def digest_deck(course_id: int, material_id: int, db: Annotated[Session, Depends(get_db)],
-                user: Annotated[User, Depends(require_teacher)]) -> dict[str, Any]:
+                user: Annotated[User, Depends(require_teacher)], missing_only: bool = False) -> dict[str, Any]:
     """Queue the whole-deck digest;整理稿写入 page_contents，可以关页面。"""
-    job = task_commands.digest_deck(course_id=course_id, material_id=material_id, db=db, user=user)
+    job = task_commands.digest_deck(course_id=course_id, material_id=material_id, db=db, user=user, missing_only=missing_only)
     return {"job": jobs.state(material_id, job)}
 
 
@@ -159,6 +159,7 @@ def list_narrations(course_id: int, material_id: int, db: Annotated[Session, Dep
     pages = repository.page_map(material)
     items = repository.rows(db, material.id)
     contents = repository.content_map(db, material.id)
+    repository.sync_content_staleness(db, material, contents=contents)
     repository.sync_staleness(db, material, pages=pages, contents=contents, items=items)
     by_page = {item.page_no: item for item in items}
     payload = {
@@ -231,7 +232,7 @@ def author_content(page_no: int, course_id: int, material_id: int, body: DigestI
         row = PageContent(
             material_id=material.id,
             page_no=page_no,
-            raw_text_hash=repository.text_hash(raw),
+            raw_text_hash=repository.content_source_hash(material, raw),
             title=(body.title or "").strip()[:80],
             topic=(body.topic or "").strip()[:200],
             tags=repository.clean_tags(body.tags) if body.tags is not None else [],
@@ -253,6 +254,9 @@ def author_content(page_no: int, course_id: int, material_id: int, body: DigestI
             if not cleaned:
                 raise HTTPException(422, "整理稿正文不能为空")
             row.text = cleaned
+            row.raw_text_hash = repository.content_source_hash(material, repository.page_text(material, page_no) or "")
+            if row.status == "stale":
+                row.status = "accepted"
         row.source = "teacher"
         row.updated_at = now()
     db.flush()

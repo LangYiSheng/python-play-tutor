@@ -404,7 +404,7 @@ def plan_activity(db: Session, user: User, course_id: int, body: ActivityPlanReq
     owner = None if user.role == "admin" else course.teacher_id
     pages, origin = exercise_service.collect_chapter_pages(db, course.id, body.chapter_id, owner_filter_id=owner)
     if not pages:
-        raise HTTPException(409, "本章没有可读取的课件正文，请先解析课件或手动配置")
+        raise HTTPException(409, "本章没有可读取的课件正文，请在精编课件中补齐原文或手动配置")
     catalog, sources = exercise_service.chapter_knowledge_catalog(db, course.id, body.chapter_id, origin, owner_filter_id=owner)
     briefs = {(s["title"], p["title"]): p["brief"] for s in (catalog or {}).get("sections", []) for p in s["points"]}
     for point in inventory["points"]:

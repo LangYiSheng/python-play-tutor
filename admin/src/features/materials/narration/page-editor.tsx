@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { narrationApi } from "@/features/materials/narration/api";
+import { currentDigestText, narrationApi, originalText } from "@/features/materials/narration/api";
 import { useDraft } from "@/lib/drafts";
 import {
   AlertTriangle,
@@ -89,6 +89,7 @@ export function NarrationPageEditor({
     }
   }, [clip]);
   if (!page || !data) return null;
+  const original = currentDigestText(page);
 
   const pageBusy = busyNow || audioLoading;
   const isAccepted = page.narration?.status === "accepted";
@@ -411,9 +412,9 @@ export function NarrationPageEditor({
         >
           <span className="inline-flex items-center gap-1.5">
             <FileText size={13} className="shrink-0 text-muted-foreground" />
-            <span>查看 PPT 原文</span>
+            <span>{original ? "查看整理稿原文" : "查看原始解析文本 · 待整理"}</span>
             <span className="font-normal text-muted-foreground tabular-nums">
-              （{page.source_chars} 字）
+              （{original.length || page.source_chars} 字）
             </span>
           </span>
           <ChevronDown
@@ -429,7 +430,7 @@ export function NarrationPageEditor({
               aria-label="本页 PPT 原文"
               className="max-h-44 overflow-y-auto overscroll-contain rounded border bg-background p-2 text-xs leading-relaxed text-foreground/90 whitespace-pre-wrap break-words [scrollbar-width:thin]"
             >
-              {page.raw_text || page.source_text || "本页无文本层，生成讲义时将自动识别页面图像"}
+              {originalText(page) || "本页没有可提取的文字，请补齐原文以识别图片。"}
             </div>
           </div>
         )}

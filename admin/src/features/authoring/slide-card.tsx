@@ -5,7 +5,7 @@ import { usePageMedia } from "@/features/materials/narration/use-page-media";
 import type { AuthoringPage, AuthoringRef } from "@/lib/authoring-api";
 import type { PageCitation } from "./composer";
 import type { Link } from "./courseware-pages";
-import { useSources } from "./sources";
+import { OriginalLink, useSources } from "./sources";
 
 export function PageSurface({ page, text, busy, error, decorative }: {
   page: Link; text?: string; busy?: boolean; error?: string; decorative?: boolean;
@@ -55,7 +55,7 @@ function CitePage({ citation, page, quote }: { citation: PageCitation; page?: Au
     r.material_id === page.material_id && r.page_no === page.page_no && (!quote || r.quote === quote));
   const size = prompt.text.length + ("[引用" + (prompt.refs.length + 1) + "]").length -
     (prompt.text.includes("[待引用]") ? "[待引用]".length : 0);
-  const reason = cited ? "已引用" : !page?.text.trim() || !page.revision ? "本页没有可引用的文字" :
+  const reason = page?.needs_digest ? "请先补齐课件原文" : cited ? "已引用" : !page?.text.trim() || !page.revision ? "本页没有可引用的文字" :
     quote && Array.from(quote).length > 1500 ? "选段超过 1500 字，请缩短后引用" :
     prompt.refs.length >= 12 ? "最多引用 12 条资料" : size > limit ? "命题要求已达字数上限" : "";
   const label = quote ? "引用选中原文" : "引用本页";
@@ -130,7 +130,9 @@ export function SlideCard({ page, body, error, citation }: {
     <footer><span>{label}</span>
       {special && !page.reason.endsWith("出处") && <span className="wf-card-reason">{page.reason}</span>}
       {page.excerpt && <span>命题仅使用部分原文</span>}
-      {!body?.text.trim() && <span>{error || "暂无原文"}</span>}
+      {body?.needs_digest
+        ? <span>待整理 · <OriginalLink page={body} /></span>
+        : !body?.text.trim() && <span>{error || (body ? "暂无原文" : "读取中…")}</span>}
     </footer>
   </article>;
 }

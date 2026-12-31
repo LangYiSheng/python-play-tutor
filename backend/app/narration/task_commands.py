@@ -26,9 +26,9 @@ from .models import NarrationJob
 from .request_contracts import AudioBatchInput, GenerateInput, PageGenerateInput, PipelineInput, RangeInput
 
 
-PIPELINE = ("script", "knowledge")
+PIPELINE = ("digest", "script", "knowledge")
 STAGE_LABELS = {
-    "digest": "梳理文本",
+    "digest": "整理原文",
     "calibrate": "整册校准",
     "apply": "应用修正",
     "script": "生成讲义",
@@ -163,7 +163,7 @@ def run_generate_range(db: Session, material: Material, request: dict[str, Any],
     return True
 
 
-def digest_deck(course_id: int, material_id: int, db: Session, user: User) -> NarrationJob:
+def digest_deck(course_id: int, material_id: int, db: Session, user: User, *, missing_only: bool = False) -> NarrationJob:
     """Queue the whole-deck digest; the worker rewrites page_contents window by window."""
     instance_id = teacher_instance_id(db, user, course_id)
     material = require_scope(db.get(Material, material_id), instance_id)
@@ -177,7 +177,7 @@ def digest_deck(course_id: int, material_id: int, db: Session, user: User) -> Na
     if reason:
         # 未配置就当场告知，不留一个必定失败的后台任务。
         raise HTTPException(409, reason)
-    return repository.enqueue(db, material, "digest", user, request={"operation": "digest"})
+    return repository.enqueue(db, material, "digest", user, request={"operation": "digest", "missing_only": missing_only})
 
 
 def run_digest(db: Session, material: Material, request: dict[str, Any], *,
@@ -185,7 +185,7 @@ def run_digest(db: Session, material: Material, request: dict[str, Any], *,
     """Worker side: 整理还没整理或原文已变的页；每窗落库，失败保留已完成部分。"""
     settings = config.settings(db, "digest")
     effort = settings["effort"] or "none"
-    groups = digest.pending_windows(db, material, settings, effort)
+    groups = digest.pending_windows(db, material, settings, effort, missing_only=chained or request.get("missing_only") is True)
     total = len(groups)
     if total == 0:
         if chained:
@@ -211,7 +211,8 @@ def run_digest(db: Session, material: Material, request: dict[str, Any], *,
                 written.extend(pages)
                 for key in usage:
                     usage[key] += spent.get(key, 0)
-            except (model_client.ModelFailed, ValueError) as exc:
+            except (model_client.ModelUnavailable, model_client.ModelFailed, ValueError) as exc:
+                db.rollback()
                 repository.release(db, material.id, status="failed", message=str(exc), extra={
                     "done": index - 1, "total": total,
                     "failed": [{"page_no": page_no, "error": str(exc)[:200]} for page_no in group],
@@ -235,7 +236,7 @@ def run_digest(db: Session, material: Material, request: dict[str, Any], *,
             try:
                 for group in batch:
                     content, states, images, per_page = digest.prepare_window(db, material, group)
-                    prepared.append((group, content, states, images, per_page))
+                    prepared.append((group, content, states, images, per_page, digest.window_versions(db, material, group)))
             except ValueError as exc:
                 failed_group = batch[len(prepared)]
                 repository.release(db, material.id, status="failed", message=str(exc), extra={
@@ -245,11 +246,12 @@ def run_digest(db: Session, material: Material, request: dict[str, Any], *,
                 return False
 
             material_title = material.title
+            db.commit()
             outcomes: list[tuple[list[dict[str, Any]] | None, dict[str, int], str, BaseException | None]] = []
             with ThreadPoolExecutor(max_workers=len(prepared)) as pool:
                 futs = [
                     pool.submit(digest.call_window, material_title, group, content, images, settings, effort, per_page=per_page)
-                    for group, content, _, images, per_page in prepared
+                    for group, content, _, images, per_page, _ in prepared
                 ]
                 for fut in futs:
                     try:
@@ -258,9 +260,9 @@ def run_digest(db: Session, material: Material, request: dict[str, Any], *,
                     except BaseException as exc:
                         outcomes.append((None, {}, "", exc))
 
-            for (group, _, states, _, _), (pages_out, spent, model_name, err) in zip(prepared, outcomes, strict=True):
+            for (group, _, states, _, _, before), (pages_out, spent, model_name, err) in zip(prepared, outcomes, strict=True):
                 if err is not None:
-                    if isinstance(err, (model_client.ModelFailed, ValueError)):
+                    if isinstance(err, (model_client.ModelUnavailable, model_client.ModelFailed, ValueError)):
                         repository.release(db, material.id, status="failed", message=str(err), extra={
                             "done": completed, "total": total,
                             "failed": [{"page_no": page_no, "error": str(err)[:200]} for page_no in group],
@@ -268,8 +270,7 @@ def run_digest(db: Session, material: Material, request: dict[str, Any], *,
                         return False
                     raise err
                 assert pages_out is not None
-                repository.ensure_lease(db, material.id)
-                pages = digest.commit_window(db, material, pages_out, states, model_name, settings, effort)
+                pages = digest.commit_window(db, material, pages_out, states, model_name, settings, effort, before)
                 written.extend(pages)
                 for key in usage:
                     usage[key] += spent.get(key, 0)
@@ -340,7 +341,7 @@ def run_calibration(db: Session, material: Material, *,
 def pipeline_deck(course_id: int, material_id: int, db: Session, user: User,
                   body: PipelineInput | None = None,
                   resume: dict[str, Any] | None = None) -> NarrationJob:
-    """Queue 梳理 → 校准 → 应用 → 讲解稿 as one task; 老师只点一次。"""
+    """按页补齐整理稿，再生成讲义并抽取知识点。"""
     instance_id = teacher_instance_id(db, user, course_id)
     material = require_scope(db.get(Material, material_id), instance_id)
     require_narratable(material)
@@ -544,7 +545,7 @@ def run_pipeline(db: Session, material: Material, request: dict[str, Any]) -> No
 
 
 def auto_enqueue_pipeline(db: Session, material_id: int) -> bool:
-    """Best-effort auto-enqueue direct script+knowledge generation right after upload parsing finishes."""
+    """Enqueue the same digest, script and knowledge stages after upload parsing."""
     material = db.get(Material, material_id)
     if material is None or material.status != "ready" or material.kind not in {"pdf", "presentation"}:
         return False

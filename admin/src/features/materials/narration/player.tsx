@@ -40,6 +40,7 @@ import {
 } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import {
+  originalText,
   narrationApi,
   type NarrationAudioStatus,
   type NarrationList,
@@ -608,6 +609,7 @@ export function NarrationPlayer({
     [data, pageNo],
   );
   const hasAudio = page ? playableSet.has(page.page_no) : false;
+  const pageText = page && originalText(page);
 
   // 页面图像走鉴权 blob：维持 PREFETCH = 5 滑动窗口，自动淘汰并回收窗口外 URL。
   useEffect(() => {
@@ -1319,9 +1321,9 @@ export function NarrationPlayer({
                     <p className="text-sm font-medium text-foreground">
                       {imageError || "这一页没有可预览的页面图像"}
                     </p>
-                    {(page?.source_text || page?.raw_text) && (
+                    {pageText && (
                       <p className="line-clamp-5 max-w-md text-xs leading-relaxed text-muted-foreground">
-                        {page.source_text || page.raw_text}
+                        {pageText}
                       </p>
                     )}
                   </div>

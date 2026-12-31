@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Material, User
-from ..narration.models import PageContent, PageNarration
+from ..narration.models import PageNarration
 from ..teacher_scope import teacher_instance_id
 from . import adapter
 from .engine import export as export_engine
@@ -70,10 +70,7 @@ def export_material_text(
                     )
                 )
     else:
-        contents = {
-            row.page_no: row
-            for row in db.scalars(select(PageContent).where(PageContent.material_id == material.id))
-        }
+        titles = {page["page_no"]: str(page.get("title") or "").strip() for page in pages_raw}
         narrations = db.scalars(
             select(PageNarration)
             .where(PageNarration.material_id == material.id)
@@ -83,8 +80,7 @@ def export_material_text(
             text = (row.text or "").strip()
             if not text:
                 continue
-            pc = contents.get(row.page_no)
-            topic = pc.title.strip() if pc and pc.title.strip() else ""
+            topic = titles.get(row.page_no, "")
             export_pages.append(
                 export_engine.ExportPage(index=row.page_no, topic=topic, text=text)
             )
@@ -125,7 +121,7 @@ def preview_material_pacing(
     pacing_pages = [
         pacing.PacingPage(
             index=int(p["page_no"]),
-            raw_text=str(p.get("raw_text") or p.get("text") or ""),
+            raw_text=str(p.get("text") or p.get("raw_text") or ""),
             note=str(p.get("text") or ""),
             script=scripts.get(int(p["page_no"]), ""),
         )

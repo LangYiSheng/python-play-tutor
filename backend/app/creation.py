@@ -1000,7 +1000,7 @@ def check_disputes(db, room, w, q):
 def review_context(db, material, draft):
     """Use only the current material's page text, never narration or slide images."""
     from app.narration.models import PageContent
-    from app.narration.repository import page_map, raw_hash
+    from app.narration.repository import original_page, page_map
 
     point = db.scalar(select(KnowledgePoint).filter_by(
         id=draft.point, chapter_id=draft.chapter,
@@ -1008,7 +1008,7 @@ def review_context(db, material, draft):
     ))
     if not point:
         raise HTTPException(403, "知识点不可用")
-    pages = page_map(material)
+    pages = page_map(material, include_notes=False)
     cited = draft.citation
     window = [n for n in (cited - 1, cited, cited + 1) if n in pages]
     digests = {row.page_no: row for row in db.scalars(select(PageContent).where(
@@ -1017,11 +1017,8 @@ def review_context(db, material, draft):
     ))}
 
     def original(n):
-        raw = str(pages.get(n, {}).get("text") or "")
-        row = digests.get(n)
-        if row and row.text.strip() and row.raw_text_hash == raw_hash(raw):
-            return row.text.strip()
-        return raw.strip()
+        body, _ = original_page(material, pages.get(n, {}), digests.get(n))
+        return body.strip()
 
     meta = (point.content or {}).get("course_studio")
     brief = str(meta.get("brief") or "") if isinstance(meta, dict) else ""

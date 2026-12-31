@@ -61,3 +61,9 @@ def test_learning_context_prefers_the_digest_and_labels_raw_pages(client, db, cl
     second = assistant.build_context(db, user, session, activity, MessageInput(message="解释", state={"page_no": 2}))
     assert second["current_page"]["excerpt"].startswith("原始第二页")
     assert second["current_page"]["excerpt_source"] == "raw"
+
+    material.content = {**material.content, "sha256": "replacement"}
+    db.commit()
+    replaced = assistant.build_context(db, user, session, activity, MessageInput(message="解释", state={"page_no": 1}))
+    assert replaced["current_page"]["excerpt"] == material.content["pages"][0]["text"]
+    assert replaced["current_page"]["excerpt_source"] == "raw"

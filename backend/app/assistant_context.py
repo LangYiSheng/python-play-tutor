@@ -247,7 +247,7 @@ def build_context(db, user, session, activity, body):
         material = authorize_material(db, user, session.classroom_id, material_id)
         if material.status != "ready":
             raise HTTPException(409, "当前资料不可用")
-        from .narration.repository import content_map, visible
+        from .narration.repository import content_map, original_page, visible
         narrations = {item.page_no: item.text for item in visible(db, material)} if not practice else {}
         if material.kind != "video":
             scripts = narrations
@@ -257,11 +257,9 @@ def build_context(db, user, session, activity, body):
                     or quote.end_offset != quote.start_offset + len(quote.text)
                     or script[quote.start_offset:quote.end_offset] != quote.text):
                 raise HTTPException(422, "引用与当前讲稿不符，请重新选择原文")
-        digests = {k: v for k, v in content_map(db, material.id).items() if v.status != "stale"}
+        digests = content_map(db, material.id)
         for p in material.content.get("pages", []):
-            raw = str(p.get("text", ""))
-            row = digests.get(int(p["page_no"]))
-            digest_text = (row.text or "").strip() if row else ""
+            excerpt, row = original_page(material, p, digests.get(int(p["page_no"])))
             digest_title = (row.title or "").strip() if row else ""
             raw_title = str(p.get("title", ""))
             page_title = (
@@ -271,27 +269,14 @@ def build_context(db, user, session, activity, body):
                 and (not raw_title or re.fullmatch(r"第\s*\d+\s*页", raw_title) or getattr(row, "source", None) == "teacher")
                 else raw_title
             )
-            # 优先整理稿或原始解析文本；纯图页无文本层时直接回退使用教师已接受的讲义文本（方案 A）。
-            narration = narrations.get(int(p["page_no"]))
-            if digest_text:
-                excerpt = digest_text
-                excerpt_source = "digest"
-            elif raw.strip():
-                excerpt = raw
-                excerpt_source = "raw"
-            elif narration:
-                excerpt = narration
-                excerpt_source = "narration"
-            else:
-                excerpt = raw
-                excerpt_source = "raw"
+            excerpt_source = "digest" if row else "raw"
             pages.append({"material_id": material.id, "material_title": material.title,
                           "page_no": int(p["page_no"]), "page_id": p.get("id"),
                           "title": page_title, "excerpt": excerpt,
                           "excerpt_source": excerpt_source})
         for page in pages:
             narration = narrations.get(page["page_no"]) if page["material_id"] == material.id else None
-            if narration and page.get("excerpt_source") != "narration":
+            if narration:
                 page["excerpt"] += "\n\n教师已审校的辅助讲解（不替代原文）：\n" + narration
     page = next((p for p in pages if p["material_id"] == session.material_id and p["page_no"] == state.page_no), None)
     if state.page_no is not None and page is None:

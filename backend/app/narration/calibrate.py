@@ -87,8 +87,10 @@ TAG_TEMPLATE = """请将输入 `tags` 列表中的同义标签归并到统一标
 
 def participating(db: Session, material: Material) -> list[PageContent]:
     """参与校准的页：有整理稿、未被判过期。教师手改的也算，只校对不动手就报告。"""
+    pages = repository.page_map(material)
     return [row for row in repository.content_rows(db, material.id)
-            if row.text.strip() and row.status in {"draft", "accepted"}]
+            if row.page_no in pages and repository.current_content(
+                material, str(pages[row.page_no].get("text") or ""), row)]
 
 
 def windows(items: list[PageContent]) -> list[list[PageContent]]:
@@ -103,8 +105,8 @@ def page_limits(budget: int, count: int) -> tuple[int, int]:
 
 
 def image_input(material: Material, source_text: str) -> bool:
-    """校准要判识别错误，和整理阶段一样按 600 字发图。"""
-    return prefers_image(material, source_text, purpose="digest")
+    """校准时对少于 600 字的页面再看一遍图。"""
+    return prefers_image(material, source_text, purpose="calibration")
 
 
 def prefix_text(material: Material | str) -> str:
@@ -215,8 +217,9 @@ def _window_payload(db: Session, material: Material, group: list[PageContent], s
     images: list[dict[str, Any]] = []
     shrunk = budget < WINDOW_TEXT_BUDGET
     attached = 0
+    original_pages = repository.page_map(material, include_notes=False)
     for item in group:
-        source = repository.page_text(material, item.page_no) or ""
+        source = str(original_pages.get(item.page_no, {}).get("text") or "")
         page: dict[str, Any] = {
             "page_no": item.page_no, "status": item.status, "title": item.title, "tags": item.tags,
             "digest": item.text.strip()[:digest_limit], "digest_truncated": len(item.text.strip()) > digest_limit,
@@ -240,14 +243,11 @@ def _window_payload(db: Session, material: Material, group: list[PageContent], s
             state["lost_images"] = sorted({*(state.get("lost_images") or []), item.page_no})
         pages.append(page)
     body: dict[str, Any] = {"pages": pages}
-    before = group[0].page_no - 1
-    previous = repository.content_row(db, material.id, before) if before >= 1 else None
-    if previous is not None:
-        body["previous_tail"] = previous.text.strip()[-300:]
-    after = group[-1].page_no + 1
-    following = repository.content_row(db, material.id, after)
-    if following is not None:
-        body["next_head"] = following.text.strip()[:200]
+    for n, key, span in ((group[0].page_no - 1, "previous_tail", slice(-300, None)),
+                         (group[-1].page_no + 1, "next_head", slice(200))):
+        if n in original_pages:
+            neighbor, _ = repository.original_page(material, original_pages[n], repository.content_row(db, material.id, n))
+            body[key] = neighbor.strip()[span]
     return body, images, shrunk
 
 
@@ -530,13 +530,14 @@ def apply_report(db: Session, material: Material, entry: NarrationCalibration) -
         raise ValueError("校准报告尚未完成，不能应用")
     applied: list[int] = []
     rejected: list[dict[str, Any]] = []
+    eligible = {row.page_no: row for row in participating(db, material)}
     for fix in report.get("fixes") or []:
         page_no = fix.get("page_no")
-        row = repository.content_row(db, material.id, page_no) if isinstance(page_no, int) else None
+        row = eligible.get(page_no) if type(page_no) is int else None
         if row is None:
-            rejected.append({"page_no": page_no, "reason": "本页整理稿已不存在"})
+            rejected.append({"page_no": page_no, "reason": "本页整理稿已不存在或已过期"})
             continue
-        if not fix_allowed(row.text, str(fix.get("after") or "")):
+        if (row.text.strip() != fix.get("before") or not fix_allowed(row.text, str(fix.get("after") or ""))):
             rejected.append({"page_no": page_no, "reason": "整理稿已变，修正不再适用"})
             continue
         row.text = str(fix["after"]).strip()

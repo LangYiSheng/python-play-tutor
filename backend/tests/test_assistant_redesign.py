@@ -359,6 +359,7 @@ def test_model_settings_validate_context_headroom():
 def test_student_material_exposes_digest_titles_and_practice_assistant_links_source_page(client, db, student, classroom):
     from app.models import Material
     from app.narration.models import PageContent
+    from app.narration.repository import upsert_content
 
     mat = db.get(Material, 186)
     mat.content = {
@@ -369,7 +370,7 @@ def test_student_material_exposes_digest_titles_and_practice_assistant_links_sou
         ],
     }
     db.add(PageContent(material_id=mat.id, page_no=1, title="过期标题", text="旧整理稿", status="stale", source="ai"))
-    db.add(PageContent(material_id=mat.id, page_no=6, title="手动式计算工具：中国算盘", text="中国算盘每档上二珠下五珠。", status="draft", source="ai"))
+    upsert_content(db, mat, 6, title="手动式计算工具：中国算盘", text="中国算盘每档上二珠下五珠。", topic="", tags=[])
     q = make_question(
         db,
         chapter_ids=[179],

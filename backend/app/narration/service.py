@@ -60,13 +60,12 @@ def _pacing_enabled(opts: ScriptOptions) -> bool:
 def _pacing_budgets(db: Session, material: Material, opts: ScriptOptions) -> dict[int, dict[str, Any]]:
     if not _pacing_enabled(opts):
         return {}
-    raw_map = repository.page_map(material)
+    raw_map = repository.page_map(material, include_notes=False)
     contents = {row.page_no: row for row in repository.content_rows(db, material.id)}
     pages: list[dict[str, Any]] = []
     for no in sorted(raw_map):
         raw_text = str(raw_map[no].get("text") or "")
-        row = contents.get(no)
-        text = row.text if row is not None and row.text.strip() else raw_text
+        text, _ = repository.original_page(material, raw_map[no], contents.get(no))
         pages.append({"page_no": no, "raw_text": raw_text, "text": text})
     if not pages:
         return {}
@@ -98,15 +97,15 @@ def _style_context(opts: ScriptOptions, budgets: dict[int, dict[str, Any]], page
 
 def page_source(db: Session, material: Material, page_no: int) -> str | None:
     """讲稿页内容：优先整理稿；还没梳理的资料退回解析原文。"""
-    raw = repository.page_text(material, page_no)
-    if raw is None:
+    page = repository.page_map(material, include_notes=False).get(page_no)
+    if page is None:
         return None
-    row = repository.content_row(db, material.id, page_no)
-    return row.text if row is not None and row.text.strip() else raw
+    text, _ = repository.original_page(material, page, repository.content_row(db, material.id, page_no))
+    return text
 
 
 def _page_wants_image(db: Session, material: Material, page_no: int) -> bool:
-    """Scheme A: sparse or image-only slides send page images directly during script generation."""
+    """Sparse slides may still need the visual layout while writing the spoken script."""
     text = (page_source(db, material, page_no) or "").strip()
     return bool(render.source_key(material)) and input_policy.prefers_image(material, text, purpose="generation")
 
@@ -199,8 +198,7 @@ def window_context(db: Session, material: Material, page_nos: list[int]) -> str:
             blocks.append("前面已经这样讲过（接着这个讲法，不要重复）：\n" + text[-2400:])
     if LOOKAHEAD_PAGES:
         later = list(range(page_nos[-1] + 1, page_nos[-1] + 1 + LOOKAHEAD_PAGES))
-        later_rows = [repository.content_row(db, material.id, no) for no in later]
-        text = "；".join(f"第 {row.page_no} 页：{row.text[:80]}" for row in later_rows if row and row.text.strip())
+        text = "；".join(f"第 {no} 页：{body[:80]}" for no in later if (body := page_source(db, material, no)))
         if text:
             blocks.append("后文（只用来避免撞车与衔接，不要写它们）：" + text)
     return ("\n".join(blocks) + "\n\n") if blocks else ""
@@ -216,14 +214,14 @@ def payload(
     budgets: dict[int, dict[str, Any]] | None = None,
 ) -> tuple[str, str]:
     """返回 (上下文, 本窗页面 JSON)。上下文含可选风格与节奏预算提示。"""
-    rows = {row.page_no: row for row in repository.content_rows(db, material.id) if row.page_no in page_nos}
+    rows = repository.content_map(db, material.id)
+    originals = repository.page_map(material, include_notes=False)
     budget_map = budgets or {}
     pages: list[dict[str, Any]] = []
     for no in page_nos:
-        text = page_source(db, material, no)
-        if text is None:
+        if no not in originals:
             continue
-        row = rows.get(no)
+        text, row = repository.original_page(material, originals[no], rows.get(no))
         item: dict[str, Any] = {
             "page_no": no,
             "title": row.title if row else "",
@@ -232,6 +230,8 @@ def payload(
             "text": text,
             "target_seconds": seconds,
         }
+        if speaker_notes := originals[no].get("speaker_notes"):
+            item["speaker_notes"] = str(speaker_notes)[:40000]
         notes = prompts.verification_notes(text)
         if notes:
             item["verification_notes"] = notes

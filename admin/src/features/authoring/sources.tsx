@@ -29,6 +29,15 @@ export function useSources() {
   return source;
 }
 
+export function OriginalLink({ page }: { page: AuthoringPage }) {
+  const { courseId } = useSources();
+  return <a className="font-medium text-foreground underline underline-offset-4"
+    target="_blank" rel="noreferrer"
+    href={`/teacher/courseware?course=${courseId}&material=${page.material_id}&page=${page.page_no}&tab=source`}>
+    去补齐原文
+  </a>;
+}
+
 export function useDocumentPages(mid?: number) {
   const { courseId } = useSources();
   const [data, update] = useState<{ key: string; pages: AuthoringPage[]; error?: string }>();
@@ -36,12 +45,27 @@ export function useDocumentPages(mid?: number) {
   useEffect(() => {
     if (!mid) return;
     const controller = new AbortController();
-    authoringApi.pages(courseId, mid, controller.signal).then(({ pages }) => {
-      if (!controller.signal.aborted) update({ key, pages });
-    }).catch(e => {
-      if (!controller.signal.aborted) update({ key, pages: [], error: errorMessage(e) });
-    });
-    return () => controller.abort();
+    const { signal } = controller;
+    async function readPages() {
+      if (!mid) return;
+      window.removeEventListener("focus", readPages);
+      try {
+        const { pages } = await authoringApi.pages(courseId, mid, signal);
+        if (signal.aborted) return;
+        update({ key, pages });
+      } catch (e) {
+        if (signal.aborted) return;
+        update(previous => previous?.key === key && previous.pages.length
+          ? previous : { key, pages: [], error: errorMessage(e) });
+      }
+      // 另一个标签页可能刚补齐原文或完成校订，保留本题草稿和滚动位置。
+      window.addEventListener("focus", readPages);
+    }
+    void readPages();
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", readPages);
+    };
   }, [mid, courseId, key]);
   return data?.key === key ? { ...data, loading: false } : { pages: undefined, loading: !!mid, error: undefined };
 }

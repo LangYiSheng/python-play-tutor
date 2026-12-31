@@ -12,7 +12,7 @@ const STAGE_LABELS: Record<string, string> = {
   knowledge: "抽取知识点",
 };
 
-const DEFAULT_PIPELINE_CHAIN = ["script", "knowledge"] as const;
+const DEFAULT_PIPELINE_CHAIN = ["digest", "script", "knowledge"] as const;
 
 const KIND_LABELS: Record<string, string> = {
   pipeline: "生成讲义",

@@ -13,7 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { LessonPlanProps } from "@/features/assessments/authoring-flow";
 import { MatrixQuantity } from "@/features/assessments/matrix-quantity";
 import { QuestionSource } from "@/features/assessments/question-source";
-import type { NarrationList } from "@/features/materials/narration/api";
+import { originalText, type NarrationList } from "@/features/materials/narration/api";
 import { usePageMedia } from "@/features/materials/narration/use-page-media";
 import { errorMessage } from "@/lib/api";
 import { courseStudioApi, type KnowledgeChapter } from "@/lib/course-studio-api";
@@ -83,7 +83,7 @@ function Preview({ courseId, materialId, row, children }: {
         </div>
       </header>
       <div key={key} className="lp-preview-content tab-panel-enter">
-        <Slide key={pageNo} courseId={courseId} materialId={materialId} pageNo={pageNo} text={slide?.source_text || slide?.raw_text} />
+        <Slide key={pageNo} courseId={courseId} materialId={materialId} pageNo={pageNo} text={slide && originalText(slide)} />
         <div className="lp-source">
           <h4>{topic}</h4>
           <p title="命题仅使用关联页中能读取的内容">出题范围 · 第 {pageRange(sourcePages)} 页</p>

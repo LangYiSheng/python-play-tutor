@@ -20,7 +20,6 @@ from app.narration import client as model_client
 from app.narration import config as narration_config
 from app.narration import repository as narration_repo
 from app.narration import service as narration_service
-from app.narration.models import PageContent
 from app.practice_rules import candidate_pool
 
 RESERVED_KEYS = {
@@ -56,7 +55,7 @@ def _sample_material(db: Any, instance_id: int, chapter_id: int, teacher_id: int
     db.add(mat)
     db.flush()
     set_material_chapters(db, mat.id, [chapter_id])
-    db.add(PageContent(material_id=mat.id, page_no=2, title="1.1 变量绑定", text="变量通过赋值号绑定对象，无需提前声明类型。"))
+    narration_repo.upsert_content(db, mat, 2, title="1.1 变量绑定", text="变量通过赋值号绑定对象，无需提前声明类型。", tags=[], topic="")
     db.commit()
     return mat
 
@@ -83,7 +82,7 @@ def test_narration_style_pacing_and_export(client, db, teacher, classroom, run_j
                 "raw": {
                     "pages": [
                         {"page_no": p, "title": f"页{p}", "topic": f"主题{p}", "tags": ["变量"], "text": f"整理页{p}正文内容"}
-                        for p in (1, 2, 3)
+                        for p in (1, 3)  # 第 2 页已有有效整理稿。
                     ]
                 },
                 "text": "",
@@ -120,7 +119,8 @@ def test_narration_style_pacing_and_export(client, db, teacher, classroom, run_j
     )
     assert res.status_code == 202, res.text
     run_jobs()
-    assert narration_repo.job_of(db, mat.id).status == "done"
+    assert narration_repo.job_of(db, mat.id).status == "done", narration_repo.job_of(db, mat.id).message
+    assert narration_repo.content_row(db, mat.id, 2).text == "变量通过赋值号绑定对象，无需提前声明类型。"
     assert any("授课风格要求" in p and "节奏紧凑干练" in p and "多结合代码示例" in p and "节奏预算" in p for p in seen_prompts)
 
     pacing_res = client.get(
@@ -139,6 +139,8 @@ def test_narration_style_pacing_and_export(client, db, teacher, classroom, run_j
         if kind == "script":
             assert "[停顿]" not in md_res.text
             assert "重点是变量赋值" in md_res.text
+        else:
+            assert "整理页1正文内容" in md_res.text and "变量通过赋值号绑定对象" in md_res.text
         docx_res = client.get(
             f"/api/teacher/courses/{instance_id}/course-studio/materials/{mat.id}/export?kind={kind}&fmt=docx",
             headers=teacher["headers"],

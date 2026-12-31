@@ -13,16 +13,19 @@ import hashlib
 import json
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..course_scope import lock_course_content
 from ..models import Material
 from . import client as model_client
 from . import defaults, input_policy, render, repository
 from .contracts import AuthoringSettings, ChatReply
+from .models import PageNarration
 
 WINDOW = 4
 WINDOW_WORKERS = defaults.worker_count("REBORN_NARRATION_WORKERS", 4)
-DIGEST_VERSION = "digest-v2"
+DIGEST_VERSION = "digest-v3"
 # 单页原文上限：整理只需要识别层面的信息，不把整页长文本塞满窗口。
 PAGE_TEXT_LIMIT = 6000
 TITLE_MAX, TOPIC_MAX = 120, 240
@@ -41,7 +44,9 @@ TEMPLATE = """请按以下规则逐页整理输入的幻灯片内容，并严格
    - 若页面含代码片段、公式或运行结果，必须保持语法符号、缩进、大小写和字面值原貌；若课件刻意展示错误代码示例，严禁擅自「改对」。
    - 原文已通顺准确的句子保持原样；绝不改写措辞、不补充课外解释、不删减原有要点。
 2. 页图与上下文边界：
-   - 文本层为空或仅剩碎片时，依据对应页图按正常阅读顺序完整抄录标题、正文要点与代码；图片模糊看不清之处宁可保留空白或跳过，严禁猜测编造。
+   - 有页图时逐页核对所有区域，特别是内嵌截图、编辑器、终端和表格。即使文本层已有标题或正文，也要补全图片中可辨认的原文、示例、注释和输出。保留代码换行、缩进、括号、引号与格式说明符，正文放在 text 中，不能只交标题、摘要或一句话讲解。
+   - 同标题的相邻页可能是不同示例，按页图分别抄录，禁止串页。模糊处宁可留空或跳过，严禁猜测编造。
+   - text 保留页上实际出现的标题，即使与上一页相同。并排示例分别成段，逐行对齐代码缩进，尤其核对循环体和末行输出的位置。不要额外添加 Markdown 代码围栏。
    - 输入中的 `previous_tail` / `next_head` 仅供判断跨页衔接与术语统一，不得合并进当前页正文，更不得作为额外页面输出。
 3. 每页元数据规范：
    - `title`：概括本页核心主题，6–20 字简洁名词短语，禁止写「第N页」或照搬无意义页眉。
@@ -64,28 +69,30 @@ def page_windows(page_numbers: list[int]) -> list[list[int]]:
 def input_hash(material: Material, page_no: int, settings: AuthoringSettings, effort: str) -> str:
     """一页整理稿的幂等键：原文、提示词、模型与发图策略任何一项变了都不能复用。"""
     raw = repository.page_map(material).get(page_no, {}).get("text") or ""
-    parts = "\n".join([repository.raw_hash(str(raw)), prompt_fingerprint(), DIGEST_VERSION,
+    parts = "\n".join([repository.content_source_hash(material, str(raw)), prompt_fingerprint(), DIGEST_VERSION,
                        settings["model"], settings["vision_model"], effort, input_policy.policy_fingerprint()])
     return hashlib.sha256(parts.encode("utf-8")).hexdigest()
 
 
-def pending(db: Session, material: Material, settings: AuthoringSettings, effort: str) -> list[int]:
+def pending(db: Session, material: Material, settings: AuthoringSettings, effort: str, *, missing_only: bool = False) -> list[int]:
     """还没整理、原文变了、或换了提示词/模型的页。教师手改的整理稿不动。"""
     pages = repository.page_map(material)
     rows = repository.content_map(db, material.id)
     stale: list[int] = []
     for page_no in sorted(pages):
         row = rows.get(page_no)
+        current = repository.current_content(material, str(pages[page_no].get("text") or ""), row)
         if row is not None and row.source == "teacher":
+            if current is None:
+                raise ValueError(f"第 {page_no} 页课件已变更，请核对并保存手工整理稿后再继续")
             continue
-        expected = input_hash(material, page_no, settings, effort)
-        if row is None or row.source == "parsed" or row.input_hash != expected:
+        if not current or (not missing_only and current.input_hash != input_hash(material, page_no, settings, effort)):
             stale.append(page_no)
     return stale
 
 
-def pending_windows(db: Session, material: Material, settings: AuthoringSettings, effort: str) -> list[list[int]]:
-    return page_windows(pending(db, material, settings, effort))
+def pending_windows(db: Session, material: Material, settings: AuthoringSettings, effort: str, *, missing_only: bool = False) -> list[list[int]]:
+    return page_windows(pending(db, material, settings, effort, missing_only=missing_only))
 
 
 def _prefix(material: Material | str) -> str:
@@ -104,7 +111,7 @@ def prepare_window(
     db: Session, material: Material, page_nos: list[int]
 ) -> tuple[str, dict[int, str], list[dict[str, Any]], dict[int, tuple[dict[str, Any], list[dict[str, Any]]]]]:
     """主线程构建一窗与单页补漏用的输入；返回 (文本, 页图状态, 图片 parts, 按页明细)。"""
-    pages = repository.page_map(material)
+    pages = repository.page_map(material, include_notes=False)
     rows = repository.content_map(db, material.id)
     body: dict[str, Any] = {"pages": []}
     states: dict[int, str] = {}
@@ -112,7 +119,7 @@ def prepare_window(
     per_page: dict[int, tuple[dict[str, Any], list[dict[str, Any]]]] = {}
     for page_no in page_nos:
         raw = str(pages.get(page_no, {}).get("text") or "")
-        row = rows.get(page_no)
+        _, row = repository.original_page(material, pages.get(page_no, {}), rows.get(page_no))
         page_item = {
             "page_no": page_no,
             "current_title": row.title if row else "",
@@ -123,7 +130,13 @@ def prepare_window(
         body["pages"].append(page_item)
         state = "policy"
         page_images: list[dict[str, Any]] = []
-        if input_policy.prefers_image(material, raw, purpose="digest") and render.source_key(material):
+        wants_image = input_policy.prefers_image(material, raw, purpose="digest")
+        preview = render.source_key(material) if wants_image else None
+        if wants_image and not preview and material.storage_key:
+            if not raw.strip():
+                raise ValueError(f"第 {page_no} 页没有解析文本或可用页图，请检查课件转换结果")
+            state = "skipped"  # 无预览的文本版 PPTX 仍可使用可解析的文字。
+        if preview:
             try:
                 image = render.render_page(material, page_no)
             except ValueError as exc:
@@ -141,12 +154,12 @@ def prepare_window(
         per_page[page_no] = (page_item, page_images)
     before = page_nos[0] - 1
     if before in pages:
-        previous = rows.get(before)
-        prev_text = previous.text if previous and previous.text.strip() else str(pages[before].get("text") or "")
+        prev_text, _ = repository.original_page(material, pages[before], rows.get(before))
         body["previous_tail"] = prev_text.strip()[-PREVIOUS_TAIL:]
     after = page_nos[-1] + 1
     if after in pages:
-        body["next_head"] = str(pages[after].get("text") or "").strip()[:NEXT_HEAD]
+        next_text, _ = repository.original_page(material, pages[after], rows.get(after))
+        body["next_head"] = next_text.strip()[:NEXT_HEAD]
     return _prefix(material) + "\n\n" + json.dumps(body, ensure_ascii=False, sort_keys=True), states, images, per_page
 
 
@@ -194,6 +207,8 @@ def _extract_found(reply: ChatReply, *, single_expected: int | None = None) -> d
             continue
         pno = _coerce_page_no(item.get("page_no"))
         if pno is not None:
+            if pno in found:
+                raise ValueError(f"整理结果重复返回第 {pno} 页，请重试")
             found[pno] = {**item, "page_no": pno}
     return found
 
@@ -249,7 +264,7 @@ def call_window(
             repair_spent = _usage_dict(repair_reply)
             for key in spent:
                 spent[key] += repair_spent.get(key, 0)
-            found.update(_extract_found(repair_reply, single_expected=miss_no))
+            found[miss_no] = parse(repair_reply, [miss_no])[0]
         still_missing = sorted(set(page_nos) - set(found))
         still_extra = sorted(set(found) - set(page_nos))
         if still_missing or still_extra:
@@ -266,6 +281,20 @@ def call_window(
         return [_clean(found[page_no], page_no) for page_no in page_nos], spent, model_name
 
 
+def window_versions(db: Session, material: Material, page_nos: list[int]) -> dict[int, tuple[str, str]]:
+    rows = repository.content_map(db, material.id)
+    versions = {}
+    for no in page_nos:
+        row = rows.get(no)
+        # A teacher can save between planning the whole deck and sending a later window.
+        if row and row.source == "teacher":
+            raise ValueError(f"第 {no} 页已由教师修改，本次整理未覆盖新内容，请重试")
+        version = repository.text_hash(json.dumps([row.source, row.status, row.title, row.topic, row.tags,
+                                                    row.text, row.raw_text_hash, row.input_hash])) if row else ""
+        versions[no] = (repository.source_hash(material, no), version)
+    return versions
+
+
 def commit_window(
     db: Session,
     material: Material,
@@ -274,14 +303,39 @@ def commit_window(
     model_name: str,
     settings: AuthoringSettings,
     effort: str,
+    before: dict[int, tuple[str, str]],
 ) -> list[int]:
-    """主线程将一窗整理结果落库。"""
+    """按原页和整理稿版本写入。补录同一份原件不修改教师已审的讲稿正文。"""
+    material_id = material.id
+    if material.course_instance_id:
+        lock_course_content(db, material.course_instance_id, exclusive=True)
+    db.expire_all()
+    fresh = db.scalar(select(Material).where(Material.id == material_id).with_for_update())
+    if not fresh:
+        raise ValueError("课件已删除，未写入整理稿")
+    repository.ensure_lease(db, material_id)
+    repository.check_cancel(db, material_id)
+    numbers = [page["page_no"] for page in pages]
+    if window_versions(db, fresh, numbers) != before:
+        raise ValueError("课件或整理稿已修改，本次整理未覆盖新内容，请重试")
+    narrations = {n.page_no: n for n in db.scalars(
+        select(PageNarration).where(PageNarration.material_id == material_id, PageNarration.page_no.in_(numbers))
+        .order_by(PageNarration.page_no).with_for_update()
+    )}
     for page in pages:
-        repository.upsert_content(
-            db, material, page["page_no"], title=page["title"], topic=page["topic"], tags=page["tags"],
-            text=page["text"], source="ai", image_state=states[page["page_no"]],
+        no = page["page_no"]
+        raw = repository.page_text(fresh, no)
+        narration = narrations.get(no)
+        row = repository.upsert_content(
+            db, fresh, no, title=page["title"], topic=page["topic"], tags=page["tags"],
+            text=page["text"], source="ai", image_state=states[no],
             model=model_name, prompt_version=DIGEST_VERSION,
-            input_hash=input_hash(material, page["page_no"], settings, effort))
+            input_hash=input_hash(fresh, no, settings, effort))
+        # First transcription only. A replacement file, already stale review or
+        # subsequent edit of an existing digest must still invalidate narration.
+        if (not before[no][1] and narration and narration.status in {"draft", "accepted", "rejected"}
+                and narration.page_hash == repository.narration_page_hash(fresh, no, raw, None)):
+            narration.page_hash = repository.narration_page_hash(fresh, no, raw, row)
     db.commit()
     return [page["page_no"] for page in pages]
 
@@ -290,8 +344,11 @@ def run_window(db: Session, material: Material, page_nos: list[int],
                settings: AuthoringSettings, effort: str) -> tuple[list[int], dict[str, int]]:
     """整理一窗并落库；返回写入的页码与本窗用量。"""
     content, states, images, per_page = prepare_window(db, material, page_nos)
-    pages, spent, model_name = call_window(material, page_nos, content, images, settings, effort, per_page=per_page)
-    written = commit_window(db, material, pages, states, model_name, settings, effort)
+    before = window_versions(db, material, page_nos)
+    title = material.title
+    db.commit()
+    pages, spent, model_name = call_window(title, page_nos, content, images, settings, effort, per_page=per_page)
+    written = commit_window(db, material, pages, states, model_name, settings, effort, before)
     return written, spent
 
 

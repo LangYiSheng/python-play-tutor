@@ -674,6 +674,21 @@ export function NarrationWorkbench({
   const pipelineCompleted =
     acceptedCount === totalPages && totalPages > 0 && pendingOrStaleCount === 0;
   const pipelineUntouched = acceptedCount === 0 && pendingOrStaleCount === 0;
+  const fillOriginalsButton = review.missingDigests > 0 && (
+    <Button
+      type="button"
+      variant="outline"
+      size="xs"
+      disabled={!quota?.available || busyNow}
+      title="逐页识别图片和文字，只补缺少有效整理稿的页面"
+      onClick={() => void review.fillOriginals()}
+    >
+      {busy === "digest" || (review.running && review.job?.kind === "digest")
+        ? <><RefreshCw className="animate-spin" /> 整理中</>
+        : <>补齐原文 · {review.missingDigests} 页</>}
+    </Button>
+  );
+  const pipelinePrompt = `将先补齐课件整理稿，再生成讲义并抽取知识点。共 ${totalPages} 页，已完成的页面会复用。继续？`;
 
   const audioCompleted =
     readyAudioCount === totalPages &&
@@ -1042,7 +1057,7 @@ export function NarrationWorkbench({
     const handleRunPipelineClick = () => {
       const confirmText = pipelineCompleted
         ? `当前全部 ${totalPages} 页讲稿均已审校接受。确认重新生成并检查未完成页？（已完成的页不会重复计费）`
-        : `将直接按页生成全部 ${totalPages} 页讲义并抽取知识点（已完成的页不会重复计费）。继续？`;
+        : pipelinePrompt;
       if (!window.confirm(confirmText)) return;
       void runPipeline();
     };
@@ -1294,6 +1309,7 @@ export function NarrationWorkbench({
                   </div>
                 )}
 
+                {fillOriginalsButton}
                 <span className="h-3.5 w-px bg-border/70" aria-hidden="true" />
 
                 {/* 2. 配音 */}
@@ -1685,6 +1701,7 @@ export function NarrationWorkbench({
                   <span>{busy === "accept-all" ? "接受中…" : `接受待审 (${pendingCount})`}</span>
                 </Button>
               )}
+              {fillOriginalsButton}
               {pipelineCompleted && busy !== "pipeline" ? (
                 <DropdownMenu>
                   <DropdownMenuTrigger
@@ -1729,7 +1746,7 @@ export function NarrationWorkbench({
                   onClick={() => {
                     if (
                       !window.confirm(
-                        `将直接按页生成全部 ${totalPages} 页讲义并抽取知识点（已完成的页不会重复计费）。继续？`,
+                        pipelinePrompt,
                       )
                     )
                       return;
@@ -1760,7 +1777,7 @@ export function NarrationWorkbench({
             {pipelineCompleted
               ? `全部 ${totalPages} 页讲稿已接受`
               : pipelineUntouched
-                ? "直接生成全册讲义并抽取知识点"
+                ? "整理原文、生成讲义并抽取知识点"
                 : `已接受 ${acceptedCount}/${totalPages} 页${pendingCount > 0 ? ` · 待审 ${pendingCount} 页` : ""}`}
           </p>
         </div>

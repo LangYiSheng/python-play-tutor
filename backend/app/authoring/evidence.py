@@ -55,7 +55,9 @@ def _pages(db: Session, material: Material) -> list[dict]:
     # Only numbered pages in the current source document are valid evidence.
     numbers = {p.get("page_no") for p in (material.content or {}).get("pages", []) if isinstance(p, dict) and type(p.get("page_no")) is int}
     return [
-        {"material_id": material.id, "page_no": p["page_no"], "text": p["text"].strip(), "revision": digest([material.id, p["page_no"], p["text"]])}
+        {"material_id": material.id, "page_no": p["page_no"], "text": p["text"].strip(),
+         "revision": digest([material.id, p["page_no"], p["text"]]),
+         **({"needs_digest": True} if not p["text"].strip() and material.kind in {"pdf", "presentation"} else {})}
         for p in adapter.material_pages(db, material)
         if p["page_no"] in numbers
     ]
@@ -201,8 +203,18 @@ class Sources:
         def allowed(loc: Location) -> bool:
             return not mid or (mid == loc[0] and loc[1] <= end)
 
+        def missing_digest(loc: Location) -> HTTPException:
+            return HTTPException(409, f"《{self.book(loc[0]).title}》第 {loc[1]} 页没有可用原文，请在精编课件中补齐原文后再出题")
+
+        missing: Location | None = None
         def usable(loc: Location) -> bool:
-            return allowed(loc) and bool(self.pages(loc[0]).get(loc[1], {}).get("text"))
+            nonlocal missing
+            if not allowed(loc):
+                return False
+            page = self.pages(loc[0]).get(loc[1], {})
+            if page.get("needs_digest") and missing is None:
+                missing = loc
+            return bool(page.get("text"))
 
         topic = point.title if point else (f"第 {end} 页" if end else self.chapters[cid])
         linked = self.locations(point.id) if point else []
@@ -218,6 +230,8 @@ class Sources:
             ranked = []
             for material in self.chapter_books(cid):
                 for no, p in self.pages(material).items():
+                    if p.get("needs_digest") and missing is None:
+                        missing = (material, no)
                     if p["text"]:
                         score = sum(term in p["text"].lower() for term in terms)
                         ranked.append((-score, (material, no)))
@@ -244,6 +258,8 @@ class Sources:
                 else:
                     loc = (ref["material_id"], ref["page_no"])
                     if not usable(loc):
+                        if allowed(loc) and self.pages(loc[0]).get(loc[1], {}).get("needs_digest"):
+                            raise missing_digest(loc)
                         raise HTTPException(422, "引用页无可用正文或超出当前已讲范围")
                     pg = self.pages(loc[0])[loc[1]]
                     if ref.get("revision") and ref["revision"] != pg["revision"]:
@@ -264,6 +280,8 @@ class Sources:
             for loc in candidates:
                 selected[loc] = self.pages(loc[0])[loc[1]]
         if not selected:
+            if missing:
+                raise missing_digest(missing)
             raise HTTPException(422, f"「{topic}」没有可用课件正文，请选择有文字的课件页或补充引用")
         primary = list(dict.fromkeys(x for x in candidates if x in selected))
         if candidates and not primary:
@@ -301,7 +319,7 @@ class Sources:
     def validate(self, item: AuthoringItem) -> None:
         legacy = item.evidence.get("policy") == LEGACY_POLICY
         if self.freeze(item.plan, item.evidence["rules"], legacy=legacy) != item.evidence:
-            raise HTTPException(409, "知识点或引用页已变化，请确认最新资料后重新出题")
+            raise HTTPException(409, "知识点或引用页已变化，请核对最新课件原文和引用后重新出题")
 
     def prepare(self, items: list[AuthoringItem]) -> tuple[list[dict], list[dict], dict[int, Location], str]:
         settings = items[0].evidence["rules"]

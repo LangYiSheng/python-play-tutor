@@ -198,6 +198,87 @@ def test_isolates_bad_missing_and_duplicate_slots_without_reissuing():
     assert len(model.calls) == 1
 
 
+def test_missing_citation_recovers_by_exact_excerpt_without_reissuing_a_sibling():
+    missing = raw(slot_id="s2", explanation="2 加 1 等于 3。", secret="绝不能外传")
+    del missing["page_number"]
+    model = FakeLLM(
+        {"questions": [missing, raw(page_number="74")]},
+        {"citations": [{"slot_id": "s2", "page_number": 37, "quote": "条件组合与逻辑运算"}]},
+    )
+    result = generate_batch(
+        [slot(evidence=[74]), slot(uid="s2", evidence=[32, 37], context_pages=[32, 37, 74])],
+        pages=[{"page_no": 32, "text": "真值表"}, {"page_no": 37, "text": "条件组合与逻辑运算"},
+               {"page_no": 74, "text": "循环退出的条件"}],
+        llm=model, requirements="", avoid=[],
+    )
+    assert [r["question"]["source"]["page_number"] for r in result.values()] == [74, 37]
+    assert len(model.calls) == 2
+    messages, settings = model.calls[1]
+    data = json.loads(messages[1]["content"])
+    assert settings["task"] == "basic"
+    assert [p["page_number"] for p in data["pages"]] == [32, 37]
+    assert [t["slot_id"] for t in data["tasks"]] == ["s2"]
+    assert set(data["tasks"][0]) == {"slot_id", "topic", "question", "evidence"}
+    assert "绝不能外传" not in messages[1]["content"]
+
+
+@pytest.mark.parametrize("citation", [
+    {"slot_id": "s1", "page_number": 3, "quote": "超出允许范围的页码"},
+    {"slot_id": "s1", "page_number": 1, "quote": "课件里没有这个片段"},
+    {"slot_id": "s2", "page_number": 1, "quote": "仅第一张幻灯片有"},
+    {"slot_id": "s1", "page_number": 1, "quote": "两页都有相同标题"},
+    {"slot_id": "s1", "page_number": True, "quote": "仅第一张幻灯片有"},
+])
+def test_missing_page_cannot_be_patched_by_unverified_or_ambiguous_evidence(citation):
+    model = FakeLLM({"questions": [raw(page_number=None)]}, {"citations": [citation]})
+    result = generate_batch(
+        [slot(evidence=[1, 2], context_pages=[1, 2, 3])], llm=model, requirements="", avoid=[],
+        pages=[{"page_no": 1, "text": "两页都有相同标题\n仅第一张幻灯片有"},
+               {"page_no": 2, "text": "两页都有相同标题"}, {"page_no": 3, "text": "超出允许范围的页码"}],
+    )["s1"]
+    assert result["retryable"] and "没有标明依据页" in result["error"] and "question" not in result
+
+
+def test_only_one_page_can_be_bound_locally_but_explicit_out_of_scope_is_rejected():
+    model = FakeLLM({"questions": [raw(page_number=None), raw(slot_id="s2", page_number=1)]})
+    result = generate_batch(
+        [slot(evidence=[32]), slot(uid="s2", evidence=[32])],
+        pages=[{"page_no": 32, "text": "条件组合"}], llm=model, requirements="", avoid=[],
+    )
+    assert result["s1"]["question"]["source"]["page_number"] == 32
+    assert "超出" in result["s2"]["error"] and len(model.calls) == 1
+
+
+def test_repeated_definition_supports_explicitly_located_page_only():
+    phrase = "AND：一个为假，整体为假"
+    model = FakeLLM(
+        {"questions": [raw(page_number=None), raw(slot_id="s2", page_number=None)]},
+        {"citations": [{"slot_id": "s1", "page_number": 36, "quote": phrase},
+                       {"slot_id": "s2", "page_number": 34, "quote": phrase}]},
+    )
+    result = generate_batch(
+        [slot(evidence=[33, 34, 36]), slot(uid="s2", evidence=[33, 34, 36])], llm=model, requirements="", avoid=[],
+        pages=[{"page_no": 33, "text": "真值表\n" + phrase}, {"page_no": 34, "text": "OR：一个为真，整体为真"},
+               {"page_no": 36, "text": "多条件判断\n" + phrase}],
+    )
+    assert result["s1"]["question"]["source"]["page_number"] == 36
+    assert "没有标明依据页" in result["s2"]["error"]
+    assert len(model.calls) == 2
+
+
+def test_failed_citation_request_does_not_discard_completed_questions():
+    class FailingLookup(FakeLLM):
+        def chat_json(self, messages, **kwargs):
+            if self.calls:
+                raise LLMFailed("untrusted provider details")
+            return super().chat_json(messages, **kwargs)
+
+    model = FailingLookup({"questions": [raw(page_number=None), raw(slot_id="s2")]})
+    result = generate([slot(), slot(uid="s2")], model)
+    assert result["s1"]["retryable"] and "暂时无法核对" in result["s1"]["error"]
+    assert "untrusted" not in result["s1"]["error"] and result["s2"]["verification"] == "computed"
+
+
 def test_revise_uses_locked_source_and_private_answer_is_never_in_the_prompt():
     model = FakeLLM({"questions": [raw()]})
     item = slot(evidence=[1], context_pages=[1, 2], keep_answer=True, question={"answer": "private", "prompt": "旧题"})

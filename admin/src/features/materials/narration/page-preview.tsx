@@ -6,6 +6,7 @@ import { cleanGraphLabel } from "@/features/content-workspace/studio-graph-layou
 import type { KnowledgePointItem } from "@/lib/course-studio-api";
 import type { usePageMedia } from "./use-page-media";
 import type { useNarrationReview } from "./use-review";
+import { originalText } from "./api";
 
 export function isRedundantPageTitle(title: string, pageNo: number): boolean {
   const normalized = title.trim().replace(/\s+/g, "");
@@ -124,6 +125,7 @@ export function NarrationPagePreview({
   }, [hasStage]);
 
   if (!page || !data) return null;
+  const pageText = originalText(page);
 
   function commitJump() {
     if (!data) return;
@@ -180,7 +182,7 @@ export function NarrationPagePreview({
       />
     ) : pdfLoading ? (
       <p className="hint px-4 text-center">正在加载第 {page.page_no} 页预览…</p>
-    ) : page.source_text || page.raw_text ? (
+    ) : pageText ? (
       <div
         data-slide-text-scroll="true"
         className="h-full w-full self-start overflow-y-auto rounded bg-background p-4 text-sm leading-relaxed whitespace-pre-wrap"
@@ -188,7 +190,7 @@ export function NarrationPagePreview({
         <p className="mb-2 text-xs text-muted-foreground">
           当前资料尚未生成可视化页面预览，已展示本页课件文本（PPT 资料可切到「资料设置」点击「重新解析」生成幻灯片预览）：
         </p>
-        {page.source_text || page.raw_text}
+        {pageText}
       </div>
     ) : (
       <p className="hint px-4 text-center">

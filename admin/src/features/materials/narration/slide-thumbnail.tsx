@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import { fileBlob } from "@/lib/api";
-import { narrationApi, type NarrationPage } from "./api";
+import { narrationApi, originalText, type NarrationPage } from "./api";
 
 const THUMB_MAX_CACHE = 48;
 const thumbUrlCache = new Map<string, string>();
@@ -127,7 +127,7 @@ export function SlidePageThumbnail({
   }, [activePageImage, courseId, materialId, page.page_no, visible]);
 
   const imgSrc = activePageImage || thumbUrl;
-  const snippet = (page.digest?.text || page.source_text || page.raw_text || "").trim();
+  const snippet = originalText(page);
 
   return (
     <div

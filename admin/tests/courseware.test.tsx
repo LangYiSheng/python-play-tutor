@@ -178,7 +178,7 @@ it("shows chapter-material tree, auto-collapses on PPT open, and edits script wi
   // Read-only PPT source is collapsed by default; no digest/tag inputs remain
   expect(screen.queryByLabelText(/整理稿正文/)).not.toBeInTheDocument();
   expect(screen.queryByLabelText(/标签/)).not.toBeInTheDocument();
-  const rawToggle = screen.getByRole("button", { name: /查看 PPT 原文/ });
+  const rawToggle = screen.getByRole("button", { name: /查看原始解析文本 · 待整理/ });
   expect(rawToggle).toHaveAttribute("aria-expanded", "false");
   await user.click(rawToggle);
   expect(rawToggle).toHaveAttribute("aria-expanded", "true");

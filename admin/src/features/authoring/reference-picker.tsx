@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { BookOpen, CornerDownLeft, FileText, Quote, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { AuthoringRef, AuthoringSlotInput } from "@/lib/authoring-api";
-import { useDocumentPages, useSources } from "./sources";
+import { OriginalLink, useDocumentPages, useSources } from "./sources";
 import { pointPages, type Link } from "./courseware-pages";
 import { LinkedSlides } from "./courseware-preview";
 
@@ -45,6 +45,7 @@ export function ReferencePicker({ slot, insert, close, initial }: {
   const mid = book?.id ?? material;
   const data = useDocumentPages(mid);
   const { pages: document, error: bookError, loading } = data;
+  const missing = document?.find(p => p.page_no <= end && p.needs_digest);
   const pages = useMemo(() => document?.filter(p => p.page_no <= end && !!p.text.trim()) ?? [], [document, end]);
   const focused = point?.sources.find(s => s.material_id === mid)?.pages ?? [];
   const q = query.toLowerCase().trim();
@@ -190,7 +191,9 @@ export function ReferencePicker({ slot, insert, close, initial }: {
             onClick={() => { textMode(!showText); setExcerpt(undefined); }}>{showText ? "看课件" : "选原文"}</Button>}
           <Button size="sm" onClick={confirm}>{quote ? "摘引选段" : actions[current.ref.kind]}<CornerDownLeft /></Button>
         </div>
-      </div> : <p role="status" className="wf-empty-results">{loading ? "正在读取课件…" : "没有找到相关资料"}</p>}
+      </div> : <p role="status" className="wf-empty-results">{loading ? "正在读取课件…"
+        : missing && !pages.length && kind !== "point" ? <>当前课件页没有可引用的文字。<OriginalLink page={missing} /></>
+        : "没有找到相关资料"}</p>}
     </div>
   </div>;
 }

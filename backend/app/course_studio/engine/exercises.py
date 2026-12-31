@@ -1567,7 +1567,7 @@ def filter_content_pages(pages: Sequence[dict[str, Any]]) -> list[dict[str, Any]
         if pacing.classify_slide(
             int(p.get("page_no") or p.get("index") or 0),
             total_pages,
-            str(p.get("raw_text") or p.get("text") or ""),
+            str(p.get("text") or p.get("raw_text") or ""),
             str(p.get("text") or ""),
         )
         not in pacing.NON_CONTENT_KINDS
@@ -3300,7 +3300,7 @@ def ai_edit_objective_question(
         f"【教师修改要求】\n{clean_inst}",
     ]
     if page_text.strip():
-        user_parts.append(f"【对应课件讲稿参考】\n{page_text.strip()[:2000]}")
+        user_parts.append(f"【对应课件原文】\n{page_text.strip()[:2000]}")
     messages = [
         {"role": "system", "content": system_msg},
         {"role": "user", "content": "\n\n".join(user_parts)},

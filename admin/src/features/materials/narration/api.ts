@@ -56,6 +56,17 @@ export interface NarrationPage {
   narration: Narration | null;
 }
 
+/** 解析文本可能只有标题。过期或未整理的内容不可标为整理稿。 */
+export function currentDigestText(page: NarrationPage): string {
+  const digest = page.digest;
+  if (!digest || digest.source === "parsed" || !["draft", "accepted"].includes(digest.status)) return "";
+  return digest.text.trim();
+}
+
+export function originalText(page: NarrationPage): string {
+  return currentDigestText(page) || page.raw_text?.trim() || page.source_text?.trim() || "";
+}
+
 export interface NarrationCoverage {
   pages: number;
   covered: number;
@@ -237,6 +248,8 @@ export const narrationApi = {
       `/teacher/courses/${courseId}/synthesis/${materialId}/retry`,
       { expected_started_at: expectedStartedAt },
     ),
+  digestMissing: (courseId: number, materialId: number) =>
+    api.post<{ job: NarrationJobState }>(`${base(courseId, materialId)}/digest?missing_only=true`, {}),
   pipeline: (courseId: number, materialId: number, options?: ScriptStyleOptions) =>
     api.post<{ job: NarrationJobState }>(
       `${base(courseId, materialId)}/pipeline`,

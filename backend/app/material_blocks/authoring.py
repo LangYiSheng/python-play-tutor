@@ -56,7 +56,7 @@ def generate(cat: Catalog, body: c.DraftRequest) -> c.Drafts:
         if (not selected or p["page_no"] in selected) and p["page_no"] in cat.numbers and str(p.get("text") or "").strip()
     ]
     if not pages:
-        raise HTTPException(422, "所选课件页没有可用于出题的文本")
+        raise HTTPException(422, "所选课件页没有可用于出题的原文，请先在精编课件中补齐原文")
     counts = (body.counts or c.Counts(single=2)).model_dump()
     llm = adapter.build_llm_client(cat.db)
     point_ids = [point.id] if point else []
@@ -215,7 +215,7 @@ def generate_batch(
             if p["page_no"] in selected and p["page_no"] in valid_numbers and str(p.get("text") or "").strip()
         ]
         if not pages:
-            plans.append({"kp_id": point.id, "kp_title": point.title, "error": "所选课件页没有可用于出题的文本"})
+            plans.append({"kp_id": point.id, "kp_title": point.title, "error": "所选课件页没有可用原文，请先在精编课件中补齐原文"})
             continue
         counts = (item.counts or _default_counts_for(item.missing_count)).model_dump()
         plans.append(

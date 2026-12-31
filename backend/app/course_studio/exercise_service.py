@@ -665,8 +665,8 @@ def ai_edit_question(
             valid_pages = {int(p["page_no"]) for p in pages}
             if isinstance(page_no, int):
                 page_text = next((str(p["text"]) for p in pages if int(p["page_no"]) == page_no), "")
-            if not page_text and pages:
-                page_text = str(pages[0]["text"])
+                if not page_text:
+                    raise HTTPException(409, f"第 {page_no} 页没有可用原文，请先在精编课件中补齐原文")
 
     llm = adapter.build_llm_client(db)
     try:

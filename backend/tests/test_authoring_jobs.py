@@ -18,6 +18,7 @@ from app.course_content.question_contracts import QuestionInput
 from app.course_studio import adapter
 from app.course_studio.engine.llm import LLMFailed
 from app.models import Chapter, CourseInstance, KnowledgePoint, Material, Question, QuestionSecret, User, now, uid
+from app.narration import repository
 from conftest import make_material
 
 
@@ -583,6 +584,50 @@ def test_crash_recovery_without_rebilling_and_quota_deferral(kit, db):
     with pytest.raises(Defer):
         new.before("fake", 100, 50)
     assert db.scalar(select(func.count()).select_from(AuthoringCall)) == 2
+
+
+def test_slide_original_and_all_authoring_references_use_current_digest(kit, db):
+    mat = db.get(Material, kit.mat)
+    mat.kind = "pdf"
+    mat.storage_key = "deck.pdf"
+    mat.content = {"sha256": "first", "pages": [{"page_no": 1, "text": "只解析出了标题"}]}
+    repository.upsert(db, mat, 1, text="供学生听的口播", target_seconds=60)
+    db.commit()
+    url = f"/materials/{kit.mat}/pages"
+    page = kit.request(url)["pages"][0]
+    assert page["text"] == "只解析出了标题" and not page.get("needs_digest")
+    before = kit.request("/jobs", kit.plan(), 202)
+    kit.run(before["id"])
+    assert kit.seen[-1][1] == [{"page_no": 1, "text": "只解析出了标题"}]
+    quote = 'print(f"{name.upper()}")'
+    body = "截图中的代码\n    " + quote
+    repository.upsert_content(db, mat, 1, title="格式化", text=body, topic="", tags=[], image_state="sent")
+    db.commit()
+    page = kit.request(url)["pages"][0]
+    assert page["text"] == body and not page.get("needs_digest")
+    ref = dict(kind="quote", material_id=kit.mat, page_no=1, revision=page["revision"], quote=quote)
+    kit.request("/jobs", kit.plan(refs=[{**ref, "quote": "只解析出了标题"}]), 422)
+    job = kit.request("/jobs", kit.plan(refs=[ref]), 202)
+    done = kit.run(job["id"])
+    _, pages, requirements, _ = kit.seen[-1]
+    assert pages == [{"page_no": 1, "text": body}] and quote in requirements
+    assert "供学生听的口播" not in str(kit.seen)
+    mat.content = {**mat.content, "sha256": "same_title_different_image"}
+    db.commit()
+    assert kit.request(url)["pages"][0]["text"] == "只解析出了标题"
+    kit.act(done, "approve", ["1"], 409)
+
+
+def test_slide_without_original_never_uses_narration_or_speaker_notes(kit, db):
+    mat = db.get(Material, kit.mat)
+    mat.kind = "presentation"
+    mat.content = {"pages": [{"page_no": 1, "text": "", "speaker_notes": "私有讲者备注"}]}
+    repository.upsert(db, mat, 1, text="讲稿不能替代原文", target_seconds=60)
+    db.commit()
+    page = kit.request(f"/materials/{kit.mat}/pages")["pages"][0]
+    assert page["needs_digest"] and not page["text"]
+    assert "补齐原文" in kit.request("/jobs", kit.plan(), 409)["detail"]
+    assert not kit.seen
 
 
 def test_stale_documents_and_unauthorized_teacher_stop_dispatch(kit, db):

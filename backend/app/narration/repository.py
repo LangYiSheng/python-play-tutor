@@ -130,7 +130,7 @@ def text_hash(text: str) -> str:
     return hashlib.sha256((text or "").strip().encode("utf-8")).hexdigest()
 
 
-def page_map(material: Material) -> dict[int, dict[str, Any]]:
+def page_map(material: Material, *, include_notes: bool = True) -> dict[int, dict[str, Any]]:
     """Pages keyed by the page number the reading workspace actually shows."""
     pages = (material.content or {}).get("pages") or []
     result: dict[int, dict[str, Any]] = {}
@@ -139,7 +139,7 @@ def page_map(material: Material) -> dict[int, dict[str, Any]]:
             continue
         page_no = item.get("page_no") or item.get("id")
         if isinstance(page_no, int):
-            result[page_no] = {**item, "text": authoring_page_text(item)} if item.get("speaker_notes") else item
+            result[page_no] = {**item, "text": authoring_page_text(item)} if include_notes and item.get("speaker_notes") else item
     return result
 
 
@@ -165,8 +165,10 @@ def narration_hash(db: Session, material: Material, page_no: int) -> str:
 
 def narration_page_hash(material: Material, page_no: int, raw: str | None, row: PageContent | None) -> str:
     content = material.content or {}
+    # 审核、配音和播放按生成时可读的同一份正文校验，不能让旧稿遮住已经变化的原文。
+    row = current_content(material, raw or "", row)
     payload = {"page": page_no, "title": row.title if row else "", "tags": row.tags if row else [],
-               "text": (row.text if row is not None and row.text.strip() else (raw or "")),
+               "text": row.text if row else (raw or ""),
                "file": getattr(material, "storage_key", None), "sha256": content.get("sha256"),
                "preview": content.get("preview_key")}
     return text_hash(json.dumps(payload, ensure_ascii=False, sort_keys=True))
@@ -262,6 +264,8 @@ def sync_page_staleness(
 def snapshot(material: Material, item: PageNarration | None, page: dict[str, Any] | None,
              content: PageContent | None = None) -> dict[str, Any]:
     text = str((page or {}).get("text") or "")
+    current = current_content(material, text, content)
+    source = current.text if current else text
     narration: dict[str, Any] | None = None
     if item is not None:
         narration = {
@@ -280,14 +284,14 @@ def snapshot(material: Material, item: PageNarration | None, page: dict[str, Any
     return {
         "page_no": (page or {}).get("page_no") or (page or {}).get("id"),
         "title": (page or {}).get("title") or "",
-        "has_text": bool(text.strip()),
-        "source_chars": len(text),
+        "has_text": bool(source.strip()),
+        "source_chars": len(source),
         # Teacher review compares the wording against the page, so send a bounded copy.
-        "source_text": text[:2000],
+        "source_text": source[:2000],
         "raw_text": text[:2000],
         "digest": None if content is None else {
             "title": content.title, "topic": content.topic, "tags": content.tags or [],
-            "text": content.text, "status": content.status, "source": content.source,
+            "text": content.text, "status": content.status if current or content.source == "parsed" else "stale", "source": content.source,
             "image_state": content.image_state, "model": content.model,
         },
         "narration": narration,
@@ -713,8 +717,36 @@ def grounded_anchors(reference: str, anchors: list[Any]) -> tuple[list[str], lis
 
 
 def raw_hash(text: str) -> str:
-    """只对 raw 文本做指纹：同一份课件重传不会让整理稿失效。"""
+    """兼容只校验文本的早期整理稿。"""
     return text_hash(text)
+
+
+def content_source_hash(material: Material, raw: str) -> str:
+    """图片变了但文本层仍只有同一个标题时，旧整理稿也必须失效。"""
+    content = material.content or {}
+    asset = content.get("sha256") or content.get("preview_key") or getattr(material, "storage_key", None)
+    return text_hash(json.dumps([asset, raw], ensure_ascii=False))
+
+
+def content_matches(material: Material, raw: str, row: PageContent) -> bool:
+    return row.raw_text_hash in {content_source_hash(material, raw), raw_hash(raw)}
+
+
+def current_content(material: Material, raw: str, row: PageContent | None) -> PageContent | None:
+    """读取时也验原文，不能依赖教师先打开精编页触发过期检查。"""
+    if (row is not None and row.status in {"draft", "accepted"} and row.source != "parsed"
+            and row.text.strip() and content_matches(material, raw, row)):
+        return row
+    return None
+
+
+def original_page(material: Material, page: dict[str, Any], row: PageContent | None) -> tuple[str, PageContent | None]:
+    """按页取有效整理稿，否则取原始文本层。传入未拼入备注的原始页面。
+
+    旧课件的校验值包含讲者备注，但备注只用于教师预览和讲稿创作。
+    """
+    current = current_content(material, authoring_page_text(page), row)
+    return (current.text if current else str(page.get("text") or "")), current
 
 
 def content_rows(db: Session, material_id: int) -> list[PageContent]:
@@ -768,7 +800,7 @@ def upsert_content(db: Session, material: Material, page_no: int, *, title: str,
     row.topic = (topic or "").strip()[:MAX_TOPIC]
     row.tags = clean_tags(tags)
     row.text = body
-    row.raw_text_hash = raw_hash(pages[page_no].get("text") or "")
+    row.raw_text_hash = content_source_hash(material, str(pages[page_no].get("text") or ""))
     row.source = source
     # 教师手改的稿子保持原来的审校结论；模型产出一律回到草稿。
     row.status = status if source == "teacher" else "draft"
@@ -781,13 +813,14 @@ def upsert_content(db: Session, material: Material, page_no: int, *, title: str,
     return row
 
 
-def sync_content_staleness(db: Session, material: Material) -> bool:
+def sync_content_staleness(db: Session, material: Material, *,
+                           contents: dict[int, PageContent] | None = None) -> bool:
     """原文变了就作废整理稿：它按旧原文组织，不能继续被当作教材。"""
     pages = page_map(material)
     changed = False
-    for row in content_rows(db, material.id):
+    for row in contents.values() if contents is not None else content_rows(db, material.id):
         page = pages.get(row.page_no)
-        if page is None or raw_hash(str(page.get("text") or "")) != row.raw_text_hash:
+        if page is None or not content_matches(material, str(page.get("text") or ""), row):
             if row.status in {"draft", "accepted"}:
                 row.status = "stale"
                 changed = True

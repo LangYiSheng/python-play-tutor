@@ -150,13 +150,13 @@ Pausing a chapter suspends learner access. Reopening it restores access to the c
 
 教师接口仅支持 PDF/演示文稿（其他类型422），由路径中的 `course_id` 指定课程；学生接口按资料授权与班级开放范围鉴权，未授权一律404/403，不泄露资料存在性。以下路径均在 `/api` 下。
 
-- GET /teacher/courses/{course_id}/materials/{id}/narrations -> {pages:[{page_no,title,has_text,source_chars,source_text,raw_text,digest:{title,topic,tags,text,status,source,image_state,model}|null,narration:{text,target_seconds,status,source,model,image_used,anchors,edited_by_teacher,reviewed_at,stale_reason}|null}],coverage:{pages,covered,missing,draft,accepted,rejected,unavailable,stale}}。`raw_text` 为原始解析文本前2000字，`digest` 为整理稿；两者都不返回学生。`bridge_in` 已取消，旧数据保留列但不再生成或下发。
+- GET /teacher/courses/{course_id}/materials/{id}/narrations -> {pages:[{page_no,title,has_text,source_chars,source_text,raw_text,digest:{title,topic,tags,text,status,source,image_state,model}|null,narration:{text,target_seconds,status,source,model,image_used,anchors,edited_by_teacher,reviewed_at,stale_reason}|null}],coverage:{pages,covered,missing,draft,accepted,rejected,unavailable,stale}}。`source_text` 是当前有效的整理正文或同页解析文字的前 2000 字，`source_chars` 按该来源统计。`raw_text` 单独保留解析结果前 2000 字，`digest` 提供整理稿与状态。学生端不返回教师草稿正文或讲者备注。`bridge_in` 已取消，旧数据保留列但不再生成或下发。
 - PUT /teacher/courses/{course_id}/materials/{id}/narrations/{page_no} {text,target_seconds?} 写入或改写讲解正文，结果为 draft；整理稿已变时旧 accepted 记录在读取时被判 stale。DELETE 删除该页讲解。
 - POST /teacher/courses/{course_id}/materials/{id}/narrations/{page_no}/accept；POST .../reject。只有 accepted 能进入学生端并合成音频。课程包保留各讲稿状态，草稿和过期内容不会因导入变成可见。未保存修改不得接受（后台层面阻断，服务端以提交正文为准）。
 - POST /teacher/courses/{course_id}/materials/{id}/narrations/{page_no}/generate 按单页生成（同步返回结果），POST .../narrations/generate {first_page,last_page} **只入队并返回 202 `{job}`**，由后台 worker 执行。批量入口没有 `mode`：一律 4 页一窗，从整理稿生成，一次调用写 4 页，页号必须与输入一致，缺页/多页整窗失败并记入 `retry_pages`，已完成窗口保留；未配置作者期模型或无整理稿时当场 409，不会留一个必定失败的任务。单页入口用同一套窗口提示词与幂等键，可单独补写一页。
-- POST .../narrations/pipeline **只入队并返回 202 `{job}`**：一键跑完整条链「梳理原文 → 整册校准 → 应用修正 → 生成讲解稿」。每段完成后把剩余阶段写进 `progress.chain`，`GET .../narrations/job` 的 `stage`/`chain` 供进度条显示；失败停在当前段并记 `failed_stage`，已完成段不重复计费，重试从该段继续。校准报告由链自动应用（整理稿保持 draft，原始文本不动）；没有可整理页面或未配置模型时当场 409。
-- `PUT .../narrations/{page_no}/content {title?,topic?,tags?}` 让老师手工修正整理稿元数据（`source` 记为 teacher）。标题或标签变化按整理稿变化处理，旧讲解失效待重生成；正文编辑仍走讲解稿接口。
-- POST .../narrations/digest **只入队并返回 202 `{job}`**：整理原文（4 页一窗），结果写 `page_contents`（title/topic/tags/整理稿），原始解析文本保持不动。未配置作者期模型或资料没有页面时当场 409；按页幂等，原文未变的页不重复调用模型，已整理的页再次触发只处理变化的页；页号与输入不一致的窗口失败并记入 `failed`，不写半截。缺页图按该页失败处理，页级 `image_state` 记录本页整理时是否带图。
+- `POST .../narrations/pipeline` 入队并返回 202 `{job}`。新任务依次补齐原文、生成讲稿、提取知识点。`GET .../narrations/job` 的 `stage` 表示当前阶段，`chain` 提供阶段列表。失败后可从中断阶段继续。校准及应用报告仍有独立入口。
+- `PUT .../narrations/{page_no}/content {title?,topic?,tags?,text?}` 允许教师修改整理稿的标题、主题、标签和正文，标记 `source=teacher`。未整理时可直接提交非空正文。原文已变化时重新保存正文才能恢复使用。标题、标签或正文变化后重新校验对应讲稿。
+- `POST .../narrations/digest` 入队并返回 202 `{job}`。每个窗口最多处理 4 页，保留原始解析文本，结果写入 `page_contents`。`?missing_only=true` 只补缺稿页，默认模式还会检查模型与提示词变化。不会覆盖教师手改稿。`image_state` 记录本页是否带图，页图渲染失败或页号不匹配时不写入不完整的窗口。
 - GET .../narrations/job -> {id,material_id,running,queued,kind,status,stage,chain,done,total,message,failed:[{page_no,error}],started_at}：前端轮询用；`stage`/`chain` 是一键链的当前段与剩余段；`running=false` 且 `queued=false` 表示这一轮已结束（`status` 为 done|failed|interrupted）。
 - 生成／校准／音频端点共用一份资料锁：已有任务在跑时返回 409「这份资料正在处理中」；心跳超过 5 分钟的旧任务视为过期，允许接管。批量生成、全篇校准与音频批量都在后台 worker 线程里执行，请求只负责入队，关闭页面不会中止任务。
 - POST .../narrations/accept-batch {first_page?,last_page?} 一次接受范围内全部可审草稿，返回 {accepted:[页码],count,skipped:[{page_no,reason}]}；空文本、非 draft 页跳过。
@@ -199,7 +199,7 @@ Pausing a chapter suspends learner access. Reopening it restores access to the c
   - 同一任务可多次提交 `generate`，另一次请求的题位独立调度，并发受现有配额限制。命题要求只更新未发出、已失败或已停止的题。已发出的题按提交时的要求继续生成和改题。`cancel` 携带题位时只停止指定题，空列表放弃整批。`stop` 停止全部正在处理的题。
   - `revise` 可在上一稿上继续，`omit_rounds` 指定不再沿用的要求。`replace` 根据单题要求另出一道。两者都须确认采纳，放弃或失败保留原题。
   - `ai_review` 一次只接受一道待审的基础题（`manual`）或辨析题（`sandbox`）。已有修改建议时须先处理建议。复审期间 `reviewing=true`，保留原题。对有复审分歧的题执行 `approve` 前须先单独 `check`，明确被 `blocked_reason` 拦截的题须先修正。手工改题后原复审记录失效。
-- `GET /materials/{material_id}/pages` 返回授权课件页的正文与版本，用于定位和摘引。图片与单页 PDF 复用资料预览鉴权。`GET /templates` 与 `POST /templates` 读取和保存个人模板，修改已有模板须匹配版本。客户端草稿不能代替服务端校验课件、题目、章节或插页权限。
+- `GET /materials/{material_id}/pages` 逐页返回当前有效整理稿，缺失或已过期时改用同页解析文字。`revision` 依据实际正文生成，PDF 或演示文稿两者均空时返回 `needs_digest=true`，仍可看图。图片与单页 PDF 复用资料预览鉴权。`GET /templates` 与 `POST /templates` 读取和保存个人模板，修改已有模板须匹配版本。客户端草稿不能代替服务端校验课件、题目、章节或插页权限。
 
 ### 课程工作室（知识图谱、智能出题与组卷）
 

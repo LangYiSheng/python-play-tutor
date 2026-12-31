@@ -161,7 +161,7 @@ class WorkshopTests(unittest.TestCase):
             db.add(KnowledgePoint(id=1, course_instance_id=7, chapter_id=1, title="集合运算",
                                   content={"course_studio": {"brief": "并集与交集"}}))
             for mid, n, status in [(1, 2, "draft"), (1, 3, "accepted"), (1, 4, "stale"), (2, 3, "accepted")]:
-                db.add(PageContent(material_id=mid, page_no=n, status=status,
+                db.add(PageContent(material_id=mid, page_no=n, status=status, source="ai",
                                    text=f"整理{mid}-{n}", raw_text_hash=raw_hash(f"原文{n}")))
             db.flush()
             d = self.draft.model_copy(update={"citation": 3})

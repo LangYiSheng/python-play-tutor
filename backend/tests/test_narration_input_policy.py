@@ -4,10 +4,10 @@
 
 | 资料类型 | 生成 | 校准（校对整理稿） | 整理原文 |
 | --- | --- | --- | --- |
-| 演示文稿 `presentation` | 文本层 < 60 字发图 | 文本层 < 600 字发图 | 文本层 < 600 字发图 |
-| PDF / 其他 | 文本层 < 200 字发图 | 文本层 < 600 字发图 | 文本层 < 600 字发图 |
+| 演示文稿 `presentation` | 文本层 < 60 字发图 | 文本层 < 600 字发图 | 逐页看图 |
+| PDF | 文本层 < 200 字发图 | 文本层 < 600 字发图 | 逐页看图 |
 
-整理原文是后续校准、讲解稿与 RAG 的唯一来源，中段页（60–199 字）漏图会永久缺块，所以阈值最宽。
+文字密集的课件也可能有内嵌截图，因此整理阶段逐页看图。
 
 校准两侧一致：碎片页不发图会让讲对了的页被判 mismatch（第 1 讲第 4 页），发图后 3/3 条
 mismatch 经页图核实成立（第 27/33/47 页）。生成侧演示文稿不再无条件发图：≥60 字只发文本
@@ -21,7 +21,7 @@ import pytest
 from types import SimpleNamespace
 
 from app.narration import calibrate, repository
-from app.narration.input_policy import DIGEST_TEXT_ONLY_THRESHOLD, IMAGE_POLICY, prefers_image
+from app.narration.input_policy import IMAGE_POLICY, prefers_image
 from test_narration import material_fixture
 
 PRESENTATION = "presentation"
@@ -33,22 +33,16 @@ def material_of(kind: str):
     return SimpleNamespace(kind=kind)
 
 
-# 校准（校对整理稿）与整理原文同口径：两种资料都按 600 字，宁多发图也不让整理稿缺块。
-CALIBRATION_POLICY = {PRESENTATION: DIGEST_TEXT_ONLY_THRESHOLD, PDF: DIGEST_TEXT_ONLY_THRESHOLD}
-DIGEST_POLICY = {PRESENTATION: DIGEST_TEXT_ONLY_THRESHOLD, PDF: DIGEST_TEXT_ONLY_THRESHOLD}
-
-
 @pytest.mark.parametrize("kind", [PRESENTATION, PDF])
 @pytest.mark.parametrize("chars", [0, 59, 60, 199, 200, 599, 600, 900])
 def test_calibration_image_policy(kind, chars):
-    assert calibrate.image_input(material_of(kind), "字" * chars) is (chars < CALIBRATION_POLICY[kind])
+    assert calibrate.image_input(material_of(kind), "字" * chars) is (chars < 600)
 
 
 @pytest.mark.parametrize("kind", [PRESENTATION, PDF])
 @pytest.mark.parametrize("chars", [0, 59, 60, 199, 200, 599, 600, 900])
 def test_digest_image_policy(kind, chars):
-    """整理原文宁多发图：600 字以下都带页图，避免整理稿永久缺块。"""
-    assert prefers_image(material_of(kind), "字" * chars, purpose="digest") is (chars < DIGEST_POLICY[kind])
+    assert prefers_image(material_of(kind), "字" * chars, purpose="digest")
 
 
 @pytest.mark.parametrize("kind", [PRESENTATION, PDF])

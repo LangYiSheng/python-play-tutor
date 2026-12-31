@@ -103,7 +103,7 @@ def test_missing_page_in_reply_fails_the_window_without_writing(client, db, clas
     assert "页码与输入不一致" in job["message"]
 
 
-def test_digest_sends_images_for_mid_length_pages(monkeypatch, client, db, classroom, teacher, run_jobs, probe):
+def test_digest_sends_images_even_for_text_heavy_pages(monkeypatch, client, db, classroom, teacher, run_jobs, probe):
     material = slide_material(db, classroom, "短" * 100, "长" * 700)
     db.commit()
     monkeypatch.setattr("app.narration.digest.render.source_key", lambda material: "previews/deck.pdf")
@@ -114,8 +114,8 @@ def test_digest_sends_images_for_mid_length_pages(monkeypatch, client, db, class
 
     rows = {row.page_no: row for row in repository.content_rows(db, material.id)}
     assert rows[1].image_state == "sent", "100 字在整理阶段仍要发图"
-    assert rows[2].image_state == "policy", "700 字只发文本"
-    assert probe["calls"][-1]["images"] == 1
+    assert rows[2].image_state == "sent", "700 字的正文也可能紧挨着截图"
+    assert probe["calls"][-1]["images"] == 2
 
 
 def test_render_failure_fails_the_page(monkeypatch, client, db, classroom, teacher, run_jobs):
@@ -134,6 +134,41 @@ def test_render_failure_fails_the_page(monkeypatch, client, db, classroom, teach
     assert repository.content_rows(db, material.id) == [], "渲染失败不能退化成纯文本整理"
     job = client.get(url(classroom, material, "/job"), headers=teacher["headers"]).json()
     assert job["status"] == "failed" and "页图渲染失败" in job["message"]
+
+
+def test_backfill_preserves_review_and_audio_but_not_after_changes(client, db, classroom, teacher, run_jobs, probe):
+    material = doc_material(db, classroom, "一", "二", "三")
+    good = repository.upsert(db, material, 1, text="已接受的旧讲稿", target_seconds=60)
+    good.status = "accepted"
+    good.audio_key = "previous.wav"
+    good.audio_text_hash = repository.text_hash(good.text)
+    outdated = repository.upsert(db, material, 2, text="已过期", target_seconds=60)
+    outdated.page_hash = "old"
+    repository.upsert_content(db, material, 3, title="", text="保留已有整理稿", tags=[], topic="")
+    db.commit()
+    path = url(classroom, material, "/digest?missing_only=true")
+    assert client.post(path, headers=teacher["headers"]).status_code == 202
+    run_jobs()
+    assert [call["pages"] for call in probe["calls"]] == [[1, 2]]
+    assert repository.content_row(db, material.id, 3).text == "保留已有整理稿"
+    repository.sync_staleness(db, material)
+    assert good.status == "accepted" and good.text == "已接受的旧讲稿" and good.audio_key == "previous.wav"
+    assert good.page_hash == repository.narration_hash(db, material, 1)
+    assert outdated.status == "stale"
+    repository.upsert_content(db, material, 1, title="", text="后来改过的整理稿", tags=[], topic="", source="teacher")
+    repository.sync_staleness(db, material)
+    assert good.status == "stale"
+
+
+def test_concurrent_teacher_correction_wins_over_digest(db, classroom):
+    material = doc_material(db, classroom, "标题")
+    db.commit()
+    before = digest.window_versions(db, material, [1])
+    repository.upsert_content(db, material, 1, title="", topic="", tags=[], text="手工补录", source="teacher")
+    db.commit()
+    with pytest.raises(ValueError, match="未覆盖"):
+        digest.commit_window(db, material, [{"page_no": 1}], {1: "sent"}, "test", {}, "none", before)
+    assert repository.content_row(db, material.id, 1).text == "手工补录"
 
 
 def test_digest_requires_authoring_credentials(monkeypatch, client, db, classroom, teacher):

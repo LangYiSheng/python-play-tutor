@@ -66,7 +66,7 @@ def state(material_id: int, job: NarrationJob | None, *, cancel_requested: bool 
         "message": described.get("message", job.message if job else ""),
         "failed": described.get("failed", progress.get("failed", [])),
         "stage": described.get("stage") or progress.get("stage", ""),
-        "chain": progress.get("chain") or request.get("chain") or [],
+        "chain": request.get("chain") or progress.get("chain") or [],
         "retryable": retryable,
         "cancellable": bool(job and job.started_at and not progress.get("queue_dismissed") and (
             job.status in {"failed", "interrupted"}

@@ -17,7 +17,7 @@ from app.course_studio import adapter, jobs
 from app.course_studio.engine import exams, exercises, export, knowledge, ooxml, pacing, text_utils
 from app.course_studio.models import CourseStudioExam, CourseStudioJob
 from app.models import Material, Question, User, now
-from app.narration.models import PageContent
+from app.narration import repository
 
 
 def _zip_names(payload: bytes) -> set[str]:
@@ -778,7 +778,7 @@ def test_course_studio_jobs_api_isolation_lifecycle_and_adapter(client, db, teac
     )
     db.add(mat)
     db.flush()
-    db.add(PageContent(material_id=mat.id, page_no=1, title="整理标题", text="整理后文本"))
+    repository.upsert_content(db, mat, 1, title="整理标题", text="整理后文本", tags=[], topic="")
     db.commit()
     merged = adapter.material_pages(db, mat)
     assert merged == [{"page_no": 1, "title": "整理标题", "text": "整理后文本", "raw_text": "原始解析文本"}]

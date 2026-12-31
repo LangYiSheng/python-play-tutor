@@ -69,7 +69,8 @@ def _load_deck_stats(db: Session, data: Preparation, *, video_details: bool, onb
         .options(
             load_only(PageNarration.material_id, PageNarration.page_no, PageNarration.text, PageNarration.page_hash,
                       PageNarration.status, PageNarration.audio_key, PageNarration.audio_text_hash, PageNarration.audio_seconds),
-            load_only(PageContent.text, PageContent.title, PageContent.tags),
+            load_only(PageContent.text, PageContent.title, PageContent.tags,
+                      PageContent.status, PageContent.source, PageContent.raw_text_hash),
         )
         .order_by(PageNarration.material_id, PageNarration.page_no)
     )

@@ -141,12 +141,12 @@ it("shows coverage, collapsible raw PPT text, draft editor, disabled audio actio
   expect(screen.getByText(/今日已生成 4 \/ 300/)).toBeTruthy();
   await waitFor(() => expect(screen.getByLabelText("讲解稿")).toHaveValue("这一页先看监督学习的定义。"));
 
-  const rawToggle = screen.getByRole("button", { name: /查看 PPT 原文/ });
-  expect(rawToggle).toHaveTextContent("12 字");
+  const rawToggle = screen.getByRole("button", { name: /查看整理稿原文/ });
+  expect(rawToggle).toHaveTextContent(`${"整理后的监督学习定义".length} 字`);
   expect(rawToggle).toHaveAttribute("aria-expanded", "false");
   await user.click(rawToggle);
   expect(rawToggle).toHaveAttribute("aria-expanded", "true");
-  expect(screen.getByLabelText("本页 PPT 原文")).toHaveTextContent("监督学习的定义");
+  expect(screen.getByLabelText("本页 PPT 原文")).toHaveTextContent("整理后的监督学习定义");
   expect(screen.queryByLabelText("本页标题")).toBeNull();
   expect(screen.queryByLabelText(/整理稿正文/)).toBeNull();
   expect(screen.queryByRole("button", { name: /保存标题与标签/ })).toBeNull();
@@ -159,6 +159,22 @@ it("shows coverage, collapsible raw PPT text, draft editor, disabled audio actio
 
   render(<NarrationReview courseId={3} materialId={7} title="第 1 讲" initialPage={2} onClose={() => {}} />);
   expect(await screen.findByRole("button", { name: /第 2 页/ })).toHaveAttribute("aria-current", "true");
+});
+
+it("只补缺少的原文，不触发重写讲义或清掉未保存的讲稿", async () => {
+  const calls: { url: string; method: string; body?: unknown }[] = [];
+  const job = { running: false, queued: false, kind: "digest", status: "done", done: 1, total: 1, message: "", failed: [] };
+  stub(calls, { job });
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  const user = userEvent.setup();
+  render(<NarrationReview courseId={3} materialId={7} title="第 1 讲" onClose={() => {}} />);
+  const box = await screen.findByLabelText("讲解稿");
+  await user.type(box, "待保存。");
+  await user.click(screen.getByRole("button", { name: "补齐原文 · 1 页" }));
+  await waitFor(() => expect(calls).toHaveLength(1));
+  expect(calls[0].url).toContain("/materials/7/narrations/digest?missing_only=true");
+  await waitFor(() => expect(screen.getByRole("button", { name: "补齐原文 · 1 页" })).toBeEnabled());
+  expect(box).toHaveValue("这一页先看监督学习的定义。待保存。");
 });
 
 it("accepting is blocked until an edited draft is saved", async () => {
@@ -721,7 +737,7 @@ it("isolates in-flight material A save from overwriting material B UI or draft a
   });
 
   expect(screen.getByLabelText("讲解稿")).toHaveValue("课件B新草稿");
-  await user.click(screen.getByRole("button", { name: /查看 PPT 原文/ }));
+  await user.click(screen.getByRole("button", { name: /查看原始解析文本 · 待整理/ }));
   expect(screen.getByLabelText("本页 PPT 原文")).toHaveTextContent("信息增益");
 });
 
@@ -2247,8 +2263,8 @@ it("renders Carbon V1 source panel with 整理稿 | 校准与原文 switcher, wo
       page_no: n,
       title: `第 ${n} 页标题`,
       has_text: true,
-      source_chars: 42,
-      source_text: `第 ${n} 页原始 OCR 文本内容`,
+      source_chars: `第 ${n} 页整理稿正文。`.length,
+      source_text: `第 ${n} 页整理稿正文。`,
       raw_text: `第 ${n} 页原始 OCR 文本内容`,
       digest: {
         title: n === 1 ? "二进制的起源" : `章节页 ${n}`,
@@ -2412,7 +2428,7 @@ it("renders Carbon V1 source panel with 整理稿 | 校准与原文 switcher, wo
 
   // Raw source text is collapsed by default and has NO nested max-h / overflow-y-auto scrollbar when opened
   expect(screen.queryByTestId("focus-raw-source-pre")).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: /原始解析文本（只读 · 42 字）/ }));
+  await user.click(screen.getByRole("button", { name: `原始解析文本（只读 · ${calDeck.pages[0].raw_text.length} 字）` }));
   const rawPre = await screen.findByTestId("focus-raw-source-pre");
   expect(rawPre).toHaveTextContent("第 1 页原始 OCR 文本内容");
   expect(rawPre.className).not.toContain("overflow-y-auto");

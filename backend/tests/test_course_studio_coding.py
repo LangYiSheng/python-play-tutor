@@ -16,7 +16,7 @@ from app.course_studio import jobs as course_studio_jobs
 from app.course_studio.engine import coding_exercises as coding_engine
 from app.course_studio.engine import llm as studio_llm
 from app.models import Chapter, KnowledgePoint, Material, Question, QuestionKnowledgePoint, QuestionSecret, User
-from app.narration.models import PageContent
+from app.narration import repository
 from app.practice_rules import candidate_pool
 
 
@@ -40,7 +40,7 @@ def _coding_material(db: Any, instance_id: int, chapter_id: int, teacher_id: int
     db.add(mat)
     db.flush()
     set_material_chapters(db, mat.id, [chapter_id])
-    db.add(PageContent(material_id=mat.id, page_no=2, title="2.1 算术运算", text="使用 input() 读入数据，用 int() 转换并用 // 与 % 拆位。"))
+    repository.upsert_content(db, mat, 2, title="2.1 算术运算", text="使用 input() 读入数据，用 int() 转换并用 // 与 % 拆位。", tags=[], topic="")
     db.commit()
     return mat
 

@@ -59,6 +59,13 @@ def material_payload(db, material, *, chapter_ids=None, include_notes=False):
             continue
         p_no = page.get("page_no") or page.get("id")
         digest_row = digests.get(p_no) if isinstance(p_no, int) else None
+        if digest_row is not None:
+            from app.narration.repository import original_page
+
+            text, digest_row = original_page(material, page, digest_row)
+            # 仍可用当前整理标题替换占位页名。学生端只同步已确认的整理正文。
+            if digest_row and (include_notes or digest_row.status == "accepted"):
+                page = {**page, "text": text}
         title = _resolved_page_title(page.get("title"), digest_row)
         if material.kind == "presentation":
             pages.append(
