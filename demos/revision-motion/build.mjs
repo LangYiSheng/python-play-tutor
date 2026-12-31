@@ -44,7 +44,14 @@ const html = `<!doctype html><html lang="zh-CN">
 <body><div id="root"></div><script>${js}</script></body></html>`;
 mkdirSync(output, { recursive: true });
 writeFileSync(join(output, "index.html"), html);
-// This file opens directly in the full editor. Each preview also works by itself.
-writeFileSync(join(output, "ad.html"), html.replace('<html lang="zh-CN">', '<html lang="zh-CN" data-entry="sweep">')
-  .replace("<title>AI 改题 · 动效预览", "<title>A+D · 浮字与掠光"));
+// Each entry can be opened directly or copied as a standalone file.
+for (const [file, entry, title] of [
+  ["ad", "sweep", "A+D · 浮字与掠光"],
+  ["flow", "flow", "AI 出题 · 从生成到修改"],
+  ["generate", "generate", "AI 出题 · 生成动效"],
+  ["review", "review", "AI 改题 · 对照与改后"],
+]) {
+  writeFileSync(join(output, file + ".html"), html.replace('<html lang="zh-CN">', '<html lang="zh-CN" data-entry="' + entry + '">')
+    .replace("<title>AI 改题 · 动效预览", "<title>" + title));
+}
 console.log("Wrote", join(output, "index.html"), Buffer.byteLength(html), "bytes with", embedded.length, "embedded slides");

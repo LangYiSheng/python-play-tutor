@@ -40,8 +40,9 @@ function letters(question) {
 
 // Traverse the 2D layout rather than the DOM index. On a wrapped line the
 // diagonal still meets the right glyphs. Reading mode follows the visual rows.
-function schedule(glyphs, lines) {
+function schedule(glyphs, path) {
   if (!glyphs.length) return;
+  const lines = path !== "diagonal";
   const points = glyphs.map(glyph => {
     const rect = glyph.getBoundingClientRect();
     return { glyph, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
@@ -60,6 +61,30 @@ function schedule(glyphs, lines) {
   } else {
     for (const p of points) p.time = (p.x + 1.25 * p.y) * 3.15;
   }
+  if (path === "ink") {
+    // The result already exists. Let the teacher see the prompt first, then
+    // leave a small beat before the answer and a gentler pace for the reasoning.
+    const question = glyphs[0].closest(".wf-question");
+    const solution = question.querySelector(".wf-solution");
+    const prompt = points.filter(p => !solution.contains(p.glyph));
+    const answer = points.filter(p => solution.contains(p.glyph));
+    function write(group, start, duration) {
+      if (!group.length) return;
+      const first = group[0].time;
+      const span = group.at(-1).time - first || 1;
+      for (const p of group) {
+        const delay = start + (p.time - first) / span * duration;
+        p.glyph.style.setProperty("--rms-delay", Math.round(delay) + "ms");
+      }
+    }
+    write(prompt, 20, 695);
+    write(answer, 890, 535);
+    for (const block of question.querySelectorAll('[data-slot="code-block"], .wf-choice, .wf-solution')) {
+      const start = block.querySelector("rm-letter")?.style.getPropertyValue("--rms-delay");
+      if (start) block.style.setProperty("--rf-start", start);
+    }
+    return;
+  }
   const first = Math.min(...points.map(p => p.time));
   const last = Math.max(...points.map(p => p.time));
   // Leave still time between passes, even for a very long explanation.
@@ -72,14 +97,20 @@ function schedule(glyphs, lines) {
 export function mount(context) {
   const { question, path, retry, reduced } = context;
   const removeStatus = drift({ ...context, reduced: reduced || retry });
-  if (reduced || !Intl.Segmenter) return removeStatus;
-  const lines = path === "lines";
+  if (reduced || !Intl.Segmenter || path === "shape") return removeStatus;
   let text;
   function rebuild() {
+    // Resizing the reading column must not rewind an in-flight sentence.
+    const elapsed = text?.glyphs[0]?.getAnimations()[0]?.currentTime;
     text?.restore();
     text = letters(question);
-    schedule(text.glyphs, lines);
+    schedule(text.glyphs, path);
     question.dataset.sweep = path;
+    if (elapsed != null) {
+      for (const animation of question.getAnimations({ subtree: true })) {
+        if (["rms-crest", "rf-write"].includes(animation.animationName)) animation.currentTime = elapsed;
+      }
+    }
   }
   rebuild();
   // The reveal button mounts/unmounts the answer. Wrapped lines can also
@@ -100,6 +131,11 @@ export function mount(context) {
     changes.disconnect();
     question.ownerDocument.fonts?.removeEventListener("loadingdone", rebuild);
     delete question.dataset.sweep;
+    if (path === "ink") {
+      for (const block of question.querySelectorAll('[data-slot="code-block"], .wf-choice, .wf-solution')) {
+        block.style.removeProperty("--rf-start");
+      }
+    }
     text.restore();
     removeStatus();
   };

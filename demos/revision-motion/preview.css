@@ -5,6 +5,9 @@
 @import "./effects/orbit.css";
 @import "./effects/gleam.css";
 @import "./effects/sweep.css";
+@import "./flow.css";
+@import "./results.css";
+@source "../../admin/src/components/ui/popover.tsx";
 @source "../../admin/src/features/authoring/question.tsx";
 @source "../../admin/src/features/assessments/studio-v2-shared.tsx";
 @source "../../admin/src/features/analytics/assistant/reply-markdown.tsx";
